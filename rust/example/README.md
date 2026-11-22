@@ -34,6 +34,22 @@ XDG_CONFIG_HOME="$PWD/../build/my-profile" cargo run --locked
 Without that override the engine uses its normal musikcube profile. On local
 startup with no configured folders, Music folders opens automatically.
 
+## Build and run on Linux
+
+Install Rust, libclang, and the native build tools. From `rust/`, install
+the SDK from a configured Linux standalone core build, then build the frontend:
+
+```sh
+core="$(realpath ../../musikcube)"
+cmake --install "$core" --prefix "$PWD/sdk" --component musikcoreSDK
+cmake --install "$core" --prefix "$PWD/sdk" --component musikcorePlugins
+cargo build --locked
+cargo run --locked
+```
+
+For an out-of-tree core build, pass its build directory to both
+`cmake --install` commands. Set `MUSIKCORE_SDK` to use another installed SDK.
+
 ## Using the app
 
 - Local and Remote select the collection. Search is retained across sources;
@@ -140,9 +156,8 @@ MUSIKCUBE_GUI_CONFIG=/path/to/frontend-profile \
 
 ## Platform scope
 
-macOS is the validated platform for this iteration. The Linux runtime can be
-loaded from `../sdk/share/musikcube` with the corresponding loader search path;
-Windows and Linux execution remain separate validation work. Non-macOS
+macOS and Linux use their native SDKs. Windows execution remains separate
+validation work. Non-macOS
 secure credential persistence is not implemented: passwords remain in memory
 rather than being written in plaintext. Native visualizer selection follows
 the installed plugins; the current macOS staging set has no visualizer plugin.
@@ -188,15 +203,29 @@ missing plugin directory rather than mixing two runtime versions.
 `MUSIKCORE_PLUGIN_DIR` remains an explicit plugin override.
 
 macOS archives use tar.gz, verify bundled dependencies, and apply ad hoc signing.
-Linux archives use tar.gz and require `patchelf` to set relative executable
-RUNPATHs. Windows archives use PowerShell Compress-Archive; runtime DLLs are also
+Linux archives use tar.gz and require `patchelf`, `readelf`, and `strip`.
+The packager sets relative RUNPATHs for the executable and shared objects,
+checks their direct dependency closure, and records the glibc baseline in
+`build-info.json`. Use `--max-glibc VERSION` to enforce a release target.
+The final Rust linker and SDK both affect that baseline. Target systems need
+an X11 or Wayland session with working OpenGL drivers and system CA
+certificates for verified HTTPS. Optional audio and desktop integration
+plugins use their respective host libraries.
+
+On Linux x86-64, run `node script/archive-release.js --zig` to use the
+sibling core checkout's pinned Zig wrapper for Cargo's final link. This
+defaults to a glibc 2.28 ceiling. It requires a compatible native SDK.
+`MUSIKCUBE_SOURCE` can select a different core checkout. Omitting `--zig`
+uses Cargo's normal linker selection.
+
+Windows archives use PowerShell Compress-Archive; runtime DLLs are also
 copied beside the executable because Windows resolves imports before main runs.
 Keep those DLLs with the executable when moving the package.
 
 macOS is validated by extracting and playing silence from another working
 directory, with spaces in the extracted path and no loader/plugin overrides.
-Windows and Linux branches are implemented but need native validation:
+Remaining release validation:
 
 - TODO(macOS): Developer ID signing/notarization and minimum deployment-target validation for a public signed release.
-- TODO(Linux): verify glibc baseline, GUI/system dependencies, CA trust, and dependency RUNPATHs on a clean supported distro.
+- Linux: verify the graphics stack and HTTPS trust on the target distro.
 - TODO(Windows): verify MSVC/MinGW runtime dependencies, DLL/plugin loading, signing, and paths with spaces on a clean host.

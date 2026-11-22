@@ -4,6 +4,7 @@ archive directory. this packages files locally; it never publishes a release. */
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { auditLinuxRuntime, versionPattern } = require('./audit-linux-runtime');
 
 const workspace = path.resolve(__dirname, '..');
 
@@ -63,20 +64,35 @@ function walk(directory) {
 
 function parseOptions(args) {
     const options = { sdk: process.env.MUSIKCORE_SDK || path.join(workspace, 'sdk'), output: path.join(workspace, 'build', 'dist') };
-    for (let index = 0; index < args.length; index += 2) {
+    for (let index = 0; index < args.length; ++index) {
         const option = args[index];
-        const value = args[index + 1];
-        if (!['--sdk', '--output'].includes(option) || !value) {
-            throw new Error('Usage: node script/archive-release.js [--sdk PREFIX] [--output DIRECTORY]');
+        if (option === '--zig') {
+            options.zig = true;
+            continue;
         }
-        options[option.slice(2)] = path.resolve(value);
+        const value = args[++index];
+        if (!['--sdk', '--output', '--max-glibc'].includes(option) || !value || value.startsWith('--')) {
+            throw new Error('Usage: node script/archive-release.js [--sdk PREFIX] [--output DIRECTORY] [--zig] [--max-glibc VERSION]');
+        }
+        if (option === '--max-glibc') {
+            if (!versionPattern.test(value)) throw new Error('--max-glibc expects a version such as 2.34');
+            options.maxGlibc = value;
+        } else {
+            options[option.slice(2)] = path.resolve(value);
+        }
     }
     return options;
 }
 
-function main(args) {
+async function main(args) {
     const options = parseOptions(args);
     const plan = platformPlan(process.platform);
+    if (options.maxGlibc && process.platform !== 'linux') {
+        throw new Error('--max-glibc is available on Linux');
+    }
+    if (options.zig && (process.platform !== 'linux' || process.arch !== 'x64')) {
+        throw new Error('--zig requires Linux x86-64');
+    }
     const runtime = findRuntime(options.sdk, plan);
     if (!fs.existsSync(path.join(options.sdk, 'include', 'musikcore', 'musikcore.h'))) {
         throw new Error(`SDK public headers are missing: ${options.sdk}`);
@@ -108,9 +124,18 @@ function main(args) {
     fs.mkdirSync(stage, { recursive: true });
     fs.mkdirSync(options.output, { recursive: true });
 
+    const cargoEnv = {};
+    if (options.zig) {
+        const core = path.resolve(process.env.MUSIKCUBE_SOURCE || path.join(workspace, '..', '..', 'musikcube'));
+        const zig = require(path.join(core, 'script', 'stage-zig-toolchain.js'));
+        const { wrappers } = await zig.stage(path.dirname(core));
+        cargoEnv.CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = path.join(wrappers, 'cc');
+        options.maxGlibc ??= zig.glibcVersion;
+    }
+
     console.log('Building stripped release frontend...');
     const messages = run('cargo', ['build', '--locked', '--release', '-p', 'musikcube',
-        '--config', 'profile.release.strip="symbols"', '--message-format=json-render-diagnostics']);
+        '--config', 'profile.release.strip="symbols"', '--message-format=json-render-diagnostics'], cargoEnv);
     const artifact = messages.split('\n').filter(Boolean).map(line => JSON.parse(line))
         .find(message => message.reason === 'compiler-artifact' && message.target.name === 'musikcube' && message.executable);
     if (!artifact) {
@@ -122,6 +147,7 @@ function main(args) {
         fs.chmodSync(executable, 0o755);
     }
     copyRuntime(runtime, path.join(stage, 'musikcore'));
+    let linuxRuntime;
 
     if (process.platform === 'darwin') {
         /* discard the absolute development SDK path. relative search paths
@@ -147,8 +173,10 @@ function main(args) {
         }
         // TODO(macOS): Developer ID signing/notarization is required for a public signed release; ad hoc signing is for local distribution/testing.
     } else if (process.platform === 'linux') {
-        run('patchelf', ['--set-rpath', '$ORIGIN/..:$ORIGIN/musikcore:$ORIGIN/musikcore/share/musikcube', executable]);
-        // TODO(Linux): validate glibc baseline, X11/Wayland/OpenGL dependencies, CA trust, and runtime/plugin RUNPATH closure on a clean supported distro.
+        const libraries = walk(path.join(stage, 'musikcore')).filter(file =>
+            fs.lstatSync(file).isFile() && /\.so(?:\.[^/]+)?$/.test(file));
+        linuxRuntime = auditLinuxRuntime(stage, executable, libraries, options.maxGlibc, run);
+        console.log(`Linux runtime requires glibc ${linuxRuntime.glibc} or newer.`);
     } else {
         /* Windows resolves imports before main runs and has no ELF/Mach-O
         rpath. provide runtime DLLs beside the executable for direct launching,
@@ -171,9 +199,14 @@ function main(args) {
         applicationVersion: version,
         platform: plan.name,
         architecture: process.arch,
+        ...(linuxRuntime ? { linuxRuntime } : {}),
         sdk: fs.existsSync(provenance) ? JSON.parse(fs.readFileSync(provenance, 'utf8')) : null,
     }, null, 2)}\n`);
-    fs.writeFileSync(path.join(stage, 'README.txt'), 'Run musikcube from this directory. Keep musikcore/ beside the executable.\nWindows also requires the supplied DLLs beside musikcube.exe.\n');
+    const prerequisites = linuxRuntime
+        ? `Linux requires glibc ${linuxRuntime.glibc} or newer, an X11 or Wayland session with OpenGL drivers, and system CA certificates for HTTPS.\n`
+        : process.platform === 'win32' ? 'Keep the supplied DLLs beside musikcube.exe.\n' : '';
+    fs.writeFileSync(path.join(stage, 'README.txt'),
+        'Launch musikcube with musikcore/ beside the executable.\n' + prerequisites);
 
     console.log(`Archiving ${name}...`);
     const archive = path.join(options.output, `${name}${plan.archive}`);
@@ -196,8 +229,8 @@ function main(args) {
 
 module.exports = { platformPlan, findRuntime, copyRuntime, parseOptions };
 if (require.main === module) {
-    try { main(process.argv.slice(2)); } catch (error) {
+    main(process.argv.slice(2)).catch(error => {
         console.error(error.message);
         process.exitCode = 1;
-    }
+    });
 }

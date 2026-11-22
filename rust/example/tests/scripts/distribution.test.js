@@ -5,7 +5,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { platformPlan, findRuntime, copyRuntime, parseOptions } = require('../../../script/archive-release');
+const { auditLinuxRuntime } = require('../../../script/audit-linux-runtime');
 const { build } = require('./paths');
 
 /* temporary SDK layouts contain marker files rather than native code. */
@@ -59,4 +61,40 @@ test('invalid options fail instead of silently selecting another SDK', () => {
     assert.equal(parseOptions(['--sdk', '/an SDK', '--output', '/an output']).sdk, path.resolve('/an SDK'));
     assert.throws(() => parseOptions(['--sdk']), /Usage/);
     assert.throws(() => parseOptions(['--platform', 'linux']), /Usage/);
+    assert.equal(parseOptions(['--max-glibc', '2.28']).maxGlibc, '2.28');
+    assert.equal(parseOptions(['--zig', '--max-glibc', '2.28']).zig, true);
+    assert.throws(() => parseOptions(['--max-glibc', 'latest']), /expects a version/);
+});
+
+test('Linux archive audit checks relative dependencies and the glibc ceiling', t => {
+    if (process.platform !== 'linux' || ['cc', 'patchelf', 'readelf', 'strip'].some(command =>
+        spawnSync(command, ['--version']).status !== 0)) {
+        t.skip('requires Linux ELF build tools');
+        return;
+    }
+
+    const root = fixture(t);
+    const runtime = path.join(root, 'musikcore');
+    const lib = path.join(runtime, 'lib');
+    fs.mkdirSync(lib, { recursive: true });
+    const source = path.join(root, 'fixture.c');
+    const core = path.join(runtime, 'libmusikcore.so');
+    const dependency = path.join(lib, 'libaudit.so.1');
+    const executable = path.join(root, 'musikcube');
+    const run = (command, args, env) =>
+        execFileSync(command, args, { encoding: 'utf8', env: { ...process.env, ...env, TMPDIR: root } });
+
+    fs.writeFileSync(source, 'int value(void) { return 0; }\n');
+    run('cc', ['-shared', '-fPIC', '-Wl,-soname,libaudit.so.1', source, '-o', dependency]);
+    fs.writeFileSync(source, 'int value(void); int fixture(void) { return value(); }\n');
+    run('cc', ['-shared', '-fPIC', '-Wl,-soname,libmusikcore.so', source, dependency, '-o', core]);
+    fs.writeFileSync(source, 'int fixture(void); int main(void) { return fixture(); }\n');
+    run('cc', [source, core, '-Wl,-rpath-link,' + lib, '-Wl,-rpath,' + root, '-o', executable]);
+
+    const result = auditLinuxRuntime(root, executable, [core, dependency], undefined, run);
+    assert.match(result.glibc, /^2\./);
+    assert.equal(run('patchelf', ['--print-rpath', executable]).trim(), '$ORIGIN/musikcore');
+    assert.throws(() => auditLinuxRuntime(root, executable, [core, dependency], '2.0', run), /above 2.0/);
+    fs.renameSync(dependency, path.join(root, 'libaudit.so.1'));
+    assert.throws(() => auditLinuxRuntime(root, executable, [core], undefined, run), /unbundled library libaudit.so.1/);
 });
