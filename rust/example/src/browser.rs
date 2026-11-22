@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const HEADER_HORIZONTAL_PADDING: f32 = 4.0;
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Screen {
     Library,
@@ -762,17 +764,19 @@ impl Browser {
         );
         let mut column_move = None;
         for (column, rect) in self.cell_rects(header) {
-            let response =
-                ui.interact(rect, Id::unique(("column", column.label())), Sense::click_and_drag());
+            /* grow the control around the label to preserve alignment with
+            track cells while leaving breathing room inside the hover fill. */
+            let control = rect.expand2(vec2(HEADER_HORIZONTAL_PADDING, 0.0));
+            let response = ui.interact(
+                control,
+                Id::unique(("column", column.label())),
+                Sense::click_and_drag(),
+            );
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, column.label())
             });
             if response.hovered() {
-                ui.painter().rect_filled(
-                    rect.shrink2(vec2(3.0, 2.0)),
-                    2,
-                    Color32::from_white_alpha(18),
-                );
+                ui.painter().rect_filled(control, 2, Color32::from_white_alpha(18));
             }
             ui.painter().line_segment(
                 [

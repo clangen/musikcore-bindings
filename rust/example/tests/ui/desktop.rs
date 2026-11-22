@@ -216,6 +216,41 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(d.point("Library")?.x < genres.x + 80.0);
     println!("ok: three vertical facets and left-aligned page heading");
 
+    /* header labels use the full control width. the hover background must
+    cover those same bounds so the text cannot extend past an inset highlight,
+    including when the window narrows or the UI is zoomed. */
+    for (width, zoom) in [(1222.0, 1.0), (800.0, 1.0), (1222.0, 1.5)] {
+        d.size.x = width;
+        d.ctx.set_zoom_factor(zoom);
+        /* hit testing uses the preceding pass; settle resized geometry before
+        placing the pointer using the control's newly painted bounds. */
+        d.frame(vec![]);
+        d.frame(vec![]);
+        for label in ["Title", "Artist", "Album", "Time"] {
+            let id = egui::Id::unique(("column", label));
+            let point = d.point(label)?;
+            d.frame(vec![Event::PointerMoved(point)]);
+            d.frame(vec![Event::PointerMoved(point)]);
+            let control = d.ctx.read_response(id).ok_or("Column header control missing")?.rect;
+            let background = fill_at(&d, point, Color32::from_white_alpha(18))
+                .ok_or_else(|| format!("{label} hover missing at width={width} zoom={zoom}"))?;
+            let (text, _) = d.text(label).ok_or("Column header text missing")?;
+            assert_eq!(background, control, "{label} highlight does not cover its control");
+            assert!(background.contains_rect(text), "{label} text extends beyond its highlight");
+            assert!(
+                text.left() - background.left() >= 3.9,
+                "{label} needs horizontal breathing room"
+            );
+            assert!(background.right() - text.right() >= 3.9, "{label} needs trailing padding");
+        }
+    }
+    d.ctx.set_zoom_factor(1.0);
+    d.size.x = 1222.0;
+    d.frame(vec![Event::PointerGone]);
+    println!(
+        "ok: column header hover fills its control and contains text at narrow and zoomed sizes"
+    );
+
     /* resizing must preserve already loaded content on intermediate frames. */
     for width in [1000.0, 810.0, 800.0, 1100.0, 1222.0] {
         d.size.x = width;
