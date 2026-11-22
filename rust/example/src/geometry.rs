@@ -32,14 +32,10 @@ impl Transport {
             pos2(center.center().x, rect.top() + 20.0),
             vec2(CONTROL_GROUP_WIDTH, 28.0),
         );
-        let seek = Rect::from_min_size(
-            pos2(center.left(), rect.top() + 38.0),
-            vec2(center.width(), 24.0),
-        );
-        let artwork_rect = Rect::from_center_size(
-            pos2(status.left() + 27.0, status.center().y),
-            vec2(54.0, 54.0),
-        );
+        let seek =
+            Rect::from_min_size(pos2(center.left(), rect.top() + 38.0), vec2(center.width(), 24.0));
+        let artwork_rect =
+            Rect::from_center_size(pos2(status.left() + 27.0, status.center().y), vec2(54.0, 54.0));
         let metadata = Rect::from_min_max(
             pos2(
                 if artwork {

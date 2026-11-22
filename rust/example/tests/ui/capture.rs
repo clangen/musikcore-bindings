@@ -1,7 +1,7 @@
 /* warm real asynchronous data and capture only after modal/hover transitions
 settle. unlike the old two-frame hook, the viewport closes through normal teardown.
 this helper is absent from normal builds. */
-use crate::{catalog::Catalog, engine::Result};
+use crate::{catalog::Catalog, musikcore::Result};
 use eframe::egui;
 use std::{
     path::PathBuf,
@@ -56,11 +56,7 @@ impl Capture {
         let path = path.clone();
         let ui = ctx.clone();
         ctx.request_screenshot(move |image| {
-            let rgba: Vec<_> = image
-                .pixels
-                .iter()
-                .flat_map(|pixel| pixel.to_array())
-                .collect();
+            let rgba: Vec<_> = image.pixels.iter().flat_map(|pixel| pixel.to_array()).collect();
             if let Err(error) = image::save_buffer(
                 &path,
                 &rgba,

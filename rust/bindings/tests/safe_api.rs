@@ -1,0 +1,441 @@
+/* these tests use service-free contexts and a private SQLite fixture. they
+exercise the installed C ABI without starting plugins or reading user settings. */
+use musikcore::{
+    Context, ErrorKind, Library, RemoteOptions, RemoteSession, RemoteState, Search, Services,
+    TrackRange,
+};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    process::Command,
+    rc::Rc,
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+static RUNTIME: Mutex<()> = Mutex::new(());
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/* the native runtime allows one context per process; serialize these cases
+rather than making their outcomes depend on Cargo's test worker scheduling. */
+fn runtime() -> MutexGuard<'static, ()> {
+    RUNTIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+/* each case has a database under the ignored build root and removes it on exit. */
+struct Fixture(PathBuf);
+impl Fixture {
+    /* seed edge metadata directly so tag normalization cannot erase missing,
+    empty, Unicode, or multivalue cases before the reader sees them. */
+    fn new() -> Self {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../build/binding-tests")
+            .join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&root).unwrap();
+        let sql = "CREATE TABLE tracks(id INTEGER PRIMARY KEY,title TEXT,visible INTEGER,duration INTEGER,visual_artist_id INTEGER,album_id INTEGER,visual_genre_id INTEGER,disc INTEGER,track INTEGER);
+            INSERT INTO tracks VALUES(1,'音楽 — Björk 🎵',1,2,1,1,1,1,1),(2,'Second',1,3,1,1,1,1,2),(3,'Hidden',0,4,1,1,1,1,3);
+            CREATE TABLE artists(id INTEGER PRIMARY KEY,name TEXT); INSERT INTO artists VALUES(1,'Artist');
+            CREATE TABLE albums(id INTEGER PRIMARY KEY,name TEXT); INSERT INTO albums VALUES(1,'Album');
+            CREATE TABLE genres(id INTEGER PRIMARY KEY,name TEXT); INSERT INTO genres VALUES(1,'Genre');
+            CREATE TABLE meta_keys(id INTEGER PRIMARY KEY,name TEXT); INSERT INTO meta_keys VALUES(1,'empty'),(2,'multi');
+            CREATE TABLE meta_values(id INTEGER PRIMARY KEY,meta_key_id INTEGER,sort_order INTEGER,content TEXT);
+            INSERT INTO meta_values VALUES(1,1,0,''),(2,2,0,'First'),(3,2,1,'Second');
+            CREATE TABLE track_meta(track_id INTEGER,meta_value_id INTEGER); INSERT INTO track_meta VALUES(1,1),(1,2),(1,3);";
+        let output = Command::new("sqlite3")
+            .arg(root.join("musik.db"))
+            .arg(sql)
+            .output()
+            .expect("sqlite3 is needed to create the test database");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        Self(root)
+    }
+    /* open an independent catalog identity without starting runtime services. */
+    fn library(&self) -> Library {
+        Library::local(&self.0).unwrap()
+    }
+}
+impl Drop for Fixture {
+    /* release only this test's database after native owners have gone away. */
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+/* bounded dispatch waits diagnose a missing completion instead of hanging. */
+fn until(context: &Context, ready: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready() {
+        context.dispatch().unwrap();
+        assert!(Instant::now() < deadline, "completion timed out");
+        if !ready() {
+            std::thread::park_timeout(Duration::from_millis(2));
+        }
+    }
+}
+/* detect leaked closure captures on rejection, cancellation, or completion. */
+struct DropProbe(Rc<Cell<usize>>);
+impl Drop for DropProbe {
+    /* count capture releases to distinguish completion from leaked userdata. */
+    fn drop(&mut self) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+#[test]
+fn owned_context_defaults_selection_errors_and_idempotent_close() {
+    /* a service-free context must not silently start the engine or select a
+    catalog. explicit closure is observable and dropping it again is safe. */
+    let _lock = runtime();
+    let mut context = Context::builder().services(Services::NONE).build().unwrap();
+    assert_eq!(context.services().unwrap(), Services::NONE);
+    assert_eq!(context.library().err().unwrap().kind, ErrorKind::NotFound);
+    assert_eq!(musikcore::Player::new(&context).err().unwrap().kind, ErrorKind::Unsupported);
+    context.close().unwrap();
+    assert_eq!(context.dispatch().unwrap_err().kind, ErrorKind::Closed);
+    assert_eq!(context.library().err().unwrap().kind, ErrorKind::Closed);
+    context.close().unwrap();
+}
+
+#[test]
+fn pages_preserve_unicode_empty_missing_multivalue_and_outlive_context() {
+    /* page ownership, rather than callback or context lifetime, keeps every
+    metadata byte alive. explicit empty values must not collapse into missing. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let library = fixture.library();
+    let page = Rc::new(RefCell::new(None));
+    let out = page.clone();
+    let request = library
+        .query(
+            &context,
+            "",
+            TrackRange {
+                fields: &["title", "empty", "missing", "multi"],
+                ..Default::default()
+            },
+            move |result| *out.borrow_mut() = Some(result.unwrap()),
+        )
+        .unwrap();
+    until(&context, || request.is_finished());
+    drop(library);
+    drop(context);
+    let page = page.borrow_mut().take().unwrap();
+    assert_eq!(page.len(), 2);
+    assert_eq!(page.field_count(), 4);
+    assert_eq!(page.field_name(3).unwrap(), Some("multi"));
+    assert_eq!(page.field_name(999).unwrap(), None);
+    let row = page.row(0).unwrap();
+    assert_eq!(row.id(), 1);
+    assert_eq!(row.get(0).unwrap(), Some("音楽 — Björk 🎵"));
+    assert_eq!(row.get(1).unwrap(), Some(""));
+    assert_eq!(row.get(2).unwrap(), None);
+    assert_eq!(row.value_count(3), 2);
+    assert_eq!(row.value(3, 0).unwrap(), Some("First"));
+    assert_eq!(row.value(3, 1).unwrap(), Some("Second"));
+    assert_eq!(row.value(3, 2).unwrap(), None);
+    assert!(page.row(2).is_none());
+    assert_eq!(request.cancel().unwrap_err().kind, ErrorKind::Closed);
+}
+
+#[test]
+fn ordered_results_keep_duplicates_and_retain_origin_after_parent_drop() {
+    /* IDs remain scoped to the original library and result handles are not
+    consumed by read submissions or dependent track identities. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let tracks = fixture.library().make_tracks(&[2, 1, 2, 999]).unwrap();
+    assert_eq!(tracks.ids().collect::<Vec<_>>(), [2, 1, 2, 999]);
+    assert_eq!(tracks.id(4), None);
+    let track = tracks.track(1).unwrap();
+    assert_eq!(track.id(), 1);
+    let page = Rc::new(RefCell::new(None));
+    let out = page.clone();
+    let request = tracks
+        .read(
+            &context,
+            TrackRange {
+                fields: &["title"],
+                ..Default::default()
+            },
+            move |result| *out.borrow_mut() = Some(result.unwrap()),
+        )
+        .unwrap();
+    drop(tracks);
+    until(&context, || request.is_finished());
+    let page = page.borrow_mut().take().unwrap();
+    assert_eq!(page.rows().map(|r| r.id()).collect::<Vec<_>>(), [2, 1, 2, 999]);
+    assert_eq!(page.row(3).unwrap().get(0).unwrap(), None);
+    assert_eq!(track.library().unwrap().make_tracks(&[1]).unwrap().len(), 1);
+}
+
+#[test]
+fn rejected_submission_releases_capture_without_invoking_callback() {
+    /* a closed dispatcher rejects synchronously and never owns the closure;
+    this path used to require careful manual Box cleanup in each client. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let mut context = Context::builder().services(Services::NONE).build().unwrap();
+    context.close().unwrap();
+    let drops = Rc::new(Cell::new(0));
+    let probe = DropProbe(drops.clone());
+    let result = fixture.library().search(&context, Search::default(), move |_| {
+        drop(probe);
+        panic!("rejected callback ran");
+    });
+    assert_eq!(result.err().unwrap().kind, ErrorKind::Closed);
+    assert_eq!(drops.get(), 1);
+}
+
+#[test]
+fn shutdown_delivers_once_and_releases_capture_even_without_dispatch() {
+    /* accepted work must finish during teardown even when the host never
+    drives its event loop, and a dropped Request must not discard callbacks. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let count = Rc::new(Cell::new(0));
+    let out = count.clone();
+    let drops = Rc::new(Cell::new(0));
+    let probe = DropProbe(drops.clone());
+    drop(
+        fixture
+            .library()
+            .search(&context, Search::default(), move |_| {
+                out.set(out.get() + 1);
+                drop(probe);
+            })
+            .unwrap(),
+    );
+    drop(context);
+    assert_eq!(count.get(), 1);
+    assert_eq!(drops.get(), 1);
+}
+
+#[test]
+fn cancellation_and_callback_panic_leave_dispatcher_usable() {
+    /* cancel before dispatch selects a terminal cancellation. a Rust panic
+    must unwind after returning from C, without poisoning subsequent dispatch. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let code = Rc::new(Cell::new(None));
+    let out = code.clone();
+    let request = fixture
+        .library()
+        .search(&context, Search::default(), move |result| {
+            out.set(Some(result.err().map(|e| e.kind)))
+        })
+        .unwrap();
+    request.cancel().unwrap();
+    until(&context, || request.is_finished());
+    assert_eq!(code.get(), Some(Some(ErrorKind::Cancelled)));
+    let request = fixture
+        .library()
+        .search(&context, Search::default(), |_| panic!("user completion panic"))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut caught = false;
+    while !caught {
+        caught =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| context.dispatch().unwrap()))
+                .is_err();
+        assert!(Instant::now() < deadline);
+        std::thread::park_timeout(Duration::from_millis(2));
+    }
+    assert!(request.is_finished());
+    context.dispatch().unwrap();
+}
+
+#[test]
+fn remote_observer_replacement_removal_and_owned_session_lifetime() {
+    /* no network connection is needed to exercise initial-state delivery and
+    observer retirement. queued callbacks must not access replaced closures. */
+    let _lock = runtime();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let mut remote = RemoteSession::new(RemoteOptions {
+        host: "127.0.0.1",
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(remote.state(), RemoteState::Disconnected);
+    let drops = Rc::new(Cell::new(0));
+    let probe = DropProbe(drops.clone());
+    remote
+        .set_observer(&context, move |_| {
+            let _keep = &probe;
+            panic!("replaced observer ran");
+        })
+        .unwrap();
+    let states = Rc::new(RefCell::new(Vec::new()));
+    let out = states.clone();
+    remote.set_observer(&context, move |state| out.borrow_mut().push(state)).unwrap();
+    assert_eq!(drops.get(), 1);
+    context.dispatch().unwrap();
+    assert_eq!(*states.borrow(), [RemoteState::Disconnected]);
+    remote.clear_observer(&context).unwrap();
+    context.dispatch().unwrap();
+    assert_eq!(states.borrow().len(), 1);
+    drop(context);
+    drop(remote);
+}
+
+#[test]
+fn embedded_nul_is_rejected_before_native_submission() {
+    /* Rust strings guarantee UTF-8, but permit NUL. reject it before handing
+    input to C so malformed requests cannot truncate text or leak captures. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let error = fixture
+        .library()
+        .search(
+            &context,
+            Search {
+                text: "bad\0query",
+                ..Default::default()
+            },
+            |_| panic!("invalid text callback"),
+        )
+        .err()
+        .unwrap();
+    assert_eq!(error.kind, ErrorKind::InvalidArgument);
+    assert_eq!(error.native_code, None);
+}
+
+#[test]
+fn second_context_error_owns_diagnostic_and_preserves_first_context() {
+    /* a creation failure must destroy its error allocation without touching
+    the existing owner or leaving a dangling pointer in the Rust diagnostic. */
+    let _lock = runtime();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let error = Context::builder().services(Services::NONE).build().err().unwrap();
+    assert_eq!(error.kind, ErrorKind::Busy);
+    assert!(!error.message.is_empty());
+    context.dispatch().unwrap();
+    drop(context);
+    assert!(!error.to_string().is_empty());
+}
+
+#[test]
+fn worker_wakeup_panics_return_to_rust_without_crossing_c() {
+    /* a host-loop hook can run on a native worker. contain its panic there and
+    let the owner observe it at an explicit dispatch boundary. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder()
+        .services(Services::NONE)
+        .wake(musikcore::Wake::Callback(Box::new(|| panic!("wakeup panic"))))
+        .build()
+        .unwrap();
+    let request = fixture.library().search(&context, Search::default(), |_| {}).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut caught = false;
+    while !caught {
+        caught =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| context.dispatch().unwrap()))
+                .is_err();
+        assert!(Instant::now() < deadline, "wakeup panic was not forwarded");
+        if !caught {
+            std::thread::park_timeout(Duration::from_millis(2));
+        }
+    }
+    /* normal Drop still settles the outstanding request after a host panic. */
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(context)));
+    assert!(request.is_finished());
+}
+
+#[test]
+fn native_rejection_reclaims_pending_closure() {
+    /* invalid ratings are rejected by C before accepting a request. this
+    exercises the native rejection cleanup, independently of Rust validation. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let track = fixture.library().make_tracks(&[1]).unwrap().track(0).unwrap();
+    let drops = Rc::new(Cell::new(0));
+    let probe = DropProbe(drops.clone());
+    let rejected = track.set_rating(&context, 6, move |_| {
+        drop(probe);
+        panic!("rejected callback ran");
+    });
+    assert_eq!(rejected.err().unwrap().kind, ErrorKind::InvalidArgument);
+    assert_eq!(drops.get(), 1);
+    context.dispatch().unwrap();
+    assert_eq!(drops.get(), 1);
+}
+
+#[test]
+fn teardown_panic_releases_runtime_before_unwinding() {
+    /* completion panic during implicit shutdown must be observable in Rust,
+    while the context has already stopped all native references to userdata. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let request = fixture
+        .library()
+        .search(&context, Search::default(), |_| panic!("teardown completion panic"))
+        .unwrap();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(context)));
+    assert!(caught.is_err());
+    assert!(request.is_finished());
+    let replacement = Context::builder().services(Services::NONE).build().unwrap();
+    replacement.dispatch().unwrap();
+}
+
+#[test]
+fn retired_event_view_does_not_unsubscribe_a_replacement_context() {
+    /* views may outlive a closed context. their Drop must never use a stale
+    native pointer or clear a new runtime's subscription at a reused address. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let mut first = Context::builder().services(Services::NONE).build().unwrap();
+    let retired = first.events().unwrap();
+    first.close().unwrap();
+    let replacement = Context::builder().services(Services::NONE).build().unwrap();
+    let active = replacement.events().unwrap();
+    drop(retired);
+    replacement.set_library(Some(&fixture.library())).unwrap();
+    replacement.dispatch().unwrap();
+    assert!(active.take_events().iter().any(|event| matches!(
+        event,
+        musikcore::ContextEvent::LibraryChanged {
+            selection_changed: true
+        }
+    )));
+    drop(replacement);
+    drop(active);
+}
+
+#[test]
+fn builtin_keys_map_to_c_values_without_terminating_nul() {
+    /* normal Rust string keys must not leak C's trailing NUL into requests. */
+    assert_eq!(musikcore::track_fields::TITLE, "title");
+    assert_eq!(musikcore::preference_keys::INDEXER_THREAD_COUNT, "IndexerThreadCount");
+    assert_eq!(musikcore::runtime_abi_version(), musikcore::ABI_VERSION);
+}
+
+#[test]
+fn async_failure_keeps_operation_and_copies_diagnostic_before_callback_returns() {
+    /* the shared native trampoline must not replace an operation-specific
+    error with a generic label, or retain a callback-scoped error pointer. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let empty = fixture.0.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let library = Library::local(&empty).unwrap();
+    let context = Context::builder().services(Services::NONE).build().unwrap();
+    let error = Rc::new(RefCell::new(None));
+    let out = error.clone();
+    let request = library
+        .search(&context, Search::default(), move |result| *out.borrow_mut() = result.err())
+        .unwrap();
+    until(&context, || request.is_finished());
+    drop(library);
+    drop(context);
+    let error = error.borrow_mut().take().expect("missing database must fail");
+    assert_eq!(error.operation, "search tracks");
+    assert!(!error.message.is_empty());
+    assert!(error.native_code.is_some());
+}

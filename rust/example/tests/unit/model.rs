@@ -21,10 +21,7 @@ fn facet_retains_the_active_filter_when_search_has_no_matches() {
 #[test]
 fn category_intersections_preserve_search_order_and_duplicate_positions() {
     /* category order cannot replace the selected sort or collapse duplicates. */
-    assert_eq!(
-        intersect(vec![4, 2, 4, 3, 1], &[vec![2, 4, 3], vec![4, 2]], false),
-        vec![4, 2, 4]
-    );
+    assert_eq!(intersect(vec![4, 2, 4, 3, 1], &[vec![2, 4, 3], vec![4, 2]], false), vec![4, 2, 4]);
     assert_eq!(intersect(vec![4, 2, 3, 1], &[vec![2, 4]], true), vec![2, 4]);
     assert!(intersect(vec![1, 2], &[vec![]], false).is_empty());
 }
@@ -48,10 +45,7 @@ fn remote_paging_waits_for_scroll_to_settle_but_local_reads_do_not() {
     assert_eq!(viewport.remaining(true, now), REMOTE_SETTLE);
     assert_eq!(viewport.remaining(false, now), Duration::ZERO);
     viewport.update(0..20, now + Duration::from_millis(200));
-    assert_eq!(
-        viewport.remaining(true, now + Duration::from_millis(350)),
-        Duration::ZERO
-    );
+    assert_eq!(viewport.remaining(true, now + Duration::from_millis(350)), Duration::ZERO);
     viewport.update(1..21, now + Duration::from_millis(350));
     assert_eq!(
         viewport.remaining(true, now + Duration::from_millis(400)),
@@ -124,10 +118,7 @@ fn artwork_cache_survives_restart_and_recovers_from_corrupt_files() {
         .join(format!(
             "{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
     let ui = eframe::egui::Context::default();
     let cache = crate::artwork::Cache::at(root.clone());
@@ -161,10 +152,7 @@ fn artwork_cache_survives_restart_and_recovers_from_corrupt_files() {
     );
     restarted.read("remote:b:7905:album7", 3, 7, &ui);
     assert!(ready(&restarted).image.is_none());
-    let file = root.join(format!(
-        "{}.image",
-        crate::artwork::cache_key("remote:a:7905:album7")
-    ));
+    let file = root.join(format!("{}.image", crate::artwork::cache_key("remote:a:7905:album7")));
     std::fs::write(&file, b"not an image").unwrap();
     restarted.read("remote:a:7905:album7", 4, 7, &ui);
     assert!(ready(&restarted).image.is_none());

@@ -2,7 +2,7 @@
 keep compiler selection in musikcube's shared profile and dependencies beside
 its runtime so the Rust app does not need Homebrew libraries at launch. */
 const { spawnSync } = require('child_process');
-const { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } = require('fs');
+const { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('fs');
 const { basename, dirname, isAbsolute, join, resolve } = require('path');
 
 if (process.platform !== 'darwin') {
@@ -108,4 +108,20 @@ for (const component of ['musikcoreSDK', 'musikcorePlugins']) {
   run('cmake', ['--install', build, '--prefix', sdk, '--component', component]);
 }
 rmSync(join(sdk, 'share/musikcube/plugins/libportaudioout.dylib'), { force: true });
-console.log(`SDK staged at ${sdk}\nBuild/audit log: ${log}`);
+/* retain provenance with the ignored artifact so consumers can identify the
+runtime version without inferring it from an ABI number or old build logs. */
+const version = readFileSync(join(source, 'src/musikcore/sdk/version.h'), 'utf8')
+  .match(/^#define MUSIKCUBE_VERSION "([^"]+)"/m);
+if (!version) {
+  throw new Error('Could not read the built musikcore version');
+}
+const manifest = {
+  version: version[1],
+  sourceCommit: run('git', ['rev-parse', 'HEAD']).trim(),
+  sourceModified: run('git', ['status', '--porcelain']).trim().length > 0,
+  platform: process.platform,
+  architecture: process.arch,
+  configuration: 'Release',
+};
+writeFileSync(join(sdk, 'build-info.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+console.log(`SDK ${manifest.version} staged at ${sdk}\nBuild/audit log: ${log}`);

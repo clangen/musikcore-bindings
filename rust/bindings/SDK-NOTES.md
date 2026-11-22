@@ -49,16 +49,28 @@
   the selected library and rejects handles from retired connection generations.
   The selected library reports disconnect through the managed context.
 
-## Rust SDK design observations
+## Rust binding decisions
 
-- C initializer macros with braced aggregates are not Rust constructors.
-  Put sized-struct initialization and service defaults in the Rust wrapper.
-- Async completions transfer results but borrow error and list data. A safe
-  wrapper can own each completion's closure, copy borrowed values before
-  returning, and reclaim the closure on rejected submission or completion.
-- A track-result window is a useful Rust type. The demo shares one bounded
-  viewport cache across search, categories and playlists, with generation and
-  per-page tickets to reject stale callbacks.
-- The Linux installed package lives under `share/musikcube`. A Cargo project
-  currently supplies its own discovery and runtime-loader setup. A Rust crate
-  could provide that setup, with an explicit SDK prefix override.
+The [Rust API guide](README.md) describes ownership, callbacks, error handling,
+and the current safe surface. The C++ headers informed native contracts, while
+Rust uses Drop, Result, enums with associated values, and page-scoped references.
+Generated declarations remain in ffi; application caches and presentation stay
+in the example.
+
+Sized C structs and default service selection are initialized by the binding.
+Accepted closures are reclaimed exactly once, including on shutdown; rejected
+submissions release them immediately. Callback-scoped data becomes owned Rust
+values, while page metadata and queue IDs retain zero-copy access. User callback
+and wakeup panics are contained until native code returns.
+
+The example uses the safe surface throughout. No musikcore C handles, callback
+trampolines, preference unions, or manual result destruction remain in the UI.
+Event and indexer handles keep weak runtime identities, allowing callers to store
+them beside their Context without self-references. Shutdown retires native
+registrations before their Rust storage can be released; retired handles cannot
+unsubscribe a replacement runtime. A reusable track-window cache may be worth
+extracting only when a second real caller needs the same behavior.
+
+Native SDK discovery remains explicit via MUSIKCORE_SDK, with runtime directory
+metadata available to downstream build scripts. Linux/Windows runtime packaging
+and live online-provider validation remain separate from current macOS checks.

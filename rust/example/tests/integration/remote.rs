@@ -2,7 +2,7 @@
 credentials are loaded by the same secure path as the app and never printed. */
 use crate::{
     catalog::Catalog,
-    engine::{Result, Wake},
+    musikcore::{Result, Wake},
     settings::Server,
 };
 use eframe::egui;
@@ -55,25 +55,21 @@ pub fn run(plugins: &Path) -> Result<()> {
         c.facets[1].choices.len(),
         c.facets[2].choices.len()
     );
-    until(&mut c, &ui, "visible remote metadata", |c| {
-        c.row(0).is_some()
-    })?;
+    until(&mut c, &ui, "visible remote metadata", |c| c.row(0).is_some())?;
     if std::env::var_os("MUSIKCUBE_TEST_REMOTE_PLAYBACK").is_some() {
         /* Null output exercises HTTPS streaming and cover caching without sound.
         no playlist, rating or tag mutation is submitted to the remote server. */
-        let output = crate::settings::Output::read()?;
+        let output = crate::settings::Output::read(c.core())?;
         let null = output
             .drivers
             .iter()
             .find(|name| name.to_lowercase().contains("null"))
             .ok_or("Null output missing")?;
-        crate::engine::require("Select Null output", unsafe {
-            crate::engine::ffi::mc_output_select_driver(crate::engine::view(null))
-        })?;
-        c.control(crate::engine::ffi::MC_PLAYBACK_RELOAD_OUTPUT, 0.0)?;
+        c.core().output().select_driver(null).map_err(|e| e.to_string())?;
+        c.control(::musikcore::PlaybackCommand::ReloadOutput)?;
         c.play(0, c.ids()[0])?;
         until(&mut c, &ui, "remote HTTPS playback", |c| {
-            c.snapshot.state == crate::engine::ffi::MC_PLAYBACK_PLAYING
+            c.snapshot.state == ::musikcore::PlaybackState::Playing
         })?;
         until(&mut c, &ui, "remote artwork request settles", |c| {
             c.artwork.is_some() || c.artwork_check_state().0 == 0 && !c.artwork_check_state().1
@@ -86,18 +82,18 @@ pub fn run(plugins: &Path) -> Result<()> {
             std::thread::park_timeout(Duration::from_millis(5));
         }
         let has_cover = c.artwork.is_some();
-        c.control(crate::engine::ffi::MC_PLAYBACK_STOP, 0.0)?;
+        c.control(::musikcore::PlaybackCommand::Stop)?;
         until(&mut c, &ui, "stop remote playback", |c| {
-            c.snapshot.state == crate::engine::ffi::MC_PLAYBACK_STOPPED && c.playing.id == 0
+            c.snapshot.state == ::musikcore::PlaybackState::Stopped && c.playing.id == 0
         })?;
         if has_cover {
             c.play(0, c.ids()[0])?;
             until(&mut c, &ui, "remote artwork reused from disk", |c| {
                 c.artwork.is_some() && c.artwork_check_state().2
             })?;
-            c.control(crate::engine::ffi::MC_PLAYBACK_STOP, 0.0)?;
+            c.control(::musikcore::PlaybackCommand::Stop)?;
             until(&mut c, &ui, "stop cache verification stream", |c| {
-                c.snapshot.state == crate::engine::ffi::MC_PLAYBACK_STOPPED
+                c.snapshot.state == ::musikcore::PlaybackState::Stopped
             })?;
         } else {
             println!(
@@ -116,10 +112,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     until(&mut c, &ui, "artist category and contextual facets", |c| {
         !c.searching && c.count() > 0 && !c.facets[2].choices.is_empty() && !c.facets_loading()
     })?;
-    assert!(
-        c.row(0)
-            .is_none_or(|row| row.artist.eq_ignore_ascii_case(&artist.name))
-    );
+    assert!(c.row(0).is_none_or(|row| row.artist.eq_ignore_ascii_case(&artist.name)));
     let album = c.facets[2]
         .choices
         .iter()
@@ -139,24 +132,18 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert_eq!(c.facets[1].selected.as_ref().unwrap().id, artist.id);
     assert!(c.facets[1].choices.iter().any(|v| v.id == artist.id));
     c.select(false)?;
-    until(
-        &mut c,
-        &ui,
-        "return to local while remote stays reusable",
-        |c| !c.using_remote && !c.searching,
-    )?;
+    until(&mut c, &ui, "return to local while remote stays reusable", |c| {
+        !c.using_remote && !c.searching
+    })?;
     c.filter = artist.name.clone();
     c.select(true)?;
     until(&mut c, &ui, "remote reselect with retained search", |c| {
         c.using_remote && !c.searching && c.count() > 0 && !c.facets_loading()
     })?;
     c.disconnect()?;
-    until(
-        &mut c,
-        &ui,
-        "explicit disconnect leaves local usable",
-        |c| !c.using_remote && !c.searching,
-    )?;
+    until(&mut c, &ui, "explicit disconnect leaves local usable", |c| {
+        !c.using_remote && !c.searching
+    })?;
     println!("ok: remote checks completed without playlist mutations");
     Ok(())
 }

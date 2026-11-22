@@ -1,13 +1,13 @@
 /* modal editors own their drafts. closing an editor cannot leave references into
 an SDK callback, and slow platform dialogs/settings storage run off the UI thread. */
 use crate::{
-    catalog::{Catalog, copy},
-    engine::{Result, ffi::*, require, view},
+    catalog::Catalog,
+    musikcore::Result,
     settings::{self, Output, Plugin, Server, Setting, Value},
     widgets::*,
 };
 use eframe::egui::{self, RichText, vec2};
-use std::{ffi::c_void, mem::size_of, ptr, sync::mpsc};
+use std::sync::mpsc;
 
 pub enum Editor {
     Remote {
@@ -26,7 +26,7 @@ pub enum Editor {
         path: String,
     },
     Equalizer {
-        state: Box<mc_equalizer_state>,
+        state: Box<::musikcore::EqualizerState>,
         preset: usize,
     },
     Visualizers {
@@ -152,14 +152,14 @@ impl Dialogs {
             path: String::new(),
         });
     }
-    pub fn settings(&mut self) -> Result<()> {
-        let plugins = settings::plugins()?;
+    pub fn settings(&mut self, musikcore: &::musikcore::Context) -> Result<()> {
+        let plugins = settings::plugins(musikcore)?;
         let entries = plugins
             .first()
-            .map_or(Ok(Vec::new()), |p| settings::plugin_settings(&p.id))?;
+            .map_or(Ok(Vec::new()), |p| settings::plugin_settings(musikcore, &p.id))?;
         let enabled = plugins.first().is_some_and(|p| p.enabled);
         self.open(Editor::Settings(Box::new(SettingsEditor {
-            output: Output::read()?,
+            output: Output::read(musikcore)?,
             plugins,
             plugin: 0,
             settings: entries,
@@ -168,44 +168,34 @@ impl Dialogs {
         })));
         Ok(())
     }
-    pub fn equalizer(&mut self) -> Result<()> {
-        let mut state = mc_equalizer_state {
-            struct_size: size_of::<mc_equalizer_state>() as u32,
-            ..Default::default()
-        };
-        require("Read equalizer", unsafe {
-            mc_equalizer_get_state(&mut state)
-        })?;
+    pub fn equalizer(&mut self, musikcore: &::musikcore::Context) -> Result<()> {
+        let state = musikcore.equalizer().state().map_err(|e| e.to_string())?;
         self.open(Editor::Equalizer {
             state: Box::new(state),
             preset: 0,
         });
         Ok(())
     }
-    pub fn visualizers(&mut self) -> Result<()> {
-        let mut names = Vec::<String>::new();
-        unsafe extern "C" fn read(data: *mut c_void, names: *const mc_string_view, count: usize) {
-            if count > 0 {
-                unsafe { &mut *data.cast::<Vec<String>>() }.extend(
-                    unsafe { std::slice::from_raw_parts(names, count) }
-                        .iter()
-                        .map(|v| unsafe { copy(*v) }),
-                );
-            }
-        }
-        require("List visualizers", unsafe {
-            mc_visualizer_list(Some(read), ptr::from_mut(&mut names).cast())
-        })?;
-        self.open(Editor::Visualizers { names, selected: 0 });
+
+    pub fn visualizers(&mut self, musikcore: &::musikcore::Context) -> Result<()> {
+        let names = musikcore.visualizers().list().map_err(|e| e.to_string())?;
+        self.open(Editor::Visualizers {
+            names,
+            selected: 0,
+        });
         Ok(())
     }
+
     pub fn poll(&mut self, catalog: &mut Catalog, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Background::Loaded(Ok(Some(loaded))) => {
                     self.saved = loaded.credential_error.is_none();
                     self.credential_notice = loaded.credential_error;
-                    if let Some(Editor::Remote { draft, identity }) = &mut self.open
+                    if let Some(Editor::Remote {
+                        draft,
+                        identity,
+                    }) = &mut self.open
                         && *draft == Server::default()
                     {
                         *draft = loaded.server.clone();
@@ -217,15 +207,16 @@ impl Dialogs {
                 Background::Loaded(Err(error)) => catalog.report(error, true, false),
                 #[cfg(target_os = "macos")]
                 Background::PasswordLoaded(token, result) => {
-                    if !self
-                        .password_request
-                        .as_ref()
-                        .is_some_and(|request| request.token == token)
+                    if !self.password_request.as_ref().is_some_and(|request| request.token == token)
                     {
                         continue;
                     }
                     let request = self.password_request.take().unwrap();
-                    if let Some(Editor::Remote { draft, .. }) = &mut self.open {
+                    if let Some(Editor::Remote {
+                        draft,
+                        ..
+                    }) = &mut self.open
+                    {
                         if request.accepts(token, self.editor_generation, draft) {
                             self.status = Some(match result {
                                 Ok(password) if !password.is_empty() => {
@@ -306,20 +297,37 @@ impl Dialogs {
             return;
         };
         let title = match &editor {
-            Editor::Remote { .. } => "Connect to a library",
+            Editor::Remote {
+                ..
+            } => "Connect to a library",
             Editor::NewPlaylist(_) => "New playlist",
             Editor::Rename(..) => "Rename playlist",
             Editor::Delete(..) => "Delete playlist?",
-            Editor::AddToPlaylist { .. } => "Add to playlist",
-            Editor::Folders { .. } => "Music folders",
-            Editor::Equalizer { .. } => "Equalizer",
-            Editor::Visualizers { .. } => "Visualizers",
+            Editor::AddToPlaylist {
+                ..
+            } => "Add to playlist",
+            Editor::Folders {
+                ..
+            } => "Music folders",
+            Editor::Equalizer {
+                ..
+            } => "Equalizer",
+            Editor::Visualizers {
+                ..
+            } => "Visualizers",
             Editor::Settings(_) => "Settings",
         };
         let width: f32 = match editor {
-            Editor::Settings(_) | Editor::Folders { .. } => 500.0,
-            Editor::Equalizer { .. } => 312.0,
-            Editor::Remote { .. } => 314.0,
+            Editor::Settings(_)
+            | Editor::Folders {
+                ..
+            } => 500.0,
+            Editor::Equalizer {
+                ..
+            } => 312.0,
+            Editor::Remote {
+                ..
+            } => 314.0,
             _ => 270.0,
         };
         let mut close = false;
@@ -498,7 +506,7 @@ impl Dialogs {
                                         catalog.action(result);
                                         *selected = None;
                                     }
-                                    let scanning = catalog.index_state == MC_INDEXER_INDEXING;
+                                    let scanning = catalog.index_state == ::musikcore::IndexerState::Indexing;
                                     if ui
                                         .add_enabled(
                                             scanning || !catalog.paths.is_empty(),
@@ -525,8 +533,8 @@ impl Dialogs {
                                 #[cfg(target_os = "macos")]
                                 let _ = path;
                                 ui.add_space(8.0);
-                                let running = catalog.index_state == MC_INDEXER_INDEXING
-                                    || catalog.index_state == MC_INDEXER_STOPPING;
+                                let running = catalog.index_state == ::musikcore::IndexerState::Indexing
+                                    || catalog.index_state == ::musikcore::IndexerState::Stopping;
                                 ui.label(if self.picking_folder {
                                     "Choosing a folder…".into()
                                 } else if running {
@@ -538,9 +546,7 @@ impl Dialogs {
                             Editor::Equalizer { state, preset } => {
                                 ui.horizontal(|ui| {
                                     if ui.checkbox(&mut state.enabled, "Enabled").changed() {
-                                        let result = require("Enable equalizer", unsafe {
-                                            mc_equalizer_set_enabled(state.enabled)
-                                        });
+                                        let result = catalog.core().equalizer().set_enabled(state.enabled).map_err(|e| e.to_string());
                                         catalog.action(result);
                                     }
                                     let old = *preset;
@@ -558,7 +564,7 @@ impl Dialogs {
                                         });
                                     if old != *preset && *preset != 0 {
                                         for (i, band) in state.bands.iter_mut().enumerate() {
-                                            band.gain = match *preset {
+                                            band.gain_db = match *preset {
                                                 2 => {
                                                     if i < 5 {
                                                         4.0
@@ -580,7 +586,7 @@ impl Dialogs {
                                                 _ => 0.0,
                                             };
                                         }
-                                        let result = apply_eq(state);
+                                        let result = apply_eq(catalog.core(), state);
                                         catalog.action(result);
                                     }
                                 });
@@ -596,7 +602,7 @@ impl Dialogs {
                                                     .add_sized(
                                                         vec2(26.0, 80.0),
                                                         egui::Slider::new(
-                                                            &mut band.gain,
+                                                            &mut band.gain_db,
                                                             -20.0..=20.0,
                                                         )
                                                         .step_by(0.5)
@@ -605,16 +611,16 @@ impl Dialogs {
                                                     )
                                                     .on_hover_text(format!(
                                                         "{} Hz: {:.1} dB",
-                                                        band.frequency, band.gain
+                                                        band.frequency_hz, band.gain_db
                                                     ))
                                                     .changed();
-                                                let label = if band.frequency >= 1000 {
+                                                let label = if band.frequency_hz >= 1000 {
                                                     format!(
                                                         "{:.1}k",
-                                                        band.frequency as f64 / 1000.0
+                                                        band.frequency_hz as f64 / 1000.0
                                                     )
                                                 } else {
-                                                    band.frequency.to_string()
+                                                    band.frequency_hz.to_string()
                                                 };
                                                 ui.add_sized(
                                                     vec2(26.0, 14.0),
@@ -630,7 +636,7 @@ impl Dialogs {
                                 }
                                 if changed {
                                     *preset = 0;
-                                    let result = apply_eq(state);
+                                    let result = apply_eq(catalog.core(), state);
                                     catalog.action(result);
                                 }
                             }
@@ -666,7 +672,7 @@ impl Dialogs {
                                 if settings.tab == 0 {
                                     self.output(ui, catalog, settings);
                                 } else {
-                                    self.plugins(ui, settings);
+                                    self.plugins(ui, catalog.core(), settings);
                                 }
                             }
                         }
@@ -746,17 +752,16 @@ impl Dialogs {
                         Editor::Visualizers { names, selected } => {
                             let width = (ui.available_width() - 16.0) / 3.0;
                             if action(ui, "Open", true, !names.is_empty(), width) {
-                                match require("Open visualizer", unsafe {
-                                    mc_visualizer_show(*selected)
-                                }) {
+                                match catalog.core().visualizers().show(*selected).map_err(|e| e.to_string()) {
                                     Ok(()) => close = true,
                                     Err(error) => self.status = Some(error),
                                 }
                             }
                             if action(ui, "Hide current", false, true, width) {
-                                let status = unsafe { mc_visualizer_hide() };
-                                if status != MC_ERROR_NOT_FOUND as mc_result {
-                                    catalog.action(require("Hide visualizer", status));
+                                if let Err(error) = catalog.core().visualizers().hide()
+                                    && error.kind != ::musikcore::ErrorKind::NotFound
+                                {
+                                    catalog.action(Err(error.to_string()));
                                 }
                                 close = true;
                             }
@@ -792,14 +797,16 @@ impl Dialogs {
                 }
             });
         if old != output.driver {
-            let result = require("Select output driver", unsafe {
-                mc_output_select_driver(view(&output.driver))
-            })
-            .and_then(|()| catalog.control(MC_PLAYBACK_RELOAD_OUTPUT, 0.0))
-            .and_then(|()| {
-                *output = Output::read()?;
-                Ok(())
-            });
+            let result = catalog
+                .core()
+                .output()
+                .select_driver(&output.driver)
+                .map_err(|e| e.to_string())
+                .and_then(|()| catalog.control(::musikcore::PlaybackCommand::ReloadOutput))
+                .and_then(|()| {
+                    *output = Output::read(catalog.core())?;
+                    Ok(())
+                });
             if let Err(error) = result {
                 self.status = Some(error);
             }
@@ -811,46 +818,59 @@ impl Dialogs {
             .iter()
             .find(|d| d.id == output.device)
             .map_or("System default", |d| d.name.as_str());
-        egui::ComboBox::from_id_salt("output-device")
-            .width(300.0)
-            .selected_text(label)
-            .show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("output-device").width(300.0).selected_text(label).show_ui(
+            ui,
+            |ui| {
                 for device in &output.devices {
                     ui.selectable_value(&mut output.device, device.id.clone(), &device.name);
                 }
-            });
+            },
+        );
         ui.add_space(8.0);
         ui.label("Transitions");
         egui::ComboBox::from_id_salt("transport")
             .width(300.0)
-            .selected_text(if output.transport == 0 {
+            .selected_text(if output.transport == ::musikcore::OutputTransport::Gapless {
                 "Gapless"
             } else {
                 "Crossfade"
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut output.transport, 0, "Gapless");
-                ui.selectable_value(&mut output.transport, 1, "Crossfade");
+                ui.selectable_value(
+                    &mut output.transport,
+                    ::musikcore::OutputTransport::Gapless,
+                    "Gapless",
+                );
+                ui.selectable_value(
+                    &mut output.transport,
+                    ::musikcore::OutputTransport::Crossfade,
+                    "Crossfade",
+                );
             });
         ui.add_space(8.0);
         if ui.button("Apply output settings").clicked() {
-            let result = require("Select output device", unsafe {
-                mc_output_select_device(view(&output.driver), view(&output.device))
-            })
-            .and_then(|()| {
-                require("Select transitions", unsafe {
-                    mc_output_set_transport(output.transport)
+            let result = catalog
+                .core()
+                .output()
+                .select_device(&output.driver, &output.device)
+                .map_err(|e| e.to_string())
+                .and_then(|()| {
+                    catalog
+                        .core()
+                        .output()
+                        .set_transport(output.transport)
+                        .map_err(|e| e.to_string())
                 })
-            })
-            .and_then(|()| catalog.control(MC_PLAYBACK_RELOAD_OUTPUT, 0.0));
-            self.status = Some(
-                result
-                    .err()
-                    .unwrap_or_else(|| "Output settings applied.".into()),
-            );
+                .and_then(|()| catalog.control(::musikcore::PlaybackCommand::ReloadOutput));
+            self.status = Some(result.err().unwrap_or_else(|| "Output settings applied.".into()));
         }
     }
-    fn plugins(&mut self, ui: &mut egui::Ui, settings: &mut SettingsEditor) {
+    fn plugins(
+        &mut self,
+        ui: &mut egui::Ui,
+        musikcore: &::musikcore::Context,
+        settings: &mut SettingsEditor,
+    ) {
         ui.label("Installed plugin");
         if settings.plugins.is_empty() {
             ui.label("No plugins found.");
@@ -868,7 +888,7 @@ impl Dialogs {
         if old != settings.plugin {
             let plugin = &settings.plugins[settings.plugin];
             settings.enabled = plugin.enabled;
-            match settings::plugin_settings(&plugin.id) {
+            match settings::plugin_settings(musikcore, &plugin.id) {
                 Ok(values) => settings.settings = values,
                 Err(error) => {
                     settings.settings.clear();
@@ -880,9 +900,7 @@ impl Dialogs {
         ui.checkbox(&mut settings.enabled, "Enabled");
         let plugin = &settings.plugins[settings.plugin];
         ui.label(
-            RichText::new(format!("{} · {}", plugin.version, plugin.filename))
-                .small()
-                .color(MUTED),
+            RichText::new(format!("{} · {}", plugin.version, plugin.filename)).small().color(MUTED),
         );
         ui.add_space(8.0);
         for setting in &mut settings.settings {
@@ -929,6 +947,7 @@ impl Dialogs {
         if ui.button("Apply plugin settings").clicked() {
             let changed = settings.enabled != settings.plugins[settings.plugin].enabled;
             let result = settings::apply_plugin(
+                musikcore,
                 &mut settings.plugins[settings.plugin],
                 &mut settings.settings,
                 settings.enabled,
@@ -977,12 +996,11 @@ impl Dialogs {
         }
     }
 }
-fn apply_eq(state: &mc_equalizer_state) -> Result<()> {
-    let gains = state.bands.map(|band| band.gain);
-    require("Set equalizer gains", unsafe {
-        mc_equalizer_set_gains(gains.as_ptr(), gains.len())
-    })
+fn apply_eq(musikcore: &::musikcore::Context, state: &::musikcore::EqualizerState) -> Result<()> {
+    let gains = state.bands.map(|b| b.gain_db);
+    musikcore.equalizer().set_gains(&gains).map_err(|e| e.to_string())
 }
+
 /* equal action budgets avoid a content-sized Cancel shifting the footer. */
 fn action(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool, width: f32) -> bool {
     ui.add_enabled_ui(enabled, |ui| {
@@ -1025,7 +1043,14 @@ fn action(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool, width: f
             ui.painter().rect_stroke(
                 rect.shrink(2.0),
                 3,
-                egui::Stroke::new(1.0, if primary { BASE } else { TEXT }),
+                egui::Stroke::new(
+                    1.0,
+                    if primary {
+                        BASE
+                    } else {
+                        TEXT
+                    },
+                ),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1039,22 +1064,17 @@ fn footer(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
         egui::pos2(ui.min_rect().left() - 24.0, ui.cursor().top()),
         vec2(ui.available_width() + 48.0, 68.0),
     );
-    ui.painter()
-        .with_clip_rect(ui.ctx().content_rect())
-        .rect_filled(
-            rect,
-            egui::CornerRadius {
-                nw: 0,
-                ne: 0,
-                sw: 8,
-                se: 8,
-            },
-            PANEL,
-        );
-    ui.painter().line_segment(
-        [rect.left_top(), rect.right_top()],
-        egui::Stroke::new(1.0, LINE),
+    ui.painter().with_clip_rect(ui.ctx().content_rect()).rect_filled(
+        rect,
+        egui::CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: 8,
+            se: 8,
+        },
+        PANEL,
     );
+    ui.painter().line_segment([rect.left_top(), rect.right_top()], egui::Stroke::new(1.0, LINE));
     ui.add_space(12.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;

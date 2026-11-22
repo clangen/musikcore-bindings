@@ -1,0 +1,144 @@
+use crate::{
+    Context, PreferenceValue, Result,
+    error::{check, owned, text},
+    ffi,
+    library::slice,
+};
+use std::{ffi::c_void, ptr};
+/// Information about an installed plugin, including disabled plugins.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PluginInfo {
+    /// Identifier scoped to the originating catalog, driver, or plugin.
+    pub id: String,
+    /// Human-readable display name.
+    pub name: String,
+    /// Version declared by the plugin.
+    pub version: String,
+    /// Plugin binary filename inside the plugin directory.
+    pub filename: String,
+    /// Whether processing or this plugin is enabled.
+    pub enabled: bool,
+}
+
+/// One plugin setting, with its current value and editing constraints.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginSetting {
+    /// Metadata or preference key.
+    pub key: String,
+    /// Current value, using the declared type.
+    pub value: PreferenceValue,
+    /// Inclusive lower numeric limit.
+    pub minimum: f64,
+    /// Inclusive upper numeric limit.
+    pub maximum: f64,
+    /// Decimal places recommended for numeric editors.
+    pub precision: i32,
+    /// Allowed text values; empty means unrestricted.
+    pub choices: Vec<String>,
+    /// Whether an unrestricted text value may be empty.
+    pub allow_empty: bool,
+}
+
+unsafe extern "C" fn plugin(data: *mut c_void, value: *const ffi::mc_plugin_info) {
+    let out = unsafe { &mut *data.cast::<Result<Vec<PluginInfo>>>() };
+    if let Ok(rows) = out {
+        let value = unsafe { &*value };
+        let row = (|| unsafe {
+            Ok(PluginInfo {
+                id: owned(value.id)?,
+                name: owned(value.name)?,
+                version: owned(value.version)?,
+                filename: owned(value.filename)?,
+                enabled: value.enabled,
+            })
+        })();
+        match row {
+            Ok(row) => rows.push(row),
+            Err(error) => *out = Err(error),
+        }
+    }
+}
+
+unsafe extern "C" fn setting(data: *mut c_void, value: *const ffi::mc_plugin_setting) {
+    let out = unsafe { &mut *data.cast::<Result<Vec<PluginSetting>>>() };
+    if let Ok(rows) = out {
+        let value = unsafe { &*value };
+        let row = (|| unsafe {
+            Ok(PluginSetting {
+                key: owned(value.key)?,
+                value: PreferenceValue::from_raw(&value.value)?,
+                minimum: value.minimum,
+                maximum: value.maximum,
+                precision: value.precision,
+                choices: slice(value.choices, value.choice_count)?
+                    .iter()
+                    .map(|s| owned(*s))
+                    .collect::<Result<_>>()?,
+                allow_empty: value.allow_empty,
+            })
+        })();
+        match row {
+            Ok(row) => rows.push(row),
+            Err(error) => *out = Err(error),
+        }
+    }
+}
+
+/// Inspect installed plugins and their settings. Not Clone or Copy. This is
+/// consumer access to existing plugins, not an API for implementing providers.
+pub struct Plugins<'a> {
+    context: &'a Context,
+}
+
+impl Context {
+    /// Access installed plugin information on this runtime's thread.
+    pub fn plugins(&self) -> Plugins<'_> {
+        Plugins {
+            context: self,
+        }
+    }
+}
+
+impl Plugins<'_> {
+    /// List plugins with owned strings that remain valid after this call.
+    pub fn list(&self) -> Result<Vec<PluginInfo>> {
+        self.context.ensure_running()?;
+
+        let mut out = Ok(Vec::new());
+        check("list plugins", unsafe {
+            ffi::mc_plugins_list(Some(plugin), ptr::from_mut(&mut out).cast())
+        })?;
+        out
+    }
+    /// Persist whether a plugin binary is enabled. Existing instances stay alive.
+    pub fn set_enabled(&mut self, filename: &str, enabled: bool) -> Result<()> {
+        self.context.ensure_running()?;
+
+        let filename = text(filename)?;
+        check("enable plugin", unsafe { ffi::mc_plugin_set_enabled(filename, enabled) })
+    }
+    /// Read exposed settings by plugin ID. No schema returns Unsupported.
+    pub fn settings(&self, id: &str) -> Result<Vec<PluginSetting>> {
+        self.context.ensure_running()?;
+
+        let id = text(id)?;
+
+        let mut out = Ok(Vec::new());
+        check("read plugin settings", unsafe {
+            ffi::mc_plugin_read_settings(id, Some(setting), ptr::from_mut(&mut out).cast())
+        })?;
+        out
+    }
+    /// Validate and persist one setting using the plugin's declared schema.
+    pub fn write_setting(&mut self, id: &str, key: &str, value: PreferenceValue) -> Result<()> {
+        self.context.ensure_running()?;
+
+        let id = text(id)?;
+
+        let entry = ffi::mc_preference_entry {
+            key: text(key)?,
+            value: value.raw()?,
+        };
+        check("write plugin setting", unsafe { ffi::mc_plugin_write_setting(id, &entry) })
+    }
+}

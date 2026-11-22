@@ -2,14 +2,14 @@ mod artwork;
 mod browser;
 mod catalog;
 mod dialogs;
-use musikcore as engine;
 mod geometry;
 mod model;
+mod musikcore;
 mod settings;
 mod widgets;
 
 use eframe::egui::{self, Color32, RichText};
-use engine::{Engine, Result, Snapshot, Wake};
+use musikcore::{Result, Runtime, Snapshot, Wake};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -17,20 +17,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn state_name(state: u32) -> &'static str {
+fn state_name(state: ::musikcore::PlayerState) -> &'static str {
     match state {
-        engine::MC_PLAYER_STOPPED => "Stopped",
-        engine::MC_PLAYER_BUFFERING => "Buffering",
-        engine::MC_PLAYER_PLAYING => "Playing",
-        engine::MC_PLAYER_PAUSED => "Paused",
-        engine::MC_PLAYER_FINISHED => "Finished",
-        engine::MC_PLAYER_FAILED => "Failed",
+        ::musikcore::PlayerState::Stopped => "Stopped",
+        ::musikcore::PlayerState::Buffering => "Buffering",
+        ::musikcore::PlayerState::Playing => "Playing",
+        ::musikcore::PlayerState::Paused => "Paused",
+        ::musikcore::PlayerState::Finished => "Finished",
+        ::musikcore::PlayerState::Failed => "Failed",
         _ => "Unknown",
     }
 }
 
 struct PlayerWindow {
-    engine: Engine,
+    musikcore: Runtime,
     source: String,
     snapshot: Snapshot,
     seek: f64,
@@ -39,10 +39,10 @@ struct PlayerWindow {
 
 impl PlayerWindow {
     fn new(context: &egui::Context, plugins: &Path, source: String) -> Result<Self> {
-        let engine = Engine::new(plugins, ui_wake(context))?;
-        let snapshot = engine.snapshot()?;
+        let musikcore = Runtime::new(plugins, ui_wake(context))?;
+        let snapshot = musikcore.snapshot()?;
         Ok(Self {
-            engine,
+            musikcore,
             source,
             snapshot,
             seek: 0.0,
@@ -52,7 +52,7 @@ impl PlayerWindow {
 
     fn perform(&mut self, result: Result<()>) {
         self.error = result.err();
-        if let Ok(snapshot) = self.engine.snapshot() {
+        if let Ok(snapshot) = self.musikcore.snapshot() {
             self.snapshot = snapshot;
         }
     }
@@ -60,10 +60,10 @@ impl PlayerWindow {
 
 impl eframe::App for PlayerWindow {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if let Err(error) = self.engine.dispatch() {
+        if let Err(error) = self.musikcore.dispatch() {
             self.error = Some(error);
         }
-        if let Some(snapshot) = self.engine.notification() {
+        if let Some(snapshot) = self.musikcore.notification() {
             self.snapshot = snapshot;
         }
 
@@ -79,46 +79,46 @@ impl eframe::App for PlayerWindow {
             ui.add_space(10.0);
 
             let state = self.snapshot.state;
-            let suspended = state == engine::MC_PLAYER_PAUSED;
-            let active = suspended || state == engine::MC_PLAYER_PLAYING;
+            let suspended = state == ::musikcore::PlayerState::Paused;
+            let active = suspended || state == ::musikcore::PlayerState::Playing;
             let enter =
                 source.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
                 let play =
                     ui.add_enabled(!self.source.is_empty(), egui::Button::new("Play source"));
                 if play.clicked() || (enter && !self.source.is_empty()) {
-                    self.perform(self.engine.play(&self.source));
+                    self.perform(self.musikcore.play(&self.source));
                 }
-                let toggle = if suspended { "Resume" } else { "Pause" };
+                let toggle = if suspended {
+                    "Resume"
+                } else {
+                    "Pause"
+                };
                 if ui.add_enabled(active, egui::Button::new(toggle)).clicked() {
                     self.perform(if suspended {
-                        self.engine.resume()
+                        self.musikcore.resume()
                     } else {
-                        self.engine.pause()
+                        self.musikcore.pause()
                     });
                 }
                 if ui
                     .add_enabled(
-                        active || state == engine::MC_PLAYER_BUFFERING,
+                        active || state == ::musikcore::PlayerState::Buffering,
                         egui::Button::new("Stop"),
                     )
                     .clicked()
                 {
-                    self.perform(self.engine.stop());
+                    self.perform(self.musikcore.stop());
                 }
             });
 
             ui.add_space(18.0);
-            let color = if self.snapshot.state == engine::MC_PLAYER_FAILED {
+            let color = if self.snapshot.state == ::musikcore::PlayerState::Failed {
                 Color32::LIGHT_RED
             } else {
                 Color32::from_rgb(116, 219, 188)
             };
-            ui.label(
-                RichText::new(state_name(self.snapshot.state))
-                    .size(21.0)
-                    .color(color),
-            );
+            ui.label(RichText::new(state_name(self.snapshot.state)).size(21.0).color(color));
             ui.add_space(8.0);
 
             ui.horizontal(|ui| {
@@ -130,10 +130,10 @@ impl eframe::App for PlayerWindow {
                         .suffix(" s"),
                 );
                 if ui.add_enabled(active, egui::Button::new("Seek")).clicked() {
-                    self.perform(self.engine.seek(self.seek));
+                    self.perform(self.musikcore.seek(self.seek));
                 }
-                if self.snapshot.duration > 0.0 {
-                    ui.label(format!("Duration {:.1} s", self.snapshot.duration));
+                if self.snapshot.duration.is_some() {
+                    ui.label(format!("Duration {:.1} s", self.snapshot.duration.unwrap_or(0.0)));
                 }
             });
             if let Some(error) = &self.error {
@@ -144,19 +144,19 @@ impl eframe::App for PlayerWindow {
 }
 
 fn smoke(plugins: &Path, uri: &str) -> Result<()> {
-    let mut engine = Engine::new(plugins, Wake::Thread(thread::current()))?;
-    engine.play(uri)?;
+    let mut musikcore = Runtime::new(plugins, Wake::Thread(thread::current()))?;
+    musikcore.play(uri)?;
 
     /* unpark retains a wakeup that arrives before park_timeout. */
     let deadline = Instant::now() + Duration::from_secs(12);
     loop {
-        engine.dispatch()?;
-        if let Some(snapshot) = engine.notification() {
+        musikcore.dispatch()?;
+        if let Some(snapshot) = musikcore.notification() {
             println!("{}", state_name(snapshot.state));
-            if snapshot.state == engine::MC_PLAYER_FINISHED {
-                return engine.close();
+            if snapshot.state == ::musikcore::PlayerState::Finished {
+                return musikcore.close();
             }
-            if snapshot.state == engine::MC_PLAYER_FAILED {
+            if snapshot.state == ::musikcore::PlayerState::Failed {
                 return Err("musikcore reported playback failure".into());
             }
         }
@@ -171,7 +171,7 @@ fn smoke(plugins: &Path, uri: &str) -> Result<()> {
 fn main() -> Result<()> {
     let plugins = env::var_os("MUSIKCORE_PLUGIN_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| engine::default_plugin_directory().to_owned());
+        .unwrap_or_else(|| musikcore::default_plugin_directory().to_owned());
     if !plugins.is_dir() {
         return Err(format!(
             "Plugin directory not found: {}. Set MUSIKCORE_PLUGIN_DIR to the staged SDK plugins directory.",
@@ -196,12 +196,7 @@ fn main() -> Result<()> {
         );
     }
     if source == "--smoke" {
-        return smoke(
-            &plugins,
-            &args
-                .next()
-                .ok_or("Expected a file path or URL after --smoke")?,
-        );
+        return smoke(&plugins, &args.next().ok_or("Expected a file path or URL after --smoke")?);
     }
 
     let browse =
@@ -211,7 +206,11 @@ fn main() -> Result<()> {
     } else {
         None
     };
-    let initial_search = if browse { args.next() } else { None };
+    let initial_search = if browse {
+        args.next()
+    } else {
+        None
+    };
 
     let options = eframe::NativeOptions {
         viewport: if browse {

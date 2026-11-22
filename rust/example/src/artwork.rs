@@ -41,7 +41,11 @@ impl Cache {
     }
     pub fn at(root: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { root, tx, rx }
+        Self {
+            root,
+            tx,
+            rx,
+        }
     }
     pub fn poll(&self) -> Option<Ready> {
         self.rx.try_recv().ok()
@@ -98,21 +102,17 @@ impl Cache {
 /* stable 128-bit FNV keys avoid filesystem-invalid names and source collisions;
 length-prefixed identity components are assembled by the caller. */
 pub fn cache_key(identity: &str) -> String {
-    let hash = identity
-        .as_bytes()
-        .iter()
-        .fold(0x6c62272e07bb014262b821756295c58d_u128, |h, b| {
-            (h ^ u128::from(*b)).wrapping_mul(0x0000000001000000000000000000013b)
-        });
+    let hash = identity.as_bytes().iter().fold(0x6c62272e07bb014262b821756295c58d_u128, |h, b| {
+        (h ^ u128::from(*b)).wrapping_mul(0x0000000001000000000000000000013b)
+    });
     format!("{hash:032x}")
 }
 fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
     if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
         return None;
     }
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
+    let mut reader =
+        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(4096);
     limits.max_image_height = Some(4096);

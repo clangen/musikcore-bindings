@@ -1,0 +1,380 @@
+/* real services run in a child so environment/profile selection precedes all
+native initialization and cannot affect the parent test runner or user's data. */
+use musikcore::*;
+use std::{
+    cell::RefCell,
+    net::TcpListener,
+    path::Path,
+    process::{Command, Stdio},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/* drive completions without an executor, with a bound for broken callbacks. */
+fn until(context: &Context, ready: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ready() {
+        context.dispatch().unwrap();
+        assert!(Instant::now() < deadline, "runtime operation timed out");
+        if !ready() {
+            std::thread::park_timeout(Duration::from_millis(2));
+        }
+    }
+}
+/* the callback keeps the result slot alive without exposing native userdata. */
+fn receive<T: 'static>(
+    context: &Context,
+    submit: impl FnOnce(Box<dyn FnOnce(Result<T>)>) -> Result<Request>,
+) -> Result<T> {
+    let result = Rc::new(RefCell::new(None));
+    let out = result.clone();
+    let request = submit(Box::new(move |value| *out.borrow_mut() = Some(value)))?;
+    until(context, || request.is_finished());
+    result.borrow_mut().take().expect("completion did not run")
+}
+/* generate silent PCM instead of downloading fixtures or requiring ffmpeg. */
+fn wav(path: &Path) {
+    let samples = vec![0u8; 8000 * 2 * 3];
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36u32 + samples.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&8000u32.to_le_bytes());
+    bytes.extend_from_slice(&16000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&samples);
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn runtime_contracts() {
+    /* the parent creates a fresh profile and disables server listeners before
+    plugin discovery. the child may only touch files inside this directory. */
+    if let Some(profile) = std::env::var_os("MUSIKCORE_RUST_TEST_CHILD") {
+        exercise(Path::new(&profile));
+        return;
+    }
+    let profile = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../build/binding-runtime")
+        .join(std::process::id().to_string());
+    let config = profile.join("musikcube");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("plugin_musikcubeserver(wss,http).json"),
+        r#"{"websocket_server_enabled":false,"http_server_enabled":false}"#,
+    )
+    .unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "runtime_contracts", "--nocapture"])
+        .env("MUSIKCORE_RUST_TEST_CHILD", &profile)
+        .env("XDG_CONFIG_HOME", &profile)
+        .env("MUSIKCUBE_GUI_CONFIG", &profile)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    /* native teardown bugs can block below Rust's bounded dispatch waits.
+    a process watchdog turns that into a diagnostic instead of a stuck suite. */
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut timed_out = false;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            timed_out = true;
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let result = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(&profile).unwrap();
+    assert!(
+        !timed_out && result.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+/* one runtime deliberately exercises cross-service ownership and shutdown,
+rather than resetting the process between every small configuration change. */
+fn exercise(profile: &Path) {
+    let mut context = Context::builder()
+        .plugin_directory(default_plugin_directory())
+        .logging(true)
+        .start_local(true)
+        .build()
+        .unwrap();
+    assert!(context.services().unwrap().contains(Services::ALL));
+
+    /* diagnostics are copied during dispatch, not retained as native views. */
+    context.log(LogLevel::Info, "rust-bindings", "owned diagnostic").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut logged = false;
+    while !logged {
+        context.dispatch().unwrap();
+        logged = context
+            .take_logs()
+            .iter()
+            .any(|entry| entry.tag == "rust-bindings" && entry.message == "owned diagnostic");
+        assert!(Instant::now() < deadline, "diagnostic was not delivered");
+        if !logged {
+            std::thread::park_timeout(Duration::from_millis(2));
+        }
+    }
+    assert_eq!(context.library_status().unwrap().kind, SelectedLibrary::Local);
+    assert!(context.path(PathKind::Data).unwrap().starts_with(profile));
+    assert_eq!(
+        context.locale().translate("rust-bindings-missing-key").unwrap(),
+        "rust-bindings-missing-key"
+    );
+    assert_eq!(
+        context.locale().integer("rust-bindings-missing-key").unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+    assert!(context.visualizers().list().is_ok());
+    assert_eq!(context.visualizers().spectrum().unwrap_err().kind, ErrorKind::NotFound);
+    context.set_preamp(1.0).unwrap();
+    context.set_replay_gain(ReplayGain::Album).unwrap();
+    assert_eq!(context.gain_settings().unwrap().preamp_db, 1.0);
+    assert_eq!(context.gain_settings().unwrap().replay_gain, ReplayGain::Album);
+
+    /* use a real Null output so no test can play audio through the speakers. */
+    let output = context.output().configuration().unwrap();
+    let null = output.drivers.iter().find(|name| name.to_lowercase().contains("null")).unwrap();
+    context.output().select_driver(null).unwrap();
+    assert_eq!(context.output().configuration().unwrap().selected_driver, *null);
+    assert_eq!(
+        context.output().select_driver("not a driver").unwrap_err().kind,
+        ErrorKind::NotFound
+    );
+
+    /* union variants round-trip and invalid batches leave prior values intact. */
+    let mut preferences = context.preferences(PreferenceScope::Session);
+    let entries = [
+        ("rust_bool", PreferenceValue::Boolean(true)),
+        ("rust_int", PreferenceValue::Integer(-42)),
+        ("rust_number", PreferenceValue::Number(1.25)),
+        ("rust_text", PreferenceValue::Text("音楽 🎵".into())),
+    ];
+    preferences.write(&entries).unwrap();
+    for (key, value) in &entries {
+        assert_eq!(preferences.read(key, value.clone()).unwrap(), *value);
+    }
+    assert!(preferences.keys().unwrap().contains(&"rust_text".to_owned()));
+    assert!(
+        preferences
+            .write(&[
+                ("rust_int", PreferenceValue::Integer(99)),
+                ("rust_number", PreferenceValue::Number(f64::NAN))
+            ])
+            .is_err()
+    );
+    assert_eq!(
+        preferences.read("rust_int", PreferenceValue::Integer(0)).unwrap(),
+        PreferenceValue::Integer(-42)
+    );
+    preferences.save().unwrap();
+
+    /* plugin schemas copy callback-scoped data, and EQ rejects nonfinite gains. */
+    let plugins = context.plugins().list().unwrap();
+    assert!(!plugins.is_empty());
+    let mut schemas = 0;
+    for plugin in plugins {
+        match context.plugins().settings(&plugin.id) {
+            Ok(settings) => {
+                schemas += 1;
+                assert!(settings.iter().all(|s| !s.key.is_empty()));
+            }
+            Err(error) => assert_eq!(error.kind, ErrorKind::Unsupported),
+        }
+    }
+    assert!(schemas > 0);
+    assert_eq!(context.equalizer().state().unwrap().bands.len(), EQUALIZER_BAND_COUNT);
+    context.equalizer().set_gains(&[0.0; EQUALIZER_BAND_COUNT]).unwrap();
+    assert!(context.equalizer().set_gains(&[f64::NAN; EQUALIZER_BAND_COUNT]).is_err());
+
+    /* real decoder/tag plugins index a WAV. a second event view must not steal
+    the first one's callback, and dropping a view permits opening another. */
+    let media = profile.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    wav(&media.join("Silence.wav"));
+    {
+        let mut indexer = context.indexer().unwrap();
+        assert_eq!(context.indexer().err().unwrap().kind, ErrorKind::Busy);
+        indexer.add_path(media.to_str().unwrap()).unwrap();
+        assert!(!indexer.paths().unwrap().is_empty());
+        indexer.schedule(Scan::Local).unwrap();
+        let finished = RefCell::new(false);
+        until(&context, || {
+            if indexer.take_events().iter().any(|e| matches!(e, IndexerEvent::Finished(_))) {
+                *finished.borrow_mut() = true;
+            }
+            *finished.borrow()
+        });
+        assert_eq!(indexer.state().unwrap(), IndexerState::Idle);
+        indexer.cancel().unwrap();
+    }
+    drop(context.indexer().unwrap());
+    let library = context.library().unwrap();
+    let tracks =
+        receive(&context, |done| library.search(&context, Search::default(), done)).unwrap();
+    assert_eq!(tracks.len(), 1);
+    let id = tracks.id(0).unwrap();
+    let track = tracks.track(0).unwrap();
+    receive(&context, |done| track.set_rating(&context, 4, done)).unwrap();
+    let page = receive(&context, |done| track.read(&context, &["title", "rating"], done)).unwrap();
+    assert_eq!(page.row(0).unwrap().get(1).unwrap(), Some("4"));
+    assert!(!receive(&context, |done| library.category_fields(&context, done)).unwrap().is_empty());
+    assert!(!receive(&context, |done| library.albums(&context, "", done)).unwrap().is_empty());
+
+    /* service event storage is exclusive and follows the context lifetime. */
+    let events = context.events().unwrap();
+    assert_eq!(context.events().err().unwrap().kind, ErrorKind::Busy);
+
+    /* saved playlists retain order and duplicates through create, rename,
+    append, open and delete, with a useful ID returned to the creator. */
+    let playlist = receive(&context, |done| {
+        library.save_playlist(&context, 0, "Rust playlist", &[id, id], done)
+    })
+    .unwrap();
+    assert!(playlist > 0);
+    assert_eq!(
+        receive(&context, |done| library.playlist(&context, playlist, done))
+            .unwrap()
+            .ids()
+            .collect::<Vec<_>>(),
+        [id, id]
+    );
+    receive(&context, |done| library.rename_playlist(&context, playlist, "Renamed", done)).unwrap();
+    receive(&context, |done| library.append_playlist(&context, playlist, &[id], done)).unwrap();
+    assert!(
+        receive(&context, |done| library.playlists(&context, done))
+            .unwrap()
+            .iter()
+            .any(|p| p.name == "Renamed")
+    );
+
+    /* row revisions protect queue edits even when IDs happen to be identical. */
+    let mut playback = context.playback().unwrap();
+    let duplicate = library.make_tracks(&[id, id, id]).unwrap();
+    playback.replace_queue(&duplicate).unwrap();
+    let queue = playback.queue().unwrap();
+    assert_eq!(queue.ids(), [id, id, id]);
+    playback.move_row(&queue, 0, 2).unwrap();
+    assert_eq!(playback.remove_row(&queue, 0).unwrap_err().kind, ErrorKind::StaleSnapshot);
+    assert!(!playback.queue().unwrap().same_rows(&queue));
+    playback.play(&tracks, 0).unwrap();
+    until(&context, || playback.snapshot().unwrap().state == PlaybackState::Playing);
+    assert_eq!(playback.current_track().unwrap().id(), id);
+    assert_eq!(playback.current_metadata().unwrap().len(), 1);
+    playback.control(PlaybackCommand::Stop).unwrap();
+    receive(&context, |done| library.delete_playlist(&context, playlist, done)).unwrap();
+
+    context.dispatch().unwrap();
+    let delivered = events.take_events();
+    assert!(delivered.iter().any(|event| matches!(
+        event,
+        ContextEvent::PlaylistChanged {
+            event: PlaylistEvent::Created,
+            ..
+        }
+    )));
+    assert!(delivered.iter().any(|event| matches!(
+        event,
+        ContextEvent::PlaylistChanged {
+            event: PlaylistEvent::Deleted,
+            ..
+        }
+    )));
+    drop(events);
+    drop(context.events().unwrap());
+
+    /* URI playback does not need a track result or catalog metadata. */
+    let mut player = Player::new(&context).unwrap();
+    assert_eq!(player.set_volume(f64::NAN).unwrap_err().kind, ErrorKind::InvalidArgument);
+    player.play(media.join("Silence.wav").to_str().unwrap()).unwrap();
+    until(&context, || player.snapshot().unwrap().state == PlayerState::Playing);
+    player.pause().unwrap();
+    player.resume().unwrap();
+    player.stop().unwrap();
+
+    /* authenticated loopback reads exercise the actual safe remote binding,
+    including invalidation of an opened library after disconnect. */
+    let metadata = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let audio = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let mut server = context.server().configuration().unwrap();
+    server.metadata_port = metadata.local_addr().unwrap().port();
+    server.audio_port = audio.local_addr().unwrap().port();
+    server.password = "rust test password".into();
+    server.metadata_enabled = true;
+    server.audio_enabled = true;
+    drop(metadata);
+    drop(audio);
+    context.server().configure(&server).unwrap();
+    let mut remote = RemoteSession::new(RemoteOptions {
+        host: "127.0.0.1",
+        password: &server.password,
+        websocket_port: server.metadata_port,
+        http_port: server.audio_port,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        receive(&context, |done| remote.connect(&context, done)).unwrap(),
+        RemoteState::Connected
+    );
+    let remote_library = remote.library().unwrap();
+    let remote_tracks =
+        receive(&context, |done| remote_library.search(&context, Search::default(), done)).unwrap();
+    assert_eq!(remote_tracks.len(), 1);
+    assert_eq!(
+        receive(&context, |done| remote_tracks.read(
+            &context,
+            TrackRange {
+                fields: &["title"],
+                ..Default::default()
+            },
+            done
+        ))
+        .unwrap()
+        .len(),
+        1
+    );
+    remote.disconnect().unwrap();
+    assert!(
+        receive(&context, |done| remote_library.search(&context, Search::default(), done)).is_err()
+    );
+    server.metadata_enabled = false;
+    server.audio_enabled = false;
+    context.server().configure(&server).unwrap();
+
+    /* retained transport handles become inert on shutdown, while independently
+    owned pages remain readable and all handles stay safely droppable. */
+    /* retaining views must not keep the runtime alive or leave native callbacks
+    installed. closed views also cannot interfere with a later context. */
+    let retired_indexer = context.indexer().unwrap();
+    let retired_events = context.events().unwrap();
+    context.shutdown().unwrap();
+    assert_eq!(retired_indexer.state().unwrap_err().kind, ErrorKind::Closed);
+    assert_eq!(retired_indexer.paths().unwrap_err().kind, ErrorKind::Closed);
+    assert_eq!(player.snapshot().unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(playback.snapshot().unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(context.output().configuration().unwrap_err().kind, ErrorKind::Closed);
+    assert_eq!(page.len(), 1);
+    player.close().unwrap();
+    player.close().unwrap();
+    assert_eq!(player.snapshot().unwrap_err().kind, ErrorKind::Closed);
+    context.close().unwrap();
+    drop(remote);
+    drop(player);
+    drop(playback);
+    drop(retired_indexer);
+    drop(retired_events);
+}

@@ -2,8 +2,8 @@
 GPU screenshot comparison, or timing-dependent OS input injection is required. */
 use crate::{
     browser::{Browser, Screen},
-    engine::{Result, ffi::*},
     model::Page,
+    musikcore::Result,
 };
 use eframe::egui::{self, Color32, Event, Modifiers, PointerButton, Pos2, Rect, Shape, Vec2};
 use std::{
@@ -23,7 +23,11 @@ impl Driver {
     bounded separately because the engine's workers use real time. */
     fn frame(&mut self, mut events: Vec<Event>) {
         let modifiers = events.iter().find_map(|event| {
-            if let Event::Key { modifiers, .. } = event {
+            if let Event::Key {
+                modifiers,
+                ..
+            } = event
+            {
                 Some(*modifiers)
             } else {
                 None
@@ -56,18 +60,14 @@ impl Driver {
     fn text(&self, name: &str) -> Option<(Rect, Color32)> {
         fn find(shape: &Shape, name: &str) -> Option<(Rect, Color32)> {
             match shape {
-                Shape::Text(text) if text.galley.job.text == name => Some((
-                    Rect::from_min_size(text.pos, text.galley.size()),
-                    text.fallback_color,
-                )),
+                Shape::Text(text) if text.galley.job.text == name => {
+                    Some((Rect::from_min_size(text.pos, text.galley.size()), text.fallback_color))
+                }
                 Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, name)),
                 _ => None,
             }
         }
-        self.output
-            .shapes
-            .iter()
-            .find_map(|shape| find(&shape.shape, name))
+        self.output.shapes.iter().find_map(|shape| find(&shape.shape, name))
     }
     /* target the center of a visible label, failing clearly if it disappeared. */
     fn point(&self, name: &str) -> Result<Pos2> {
@@ -170,10 +170,7 @@ impl Driver {
             }
             std::thread::park_timeout(Duration::from_millis(5));
         }
-        Err(format!(
-            "Timed out: {label}; repaint causes: {:?}",
-            self.ctx.repaint_causes()
-        ))
+        Err(format!("Timed out: {label}; repaint causes: {:?}", self.ctx.repaint_causes()))
     }
 }
 /* headless rendering intentionally consumes no GPU texture uploads. */
@@ -193,11 +190,7 @@ fn fill_at(driver: &Driver, point: Pos2, color: Color32) -> Option<Rect> {
             _ => None,
         }
     }
-    driver
-        .output
-        .shapes
-        .iter()
-        .find_map(|shape| find(&shape.shape, point, color))
+    driver.output.shapes.iter().find_map(|shape| find(&shape.shape, point, color))
 }
 /* verify whole desktop interactions using an already indexed isolated fixture. */
 pub fn run(plugins: &Path) -> Result<()> {
@@ -213,9 +206,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         output: Default::default(),
         size: egui::vec2(1222.0, 780.0),
     };
-    d.until("visible library", |d| {
-        d.app.catalog.count() == 72 && d.app.catalog.row(0).is_some()
-    })?;
+    d.until("visible library", |d| d.app.catalog.count() == 72 && d.app.catalog.row(0).is_some())?;
     let title = d.app.catalog.row(0).unwrap().title.clone();
     let genres = d.point("Genres")?;
     let artists = d.point("Artists")?;
@@ -238,11 +229,11 @@ pub fn run(plugins: &Path) -> Result<()> {
     /* a single click selects; Enter activates exactly that selected result row. */
     let point = d.point(&title)?;
     d.click_at(point, PointerButton::Primary);
-    assert_ne!(d.app.catalog.snapshot.state, MC_PLAYBACK_PLAYING);
+    assert_ne!(d.app.catalog.snapshot.state, ::musikcore::PlaybackState::Playing);
     d.key(egui::Key::ArrowDown);
     d.key(egui::Key::Enter);
     d.until("keyboard starts second track", |d| {
-        d.app.catalog.snapshot.state == MC_PLAYBACK_PLAYING
+        d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Playing
     })?;
     assert_eq!(d.app.catalog.playing.id, d.app.catalog.ids()[1]);
     println!("ok: click selects; arrow and Enter play the selected row");
@@ -281,17 +272,8 @@ pub fn run(plugins: &Path) -> Result<()> {
     let from = d.point(&first_title)?;
     let to = d.point(&third_title)? + egui::vec2(0.0, 6.0);
     d.drag(from, to);
-    assert_eq!(
-        &d.app.catalog.ids()[..3],
-        &[before[1], before[2], before[0]]
-    );
-    assert!(
-        !d.app
-            .catalog
-            .notice
-            .as_ref()
-            .is_some_and(|n| n.text == "Playlist updated.")
-    );
+    assert_eq!(&d.app.catalog.ids()[..3], &[before[1], before[2], before[0]]);
+    assert!(!d.app.catalog.notice.as_ref().is_some_and(|n| n.text == "Playlist updated."));
     println!("ok: pointer drag reorders the exact queue row quietly");
 
     d.click("Server settings")?;
@@ -308,29 +290,19 @@ pub fn run(plugins: &Path) -> Result<()> {
         d.app.catalog.page == Page::Library && !d.app.catalog.searching
     })?;
     d.click("Electronic")?;
-    d.until("facet filters tracks", |d| {
-        !d.app.catalog.searching && d.app.catalog.count() == 24
-    })?;
+    d.until("facet filters tracks", |d| !d.app.catalog.searching && d.app.catalog.count() == 24)?;
     assert!(d.app.catalog.ids().iter().all(|id| *id > 0));
     println!("ok: pointer-driven facet selection refreshes the result");
 
     /* later choices narrow downstream lists without rewriting earlier options. */
     d.until("genre choices settle", |d| !d.app.catalog.facets_loading())?;
     d.click("Artist 002")?;
-    d.until("genre then artist", |d| {
-        !d.app.catalog.searching && !d.app.catalog.facets_loading()
-    })?;
-    assert_eq!(
-        d.app.catalog.facets[0].choices.len(),
-        3,
-        "earlier genre list changed"
-    );
+    d.until("genre then artist", |d| !d.app.catalog.searching && !d.app.catalog.facets_loading())?;
+    assert_eq!(d.app.catalog.facets[0].choices.len(), 3, "earlier genre list changed");
     assert!(d.facet_border(crate::widgets::ACCENT));
     assert!(d.facet_border(crate::widgets::PLAYING));
     d.click("Artist 002 - Album 01")?;
-    d.until("third category", |d| {
-        !d.app.catalog.searching && !d.app.catalog.facets_loading()
-    })?;
+    d.until("third category", |d| !d.app.catalog.searching && !d.app.catalog.facets_loading())?;
     assert_eq!(d.app.catalog.count(), 8);
     assert!(d.facet_border(crate::widgets::RED));
     /* replacing the first choice discards dependent choices and their outlines. */
@@ -347,43 +319,23 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.until("All artists resets the chain", |d| {
         !d.app.catalog.searching
             && d.app.catalog.count() == 72
-            && d.app
-                .catalog
-                .facets
-                .iter()
-                .all(|facet| facet.selected.is_none())
+            && d.app.catalog.facets.iter().all(|facet| facet.selected.is_none())
             && !d.app.catalog.facets_loading()
     })?;
-    for color in [
-        crate::widgets::ACCENT,
-        crate::widgets::PLAYING,
-        crate::widgets::RED,
-    ] {
+    for color in [crate::widgets::ACCENT, crate::widgets::PLAYING, crate::widgets::RED] {
         assert!(!d.facet_border(color), "reset retained a category outline");
     }
     d.click("Artist 002")?;
-    d.until("artist first", |d| {
-        !d.app.catalog.searching && !d.app.catalog.facets_loading()
-    })?;
+    d.until("artist first", |d| !d.app.catalog.searching && !d.app.catalog.facets_loading())?;
     d.click("Electronic")?;
-    d.until("artist then genre", |d| {
-        !d.app.catalog.searching && !d.app.catalog.facets_loading()
-    })?;
-    assert_eq!(
-        d.app.catalog.facets[1].choices.len(),
-        3,
-        "earlier artist list changed"
-    );
+    d.until("artist then genre", |d| !d.app.catalog.searching && !d.app.catalog.facets_loading())?;
+    assert_eq!(d.app.catalog.facets[1].choices.len(), 3, "earlier artist list changed");
     for reset in ["All genres", "All albums"] {
         d.click(reset)?;
         d.until("All resets every category", |d| {
             !d.app.catalog.searching
                 && d.app.catalog.count() == 72
-                && d.app
-                    .catalog
-                    .facets
-                    .iter()
-                    .all(|facet| facet.selected.is_none())
+                && d.app.catalog.facets.iter().all(|facet| facet.selected.is_none())
                 && !d.app.catalog.facets_loading()
         })?;
         d.click("Electronic")?;
@@ -394,9 +346,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     println!("ok: progressive facets preserve selection order and every All entry resets");
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("no matches for fixture".into())]);
-    d.until("typed search", |d| {
-        !d.app.catalog.searching && d.app.catalog.count() == 0
-    })?;
+    d.until("typed search", |d| !d.app.catalog.searching && d.app.catalog.count() == 0)?;
     assert!(d.app.catalog.facets[0].selected.is_some());
     let search = d
         .output
@@ -417,10 +367,7 @@ pub fn run(plugins: &Path) -> Result<()> {
             }
         })
         .ok_or("Search geometry missing")?;
-    d.click_at(
-        egui::pos2(search.right() - 14.0, search.center().y),
-        PointerButton::Primary,
-    );
+    d.click_at(egui::pos2(search.right() - 14.0, search.center().y), PointerButton::Primary);
     d.until("clear search", |d| {
         d.app.catalog.filter.is_empty() && !d.app.catalog.searching && d.app.catalog.count() == 24
     })?;
@@ -478,9 +425,9 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.app.catalog.facets[1].selected = actual_selection;
     println!("ok: clearing search can reveal an unrealized selected facet");
 
-    d.app.catalog.control(MC_PLAYBACK_STOP, 0.0)?;
+    d.app.catalog.control(::musikcore::PlaybackCommand::Stop)?;
     d.until("stop before layout checks", |d| {
-        d.app.catalog.snapshot.state == MC_PLAYBACK_STOPPED
+        d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Stopped
     })?;
     d.size = egui::vec2(800.0, 490.0);
     d.frame(vec![]);
@@ -489,24 +436,16 @@ pub fn run(plugins: &Path) -> Result<()> {
         assert!(d.text(label).ok_or("Missing source label")?.0.height() <= 20.0);
     }
     /* every editor must keep its actions reachable at the supported minimum. */
-    for name in [
-        "folders",
-        "equalizer",
-        "settings",
-        "server",
-        "new-playlist",
-        "visualizers",
-    ] {
+    for name in ["folders", "equalizer", "settings", "server", "new-playlist", "visualizers"] {
         match name {
             "folders" => d.app.dialogs.folders(),
-            "equalizer" => d.app.dialogs.equalizer()?,
-            "settings" => d.app.dialogs.settings()?,
+            "equalizer" => d.app.dialogs.equalizer(d.app.catalog.core())?,
+            "settings" => d.app.dialogs.settings(d.app.catalog.core())?,
             "server" => d.app.dialogs.remote(),
-            "new-playlist" => d
-                .app
-                .dialogs
-                .open(crate::dialogs::Editor::NewPlaylist(String::new())),
-            _ => d.app.dialogs.visualizers()?,
+            "new-playlist" => {
+                d.app.dialogs.open(crate::dialogs::Editor::NewPlaylist(String::new()))
+            }
+            _ => d.app.dialogs.visualizers(d.app.catalog.core())?,
         }
         for _ in 0..5 {
             d.frame(vec![]);
@@ -516,10 +455,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         } else {
             "Close"
         };
-        let rect = d
-            .text(action)
-            .ok_or_else(|| format!("Missing {name} footer action"))?
-            .0;
+        let rect = d.text(action).ok_or_else(|| format!("Missing {name} footer action"))?.0;
         assert!(
             rect.top() >= 0.0 && rect.bottom() <= d.size.y,
             "{name} footer outside viewport: {rect:?}"
@@ -530,9 +466,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     }
     println!("ok: all modal actions remain visible at 800x490");
 
-    d.app.dialogs.open(crate::dialogs::Editor::NewPlaylist(
-        "Must not cross sources".into(),
-    ));
+    d.app.dialogs.open(crate::dialogs::Editor::NewPlaylist("Must not cross sources".into()));
     d.frame(vec![]);
     assert!(d.text("New playlist").is_some());
     d.app.catalog.select(false)?;
@@ -575,11 +509,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     /* worker callbacks can request another frame after shutdown/source changes.
     wait for them to drain rather than assuming ten instantaneous frames suffice. */
     d.until("event-driven idle after outstanding completions", |d| {
-        d.output
-            .viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .unwrap()
-            .repaint_delay
+        d.output.viewport_output.get(&egui::ViewportId::ROOT).unwrap().repaint_delay
             >= Duration::from_secs(1)
     })?;
     println!("ok: stopped UI returns to event-driven idle");

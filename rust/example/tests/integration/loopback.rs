@@ -1,10 +1,6 @@
 /* a disposable server runs against tagged silence. this covers remote
 facets and streamed playback without accessing the user's server or credentials. */
-use crate::{
-    catalog::Catalog,
-    engine::{Result, ffi::*, require, view},
-    settings::Server,
-};
+use crate::{catalog::Catalog, musikcore::Result, settings::Server};
 use eframe::egui;
 use std::{
     net::TcpListener,
@@ -47,7 +43,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     let audio_port = audio.local_addr().map_err(|e| e.to_string())?.port();
     drop((metadata, audio));
     let password = format!("fixture-{}-{}", std::process::id(), metadata_port);
-    let mut config = mc_server_configuration {
+    let mut config = ::musikcore::ServerConfiguration {
         metadata_enabled: true,
         audio_enabled: true,
         ipv6: false,
@@ -56,11 +52,9 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         audio_port,
         cache_count: 0,
         active_transcode_limit: 4,
-        password: view(&password),
+        password: password.clone(),
     };
-    require("Start fixture server", unsafe {
-        mc_server_configure(&config)
-    })?;
+    c.core().server().configure(&config).map_err(|e| e.to_string())?;
     let result = (|| {
         c.filter.clear();
         c.facets = Default::default();
@@ -95,9 +89,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
             !c.searching && c.count() == 3 && !c.facets_loading()
         })?;
         if c.facets[1].choices.len() != 1 || c.facets[2].choices.len() != 3 {
-            return Err(
-                "Remote contextual categories lost their IDs during text filtering.".into(),
-            );
+            return Err("Remote contextual categories lost their IDs during text filtering.".into());
         }
         c.filter.clear();
         c.refresh()?;
@@ -107,7 +99,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         until(c, ui, "fixture remote page", |c| c.row(0).is_some())?;
         c.play(0, c.ids()[0])?;
         until(c, ui, "fixture streamed playback", |c| {
-            c.snapshot.state == MC_PLAYBACK_PLAYING
+            c.snapshot.state == ::musikcore::PlaybackState::Playing
         })?;
         /* exercise remote artwork through the real thumbnail service, then leave
         the album and return to prove the source-scoped disk entry is reused. */
@@ -122,9 +114,9 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
                 && c.artwork.is_some()
                 && c.artwork_check_state().2
         })?;
-        c.control(MC_PLAYBACK_STOP, 0.0)?;
+        c.control(::musikcore::PlaybackCommand::Stop)?;
         until(c, ui, "stop fixture stream", |c| {
-            c.snapshot.state == MC_PLAYBACK_STOPPED
+            c.snapshot.state == ::musikcore::PlaybackState::Stopped
         })?;
         c.disconnect()?;
         until(c, ui, "restore fixture local", |c| {
@@ -137,8 +129,6 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     })();
     config.metadata_enabled = false;
     config.audio_enabled = false;
-    let stopped = require("Stop fixture server", unsafe {
-        mc_server_configure(&config)
-    });
+    let stopped = c.core().server().configure(&config).map_err(|e| e.to_string());
     result.and(stopped)
 }

@@ -49,12 +49,12 @@ impl Column {
             Self::Time => "Time",
         }
     }
-    pub fn order(self) -> u32 {
+    pub fn order(self) -> ::musikcore::Sort {
         match self {
-            Self::Title => 1,
-            Self::Artist => 2,
-            Self::Album => 0,
-            Self::Time => 14,
+            Self::Title => ::musikcore::Sort::Title,
+            Self::Artist => ::musikcore::Sort::Artist,
+            Self::Album => ::musikcore::Sort::Album,
+            Self::Time => ::musikcore::Sort::Duration,
         }
     }
 }
@@ -110,12 +110,7 @@ pub fn time(seconds: f64) -> String {
         0
     };
     if seconds >= 3600 {
-        format!(
-            "{}:{:02}:{:02}",
-            seconds / 3600,
-            seconds / 60 % 60,
-            seconds % 60
-        )
+        format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
     } else {
         format!("{}:{:02}", seconds / 60, seconds % 60)
     }
@@ -171,15 +166,13 @@ impl Spectrum {
             edges[count] = upper;
         }
         for band in 0..count {
-            let target = bins
-                .filter(|(_, rate)| *rate != 0)
-                .map_or(0.0, |(bins, _)| {
-                    bins[edges[band]..edges[band + 1]]
-                        .iter()
-                        .filter(|bin| bin.is_finite())
-                        .map(|bin| ((bin - 80.0 + 54.0) / 59.0).clamp(0.0, 1.0))
-                        .fold(0.0, f32::max)
-                });
+            let target = bins.filter(|(_, rate)| *rate != 0).map_or(0.0, |(bins, _)| {
+                bins[edges[band]..edges[band + 1]]
+                    .iter()
+                    .filter(|bin| bin.is_finite())
+                    .map(|bin| ((bin - 80.0 + 54.0) / 59.0).clamp(0.0, 1.0))
+                    .fold(0.0, f32::max)
+            });
             self.levels[band] =
                 target.max((self.levels[band] - seconds * (0.044 / 0.045)).max(0.0));
         }

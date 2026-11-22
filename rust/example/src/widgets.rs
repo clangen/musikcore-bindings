@@ -48,7 +48,11 @@ pub fn glyph(painter: &Painter, center: Pos2, icon: Icon, color: Color32, scale:
         );
     };
     let triangle = |left: bool, offset: f32| {
-        let sign = if left { -1.0 } else { 1.0 };
+        let sign = if left {
+            -1.0
+        } else {
+            1.0
+        };
         painter.add(Shape::convex_polygon(
             vec![
                 p(-4.0 * sign + offset, -6.0),
@@ -207,7 +211,11 @@ pub fn icon_button_size(
         response.hovered(),
         ui.style().animation_time,
     );
-    let base = if primary { ACCENT } else { TILE };
+    let base = if primary {
+        ACCENT
+    } else {
+        TILE
+    };
     let target = if primary {
         Color32::from_rgb(201, 202, 81)
     } else {
@@ -237,7 +245,14 @@ pub fn icon_button_size(
         ui.painter().rect_stroke(
             rect.shrink(2.0),
             3,
-            Stroke::new(1.0, if primary { BASE } else { TEXT }),
+            Stroke::new(
+                1.0,
+                if primary {
+                    BASE
+                } else {
+                    TEXT
+                },
+            ),
             egui::StrokeKind::Inside,
         );
     }
@@ -258,26 +273,23 @@ pub fn icon_button_size(
 }
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
-    Color32::from_rgb(
-        channel(a.r(), b.r()),
-        channel(a.g(), b.g()),
-        channel(a.b(), b.b()),
-    )
+    Color32::from_rgb(channel(a.r(), b.r()), channel(a.g(), b.g()), channel(a.b(), b.b()))
 }
 pub fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::ListBoxOption, ui.is_enabled(), selected, label)
     });
-    ui.painter()
-        .rect_filled(rect, 4, if response.hovered() { LINE } else { TILE });
-    glyph(
-        ui.painter(),
-        pos2(rect.left() + 17.0, rect.center().y),
-        icon,
-        TEXT,
-        0.8,
+    ui.painter().rect_filled(
+        rect,
+        4,
+        if response.hovered() {
+            LINE
+        } else {
+            TILE
+        },
     );
+    glyph(ui.painter(), pos2(rect.left() + 17.0, rect.center().y), icon, TEXT, 0.8);
     clipped_text(
         ui.painter(),
         rect.shrink2(vec2(37.0, 0.0)).with_max_x(rect.right() - 4.0),
@@ -304,14 +316,7 @@ pub fn clipped_text(
     size: f32,
     right: bool,
 ) {
-    clipped_text_font(
-        painter,
-        rect,
-        text,
-        color,
-        FontId::proportional(size),
-        right,
-    );
+    clipped_text_font(painter, rect, text, color, FontId::proportional(size), right);
 }
 pub fn clipped_text_font(
     painter: &Painter,
@@ -331,13 +336,11 @@ pub fn clipped_text_font(
     } else {
         rect.left()
     };
-    painter
-        .with_clip_rect(rect.intersect(painter.clip_rect()))
-        .galley(
-            pos2(x, rect.center().y - galley.size().y / 2.0),
-            galley,
-            color,
-        );
+    painter.with_clip_rect(rect.intersect(painter.clip_rect())).galley(
+        pos2(x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
 }
 pub fn row_surface(
     ui: &Ui,
@@ -348,19 +351,24 @@ pub fn row_surface(
     hovered: bool,
 ) {
     if index % 2 == 1 {
-        ui.painter()
-            .rect_filled(rect, 0, Color32::from_rgba_unmultiplied(235, 219, 178, 6));
+        ui.painter().rect_filled(rect, 0, Color32::from_rgba_unmultiplied(235, 219, 178, 6));
     }
     if selected {
         ui.painter().rect_filled(rect, 4, SELECTED);
     }
     if playing {
-        ui.painter()
-            .rect_filled(if selected { rect.shrink(3.0) } else { rect }, 4, PLAYING);
+        ui.painter().rect_filled(
+            if selected {
+                rect.shrink(3.0)
+            } else {
+                rect
+            },
+            4,
+            PLAYING,
+        );
     }
     if hovered && !playing {
-        ui.painter()
-            .rect_filled(rect, 4, Color32::from_rgba_unmultiplied(235, 219, 178, 18));
+        ui.painter().rect_filled(rect, 4, Color32::from_rgba_unmultiplied(235, 219, 178, 18));
     }
 }
 pub fn theme(ctx: &egui::Context) {
@@ -390,12 +398,8 @@ pub fn theme(ctx: &egui::Context) {
         style.spacing.button_padding = vec2(10.0, 6.0);
         style.spacing.interact_size = vec2(30.0, 30.0);
         style.spacing.slider_width = 100.0;
-        style
-            .text_styles
-            .insert(egui::TextStyle::Body, FontId::proportional(13.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Button, FontId::proportional(13.0));
+        style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(13.0));
+        style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(13.0));
         style.animation_time = 0.12;
     });
 }
@@ -477,8 +481,15 @@ pub fn slider(
         },
         LINE,
     );
-    ui.painter()
-        .circle_filled(knob, 4.0, if enabled { ACCENT } else { TILE });
+    ui.painter().circle_filled(
+        knob,
+        4.0,
+        if enabled {
+            ACCENT
+        } else {
+            TILE
+        },
+    );
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect.shrink(0.5),
@@ -504,43 +515,31 @@ fn fonts(ctx: &egui::Context) {
         ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", true),
     ];
     #[cfg(target_os = "windows")]
-    let paths = [
-        ("C:/Windows/Fonts/segoeui.ttf", false),
-        ("C:/Windows/Fonts/seguisb.ttf", true),
-    ];
+    let paths = [("C:/Windows/Fonts/segoeui.ttf", false), ("C:/Windows/Fonts/seguisb.ttf", true)];
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let paths = [
-        (
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
-            false,
-        ),
-        (
-            "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
-            true,
-        ),
+        ("/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf", false),
+        ("/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf", true),
     ];
     let mut fonts = egui::FontDefinitions::default();
     let fallback = fonts.families[&egui::FontFamily::Proportional].clone();
-    fonts
-        .families
-        .insert(egui::FontFamily::Name("ui-bold".into()), fallback);
+    fonts.families.insert(egui::FontFamily::Name("ui-bold".into()), fallback);
     for (path, bold) in paths {
         if let Ok(bytes) = std::fs::read(path) {
-            let name = if bold { "host-bold" } else { "host-regular" };
-            fonts.font_data.insert(
-                name.into(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
+            let name = if bold {
+                "host-bold"
+            } else {
+                "host-regular"
+            };
+            fonts
+                .font_data
+                .insert(name.into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
             let family = if bold {
                 egui::FontFamily::Name("ui-bold".into())
             } else {
                 egui::FontFamily::Proportional
             };
-            fonts
-                .families
-                .get_mut(&family)
-                .unwrap()
-                .insert(0, name.into());
+            fonts.families.get_mut(&family).unwrap().insert(0, name.into());
         }
     }
     ctx.set_fonts(fonts);

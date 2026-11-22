@@ -1,9 +1,6 @@
 /* owned settings snapshots keep callback-scoped SDK strings out of the UI.
 credential persistence is separate from ordinary connection metadata. */
-use crate::{
-    catalog::copy,
-    engine::{Result, ffi::*, require, view},
-};
+use crate::musikcore::Result;
 use std::{
     ffi::c_void,
     path::{Path, PathBuf},
@@ -153,8 +150,7 @@ impl Server {
                 options.mode(0o600);
             }
             let mut file = options.open(&temporary).map_err(|e| e.to_string())?;
-            file.write_all(self.encode().as_bytes())
-                .map_err(|e| e.to_string())?;
+            file.write_all(self.encode().as_bytes()).map_err(|e| e.to_string())?;
             file.sync_all().map_err(|e| e.to_string())?;
             std::fs::rename(&temporary, path).map_err(|e| e.to_string())
         })();
@@ -179,10 +175,7 @@ mod persistence_tests {
         let directory = std::env::temp_dir().join(format!(
             "musikcube-settings-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
         std::fs::create_dir(&directory).unwrap();
         struct Cleanup(PathBuf);
@@ -336,9 +329,7 @@ mod credentials {
     recovery request permits authorization UI. */
     fn with_interaction<T>(interactive: bool, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _lock = LOCK
-            .lock()
-            .map_err(|_| "Credential storage is unavailable.")?;
+        let _lock = LOCK.lock().map_err(|_| "Credential storage is unavailable.")?;
         let mut allowed = 0;
         unsafe {
             if SecKeychainGetUserInteractionAllowed(&mut allowed) != 0
@@ -405,9 +396,7 @@ mod credentials {
             if status == 0 {
                 Ok(())
             } else {
-                Err(format!(
-                    "Connected, but Keychain could not save the password ({status})."
-                ))
+                Err(format!("Connected, but Keychain could not save the password ({status})."))
             }
         })
     }
@@ -432,105 +421,40 @@ pub struct Device {
     pub id: String,
     pub name: String,
 }
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct Output {
     pub drivers: Vec<String>,
     pub driver: String,
     pub devices: Vec<Device>,
     pub device: String,
-    pub transport: u32,
-}
-unsafe extern "C" fn output_read(data: *mut c_void, config: *const mc_output_configuration) {
-    let c = unsafe { &*config };
-    let out = unsafe { &mut *data.cast::<Output>() };
-    out.driver = unsafe { copy(c.selected_driver) };
-    out.device = unsafe { copy(c.selected_device.id) };
-    out.transport = c.transport;
-    if c.driver_count > 0 {
-        out.drivers = unsafe { std::slice::from_raw_parts(c.drivers, c.driver_count) }
-            .iter()
-            .map(|s| unsafe { copy(*s) })
-            .collect();
-    }
-    out.devices.push(Device {
-        id: String::new(),
-        name: "System default".into(),
-    });
-    if c.device_count > 0 {
-        out.devices.extend(
-            unsafe { std::slice::from_raw_parts(c.devices, c.device_count) }
-                .iter()
-                .map(|d| Device {
-                    id: unsafe { copy(d.id) },
-                    name: unsafe { copy(d.name) },
-                }),
-        );
-    }
+    pub transport: ::musikcore::OutputTransport,
 }
 impl Output {
-    pub fn read() -> Result<Self> {
-        let mut out = Self::default();
-        require("Read output", unsafe {
-            mc_output_read_configuration(Some(output_read), ptr::from_mut(&mut out).cast())
-        })?;
-        Ok(out)
+    pub fn read(musikcore: &::musikcore::Context) -> Result<Self> {
+        let output = musikcore.output().configuration().map_err(|e| e.to_string())?;
+        let mut devices = vec![Device {
+            id: String::new(),
+            name: "System default".into(),
+        }];
+        devices.extend(output.devices.into_iter().map(|d| Device {
+            id: d.id,
+            name: d.name,
+        }));
+        Ok(Self {
+            drivers: output.drivers,
+            driver: output.selected_driver,
+            device: output.selected_device.id,
+            devices,
+            transport: output.transport,
+        })
     }
 }
-#[derive(Clone)]
-pub struct Plugin {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub filename: String,
-    pub enabled: bool,
-}
-unsafe extern "C" fn plugin_read(data: *mut c_void, plugin: *const mc_plugin_info) {
-    let p = unsafe { &*plugin };
-    unsafe { &mut *data.cast::<Vec<Plugin>>() }.push(Plugin {
-        id: unsafe { copy(p.id) },
-        name: unsafe { copy(p.name) },
-        version: unsafe { copy(p.version) },
-        filename: unsafe { copy(p.filename) },
-        enabled: p.enabled,
-    });
-}
-pub fn plugins() -> Result<Vec<Plugin>> {
-    let mut values = Vec::<Plugin>::new();
-    require("Read plugins", unsafe {
-        mc_plugins_list(Some(plugin_read), ptr::from_mut(&mut values).cast())
-    })?;
-    Ok(values)
+pub use ::musikcore::{PluginInfo as Plugin, PreferenceValue as Value};
+
+pub fn plugins(musikcore: &::musikcore::Context) -> Result<Vec<Plugin>> {
+    musikcore.plugins().list().map_err(|e| e.to_string())
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Value {
-    Boolean(bool),
-    Integer(i32),
-    Number(f64),
-    Text(String),
-}
-impl Value {
-    fn native(&self) -> mc_preference_value {
-        match self {
-            Self::Boolean(v) => mc_preference_value {
-                type_: MC_PREFERENCE_BOOLEAN,
-                data: mc_preference_data { boolean: *v },
-            },
-            Self::Integer(v) => mc_preference_value {
-                type_: MC_PREFERENCE_INTEGER,
-                data: mc_preference_data { integer: *v },
-            },
-            Self::Number(v) => mc_preference_value {
-                type_: MC_PREFERENCE_NUMBER,
-                data: mc_preference_data { number: *v },
-            },
-            Self::Text(v) => mc_preference_value {
-                type_: MC_PREFERENCE_TEXT,
-                data: mc_preference_data { text: view(v) },
-            },
-        }
-    }
-}
 #[derive(Clone)]
 pub struct Setting {
     pub key: String,
@@ -542,50 +466,31 @@ pub struct Setting {
     pub choices: Vec<String>,
     pub allow_empty: bool,
 }
-unsafe extern "C" fn setting_read(data: *mut c_void, setting: *const mc_plugin_setting) {
-    let s = unsafe { &*setting };
-    let value = unsafe {
-        match s.value.type_ {
-            MC_PREFERENCE_BOOLEAN => Value::Boolean(s.value.data.boolean),
-            MC_PREFERENCE_INTEGER => Value::Integer(s.value.data.integer),
-            MC_PREFERENCE_NUMBER => Value::Number(s.value.data.number),
-            _ => Value::Text(copy(s.value.data.text)),
-        }
-    };
-    let choices = if s.choice_count == 0 {
-        Vec::new()
-    } else {
-        unsafe { std::slice::from_raw_parts(s.choices, s.choice_count) }
-            .iter()
-            .map(|s| unsafe { copy(*s) })
-            .collect()
-    };
-    unsafe { &mut *data.cast::<Vec<Setting>>() }.push(Setting {
-        key: unsafe { copy(s.key) },
-        applied: value.clone(),
-        value,
-        minimum: s.minimum,
-        maximum: s.maximum,
-        precision: s.precision,
-        choices,
-        allow_empty: s.allow_empty,
-    });
-}
-pub fn plugin_settings(id: &str) -> Result<Vec<Setting>> {
-    let mut values = Vec::<Setting>::new();
-    let status = unsafe {
-        mc_plugin_read_settings(
-            view(id),
-            Some(setting_read),
-            ptr::from_mut(&mut values).cast(),
-        )
-    };
-    if status != MC_ERROR_UNSUPPORTED as mc_result {
-        require("Read plugin settings", status)?;
+pub fn plugin_settings(musikcore: &::musikcore::Context, id: &str) -> Result<Vec<Setting>> {
+    match musikcore.plugins().settings(id) {
+        Ok(values) => Ok(values
+            .into_iter()
+            .map(|s| Setting {
+                key: s.key,
+                applied: s.value.clone(),
+                value: s.value,
+                minimum: s.minimum,
+                maximum: s.maximum,
+                precision: s.precision,
+                choices: s.choices,
+                allow_empty: s.allow_empty,
+            })
+            .collect()),
+        Err(error) if error.kind == ::musikcore::ErrorKind::Unsupported => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
     }
-    Ok(values)
 }
-pub fn apply_plugin(plugin: &mut Plugin, settings: &mut [Setting], enabled: bool) -> Result<()> {
+pub fn apply_plugin(
+    musikcore: &::musikcore::Context,
+    plugin: &mut Plugin,
+    settings: &mut [Setting],
+    enabled: bool,
+) -> Result<()> {
     for setting in settings.iter() {
         if let Value::Text(text) = &setting.value
             && text.is_empty()
@@ -596,20 +501,15 @@ pub fn apply_plugin(plugin: &mut Plugin, settings: &mut [Setting], enabled: bool
     }
     for setting in settings {
         if setting.applied != setting.value {
-            let entry = mc_preference_entry {
-                key: view(&setting.key),
-                value: setting.value.native(),
-            };
-            require("Write plugin setting", unsafe {
-                mc_plugin_write_setting(view(&plugin.id), &entry)
-            })?;
+            musikcore
+                .plugins()
+                .write_setting(&plugin.id, &setting.key, setting.value.clone())
+                .map_err(|e| e.to_string())?;
             setting.applied = setting.value.clone();
         }
     }
     if plugin.enabled != enabled {
-        require("Enable plugin", unsafe {
-            mc_plugin_set_enabled(view(&plugin.filename), enabled)
-        })?;
+        musikcore.plugins().set_enabled(&plugin.filename, enabled).map_err(|e| e.to_string())?;
         plugin.enabled = enabled;
     }
     Ok(())

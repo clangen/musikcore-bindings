@@ -56,13 +56,11 @@ pub(crate) fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     c.rows.get_mut(&0).unwrap().title = "Old cached title".into();
     /* simulate the indexer's committed-batch signal, retaining visible metadata
     while a fresh typed query/page read replaces it. no music file is modified. */
-    c.inbox
-        .borrow_mut()
-        .push(Event::Index(MC_INDEXER_PROGRESS, 72));
+    c.inbox.borrow_mut().push(Event::Index(::musikcore::IndexerEvent::Progress(72)));
     c.dispatch(ui)?;
     if c.row(0).is_none_or(|r| r.title != "Old cached title") {
         return Err(
-            "Indexer refresh cleared visible metadata before its replacement arrived.".into(),
+            "Indexer refresh cleared visible metadata before its replacement arrived.".into()
         );
     }
     let deadline = Instant::now() + Duration::from_secs(5);

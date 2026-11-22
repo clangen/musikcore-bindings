@@ -3,8 +3,8 @@ Catalog owns SDK handles and Dialogs owns modal drafts and platform operations. 
 use crate::{
     catalog::Catalog,
     dialogs::{Dialogs, Editor},
-    engine::{Result, ffi::*},
     model::{self, Choice, Column, Page, ROW_HEIGHT, SEARCH_DELAY, Spectrum},
+    musikcore::Result,
     widgets::{self, *},
 };
 use eframe::egui::{
@@ -12,7 +12,6 @@ use eframe::egui::{
     pos2, vec2,
 };
 use std::{
-    mem::size_of,
     path::Path,
     time::{Duration, Instant},
 };
@@ -89,12 +88,7 @@ impl Browser {
             dialogs.server.host = host.into();
             catalog.connect(&dialogs.server)?;
         }
-        let mut eq = mc_equalizer_state {
-            struct_size: size_of::<mc_equalizer_state>() as u32,
-            ..Default::default()
-        };
-        let eq_enabled =
-            unsafe { mc_equalizer_get_state(&mut eq) } == MC_OK as mc_result && eq.enabled;
+        let eq_enabled = catalog.core().equalizer().state().is_ok_and(|eq| eq.enabled);
         let app = Self {
             catalog,
             dialogs,
@@ -159,19 +153,21 @@ impl Browser {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         ui.horizontal(|ui| {
             let (rect, response) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-            ui.painter()
-                .rect_filled(rect, 7, Color32::from_rgb(69, 69, 33));
-            let indexing = self.catalog.index_state == MC_INDEXER_INDEXING
-                || self.catalog.index_state == MC_INDEXER_STOPPING;
+            ui.painter().rect_filled(rect, 7, Color32::from_rgb(69, 69, 33));
+            let indexing = self.catalog.index_state == ::musikcore::IndexerState::Indexing
+                || self.catalog.index_state == ::musikcore::IndexerState::Stopping;
             if indexing != self.was_indexing {
                 self.index_started = Instant::now();
                 self.was_indexing = indexing;
             }
             let transition = if self.reduced_motion {
-                if indexing { 1.0 } else { 0.0 }
+                if indexing {
+                    1.0
+                } else {
+                    0.0
+                }
             } else {
-                ui.ctx()
-                    .animate_bool_with_time(Id::unique("index-logo"), indexing, 0.18)
+                ui.ctx().animate_bool_with_time(Id::unique("index-logo"), indexing, 0.18)
             };
             if transition < 1.0 {
                 widgets::glyph(
@@ -250,24 +246,10 @@ impl Browser {
                 self.source(true);
             }
         });
-        if widgets::nav(
-            ui,
-            Icon::Albums,
-            "Library",
-            self.catalog.page == Page::Library,
-        )
-        .clicked()
-        {
+        if widgets::nav(ui, Icon::Albums, "Library", self.catalog.page == Page::Library).clicked() {
             self.navigate(Page::Library);
         }
-        if widgets::nav(
-            ui,
-            Icon::List,
-            "Play queue",
-            self.catalog.page == Page::Queue,
-        )
-        .clicked()
-        {
+        if widgets::nav(ui, Icon::List, "Play queue", self.catalog.page == Page::Queue).clicked() {
             self.navigate(Page::Queue);
         }
         if widgets::nav(ui, Icon::Indexer, "Server settings", false).clicked() {
@@ -293,10 +275,9 @@ impl Browser {
         );
         let playlist_height = (tools.top() - ui.cursor().top() - 12.0).max(20.0);
         let playlists = self.catalog.playlists.clone();
-        egui::ScrollArea::vertical()
-            .id_salt("sidebar-playlists")
-            .max_height(playlist_height)
-            .show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("sidebar-playlists").max_height(playlist_height).show(
+            ui,
+            |ui| {
                 for playlist in playlists {
                     let selected = self.catalog.page == Page::Playlist(playlist.id);
                     let (rect, response) =
@@ -336,13 +317,11 @@ impl Browser {
                     }
                     response.context_menu(|ui| {
                         if ui.button("Rename playlist").clicked() {
-                            self.dialogs
-                                .open(Editor::Rename(playlist.id, playlist.name.clone()));
+                            self.dialogs.open(Editor::Rename(playlist.id, playlist.name.clone()));
                             ui.close();
                         }
                         if ui.button("Delete playlist").clicked() {
-                            self.dialogs
-                                .open(Editor::Delete(playlist.id, playlist.name.clone()));
+                            self.dialogs.open(Editor::Delete(playlist.id, playlist.name.clone()));
                             ui.close();
                         }
                     });
@@ -354,13 +333,16 @@ impl Browser {
                         self.catalog.action(result);
                     }
                 }
-            });
+            },
+        );
         ui.scope_builder(
-            UiBuilder::new()
-                .max_rect(tools)
-                .layout(Layout::left_to_right(Align::Center)),
+            UiBuilder::new().max_rect(tools).layout(Layout::left_to_right(Align::Center)),
             |ui| {
-                let count = if self.catalog.using_remote { 3.0 } else { 4.0 };
+                let count = if self.catalog.using_remote {
+                    3.0
+                } else {
+                    4.0
+                };
                 let width = ((tools.width() - (count - 1.0) * 4.0) / count).max(24.0);
                 if !self.catalog.using_remote
                     && icon_button_size(
@@ -385,7 +367,7 @@ impl Browser {
                 )
                 .clicked()
                 {
-                    let result = self.dialogs.visualizers();
+                    let result = self.dialogs.visualizers(self.catalog.core());
                     self.catalog.action(result);
                 }
                 if icon_button_size(
@@ -398,20 +380,13 @@ impl Browser {
                 )
                 .clicked()
                 {
-                    let result = self.dialogs.equalizer();
+                    let result = self.dialogs.equalizer(self.catalog.core());
                     self.catalog.action(result);
                 }
-                if icon_button_size(
-                    ui,
-                    Icon::Settings,
-                    "Settings",
-                    false,
-                    false,
-                    vec2(width, 36.0),
-                )
-                .clicked()
+                if icon_button_size(ui, Icon::Settings, "Settings", false, false, vec2(width, 36.0))
+                    .clicked()
                 {
-                    let result = self.dialogs.settings();
+                    let result = self.dialogs.settings(self.catalog.core());
                     self.catalog.action(result);
                 }
             },
@@ -435,14 +410,7 @@ impl Browser {
         } else {
             rect
         };
-        clipped_text_font(
-            ui.painter(),
-            title_rect,
-            &title,
-            TEXT,
-            widgets::bold(27.0),
-            false,
-        );
+        clipped_text_font(ui.painter(), title_rect, &title, TEXT, widgets::bold(27.0), false);
         if self.catalog.page == Page::Library {
             ui.painter().rect_filled(geometry.search, 4, TILE);
             ui.painter().rect_stroke(
@@ -526,8 +494,7 @@ impl Browser {
                     Color32::from_rgb(62, 66, 36)
                 },
             );
-            ui.painter()
-                .rect_stroke(rect, 4, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, 4, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
             ui.painter().galley(
                 pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
                 galley,
@@ -553,15 +520,12 @@ impl Browser {
                 let result = self.catalog.refresh();
                 self.catalog.action(result);
             } else {
-                ui.ctx()
-                    .request_repaint_after(at.saturating_duration_since(Instant::now()));
+                ui.ctx().request_repaint_after(at.saturating_duration_since(Instant::now()));
             }
         }
     }
     fn facets(&mut self, ui: &mut Ui) {
-        let height = self
-            .facet_height
-            .clamp(72.0, (ui.available_height() - 150.0).max(72.0));
+        let height = self.facet_height.clamp(72.0, (ui.available_height() - 150.0).max(72.0));
         let mut changed = false;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), height),
@@ -574,11 +538,9 @@ impl Browser {
                         Frame::new()
                             .fill(TILE)
                             .stroke(
-                                self.catalog
-                                    .facet_rank(i)
-                                    .map_or(Stroke::new(1.0, LINE), |rank| {
-                                        Stroke::new(2.0, [ACCENT, PLAYING, RED][rank])
-                                    }),
+                                self.catalog.facet_rank(i).map_or(Stroke::new(1.0, LINE), |rank| {
+                                    Stroke::new(2.0, [ACCENT, PLAYING, RED][rank])
+                                }),
                             )
                             .inner_margin(if self.catalog.facet_rank(i).is_some() {
                                 0
@@ -663,7 +625,11 @@ impl Browser {
                                                 ui.painter(),
                                                 rect.shrink2(vec2(8.0, 0.0)),
                                                 &choice.name,
-                                                if playing { BASE } else { TEXT },
+                                                if playing {
+                                                    BASE
+                                                } else {
+                                                    TEXT
+                                                },
                                                 13.0,
                                                 false,
                                             );
@@ -717,16 +683,16 @@ impl Browser {
     fn meter(&mut self, ui: &mut Ui) {
         let now = Instant::now();
         let elapsed = now.duration_since(self.spectrum_at);
-        let playing = self.catalog.snapshot.state == MC_PLAYBACK_PLAYING;
+        let playing = self.catalog.snapshot.state == ::musikcore::PlaybackState::Playing;
         if elapsed >= Duration::from_millis(45) || self.spectrum.levels.is_empty() {
-            let mut bins = [0.0; 256];
-            let mut rate = 0;
-            let available = playing
-                && unsafe { mc_visualizer_read_spectrum(bins.as_mut_ptr(), bins.len(), &mut rate) }
-                    == MC_OK as mc_result;
+            let frame = if playing {
+                self.catalog.core().visualizers().spectrum().ok()
+            } else {
+                None
+            };
             self.spectrum.update(
                 ui.available_width(),
-                available.then_some((&bins, rate)),
+                frame.as_ref().map(|frame| (&frame.bins, frame.sample_rate_hz)),
                 elapsed.as_secs_f32(),
             );
             self.spectrum_at = now;
@@ -796,11 +762,8 @@ impl Browser {
         );
         let mut column_move = None;
         for (column, rect) in self.cell_rects(header) {
-            let response = ui.interact(
-                rect,
-                Id::unique(("column", column.label())),
-                Sense::click_and_drag(),
-            );
+            let response =
+                ui.interact(rect, Id::unique(("column", column.label())), Sense::click_and_drag());
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, column.label())
             });
@@ -829,7 +792,11 @@ impl Browser {
                         .x
                     + 7.0;
                 let y = rect.center().y;
-                let sign = if self.catalog.descending { 1.0 } else { -1.0 };
+                let sign = if self.catalog.descending {
+                    1.0
+                } else {
+                    -1.0
+                };
                 ui.painter().add(egui::Shape::convex_polygon(
                     vec![
                         pos2(x - 3.0, y - sign * 2.0),
@@ -873,11 +840,8 @@ impl Browser {
         {
             scroll = scroll.vertical_scroll_offset(row as f32 * ROW_HEIGHT);
         }
-        let table_id = Id::unique((
-            "track-list",
-            self.catalog.source_revision(),
-            self.catalog.page,
-        ));
+        let table_id =
+            Id::unique(("track-list", self.catalog.source_revision(), self.catalog.page));
         let table_focus = ui.interact(
             ui.available_rect_before_wrap(),
             table_id,
@@ -896,10 +860,7 @@ impl Browser {
                 )
             });
         }
-        let focus_row = self
-            .selected
-            .filter(|_| table_focus.has_focus())
-            .map(|s| s.0);
+        let focus_row = self.selected.filter(|_| table_focus.has_focus()).map(|s| s.0);
 
         scroll.show_rows(ui, ROW_HEIGHT, count, |ui, range| {
             self.viewport = range.clone();
@@ -919,13 +880,10 @@ impl Browser {
                     );
                     let row = self.catalog.row(index).cloned();
                     let id = self.catalog.ids()[index];
-                    let selected = self
-                        .selected
-                        .is_some_and(|(i, track)| i == index && track == id);
+                    let selected =
+                        self.selected.is_some_and(|(i, track)| i == index && track == id);
                     let playing = self.catalog.playing_in_view() && self.catalog.playing.id == id;
-                    let title = row
-                        .as_ref()
-                        .map_or("Loading track", |row| row.title.as_str());
+                    let title = row.as_ref().map_or("Loading track", |row| row.title.as_str());
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::Role::ListBoxOption,
@@ -935,8 +893,16 @@ impl Browser {
                         )
                     });
                     row_surface(ui, rect, index, selected, playing, response.hovered());
-                    let color = if playing { BASE } else { TEXT };
-                    let muted = if playing { BASE } else { MUTED };
+                    let color = if playing {
+                        BASE
+                    } else {
+                        TEXT
+                    };
+                    let muted = if playing {
+                        BASE
+                    } else {
+                        MUTED
+                    };
                     clipped_text(
                         ui.painter(),
                         Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(30.0, ROW_HEIGHT)),
@@ -1032,7 +998,14 @@ impl Browser {
                         ui.painter().rect_stroke(
                             rect.shrink(0.5),
                             4,
-                            Stroke::new(1.0, if playing { BASE } else { TEXT }),
+                            Stroke::new(
+                                1.0,
+                                if playing {
+                                    BASE
+                                } else {
+                                    TEXT
+                                },
+                            ),
                             egui::StrokeKind::Inside,
                         );
                         if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -1095,32 +1068,30 @@ impl Browser {
                             && drag.page != Page::Library
                             && !self.catalog.writing()
                     };
-                    if let Some(drag) = response
-                        .dnd_hover_payload::<DraggedTrack>()
-                        .filter(|d| allowed(d))
+                    if let Some(drag) =
+                        response.dnd_hover_payload::<DraggedTrack>().filter(|d| allowed(d))
                     {
                         let after = ui.input(|i| {
-                            i.pointer
-                                .hover_pos()
-                                .is_some_and(|p| p.y >= rect.center().y)
+                            i.pointer.hover_pos().is_some_and(|p| p.y >= rect.center().y)
                         });
                         let target = model::insertion_position(drag.row, index, after);
                         if target != drag.row {
-                            let y = if after { rect.bottom() } else { rect.top() };
+                            let y = if after {
+                                rect.bottom()
+                            } else {
+                                rect.top()
+                            };
                             ui.painter().line_segment(
                                 [pos2(rect.left(), y), pos2(rect.right(), y)],
                                 Stroke::new(2.0, ACCENT),
                             );
                         }
                     }
-                    if let Some(drag) = response
-                        .dnd_release_payload::<DraggedTrack>()
-                        .filter(|d| allowed(d))
+                    if let Some(drag) =
+                        response.dnd_release_payload::<DraggedTrack>().filter(|d| allowed(d))
                     {
                         let after = ui.input(|i| {
-                            i.pointer
-                                .hover_pos()
-                                .is_some_and(|p| p.y >= rect.center().y)
+                            i.pointer.hover_pos().is_some_and(|p| p.y >= rect.center().y)
                         });
                         reorder =
                             Some((drag.row, model::insertion_position(drag.row, index, after)));
@@ -1184,27 +1155,13 @@ impl Browser {
         if let Some(drag) = egui::DragAndDrop::payload::<DraggedTrack>(ui.ctx())
             && let Some(pointer) = ui.input(|i| i.pointer.hover_pos())
         {
-            let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                egui::Order::Tooltip,
-                Id::unique("track-drag"),
-            ));
+            let painter = ui
+                .ctx()
+                .layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("track-drag")));
             let rect = Rect::from_min_size(pointer + vec2(12.0, 12.0), vec2(190.0, 30.0));
             painter.rect_filled(rect, 4, PANEL);
-            widgets::glyph(
-                &painter,
-                rect.min + vec2(15.0, 15.0),
-                Icon::Note,
-                ACCENT,
-                0.8,
-            );
-            clipped_text(
-                &painter,
-                rect.shrink2(vec2(32.0, 0.0)),
-                &drag.title,
-                TEXT,
-                12.0,
-                false,
-            );
+            widgets::glyph(&painter, rect.min + vec2(15.0, 15.0), Icon::Note, ACCENT, 0.8);
+            clipped_text(&painter, rect.shrink2(vec2(32.0, 0.0)), &drag.title, TEXT, 12.0, false);
         }
     }
     fn transport(&mut self, ui: &mut Ui) {
@@ -1243,13 +1200,13 @@ impl Browser {
                 }
             }
         }
-        let state = if snapshot.stream == MC_PLAYBACK_STREAM_OPEN_FAILED {
+        let state = if snapshot.stream == ::musikcore::StreamState::OpenFailed {
             "Playback failed"
-        } else if snapshot.stream == MC_PLAYBACK_STREAM_BUFFERING {
+        } else if snapshot.stream == ::musikcore::StreamState::Buffering {
             "Buffering…"
-        } else if snapshot.state == MC_PLAYBACK_PLAYING {
+        } else if snapshot.state == ::musikcore::PlaybackState::Playing {
             "Playing"
-        } else if snapshot.state == MC_PLAYBACK_PAUSED {
+        } else if snapshot.state == ::musikcore::PlaybackState::Paused {
             "Paused"
         } else {
             "Ready to play"
@@ -1289,25 +1246,13 @@ impl Browser {
         job.wrap.max_rows = 2;
         job.wrap.break_anywhere = false;
         let galley = ui.painter().layout_job(job);
-        ui.painter()
-            .with_clip_rect(geometry.metadata.intersect(ui.clip_rect()))
-            .galley(
-                pos2(
-                    geometry.metadata.left(),
-                    geometry.metadata.center().y - galley.size().y / 2.0,
-                ),
-                galley,
-                TEXT,
-            );
-        ui.interact(
-            geometry.status,
-            Id::unique("now-playing-details"),
-            Sense::hover(),
-        )
-        .on_hover_text(format!(
-            "{state}\n{}\n{}\n{}",
-            now.title, now.artist, now.album
-        ));
+        ui.painter().with_clip_rect(geometry.metadata.intersect(ui.clip_rect())).galley(
+            pos2(geometry.metadata.left(), geometry.metadata.center().y - galley.size().y / 2.0),
+            galley,
+            TEXT,
+        );
+        ui.interact(geometry.status, Id::unique("now-playing-details"), Sense::hover())
+            .on_hover_text(format!("{state}\n{}\n{}\n{}", now.title, now.artist, now.album));
 
         ui.scope_builder(
             UiBuilder::new()
@@ -1318,7 +1263,7 @@ impl Browser {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for (command, icon, label, active, primary, width) in [
                     (
-                        MC_PLAYBACK_TOGGLE_SHUFFLE,
+                        ::musikcore::PlaybackCommand::ToggleShuffle,
                         Icon::Shuffle,
                         if snapshot.shuffled {
                             "Shuffle on"
@@ -1330,7 +1275,7 @@ impl Browser {
                         38.0,
                     ),
                     (
-                        MC_PLAYBACK_PREVIOUS,
+                        ::musikcore::PlaybackCommand::Previous,
                         Icon::Previous,
                         "Previous track",
                         false,
@@ -1338,13 +1283,13 @@ impl Browser {
                         38.0,
                     ),
                     (
-                        MC_PLAYBACK_TOGGLE_PAUSE,
-                        if snapshot.state == MC_PLAYBACK_PLAYING {
+                        ::musikcore::PlaybackCommand::TogglePause,
+                        if snapshot.state == ::musikcore::PlaybackState::Playing {
                             Icon::Pause
                         } else {
                             Icon::Play
                         },
-                        if snapshot.state == MC_PLAYBACK_PLAYING {
+                        if snapshot.state == ::musikcore::PlaybackState::Playing {
                             "Pause"
                         } else {
                             "Play"
@@ -1354,7 +1299,7 @@ impl Browser {
                         54.0,
                     ),
                     (
-                        MC_PLAYBACK_NEXT,
+                        ::musikcore::PlaybackCommand::Next,
                         Icon::Next,
                         "Next track",
                         false,
@@ -1362,27 +1307,27 @@ impl Browser {
                         38.0,
                     ),
                     (
-                        MC_PLAYBACK_TOGGLE_REPEAT,
+                        ::musikcore::PlaybackCommand::ToggleRepeat,
                         Icon::Repeat,
                         match snapshot.repeat {
-                            MC_PLAYBACK_REPEAT_TRACK => "Repeat track",
-                            MC_PLAYBACK_REPEAT_LIST => "Repeat queue",
+                            ::musikcore::RepeatMode::Track => "Repeat track",
+                            ::musikcore::RepeatMode::List => "Repeat queue",
                             _ => "Repeat off",
                         },
-                        snapshot.repeat != 0,
+                        snapshot.repeat != ::musikcore::RepeatMode::Off,
                         false,
                         38.0,
                     ),
                 ] {
                     if icon_button(ui, icon, label, active, primary, width).clicked() {
-                        if command == MC_PLAYBACK_TOGGLE_PAUSE
-                            && snapshot.state == MC_PLAYBACK_STOPPED
+                        if command == ::musikcore::PlaybackCommand::TogglePause
+                            && snapshot.state == ::musikcore::PlaybackState::Stopped
                             && self.catalog.count() > 0
                         {
                             self.pending_play =
                                 Some((self.catalog.revision, self.selected.map_or(0, |s| s.0)));
                         } else {
-                            let result = self.catalog.control(command, 0.0);
+                            let result = self.catalog.control(command);
                             self.catalog.action(result);
                         }
                     }
@@ -1390,12 +1335,10 @@ impl Browser {
             },
         );
         ui.scope_builder(
-            UiBuilder::new()
-                .max_rect(geometry.seek)
-                .layout(Layout::left_to_right(Align::Center)),
+            UiBuilder::new().max_rect(geometry.seek).layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.set_clip_rect(geometry.seek.intersect(ui.clip_rect()));
-                let label_width = if snapshot.duration >= 3600.0 {
+                let label_width = if snapshot.duration.unwrap_or(0.0) >= 3600.0 {
                     56.0
                 } else {
                     44.0
@@ -1416,7 +1359,7 @@ impl Browser {
                 clipped_text(
                     ui.painter(),
                     total,
-                    &model::time(snapshot.duration),
+                    &model::time(snapshot.duration.unwrap_or(0.0)),
                     MUTED,
                     12.0,
                     false,
@@ -1431,13 +1374,14 @@ impl Browser {
                         ui,
                         rail.width(),
                         &mut position,
-                        snapshot.duration.max(1.0),
-                        snapshot.duration > 0.0,
+                        snapshot.duration.unwrap_or(0.0).max(1.0),
+                        snapshot.duration.unwrap_or(0.0) > 0.0,
                         "Playback position",
                     )
                     .changed()
                     {
-                        let result = self.catalog.control(MC_PLAYBACK_SET_POSITION, position);
+                        let result =
+                            self.catalog.control(::musikcore::PlaybackCommand::SeekTo(position));
                         self.catalog.action(result);
                     }
                 });
@@ -1449,10 +1393,8 @@ impl Browser {
             pos2(volume.right() - rail_width / 2.0, volume.center().y),
             vec2(rail_width, 24.0),
         );
-        let mute = Rect::from_center_size(
-            pos2(rail.left() - 28.0, volume.center().y),
-            vec2(38.0, 28.0),
-        );
+        let mute =
+            Rect::from_center_size(pos2(rail.left() - 28.0, volume.center().y), vec2(38.0, 28.0));
         ui.scope_builder(UiBuilder::new().max_rect(mute), |ui| {
             if icon_button(
                 ui,
@@ -1461,21 +1403,25 @@ impl Browser {
                 } else {
                     Icon::Volume
                 },
-                if snapshot.muted { "Unmute" } else { "Mute" },
+                if snapshot.muted {
+                    "Unmute"
+                } else {
+                    "Mute"
+                },
                 snapshot.muted,
                 false,
                 38.0,
             )
             .clicked()
             {
-                let result = self.catalog.control(MC_PLAYBACK_TOGGLE_MUTE, 0.0);
+                let result = self.catalog.control(::musikcore::PlaybackCommand::ToggleMute);
                 self.catalog.action(result);
             }
         });
         ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| {
             let mut value = snapshot.volume;
             if widgets::slider(ui, rail.width(), &mut value, 1.0, true, "Volume").changed() {
-                let result = self.catalog.control(MC_PLAYBACK_SET_VOLUME, value);
+                let result = self.catalog.control(::musikcore::PlaybackCommand::SetVolume(value));
                 self.catalog.action(result);
             }
         });
@@ -1504,17 +1450,14 @@ impl Browser {
             self.catalog.update_player();
             self.player_at = now;
         }
-        if self.catalog.snapshot.state == MC_PLAYBACK_PLAYING {
+        if self.catalog.snapshot.state == ::musikcore::PlaybackState::Playing {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         if now.duration_since(self.visualizer_at) >= Duration::from_millis(400) {
-            unsafe { mc_visualizer_is_visible(&mut self.visualizer_active) };
+            self.visualizer_active =
+                self.catalog.core().visualizers().is_visible().unwrap_or(false);
             self.visualizer_at = now;
-            let mut eq = mc_equalizer_state {
-                struct_size: size_of::<mc_equalizer_state>() as u32,
-                ..Default::default()
-            };
-            if unsafe { mc_equalizer_get_state(&mut eq) } == MC_OK as mc_result {
+            if let Ok(eq) = self.catalog.core().equalizer().state() {
                 self.eq_enabled = eq.enabled;
             }
         }
@@ -1533,25 +1476,21 @@ impl Browser {
         let available = ui.available_rect_before_wrap();
         egui::Panel::bottom("transport")
             .exact_size(crate::geometry::TRANSPORT_HEIGHT)
-            .frame(
-                Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(14, 6)),
-            )
+            .frame(Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(14, 6)))
             .show(ui, |ui| self.transport(ui));
         let narrow = available.width() < 820.0;
         if !self.sidebar_chosen {
-            self.sidebar_width = if narrow { 154.0 } else { 214.0 };
+            self.sidebar_width = if narrow {
+                154.0
+            } else {
+                214.0
+            };
         }
         let panel = egui::Panel::left("navigation")
             .default_size(self.sidebar_width)
             .size_range(144.0..=420.0_f32.min(available.width() - 360.0))
             .resizable(true)
-            .frame(
-                Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(11, 14)),
-            )
+            .frame(Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(11, 14)))
             .show(ui, |ui| self.sidebar(ui));
         let new_width = panel.response.rect.width();
         if (new_width - self.sidebar_width).abs() > 2.0 {
@@ -1560,8 +1499,16 @@ impl Browser {
         }
         egui::CentralPanel::default()
             .frame(Frame::new().fill(BASE).inner_margin(egui::Margin {
-                left: if narrow { 16 } else { 24 },
-                right: if narrow { 8 } else { 16 },
+                left: if narrow {
+                    16
+                } else {
+                    24
+                },
+                right: if narrow {
+                    8
+                } else {
+                    16
+                },
                 top: 12,
                 bottom: 8,
             }))

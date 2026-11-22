@@ -1,33 +1,165 @@
-# musikcore Rust bindings
+# musikcore for Rust
 
-This crate contains bindgen-generated declarations in `musikcore::ffi` and the
-initial `Engine` wrapper. It depends on the installed public C ABI, not private
-C++ headers, and has no UI framework dependency. The surface is experimental:
-raw handles and many operations still require explicit unsafe calls.
+This crate provides safe Rust access to musikcore's public C API. It has no UI
+framework or async runtime dependency. `musikcore::ffi` remains available when
+an operation needs direct C interoperability.
 
-`Engine` owns a native context and optional URI player on its creating thread.
-It is neither Clone nor Copy, and raw handle storage prevents Send/Sync. Call
-`dispatch` from the owner thread. `Wake::Thread` signals a parked thread;
-`Wake::Callback` accepts a thread-safe host-loop signal. The callback must not
-dispatch or destroy services, and must not panic across the native boundary.
+## Start a runtime
 
-The egui example owns the application-specific query cache, completion inbox,
-artwork, and UI state. These have not been promoted into a reusable safe API.
-See [SDK observations](SDK-NOTES.md) for decisions and remaining wrapper work.
+All engine services are enabled by default. A service selection is fixed when
+its context is created, and musikcore adds required dependencies automatically.
+For example, playback enables catalog and plugin services, but not indexing.
 
-## Native SDK and linking
+```rust,no_run
+use musikcore::{Context, Services};
+
+let mut musikcore = Context::builder()
+    .plugin_directory(musikcore::default_plugin_directory())
+    .services(Services::PLAYBACK | Services::INDEXER)
+    .start_local(true)
+    .build()?;
+
+musikcore.dispatch()?;
+musikcore.close()?;
+# Ok::<(), musikcore::Error>(())
+```
+
+`start_local(true)` opens the local catalog without connecting the saved remote.
+`Services::NONE` starts only request processing: callers can open a local database
+identity or connect an explicit `RemoteSession` themselves. `Services::PLUGINS`
+is enough for a standalone URI `Player`, with no catalog or indexer.
+
+## Submit work and receive results
+
+Async methods return `Result<Request>`. Rejected submissions return an error
+immediately and never invoke the callback. Accepted callbacks run exactly once
+on `Context::dispatch`, or while the context shuts down. They receive an owned
+`Result<T>` rather than native pointers or callback-scoped diagnostics.
+
+```rust,no_run
+use musikcore::{Context, Search, TrackRange};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+let mut musikcore = Context::builder()
+    .plugin_directory(musikcore::default_plugin_directory())
+    .start_local(true)
+    .build()?;
+let library = musikcore.library()?;
+let completed = Rc::new(RefCell::new(None));
+let output = completed.clone();
+
+let request = library.query(
+    &musikcore,
+    "Björk",
+    TrackRange { fields: &["title", "artist"], ..Default::default() },
+    move |result| *output.borrow_mut() = Some(result),
+)?;
+
+while !request.is_finished() {
+    musikcore.dispatch()?;
+    if !request.is_finished() {
+        std::thread::park_timeout(Duration::from_millis(10));
+    }
+}
+
+let page = completed.borrow_mut().take().unwrap()?;
+for row in page.rows() {
+    if let Some(title) = row.get_named("title")? {
+        println!("{title}");
+    }
+}
+musikcore.close()?;
+# Ok::<(), musikcore::Error>(())
+```
+
+The default wake hook unparks the creating thread. UI hosts can supply
+`Wake::Callback` to signal their event loop. The hook may run on native workers:
+it should only wake the owner, without dispatching or destroying the runtime.
+
+Dropping a `Request` leaves work scheduled. Call `cancel()` explicitly when its
+result is no longer needed. Cancellation still produces a terminal callback.
+`InFlight` means a mutation has reached its backend; `OutcomeUnknown` means a
+remote write may have applied, so reread before retrying it.
+
+## Ownership and threads
+
+- `Context` and native handle owners are move-only and stay on their creating
+  thread. They do not implement `Clone`, `Copy`, `Send`, or `Sync`.
+- `TrackResult` preserves membership, order, and duplicates. Reading it fetches
+  current metadata, including missing values for removed tracks.
+- `TrackPage` owns its strings independently of its context. `TrackRow` and
+  returned `&str` values cannot outlive the page. Missing text is `None`;
+  explicitly empty text is `Some("")`. Multivalue metadata remains available.
+- Callback-scoped lists and artwork are copied into owned Rust values. Page
+  strings and queue IDs can be read without copying.
+- A remote session has its own lifetime. Opened catalogs retain their original
+  connection generation and become unusable after that generation disconnects.
+- `ContextEvents` and `Indexer` can be stored beside their context without
+  self-references. Dropping them unsubscribes while that context is running.
+  Context shutdown retires delivery first; later indexer calls return `Closed`.
+  Retired views never act on a replacement runtime.
+- Playback handles may outlive context shutdown. Their operations then return
+  `NotFound`; retained result pages remain readable.
+- Rust callback panics are caught before returning into C and resume after the
+  native dispatch/shutdown call returns. Implicit context destruction propagates
+  a queued panic after releasing the runtime, unless already unwinding.
+- Explicit `close` reports teardown errors. An unexpected native refusal during
+  `Drop` aborts instead of freeing callback storage still used by native code.
+
+Each subsystem uses Rust names and values: for example `RemoteState::Connected`,
+`PlaybackCommand::SeekTo(seconds)`, and `PreferenceValue::Text(String)`. C names,
+struct sizes, union members, and sentinel values remain in the raw module.
+
+## Available surfaces
+
+The safe layer covers contexts and service selection; requests and cancellation;
+local and remote libraries; searches, categories, facets, albums, artwork and
+playlists; track references and metadata pages; catalog playback and queue edits;
+URI players; indexing; preferences; output; equalizer; plugin configuration;
+server configuration; runtime paths; locale lookup; spectrum/native visualizer
+controls; logging; and lyrics/Last.fm requests.
+
+`EventSource<T>` and `Subscription<T>` also expose the synchronous C event
+mechanism with typed events and automatic cleanup. They are separate from the
+context dispatcher. The C delivery-scope functions are implementation hooks for
+cross-language subscriptions; Rust callers use publish rather than pairing them
+manually.
+
+The egui example uses the safe layer throughout, including catalog operations,
+settings, playback, and observers. It has no direct musikcore FFI calls. Its
+platform Keychain integration still uses Apple's APIs. UI filters, viewport
+caches, credentials, and artwork textures stay in the example. Built-in strings
+are available as Rust `&str` constants in `track_fields` and `preference_keys`.
+
+## Build, docs, and checks
 
 By default build.rs reads `../sdk`, staged by `../script/stage-sdk-macos.js`.
-Set `MUSIKCORE_SDK` for another prefix. Bindings are generated in Cargo OUT_DIR;
-no generated declarations or native binaries are committed.
+Set `MUSIKCORE_SDK` to choose another prefix. Generated declarations and native
+artifacts stay outside version control. On macOS an executable reads
+`DEP_MUSIKCORE_RUNTIME_DIR` in its build.rs to add a development rpath; see the
+example's build script. This is SDK staging, not standalone app packaging.
 
-The crate declares `links = "musikcore"` and publishes `runtime_dir` build
-metadata. On macOS a dependent executable can read
-`DEP_MUSIKCORE_RUNTIME_DIR` in its build.rs to add the development runtime rpath;
-[the example build script](../example/build.rs) shows the complete setup. Native
-link arguments from a library crate do not automatically propagate to its
-consumers. This is SDK staging, not standalone application packaging.
+From `rust/`:
 
-Run `cargo test --locked -p musikcore` from the workspace to validate that the
-crate loads the native library independently of the GUI. That test requests no
-runtime services and does not access user preferences or a music database.
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked -p musikcore
+cargo doc --locked --no-deps -p musikcore --open
+node example/tests/scripts/check.js
+```
+
+Maintained public APIs require Rustdoc comments. `rustfmt.toml` defines formatting
+for both bindings and the example.
+
+Tests cover native rejection cleanup, exactly-once completions, cancellation,
+shutdown, callback/wakeup panics, thread and page lifetimes, copied diagnostics,
+Unicode/missing/empty/multivalue metadata, ordered duplicates, real plugins,
+WAV indexing and silent playback, queue revisions, settings validation, and
+an authenticated loopback remote. Service-backed tests launch a child with a
+private profile under `build/`; they never use the user's collection. The small
+metadata fixtures use the `sqlite3` command. No external server or network
+service is required; live lyrics/Last.fm provider responses are not tested.
+
+Validation currently targets the staged macOS SDK. Linux and Windows parity
+remain separate work.

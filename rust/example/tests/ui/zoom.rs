@@ -7,18 +7,11 @@ use eframe::egui::{self, Event, Key, Modifiers, Rect, Vec2};
 zoom factor changes the next pass's content rectangle and pixels-per-point. */
 fn frame(ctx: &egui::Context, events: Vec<Event>, window: Vec2) -> Rect {
     let mut input = egui::RawInput {
-        screen_rect: Some(Rect::from_min_size(
-            egui::Pos2::ZERO,
-            window / ctx.zoom_factor(),
-        )),
+        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, window / ctx.zoom_factor())),
         events,
         ..Default::default()
     };
-    input
-        .viewports
-        .get_mut(&egui::ViewportId::ROOT)
-        .unwrap()
-        .native_pixels_per_point = Some(2.0);
+    input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(2.0);
     let mut content = Rect::NOTHING;
     let mut output = ctx.run_ui(input, |ui| {
         content = ui.max_rect();

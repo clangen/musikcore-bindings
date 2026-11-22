@@ -1,11 +1,11 @@
 # musikcore bindings
 
 Language bindings and runnable examples for musikcore's public C API. The Rust
-work is experimental infrastructure; it is not a complete safe SDK.
+API is experimental, with safe wrappers, raw interoperability, and native tests.
 
 ```text
 rust/
-  bindings/    musikcore library crate: generated C declarations and thin wrappers
+  bindings/    musikcore library crate: generated C declarations and idiomatic safe APIs
   example/     musikcube egui application and its tests
   script/      native SDK staging
   sdk/         ignored native headers, runtime, and plugins
@@ -42,10 +42,13 @@ node example/tests/scripts/check.js
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 ```
 
-The first command includes a standalone native-link/lifecycle test for the
-bindings. The script additionally indexes isolated tagged audio, exercises the
+The first command covers the binding contracts and an isolated native runtime,
+including real plugins, playback, and authenticated loopback remote queries. The script additionally indexes isolated tagged audio, exercises the
 SDK, runs a loopback server, and drives the example UI.
 
 See [the binding crate](rust/bindings/README.md) for the current API boundary and
 [the example](rust/example/README.md) for application behavior and captures.
 macOS is currently validated; native Linux/Windows validation remains separate.
+
+Each language/runtime has its own directory containing `bindings/` and `example/`.
+See [binding guidance](AGENTS.md) and the [Rust API guide](rust/bindings/README.md).
