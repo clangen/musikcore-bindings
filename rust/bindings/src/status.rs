@@ -39,7 +39,7 @@ pub enum LibraryConnectionError {
     None,
     /// The operation or connection failed.
     Failed,
-    /// The Rust owner has stopped or closed its native runtime.
+    /// The remote connection closed.
     Closed,
     /// The server rejected the password.
     InvalidPassword,

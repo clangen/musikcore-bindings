@@ -24,6 +24,11 @@ musikcore.close()?;
 # Ok::<(), musikcore::Error>(())
 ```
 
+Metadata budgets are also fixed at creation. Use
+`.query_limits(QueryLimits { max_rows: 4096, max_fields: 96, ..Default::default() })`
+to permit larger pages or wider projections. Defaults are 100 rows per page,
+1000 maximum rows, and 64 keys; zero selects the native default for a field.
+
 `start_local(true)` opens the local catalog without connecting the saved remote.
 `Services::NONE` starts only request processing: callers can open a local database
 identity or connect an explicit `RemoteSession` themselves. `Services::PLUGINS`
@@ -72,7 +77,8 @@ musikcore.close()?;
 # Ok::<(), musikcore::Error>(())
 ```
 
-The default wake hook unparks the creating thread. UI hosts can supply
+The default wake hook unparks the thread that calls build, even if the builder
+was configured on another thread. UI hosts can supply
 `Wake::Callback` to signal their event loop. The hook may run on native workers:
 it should only wake the owner, without dispatching or destroying the runtime.
 
@@ -96,7 +102,8 @@ remote write may have applied, so reread before retrying it.
   connection generation and become unusable after that generation disconnects.
 - `ContextEvents` and `Indexer` can be stored beside their context without
   self-references. Dropping them unsubscribes while that context is running.
-  Context shutdown retires delivery first; later indexer calls return `Closed`.
+  Context shutdown unsubscribes before delivering terminal request callbacks,
+  so those callbacks can safely release views. Later indexer calls return `Closed`.
   Retired views never act on a replacement runtime.
 - Playback handles may outlive context shutdown. Their operations then return
   `NotFound`; retained result pages remain readable.

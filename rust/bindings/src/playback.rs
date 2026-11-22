@@ -88,7 +88,7 @@ impl StreamState {
 pub enum RepeatMode {
     /// Do not repeat.
     Off,
-    /// The current track or a track-related change.
+    /// Repeat the current track.
     Track,
     /// The whole queue.
     List,
@@ -131,10 +131,32 @@ impl TrackAction {
     }
 }
 
+/// Where to insert an ordered selection without replacing the queue.
+/// To replace the queue and start playback, use Playback::play instead.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InsertPosition {
+    /// Insert after the retained row, or append when no row is retained.
+    PlayNext,
+    /// Insert at the end of the queue.
+    Append,
+    /// Insert at the beginning of the queue.
+    Prepend,
+}
+
+impl InsertPosition {
+    fn raw(self) -> u32 {
+        match self {
+            Self::PlayNext => ffi::MC_PLAYBACK_TRACK_PLAY_NEXT,
+            Self::Append => ffi::MC_PLAYBACK_TRACK_APPEND,
+            Self::Prepend => ffi::MC_PLAYBACK_TRACK_PREPEND,
+        }
+    }
+}
+
 /// A change to reread after dispatch. Repeated events may coalesce.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlaybackEvent {
-    /// The current track or a track-related change.
+    /// The active or buffering track changed.
     Track,
     /// Transport state changed.
     State,
@@ -377,10 +399,10 @@ impl Playback {
             ffi::mc_playback_hot_swap_queue(self.handle.raw, tracks.raw, row)
         })
     }
-    /// Insert ordered tracks. PlayNow is not a supported insertion action.
-    pub fn insert(&mut self, tracks: &TrackResult, action: TrackAction) -> Result<()> {
+    /// Insert ordered tracks without replacing the queue or starting playback.
+    pub fn insert(&mut self, tracks: &TrackResult, position: InsertPosition) -> Result<()> {
         check("insert", unsafe {
-            ffi::mc_playback_insert_result(self.handle.raw, tracks.raw, action.raw())
+            ffi::mc_playback_insert_result(self.handle.raw, tracks.raw, position.raw())
         })
     }
     /// Play a row in this snapshot. Stale snapshots return StaleSnapshot.
@@ -458,9 +480,9 @@ impl PlayQueue {
 pub enum ReplayGain {
     /// Do not apply replay gain normalization.
     Disabled,
-    /// The current track or a track-related change.
+    /// Normalize using each track's replay gain.
     Track,
-    /// Album grouping or album order.
+    /// Normalize using the album's replay gain.
     Album,
     /// An unrecognized native value, retained for diagnostics and forward compatibility.
     Unknown(u32),

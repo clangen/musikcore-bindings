@@ -1,11 +1,13 @@
 /* real services run in a child so environment/profile selection precedes all
 native initialization and cannot affect the parent test runner or user's data. */
+mod support;
+
 use musikcore::*;
 use std::{
     cell::RefCell,
     net::TcpListener,
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -70,32 +72,16 @@ fn runtime_contracts() {
         r#"{"websocket_server_enabled":false,"http_server_enabled":false}"#,
     )
     .unwrap();
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "runtime_contracts", "--nocapture"])
-        .env("MUSIKCORE_RUST_TEST_CHILD", &profile)
-        .env("XDG_CONFIG_HOME", &profile)
-        .env("MUSIKCUBE_GUI_CONFIG", &profile)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-
-    /* native teardown bugs can block below Rust's bounded dispatch waits.
-    a process watchdog turns that into a diagnostic instead of a stuck suite. */
-    let deadline = Instant::now() + Duration::from_secs(90);
-    let mut timed_out = false;
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            timed_out = true;
-            let _ = child.kill();
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let result = child.wait_with_output().unwrap();
+    let result = support::child_output(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "runtime_contracts", "--nocapture"])
+            .env("MUSIKCORE_RUST_TEST_CHILD", &profile)
+            .env("XDG_CONFIG_HOME", &profile)
+            .env("MUSIKCUBE_GUI_CONFIG", &profile),
+    );
     std::fs::remove_dir_all(&profile).unwrap();
     assert!(
-        !timed_out && result.status.success(),
+        result.status.success(),
         "{}\n{}",
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
@@ -270,6 +256,11 @@ fn exercise(profile: &Path) {
     playback.move_row(&queue, 0, 2).unwrap();
     assert_eq!(playback.remove_row(&queue, 0).unwrap_err().kind, ErrorKind::StaleSnapshot);
     assert!(!playback.queue().unwrap().same_rows(&queue));
+    /* typed insertion positions exclude the unsupported PlayNow combination. */
+    playback.insert(&tracks, InsertPosition::Append).unwrap();
+    playback.insert(&tracks, InsertPosition::Prepend).unwrap();
+    playback.insert(&tracks, InsertPosition::PlayNext).unwrap();
+    assert_eq!(playback.queue().unwrap().ids().len(), 6);
     playback.play(&tracks, 0).unwrap();
     until(&context, || playback.snapshot().unwrap().state == PlaybackState::Playing);
     assert_eq!(playback.current_track().unwrap().id(), id);

@@ -93,11 +93,11 @@ impl SearchMode {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Sort {
     #[default]
-    /// Album grouping or album order.
+    /// Sort by album, preserving grouped album boundaries.
     Album,
     /// Track title order.
     Title,
-    /// Artist grouping or artist order.
+    /// Sort by artist.
     Artist,
     /// Sort by added, lowest or earliest first.
     DateAddedAscending,
@@ -119,9 +119,9 @@ pub enum Sort {
     PlayCountAscending,
     /// Sort by play count, highest or latest first.
     PlayCountDescending,
-    /// Genre grouping or genre order.
+    /// Sort by genre.
     Genre,
-    /// Track duration order.
+    /// Sort by track duration.
     Duration,
 }
 
@@ -191,11 +191,11 @@ impl LibraryKind {
 /// A browse column. Constraints intersect when listing other columns.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Facet {
-    /// Genre grouping or genre order.
+    /// Browse genre choices.
     Genre,
-    /// Artist grouping or artist order.
+    /// Browse artist choices.
     Artist,
-    /// Album grouping or album order.
+    /// Browse album choices.
     Album,
 }
 

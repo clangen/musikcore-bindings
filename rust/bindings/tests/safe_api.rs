@@ -1,3 +1,5 @@
+mod support;
+
 /* these tests use service-free contexts and a private SQLite fixture. they
 exercise the installed C ABI without starting plugins or reading user settings. */
 use musikcore::{
@@ -438,4 +440,160 @@ fn async_failure_keeps_operation_and_copies_diagnostic_before_callback_returns()
     assert_eq!(error.operation, "search tracks");
     assert!(!error.message.is_empty());
     assert!(error.native_code.is_some());
+}
+
+#[test]
+fn shutdown_completion_can_drop_event_views() {
+    /* isolate the historical abort: a callback owning the subscription must
+    release it safely during explicit shutdown, close, and implicit Drop. */
+    const CHILD: &str = "MUSIKCORE_SHUTDOWN_VIEW_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let result = support::child_output(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "shutdown_completion_can_drop_event_views", "--nocapture"])
+                .env(CHILD, "1"),
+        );
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    for teardown in 0..3 {
+        let mut context = Context::builder().services(Services::NONE).build().unwrap();
+        let events = context.events().unwrap();
+        let request =
+            fixture.library().search(&context, Search::default(), move |_| drop(events)).unwrap();
+        match teardown {
+            0 => context.shutdown().unwrap(),
+            1 => context.close().unwrap(),
+            _ => drop(context),
+        }
+        assert!(request.is_finished());
+    }
+}
+
+#[test]
+fn moved_builder_wakes_the_thread_that_builds_the_context() {
+    /* configure on one thread and build on another. the native observer's
+    initial wake must leave a park token for the owner, not the builder thread. */
+    let _lock = runtime();
+    let builder = Context::builder().services(Services::NONE);
+    let elapsed = std::thread::spawn(move || {
+        let context = builder.build().unwrap();
+        let mut remote = RemoteSession::new(RemoteOptions {
+            host: "127.0.0.1",
+            ..Default::default()
+        })
+        .unwrap();
+        remote.set_observer(&context, |_| {}).unwrap();
+        let start = Instant::now();
+        std::thread::park_timeout(Duration::from_millis(300));
+        start.elapsed()
+    })
+    .join()
+    .unwrap();
+    assert!(
+        elapsed < Duration::from_millis(150),
+        "owner did not receive its wake token: {elapsed:?}"
+    );
+}
+
+#[test]
+fn query_limits_control_page_defaults_and_projection_budgets() {
+    /* applications can increase native budgets through safe Rust, rather
+    than dropping to raw context creation for large pages or wide metadata. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Context::builder()
+        .services(Services::NONE)
+        .query_limits(musikcore::QueryLimits {
+            default_rows: 1,
+            max_rows: 2048,
+            max_fields: 65,
+        })
+        .build()
+        .unwrap();
+    let library = fixture.library();
+    let page = Rc::new(RefCell::new(None));
+    let out = page.clone();
+    let request = library
+        .query(&context, "", TrackRange::default(), move |value| {
+            *out.borrow_mut() = Some(value.unwrap())
+        })
+        .unwrap();
+    until(&context, || request.is_finished());
+    assert_eq!(page.borrow_mut().take().unwrap().len(), 1);
+    let keys = vec!["title"; 65];
+    let out = page.clone();
+    let request = library
+        .query(
+            &context,
+            "",
+            TrackRange {
+                limit: 2048,
+                fields: &keys,
+                ..Default::default()
+            },
+            move |value| *out.borrow_mut() = Some(value.unwrap()),
+        )
+        .unwrap();
+    until(&context, || request.is_finished());
+    let page = page.borrow_mut().take().unwrap();
+    assert_eq!(page.len(), 2);
+    assert_eq!(page.field_count(), 65);
+    assert!(
+        library
+            .query(
+                &context,
+                "",
+                TrackRange {
+                    limit: 2049,
+                    ..Default::default()
+                },
+                |_| panic!("over-budget query accepted")
+            )
+            .is_err()
+    );
+    drop(context);
+    let error = Context::builder()
+        .services(Services::NONE)
+        .query_limits(musikcore::QueryLimits {
+            max_rows: usize::MAX,
+            ..Default::default()
+        })
+        .build()
+        .err()
+        .unwrap();
+    assert_eq!(error.kind, ErrorKind::InvalidArgument);
+}
+
+#[test]
+fn reentrant_dispatch_preserves_live_service_subscriptions() {
+    /* rejecting a nested owner-thread dispatch must leave observer storage
+    and registrations intact for the next accepted event-loop turn. */
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let context = Rc::new(Context::builder().services(Services::NONE).build().unwrap());
+    let events = context.events().unwrap();
+    let nested = context.clone();
+    let request = fixture
+        .library()
+        .search(&context, Search::default(), move |_| {
+            assert_eq!(nested.dispatch().unwrap_err().kind, ErrorKind::Busy);
+        })
+        .unwrap();
+    until(&context, || request.is_finished());
+    context.set_library(Some(&fixture.library())).unwrap();
+    context.dispatch().unwrap();
+    assert!(
+        events
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, musikcore::ContextEvent::LibraryChanged { .. }))
+    );
 }

@@ -108,6 +108,28 @@ pub(crate) struct State {
     pub(crate) indexer_open: Cell<bool>,
     pub(crate) events_open: Cell<bool>,
     pub(crate) running: Cell<bool>,
+    dispatching: Cell<bool>,
+}
+
+/* keep reentrant teardown from retiring live registrations. reset before
+resuming a user panic so a caught callback panic leaves the runtime usable. */
+struct DispatchGuard<'a>(&'a Cell<bool>);
+impl<'a> DispatchGuard<'a> {
+    fn enter(active: &'a Cell<bool>) -> Result<Self> {
+        if active.replace(true) {
+            return Err(Error::binding(
+                ErrorKind::Busy,
+                "enter dispatcher",
+                "dispatch or shutdown is already active",
+            ));
+        }
+        Ok(Self(active))
+    }
+}
+impl Drop for DispatchGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
 }
 
 /* views do not retain the runtime. shutdown retires their native callbacks
@@ -135,6 +157,29 @@ pub struct Context {
     pub(crate) logs: Box<RefCell<Vec<crate::LogEntry>>>,
 }
 
+/// Per-context metadata query budgets. Zero selects the native default for
+/// that field. Values must fit a signed 32-bit C option. A default row count
+/// above max_rows is capped by the native engine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QueryLimits {
+    /// Rows returned when a query uses limit zero.
+    pub default_rows: usize,
+    /// Largest accepted row limit for one metadata request.
+    pub max_rows: usize,
+    /// Largest accepted metadata key count for one request.
+    pub max_fields: usize,
+}
+
+impl Default for QueryLimits {
+    fn default() -> Self {
+        Self {
+            default_rows: ffi::MC_TRACK_QUERY_DEFAULT_LIMIT as usize,
+            max_rows: ffi::MC_TRACK_QUERY_MAX_LIMIT as usize,
+            max_fields: ffi::MC_TRACK_QUERY_MAX_FIELDS as usize,
+        }
+    }
+}
+
 /// Configures a runtime without exposing C struct sizes or pointer lifetimes.
 /// All services are enabled by default. Use `Services::NONE` for externally
 /// owned libraries and remote sessions; this never starts a local catalog.
@@ -143,7 +188,8 @@ pub struct ContextBuilder<'a> {
     plugins: Option<&'a Path>,
     start_local: bool,
     logging: bool,
-    wake: crate::Wake,
+    wake: Option<crate::Wake>,
+    limits: QueryLimits,
 }
 
 impl Default for ContextBuilder<'_> {
@@ -153,12 +199,19 @@ impl Default for ContextBuilder<'_> {
             plugins: None,
             start_local: false,
             logging: false,
-            wake: crate::Wake::Thread(std::thread::current()),
+            wake: None,
+            limits: QueryLimits::default(),
         }
     }
 }
 
 impl<'a> ContextBuilder<'a> {
+    /// Set metadata page and projection limits before creating the runtime.
+    pub fn query_limits(mut self, limits: QueryLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
     /// Enable runtime diagnostics collected by Context::take_logs after dispatch.
     pub fn logging(mut self, enabled: bool) -> Self {
         self.logging = enabled;
@@ -182,14 +235,14 @@ impl<'a> ContextBuilder<'a> {
     }
     /// Choose how native workers signal your host event loop.
     pub fn wake(mut self, wake: crate::Wake) -> Self {
-        self.wake = wake;
+        self.wake = Some(wake);
         self
     }
     /// Create the runtime on this thread. A second live context returns Busy.
     pub fn build(self) -> Result<Context> {
         let panics = Panics::default();
         let mut signal = Box::new(Signal {
-            wake: self.wake,
+            wake: self.wake.unwrap_or_else(|| crate::Wake::Thread(std::thread::current())),
             panics: panics.clone(),
         });
         let mut logs = Box::new(RefCell::new(Vec::new()));
@@ -215,12 +268,24 @@ impl<'a> ContextBuilder<'a> {
         } else {
             0
         };
+        let option = |value: usize| {
+            i32::try_from(value).map_err(|_| {
+                Error::binding(
+                    ErrorKind::InvalidArgument,
+                    "create context",
+                    "query limits must fit a signed 32-bit value",
+                )
+            })
+        };
         let options = ffi::mc_context_options {
             struct_size: size_of::<ffi::mc_context_options>() as u32,
             services: self.services.0,
             requested_abi_version: crate::ABI_VERSION,
             plugin_directory: text(plugins.unwrap_or_default())?,
             flags,
+            track_query_default_limit: option(self.limits.default_rows)?,
+            track_query_max_limit: option(self.limits.max_rows)?,
+            track_query_max_fields: option(self.limits.max_fields)?,
             log: if self.logging {
                 Some(crate::logging::receive)
             } else {
@@ -229,7 +294,6 @@ impl<'a> ContextBuilder<'a> {
             log_user_data: ptr::from_mut(logs.as_mut()).cast(),
             wakeup: Some(wake),
             wakeup_user_data: ptr::from_mut(signal.as_mut()).cast(),
-            ..Default::default()
         };
         let mut handle = ptr::null_mut();
         let mut error = ptr::null_mut();
@@ -248,6 +312,7 @@ impl<'a> ContextBuilder<'a> {
                 indexer_open: Cell::new(false),
                 events_open: Cell::new(false),
                 running: Cell::new(true),
+                dispatching: Cell::new(false),
             }),
             _signal: signal,
             logs,
@@ -277,36 +342,65 @@ impl Context {
     /// unwinding here only after its native call stack has returned.
     pub fn dispatch(&self) -> Result<()> {
         dispatch_boundary("dispatch")?;
-
         self.ensure_running()?;
-
+        let dispatch = DispatchGuard::enter(&self.state.dispatching)?;
         let result = check("dispatch", unsafe { ffi::mc_context_dispatch(self.as_raw()) });
+        drop(dispatch);
         self.state.panics.resume();
         result
     }
+
     /// Stop services and settle accepted requests. Owned result pages remain readable.
     pub fn shutdown(&mut self) -> Result<()> {
         dispatch_boundary("shutdown")?;
-
+        let dispatch = self.prepare_shutdown()?;
         let result = check("shutdown", unsafe { ffi::mc_context_shutdown(self.as_raw()) });
-        if result.is_ok() {
-            self.state.running.set(false);
-        }
+        drop(dispatch);
         self.state.panics.resume();
         result
     }
+
     /// Close explicitly to observe shutdown errors. Repeated closes succeed.
     pub fn close(&mut self) -> Result<()> {
         dispatch_boundary("close")?;
-
+        let dispatch = self.prepare_shutdown()?;
         let mut handle = self.as_raw();
         let result = check("destroy context", unsafe { ffi::mc_context_destroy(&mut handle) });
         self.state.handle.set(handle);
-        if result.is_ok() {
-            self.state.running.set(false);
-        }
+        drop(dispatch);
         self.state.panics.resume();
         result
+    }
+
+    fn prepare_shutdown(&self) -> Result<DispatchGuard<'_>> {
+        let dispatch = DispatchGuard::enter(&self.state.dispatching)?;
+        if !self.state.running.get() {
+            return Ok(dispatch);
+        }
+
+        /* native shutdown delivers accepted completions after stopping starts.
+        retire observers first, while unsubscription is still accepted, so a
+        completion can drop a view without freeing pending callback storage. */
+        if self.state.events_open.get() {
+            check("retire library observer", unsafe {
+                ffi::mc_context_set_library_changed_callback(self.as_raw(), None, ptr::null_mut())
+            })?;
+            check("retire playlist observer", unsafe {
+                ffi::mc_context_set_playlist_changed_callback(self.as_raw(), None, ptr::null_mut())
+            })?;
+            check("retire equalizer observer", unsafe {
+                ffi::mc_context_set_equalizer_changed_callback(self.as_raw(), None, ptr::null_mut())
+            })?;
+            self.state.events_open.set(false);
+        }
+        if self.state.indexer_open.get() {
+            check("retire indexer observer", unsafe {
+                ffi::mc_indexer_set_callback(self.as_raw(), None, ptr::null_mut())
+            })?;
+            self.state.indexer_open.set(false);
+        }
+        self.state.running.set(false);
+        Ok(dispatch)
     }
 
     pub(crate) fn ensure_running(&self) -> Result<()> {
@@ -365,11 +459,15 @@ impl Drop for Context {
         /* safe Rust cannot move this runtime to another thread or release it
         during a borrowed dispatch. an unexpected native refusal must not free
         callback storage still referenced by native workers. */
+        let Ok(dispatch) = self.prepare_shutdown() else {
+            std::process::abort();
+        };
         let mut handle = self.as_raw();
         if unsafe { ffi::mc_context_destroy(&mut handle) } != 0 {
             std::process::abort();
         }
         self.state.handle.set(ptr::null_mut());
+        drop(dispatch);
 
         if !std::thread::panicking() {
             self.state.panics.resume();

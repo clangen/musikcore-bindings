@@ -17,7 +17,7 @@ use std::{
 pub enum Scan {
     /// All configured scan sources.
     All,
-    /// The host's local catalog or local scan paths.
+    /// Scan the configured local folders.
     Local,
     /// Rebuild the local index.
     Rebuild,
@@ -55,9 +55,9 @@ pub enum IndexerEvent {
     Started(i32),
     /// Scan progress; carries its processed item count.
     Progress(i32),
-    /// Playback or a scan has completed.
+    /// A scan finished; carries the number of processed items.
     Finished(i32),
-    /// The request completed with cancellation.
+    /// A scan was cancelled; carries the number of processed items.
     Cancelled(i32),
     /// An unrecognized native value, retained for diagnostics and forward compatibility.
     Unknown(u32, i32),

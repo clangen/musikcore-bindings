@@ -29,7 +29,7 @@ mod resources;
 mod server;
 mod status;
 
-pub use context::{Context, ContextBuilder, Request, Services};
+pub use context::{Context, ContextBuilder, QueryLimits, Request, Services};
 pub use equalizer::{EQUALIZER_BAND_COUNT, Equalizer, EqualizerBand, EqualizerState};
 pub use error::{Error, ErrorKind, Result};
 pub use events::{ContextEvent, ContextEvents, PlaylistEvent};
@@ -42,8 +42,8 @@ pub use logging::{LogEntry, LogLevel};
 pub use online::LastfmLink;
 pub use output::{Output, OutputConfiguration, OutputDevice, OutputTransport};
 pub use playback::{
-    GainSettings, PlayQueue, Playback, PlaybackCommand, PlaybackEvent, PlaybackSnapshot,
-    PlaybackState, RepeatMode, ReplayGain, StreamState, TrackAction,
+    GainSettings, InsertPosition, PlayQueue, Playback, PlaybackCommand, PlaybackEvent,
+    PlaybackSnapshot, PlaybackState, RepeatMode, ReplayGain, StreamState, TrackAction,
 };
 pub use player::{Player, PlayerSnapshot, PlayerState};
 pub use plugins::{PluginInfo, PluginSetting, Plugins};
