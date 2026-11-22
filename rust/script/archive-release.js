@@ -1,0 +1,203 @@
+/* build a stripped Rust frontend and bundle the installed musikcore runtime.
+all staging and archives stay under build/ unless --output selects another
+archive directory. this packages files locally; it never publishes a release. */
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const workspace = path.resolve(__dirname, '..');
+
+/* native builds on each host use the same layout and preserve Rust unwinding:
+strip symbols through Cargo rather than changing panic behavior or stripping
+exported symbols from the shared library. */
+function platformPlan(platform) {
+    const plans = {
+        darwin: { name: 'macos', executable: 'musikcube', library: 'libmusikcore.dylib', archive: '.tar.gz' },
+        linux: { name: 'linux', executable: 'musikcube', library: 'libmusikcore.so', archive: '.tar.gz' },
+        win32: { name: 'windows', executable: 'musikcube.exe', library: 'musikcore.dll', archive: '.zip' },
+    };
+    if (!plans[platform]) {
+        throw new Error(`Unsupported packaging platform: ${platform}`);
+    }
+    return plans[platform];
+}
+
+/* accept installed SDK runtime layouts without copying
+headers, build caches, or another application's executables into the archive. */
+function findRuntime(sdk, plan) {
+    for (const runtime of [path.join(sdk, 'share', 'musikcube'), path.join(sdk, 'bin'), sdk]) {
+        if (fs.existsSync(path.join(runtime, plan.library)) && fs.existsSync(path.join(runtime, 'plugins'))) {
+            return runtime;
+        }
+    }
+    throw new Error(`SDK runtime must contain ${plan.library} and plugins/: ${sdk}`);
+}
+
+/* preserve relative soname aliases. Node's default symlink copying can turn
+relative links into build-machine paths, which would break a relocated archive. */
+function copyRuntime(source, destination) {
+    fs.cpSync(source, destination, {
+        recursive: true,
+        dereference: false,
+        verbatimSymlinks: true,
+        filter: file => path.basename(file) !== '.DS_Store',
+    });
+    for (const file of walk(destination)) {
+        if (fs.lstatSync(file).isSymbolicLink()) {
+            const target = fs.readlinkSync(file);
+            const resolved = path.resolve(path.dirname(file), target);
+            if (path.isAbsolute(target) || !resolved.startsWith(`${path.resolve(destination)}${path.sep}`)) {
+                throw new Error(`Runtime has a non-relocatable symlink: ${file} -> ${target}`);
+            }
+        }
+    }
+}
+
+/* enumerate files and links without following directory links outside staging. */
+function walk(directory) {
+    return fs.readdirSync(directory).flatMap(name => {
+        const file = path.join(directory, name);
+        return fs.lstatSync(file).isDirectory() ? walk(file) : [file];
+    });
+}
+
+function parseOptions(args) {
+    const options = { sdk: process.env.MUSIKCORE_SDK || path.join(workspace, 'sdk'), output: path.join(workspace, 'build', 'dist') };
+    for (let index = 0; index < args.length; index += 2) {
+        const option = args[index];
+        const value = args[index + 1];
+        if (!['--sdk', '--output'].includes(option) || !value) {
+            throw new Error('Usage: node script/archive-release.js [--sdk PREFIX] [--output DIRECTORY]');
+        }
+        options[option.slice(2)] = path.resolve(value);
+    }
+    return options;
+}
+
+function main(args) {
+    const options = parseOptions(args);
+    const plan = platformPlan(process.platform);
+    const runtime = findRuntime(options.sdk, plan);
+    if (!fs.existsSync(path.join(options.sdk, 'include', 'musikcore', 'musikcore.h'))) {
+        throw new Error(`SDK public headers are missing: ${options.sdk}`);
+    }
+    const log = path.join(workspace, 'build', 'distribution.log');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, '');
+
+    /* retain compiler/loader diagnostics without flooding successful builds. */
+    function run(command, arguments_, extraEnv = {}) {
+        const result = spawnSync(command, arguments_, {
+            cwd: workspace,
+            env: { ...process.env, MUSIKCORE_SDK: options.sdk, ...extraEnv },
+            encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
+        });
+        fs.appendFileSync(log, `${command} ${arguments_.join(' ')}\n${result.stdout || ''}${result.stderr || ''}`);
+        if (result.error || result.status !== 0) {
+            throw new Error(`${command} failed: ${result.error || result.stderr}\nSee ${log}`);
+        }
+        return result.stdout;
+    }
+
+    const metadata = JSON.parse(run('cargo', ['metadata', '--locked', '--no-deps', '--format-version=1']));
+    const version = metadata.packages.find(package_ => package_.name === 'musikcube').version;
+    const name = `musikcube-${version}-${plan.name}-${process.arch}`;
+    const stage = path.join(workspace, 'build', 'package-stage', name);
+    fs.rmSync(stage, { recursive: true, force: true });
+    fs.mkdirSync(stage, { recursive: true });
+    fs.mkdirSync(options.output, { recursive: true });
+
+    console.log('Building stripped release frontend...');
+    const messages = run('cargo', ['build', '--locked', '--release', '-p', 'musikcube',
+        '--config', 'profile.release.strip="symbols"', '--message-format=json-render-diagnostics']);
+    const artifact = messages.split('\n').filter(Boolean).map(line => JSON.parse(line))
+        .find(message => message.reason === 'compiler-artifact' && message.target.name === 'musikcube' && message.executable);
+    if (!artifact) {
+        throw new Error('Cargo did not report the release executable');
+    }
+    const executable = path.join(stage, plan.executable);
+    fs.copyFileSync(artifact.executable, executable);
+    if (process.platform !== 'win32') {
+        fs.chmodSync(executable, 0o755);
+    }
+    copyRuntime(runtime, path.join(stage, 'musikcore'));
+
+    if (process.platform === 'darwin') {
+        /* discard the absolute development SDK path. relative search paths
+        remain, and the copied runtime keeps its audited loader-relative paths. */
+        const commands = run('otool', ['-l', executable]);
+        const rpaths = [...commands.matchAll(/cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset \d+\)/g)].map(match => match[1]);
+        for (const rpath of new Set(rpaths)) {
+            if (path.isAbsolute(rpath)) {
+                run('install_name_tool', ['-delete_rpath', rpath, executable]);
+            }
+        }
+        const libraries = walk(path.join(stage, 'musikcore')).filter(file => fs.lstatSync(file).isFile() && file.endsWith('.dylib'));
+        for (const file of [executable, ...libraries]) {
+            const dependencies = run('otool', ['-L', file]).split('\n').slice(1)
+                .map(line => line.trim().split(' (compatibility version')[0]).filter(Boolean);
+            for (const dependency of dependencies) {
+                if (path.isAbsolute(dependency) && !dependency.startsWith('/System/') && !dependency.startsWith('/usr/lib/')) {
+                    throw new Error(`Unbundled dependency in ${file}: ${dependency}`);
+                }
+            }
+            run('codesign', ['--force', '--sign=-', file]);
+            run('codesign', ['--verify', '--strict', file]);
+        }
+        // TODO(macOS): Developer ID signing/notarization is required for a public signed release; ad hoc signing is for local distribution/testing.
+    } else if (process.platform === 'linux') {
+        run('patchelf', ['--set-rpath', '$ORIGIN/..:$ORIGIN/musikcore:$ORIGIN/musikcore/share/musikcube', executable]);
+        // TODO(Linux): validate glibc baseline, X11/Wayland/OpenGL dependencies, CA trust, and runtime/plugin RUNPATH closure on a clean supported distro.
+    } else {
+        /* Windows resolves imports before main runs and has no ELF/Mach-O
+        rpath. provide runtime DLLs beside the executable for direct launching,
+        retaining musikcore/plugins and the full runtime beneath musikcore/. */
+        for (const file of walk(path.join(stage, 'musikcore'))) {
+            const relative = path.relative(path.join(stage, 'musikcore'), file).split(path.sep);
+            if (file.toLowerCase().endsWith('.dll') && !relative.some(part => part.toLowerCase() === 'plugins')) {
+                const destination = path.join(stage, path.basename(file));
+                if (fs.existsSync(destination) && !fs.readFileSync(destination).equals(fs.readFileSync(file))) {
+                    throw new Error(`Conflicting runtime DLL name: ${path.basename(file)}`);
+                }
+                fs.copyFileSync(file, destination);
+            }
+        }
+        // TODO(Windows): validate MSVC/MinGW runtime dependencies, DLL/plugin loading, signing, and paths containing spaces on a clean Windows host.
+    }
+
+    const provenance = path.join(options.sdk, 'build-info.json');
+    fs.writeFileSync(path.join(stage, 'build-info.json'), `${JSON.stringify({
+        applicationVersion: version,
+        platform: plan.name,
+        architecture: process.arch,
+        sdk: fs.existsSync(provenance) ? JSON.parse(fs.readFileSync(provenance, 'utf8')) : null,
+    }, null, 2)}\n`);
+    fs.writeFileSync(path.join(stage, 'README.txt'), 'Run musikcube from this directory. Keep musikcore/ beside the executable.\nWindows also requires the supplied DLLs beside musikcube.exe.\n');
+
+    console.log(`Archiving ${name}...`);
+    const archive = path.join(options.output, `${name}${plan.archive}`);
+    const temporary = `${archive}.tmp${process.platform === 'win32' ? '.zip' : ''}`;
+    try {
+        if (process.platform === 'win32') {
+            run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+                '$ErrorActionPreference = "Stop"; Compress-Archive -LiteralPath $env:MUSIKCUBE_PACKAGE_STAGE -DestinationPath $env:MUSIKCUBE_PACKAGE_ARCHIVE -Force'],
+            { MUSIKCUBE_PACKAGE_STAGE: stage, MUSIKCUBE_PACKAGE_ARCHIVE: temporary });
+        } else {
+            run('tar', ['-czf', temporary, '-C', path.dirname(stage), name]);
+        }
+        fs.renameSync(temporary, archive);
+    } finally {
+        fs.rmSync(temporary, { force: true });
+    }
+    console.log(`Staged: ${stage}\nArchive: ${archive}\nLog: ${log}`);
+    return { stage, archive };
+}
+
+module.exports = { platformPlan, findRuntime, copyRuntime, parseOptions };
+if (require.main === module) {
+    try { main(process.argv.slice(2)); } catch (error) {
+        console.error(error.message);
+        process.exitCode = 1;
+    }
+}

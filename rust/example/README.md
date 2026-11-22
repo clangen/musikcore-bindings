@@ -152,3 +152,51 @@ See [SDK observations](../bindings/SDK-NOTES.md) for API contracts and future wr
 The Cargo dependency is `musikcore = { path = "../bindings" }`. UI-specific
 wakeups are adapted into the binding's generic callback, so the binding crate
 can be consumed by other runtimes without linking egui.
+
+## Distribution archives
+
+From `rust/`, run:
+
+```sh
+node script/archive-release.js
+```
+
+The script builds a release frontend with Cargo symbol stripping, stages it
+under `build/package-stage/`, copies the SDK runtime into `musikcore/` beside
+the executable, and archives it under `build/dist/`. Use `--sdk PREFIX` to select
+another installed SDK and `--output DIRECTORY` for another archive destination.
+The SDK must include its public headers, core library, plugins, and runtime
+dependencies. Headers and build caches are not included in the app archive.
+Diagnostics are retained in `build/distribution.log`.
+
+```text
+musikcube-<version>-<platform>-<arch>/
+  musikcube                 # musikcube.exe on Windows
+  musikcore/
+    libmusikcore.dylib       # libmusikcore.so or musikcore.dll
+    plugins/
+    lib/                    # SDK runtime dependencies, when supplied
+  build-info.json
+  README.txt
+```
+
+At runtime the macOS/Linux loader checks the executable's parent, then the
+adjacent `musikcore/` directory, then `musikcore/share/musikcube/` for an unpacked
+SDK. The development SDK path is the final build-time fallback; archives remove
+that absolute path. Plugin discovery follows the same order and reports a
+missing plugin directory rather than mixing two runtime versions.
+`MUSIKCORE_PLUGIN_DIR` remains an explicit plugin override.
+
+macOS archives use tar.gz, verify bundled dependencies, and apply ad hoc signing.
+Linux archives use tar.gz and require `patchelf` to set relative executable
+RUNPATHs. Windows archives use PowerShell Compress-Archive; runtime DLLs are also
+copied beside the executable because Windows resolves imports before main runs.
+Keep those DLLs with the executable when moving the package.
+
+macOS is validated by extracting and playing silence from another working
+directory, with spaces in the extracted path and no loader/plugin overrides.
+Windows and Linux branches are implemented but need native validation:
+
+- TODO(macOS): Developer ID signing/notarization and minimum deployment-target validation for a public signed release.
+- TODO(Linux): verify glibc baseline, GUI/system dependencies, CA trust, and dependency RUNPATHs on a clean supported distro.
+- TODO(Windows): verify MSVC/MinGW runtime dependencies, DLL/plugin loading, signing, and paths with spaces on a clean host.

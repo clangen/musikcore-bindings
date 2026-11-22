@@ -10,6 +10,7 @@ function run(command, args, env = process.env) {
         process.exit(result.status || 1);
     }
 }
+run(process.execPath, ['--test', 'tests/scripts/distribution.test.js']);
 run(process.execPath, ['tests/scripts/fixture.js']);
 run('cargo', ['fmt', '--all', '--', '--check']);
 run('cargo', ['test', '--locked', '--workspace']);
