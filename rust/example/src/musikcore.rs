@@ -1,7 +1,7 @@
 /* application setup chooses either a catalog runtime or a standalone URI
 player. ownership, dispatch, and native callbacks stay in the binding crate;
 this adapter converts errors to text for presentation. */
-pub use ::musikcore::{PlayerSnapshot as Snapshot, Wake, default_plugin_directory};
+pub use ::musikcore::{PlayerSnapshot as Snapshot, Wake};
 use std::{cell::RefCell, path::Path};
 pub type Result<T> = std::result::Result<T, String>;
 

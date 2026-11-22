@@ -5,6 +5,9 @@ mod dialogs;
 mod geometry;
 mod model;
 mod musikcore;
+#[path = "../runtime-layout.rs"]
+mod runtime_layout;
+mod runtime_paths;
 mod settings;
 mod widgets;
 
@@ -12,7 +15,7 @@ use eframe::egui::{self, Color32, RichText};
 use musikcore::{Result, Runtime, Snapshot, Wake};
 use std::{
     env,
-    path::{Path, PathBuf},
+    path::Path,
     thread,
     time::{Duration, Instant},
 };
@@ -169,9 +172,7 @@ fn smoke(plugins: &Path, uri: &str) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    let plugins = env::var_os("MUSIKCORE_PLUGIN_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| musikcore::default_plugin_directory().to_owned());
+    let plugins = runtime_paths::plugins()?;
     if !plugins.is_dir() {
         return Err(format!(
             "Plugin directory not found: {}. Set MUSIKCORE_PLUGIN_DIR to the staged SDK plugins directory.",
@@ -192,7 +193,7 @@ fn main() -> Result<()> {
     if source == "--verify-fixture" {
         return sdk_checks::run(
             &plugins,
-            &PathBuf::from(args.next().ok_or("Expected fixture directory")?),
+            &std::path::PathBuf::from(args.next().ok_or("Expected fixture directory")?),
         );
     }
     if source == "--smoke" {
