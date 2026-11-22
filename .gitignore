@@ -1,0 +1,9 @@
+# local editor/OS state and secrets
+.DS_Store
+.env
+.env.*
+!.env.example
+*.rs.bk
+
+# Cargo output when a caller overrides the workspace target directory
+**/target/

@@ -1,0 +1,154 @@
+# musikcube for egui
+
+A Rust desktop frontend using the sibling `musikcore` binding crate, following the WinUI
+prototype's compact Gruvbox layout and interaction model.
+
+## Build and run on macOS
+
+Install Rust with `brew install rust` and the Xcode Command Line Tools. The
+sibling `../../../musikcube` checkout needs its native vendor libraries built.
+
+```sh
+node ../script/stage-sdk-macos.js
+cargo run --locked
+```
+
+Close the app before restaging the SDK. The staging helper builds a Release
+runtime under the core checkout's `build/egui-sdk-release`, audits its runtime
+dependencies, and installs headers, shared libraries, and plugins into the
+ignored workspace `../sdk/` directory. It includes CoreAudio and Null output; the optional
+Homebrew PortAudio driver is omitted. Diagnostics are in `../build/sdk-stage.log`.
+Set `MUSIKCUBE_SOURCE` to use a different core checkout, or `MUSIKCORE_SDK` to
+build against another installed SDK. Rebuild after moving that SDK.
+
+The executable is named `musikcube`. The SDK/library remains `musikcore`.
+The macOS development build embeds its SDK search path; it needs no
+`DYLD_LIBRARY_PATH`. This does not create a distributable `.app` bundle.
+
+For an isolated catalog and preferences:
+
+```sh
+XDG_CONFIG_HOME="$PWD/../build/my-profile" cargo run --locked
+```
+
+Without that override the engine uses its normal musikcube profile. On local
+startup with no configured folders, Music folders opens automatically.
+
+## Using the app
+
+- Local and Remote select the collection. Search is retained across sources;
+  source-scoped facet selections are reset.
+- Library filters categories progressively in the order you select them.
+  Earlier category lists stay fixed; changing an earlier choice clears later ones.
+  Green, yellow, and red panel borders mark the first, second, and third choice.
+  Any **All …** entry resets every category and clears search to show all tracks.
+  Clearing search by itself keeps the selected categories.
+- Click selects a track. Double click or Enter plays it. Arrow keys navigate
+  the focused track list. Command/Ctrl+F focuses search.
+- Command/Ctrl+Plus (or Equals) and Minus scale the whole interface;
+  Command/Ctrl+0 restores its original size.
+- Olive marks selection. Yellow marks the playing track and its categories.
+  A selected playing row retains an olive outline.
+- Click a table heading to sort or reverse; drag headings to reorder columns.
+  Drag the sidebar or facet divider to resize its pane.
+- Track menus provide Play, Play next, and Add to playlist. Queue and playlist
+  rows can be reordered by dragging. Playlist menus provide Rename and Delete.
+  Accepted drag-and-drop changes are quiet; errors stay visible.
+- The transport includes artwork, independent shuffle/repeat states, seek,
+  volume, and clickable mute. Long metadata wraps within its own space.
+- Bottom tools open Music folders (local only), Visualizers, Equalizer, and
+  Settings. EQ applies live; output and plugin settings use their public SDK
+  configuration surfaces. Music folders offers Stop scan while indexing;
+  processed updates remain after cancellation. Changing output driver applies
+  immediately so its devices can be enumerated.
+
+Server settings configure the hostname, metadata/audio ports, TLS, and an
+optional audio/artwork certificate exception. The exception retains hostname
+verification. Successful connections save their metadata separately from the
+password, which is stored in macOS Keychain. Changes to the endpoint clear
+saved authentication from the edit. `MUSIKCUBE_GUI_CONFIG` can isolate frontend
+preferences separately from the engine profile. Background Keychain reads never
+open authorization dialogs. If macOS denies access (for example, after rebuilding
+an ad hoc executable), the connection details remain available and the dialog
+asks for the password again; failed credential storage never discards those details.
+On macOS, **Load saved password…** explicitly permits an authorization prompt on
+a worker. It fills the unchanged draft only and never connects automatically.
+
+Artwork is cached locally by source, cover, album, and artist. Cache reads,
+image decoding, writes, and eviction run off the UI thread. The cache budget
+is 256 MiB; malformed cached images are fetched again. With an isolated
+profile, cache files stay under it; otherwise macOS uses
+`~/Library/Caches/musikcube-egui/artwork`. `XDG_CACHE_HOME` is also supported.
+
+The segmented spectrum is separate from EQ. It has fast attack and gradual
+decay, and its repaint timer stops after playback and the remaining tail end.
+Set `MUSIKCUBE_REDUCED_MOTION=1` to disable UI transitions; macOS's Reduce
+Motion preference is also read at startup.
+
+## Entry points
+
+```sh
+cargo run --locked -- --indexer
+cargo run --locked -- --remote HOST
+cargo run --locked -- /path/to/file.wav
+```
+
+The last form opens the small standalone URI-player example. `--remote` uses
+an empty password/default ports; use Server settings for a saved connection.
+
+## Tests and captures
+
+Tests use real SDK requests, tagged silent audio, and isolated profiles. They
+do not use the user's music database. Fixture generation requires `ffmpeg`.
+
+```sh
+node tests/scripts/check.js
+```
+
+This runs formatting, unit tests, adapter/integration checks, real decoder
+playback through Null output, authenticated loopback HTTP playback/artwork,
+and pointer/keyboard UI checks. Tests cover
+stale completions, row continuity, contextual facets, playlist duplicates and
+mutation serialization, source-bound dialogs, selection/playing visuals,
+minimum-size dialogs, transport wrapping, artwork caching, and idle repaint
+behavior. Sources are grouped under `tests/unit`, `tests/integration`, and
+`tests/ui`; scripts and generated data live under `tests/scripts` and the shared workspace `../build`.
+The `checks` feature adds test CLI entry points to a development binary.
+
+To capture settled GPU-rendered reference states, first run the checks and
+choose their generated `../build/integration-*` profile:
+
+```sh
+cargo build --locked --features ui-tests
+node tests/scripts/capture.js "$PWD/../build/integration-EXAMPLE"
+```
+
+Captures are written under `../build/captures/`. The capture waits for animation
+and sizing to settle, saves one frame, and closes through normal shutdown.
+Set `MUSIKCUBE_CAPTURE_SIZE=minimum` for 800×490 captures under
+`../build/captures-minimum/`. Normal builds include no capture behavior.
+
+The configured remote can also be checked without playlist mutations or
+playback commands. Point the engine at a disposable profile and the frontend
+at the directory containing the saved connection:
+
+```sh
+XDG_CONFIG_HOME="$PWD/../build/remote-check" \
+MUSIKCUBE_GUI_CONFIG=/path/to/frontend-profile \
+  cargo run --locked --features checks -- --verify-remote
+```
+
+## Platform scope
+
+macOS is the validated platform for this iteration. The Linux runtime can be
+loaded from `../sdk/share/musikcube` with the corresponding loader search path;
+Windows and Linux execution remain separate validation work. Non-macOS
+secure credential persistence is not implemented: passwords remain in memory
+rather than being written in plaintext. Native visualizer selection follows
+the installed plugins; the current macOS staging set has no visualizer plugin.
+
+See [SDK observations](../bindings/SDK-NOTES.md) for API contracts and future wrapper work.
+
+The Cargo dependency is `musikcore = { path = "../bindings" }`. UI-specific
+wakeups are adapted into the binding's generic callback, so the binding crate
+can be consumed by other runtimes without linking egui.

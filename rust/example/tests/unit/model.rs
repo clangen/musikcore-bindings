@@ -1,0 +1,214 @@
+/* pure state tests protect ordering and timing without a running audio engine. */
+use crate::{model::*, settings::Server};
+use std::time::{Duration, Instant};
+
+#[test]
+fn facet_retains_the_active_filter_when_search_has_no_matches() {
+    /* an empty query result must not silently clear the user's filter. */
+    let selected = Choice {
+        id: 7,
+        name: "Ambient".into(),
+    };
+    let mut facet = Facet {
+        choices: vec![],
+        selected: Some(selected.clone()),
+    };
+    facet.replace(vec![]);
+    assert_eq!(facet.choices, vec![selected.clone()]);
+    facet.replace(vec![selected]);
+    assert_eq!(facet.choices.len(), 1);
+}
+#[test]
+fn category_intersections_preserve_search_order_and_duplicate_positions() {
+    /* category order cannot replace the selected sort or collapse duplicates. */
+    assert_eq!(
+        intersect(vec![4, 2, 4, 3, 1], &[vec![2, 4, 3], vec![4, 2]], false),
+        vec![4, 2, 4]
+    );
+    assert_eq!(intersect(vec![4, 2, 3, 1], &[vec![2, 4]], true), vec![2, 4]);
+    assert!(intersect(vec![1, 2], &[vec![]], false).is_empty());
+}
+#[test]
+fn playlist_moves_target_a_position_even_when_ids_repeat() {
+    /* moving the second occurrence must leave the first occurrence untouched. */
+    let mut rows = vec![(7, "first"), (3, "middle"), (7, "second")];
+    assert!(move_row(&mut rows, 2, 1));
+    assert_eq!(rows, vec![(7, "first"), (7, "second"), (3, "middle")]);
+    assert!(!move_row(&mut rows, 4, 1));
+    assert_eq!(insertion_position(0, 2, true), 2);
+    assert_eq!(insertion_position(2, 0, false), 0);
+    assert_eq!(insertion_position(1, 1, true), 1);
+}
+#[test]
+fn remote_paging_waits_for_scroll_to_settle_but_local_reads_do_not() {
+    /* time is injected so the test has no wall-clock sleeps or scheduler races. */
+    let now = Instant::now();
+    let mut viewport = Viewport::default();
+    viewport.update(0..20, now);
+    assert_eq!(viewport.remaining(true, now), REMOTE_SETTLE);
+    assert_eq!(viewport.remaining(false, now), Duration::ZERO);
+    viewport.update(0..20, now + Duration::from_millis(200));
+    assert_eq!(
+        viewport.remaining(true, now + Duration::from_millis(350)),
+        Duration::ZERO
+    );
+    viewport.update(1..21, now + Duration::from_millis(350));
+    assert_eq!(
+        viewport.remaining(true, now + Duration::from_millis(400)),
+        Duration::from_millis(300)
+    );
+}
+#[test]
+fn spectrum_attacks_immediately_and_decays_to_idle_after_stop() {
+    /* no stale peak may keep the app's repaint timer alive indefinitely. */
+    let mut spectrum = Spectrum::default();
+    let bins = [80.0; 256];
+    assert!(spectrum.update(768.0, Some((&bins, 48000)), 0.045));
+    assert_eq!(spectrum.levels.len(), 64);
+    assert!(spectrum.levels.iter().all(|v| *v > 0.9));
+    assert!(spectrum.update(768.0, None, 0.045));
+    assert!(!spectrum.update(768.0, None, 2.0));
+    assert!(spectrum.levels.iter().all(|v| *v == 0.0));
+}
+#[test]
+fn spectrum_handles_small_windows_unusual_rates_and_invalid_bins() {
+    /* changing geometry or receiving an unusable FFT cannot panic the renderer. */
+    let mut spectrum = Spectrum::default();
+    let bins = [f32::NAN; 256];
+    for rate in [0, 8000, 44100, 192000, 384000] {
+        assert!(!spectrum.update(10.0, Some((&bins, rate)), 0.045));
+        assert_eq!(spectrum.levels.len(), 8);
+        spectrum.update(4000.0, Some((&[80.0; 256], rate)), 0.045);
+        assert!(spectrum.levels.iter().all(|v| v.is_finite()));
+        spectrum.update(4000.0, None, 2.0);
+    }
+}
+#[test]
+fn persisted_connection_metadata_never_contains_the_password() {
+    /* secrets belong in secure storage, not the ordinary config file. */
+    let server = Server {
+        host: "music.example.net".into(),
+        password: "private-secret".into(),
+        tls: true,
+        allow_untrusted: true,
+        ..Default::default()
+    };
+    let encoded = server.encode();
+    assert!(!encoded.contains("private-secret"));
+    let decoded = Server::decode(&encoded).unwrap();
+    assert!(decoded.password.is_empty());
+    assert_eq!(decoded.identity(), server.identity());
+    assert!(decoded.allow_untrusted);
+    assert!(Server::decode("invalid").is_err());
+    let invalid = Server {
+        host: "one\ntwo".into(),
+        ..server
+    };
+    assert!(invalid.validate().is_err());
+}
+#[test]
+fn duration_formatting_handles_long_tracks_and_invalid_input() {
+    /* duration labels must not wrap at one hour or display negative seeks. */
+    assert_eq!(time(3661.0), "1:01:01");
+    assert_eq!(time(65.9), "1:05");
+    assert_eq!(time(-1.0), "0:00");
+    assert_eq!(time(f64::INFINITY), "0:00");
+}
+
+#[test]
+fn artwork_cache_survives_restart_and_recovers_from_corrupt_files() {
+    /* a second cache instance represents an app restart; an invalid image must
+    become a cache miss so the adapter can fetch it again from the source. */
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../build/cache-tests")
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    let ui = eframe::egui::Context::default();
+    let cache = crate::artwork::Cache::at(root.clone());
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([184, 187, 38, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    cache.store("remote:a:7905:album7", 1, 7, bytes.into_inner(), &ui);
+    /* workers wake the UI; this bounded helper waits without a fixed delay. */
+    fn ready(cache: &crate::artwork::Cache) -> crate::artwork::Ready {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(ready) = cache.poll() {
+                return ready;
+            }
+            assert!(Instant::now() < deadline, "artwork worker timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let stored = ready(&cache);
+    assert!(stored.image.is_some());
+    assert!(!stored.cached);
+    let restarted = crate::artwork::Cache::at(root.clone());
+    restarted.read("remote:a:7905:album7", 2, 7, &ui);
+    let hit = ready(&restarted);
+    assert!(hit.cached && hit.image.is_some());
+    assert_eq!(hit.epoch, 2);
+    assert_ne!(
+        crate::artwork::cache_key("remote:a:7905:album7"),
+        crate::artwork::cache_key("remote:b:7905:album7")
+    );
+    restarted.read("remote:b:7905:album7", 3, 7, &ui);
+    assert!(ready(&restarted).image.is_none());
+    let file = root.join(format!(
+        "{}.image",
+        crate::artwork::cache_key("remote:a:7905:album7")
+    ));
+    std::fs::write(&file, b"not an image").unwrap();
+    restarted.read("remote:a:7905:album7", 4, 7, &ui);
+    assert!(ready(&restarted).image.is_none());
+    assert!(!file.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn transport_budgets_do_not_collide_at_compact_breakpoints() {
+    /* the old 820px breakpoint left 226px for a 238px button group. verify all
+    regions, including artwork and long-metadata space, at the boundary widths. */
+    use eframe::egui::{Rect, pos2, vec2};
+    for width in [800.0, 819.0, 820.0, 831.0, 832.0, 1000.0, 1222.0, 1600.0] {
+        for artwork in [false, true] {
+            let bounds = Rect::from_min_size(pos2(14.0, 6.0), vec2(width - 28.0, 72.0));
+            let layout = crate::geometry::Transport::new(bounds, artwork);
+            assert!(layout.status.right() < layout.center.left());
+            assert!(layout.center.right() < layout.volume.left());
+            assert!(layout.center.width() >= crate::geometry::CONTROL_GROUP_WIDTH - 0.01);
+            assert!(layout.center.contains_rect(layout.buttons));
+            assert!(layout.center.contains_rect(layout.seek));
+            assert!(layout.status.contains_rect(layout.metadata));
+            assert!(layout.metadata.width() > 100.0);
+            if artwork {
+                assert!(layout.artwork.right() < layout.metadata.left());
+            }
+        }
+    }
+}
+#[test]
+fn header_search_and_clear_share_the_vertical_center() {
+    /* text and its clear button must remain centered when search becomes active. */
+    use eframe::egui::{Rect, pos2, vec2};
+    let bounds = Rect::from_min_size(pos2(238.0, 12.0), vec2(968.0, 38.0));
+    for populated in [false, true] {
+        let layout = crate::geometry::Header::new(bounds, 226.0, populated);
+        assert_eq!(layout.search.center().y, bounds.center().y);
+        assert_eq!(layout.input.center().y, bounds.center().y);
+        assert_eq!(layout.clear.center().y, bounds.center().y);
+        assert_eq!(layout.search.right(), bounds.right());
+        assert!(layout.title.right() < layout.search.left());
+        assert!(layout.search.contains_rect(layout.input));
+        if populated {
+            assert!(layout.input.right() <= layout.clear.left());
+        }
+    }
+}

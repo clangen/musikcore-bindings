@@ -1,0 +1,587 @@
+/* exercise the actual renderer with pointer/keyboard events. no window server,
+GPU screenshot comparison, or timing-dependent OS input injection is required. */
+use crate::{
+    browser::{Browser, Screen},
+    engine::{Result, ffi::*},
+    model::Page,
+};
+use eframe::egui::{self, Color32, Event, Modifiers, PointerButton, Pos2, Rect, Shape, Vec2};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+struct Driver {
+    app: Browser,
+    ctx: egui::Context,
+    time: f64,
+    output: egui::FullOutput,
+    size: Vec2,
+}
+impl Driver {
+    /* give every frame a deterministic input time; SDK completion waits remain
+    bounded separately because the engine's workers use real time. */
+    fn frame(&mut self, mut events: Vec<Event>) {
+        let modifiers = events.iter().find_map(|event| {
+            if let Event::Key { modifiers, .. } = event {
+                Some(*modifiers)
+            } else {
+                None
+            }
+        });
+        if let Some(modifiers) = modifiers {
+            events.insert(0, Event::ModifiersChanged(modifiers));
+        }
+        self.output.textures_delta.clear();
+        self.time += 0.05;
+        self.output = self.ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            },
+            |ui| self.app.render(ui),
+        );
+    }
+    /* inspect the actual panel outline rather than a separately computed color. */
+    fn facet_border(&self, color: Color32) -> bool {
+        self.output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, Shape::Rect(rect) if rect.stroke.color == color
+                && rect.stroke.width == 2.0 && rect.rect.width() > 100.0
+                && rect.rect.height() > 60.0)
+        })
+    }
+    /* find painted text so interactions use actual layout rather than hardcoded coordinates. */
+    fn text(&self, name: &str) -> Option<(Rect, Color32)> {
+        fn find(shape: &Shape, name: &str) -> Option<(Rect, Color32)> {
+            match shape {
+                Shape::Text(text) if text.galley.job.text == name => Some((
+                    Rect::from_min_size(text.pos, text.galley.size()),
+                    text.fallback_color,
+                )),
+                Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, name)),
+                _ => None,
+            }
+        }
+        self.output
+            .shapes
+            .iter()
+            .find_map(|shape| find(&shape.shape, name))
+    }
+    /* target the center of a visible label, failing clearly if it disappeared. */
+    fn point(&self, name: &str) -> Result<Pos2> {
+        self.text(name)
+            .map(|(rect, _)| rect.center())
+            .ok_or_else(|| format!("UI text missing: {name}"))
+    }
+    /* separate pointer press/release frames to exercise focus and drag arbitration. */
+    fn click_at(&mut self, pos: Pos2, button: PointerButton) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![Event::PointerButton {
+            pos,
+            button,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.frame(vec![Event::PointerButton {
+            pos,
+            button,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    /* activate the real control associated with a painted label. */
+    fn click(&mut self, name: &str) -> Result<()> {
+        let point = self.point(name)?;
+        self.click_at(point, PointerButton::Primary);
+        Ok(())
+    }
+    /* release each key explicitly so later frames do not inherit held input. */
+    fn key(&mut self, key: egui::Key) {
+        self.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    /* shortcuts publish modifier changes before the key event, as winit does. */
+    fn command(&mut self, key: egui::Key) {
+        let modifiers = Modifiers {
+            command: true,
+            mac_cmd: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Modifiers::NONE
+        };
+        self.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }]);
+        self.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        }]);
+    }
+    /* crossing the drag threshold on its own frame exercises payload creation
+    and release rather than calling the reorder model directly. */
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.frame(vec![Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.frame(vec![Event::PointerMoved(from + egui::vec2(12.0, 12.0))]);
+        self.frame(vec![Event::PointerMoved(to)]);
+        self.frame(vec![Event::PointerButton {
+            pos: to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.frame(vec![]);
+    }
+    /* pump real SDK completions under a bounded deadline instead of sleeping for readiness. */
+    fn until(&mut self, label: &str, predicate: impl Fn(&Self) -> bool) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            self.frame(vec![]);
+            if predicate(self) {
+                return Ok(());
+            }
+            if let Some(error) = self.app.catalog.notice.as_ref().filter(|n| n.error) {
+                return Err(format!("{label}: {}", error.text));
+            }
+            std::thread::park_timeout(Duration::from_millis(5));
+        }
+        Err(format!(
+            "Timed out: {label}; repaint causes: {:?}",
+            self.ctx.repaint_causes()
+        ))
+    }
+}
+/* headless rendering intentionally consumes no GPU texture uploads. */
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.output.textures_delta.clear();
+    }
+}
+/* painted state must communicate selection independently from current playback. */
+fn fill_at(driver: &Driver, point: Pos2, color: Color32) -> Option<Rect> {
+    fn find(shape: &Shape, point: Pos2, color: Color32) -> Option<Rect> {
+        match shape {
+            Shape::Rect(shape) if shape.fill == color && shape.rect.contains(point) => {
+                Some(shape.rect)
+            }
+            Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, point, color)),
+            _ => None,
+        }
+    }
+    driver
+        .output
+        .shapes
+        .iter()
+        .find_map(|shape| find(&shape.shape, point, color))
+}
+/* verify whole desktop interactions using an already indexed isolated fixture. */
+pub fn run(plugins: &Path) -> Result<()> {
+    if std::env::var_os("XDG_CONFIG_HOME").is_none() {
+        return Err("UI checks require an isolated XDG_CONFIG_HOME.".into());
+    }
+    let ctx = egui::Context::default();
+    let app = Browser::new(&ctx, plugins, Screen::Library, None, None)?;
+    let mut d = Driver {
+        app,
+        ctx,
+        time: 0.0,
+        output: Default::default(),
+        size: egui::vec2(1222.0, 780.0),
+    };
+    d.until("visible library", |d| {
+        d.app.catalog.count() == 72 && d.app.catalog.row(0).is_some()
+    })?;
+    let title = d.app.catalog.row(0).unwrap().title.clone();
+    let genres = d.point("Genres")?;
+    let artists = d.point("Artists")?;
+    let albums = d.point("Albums")?;
+    assert!(genres.x < artists.x && artists.x < albums.x);
+    assert!((genres.y - artists.y).abs() < 2.0 && (artists.y - albums.y).abs() < 2.0);
+    assert!(d.point("Library")?.x < genres.x + 80.0);
+    println!("ok: three vertical facets and left-aligned page heading");
+
+    /* resizing must preserve already loaded content on intermediate frames. */
+    for width in [1000.0, 810.0, 800.0, 1100.0, 1222.0] {
+        d.size.x = width;
+        d.frame(vec![]);
+        assert_eq!(d.app.catalog.row(0).unwrap().title, title);
+        let (rect, _) = d.text(&title).ok_or("Track vanished while resizing")?;
+        assert!(rect.left() >= 140.0 && rect.right() <= d.size.x);
+    }
+    println!("ok: loaded rows remain visible throughout window resizing");
+
+    /* a single click selects; Enter activates exactly that selected result row. */
+    let point = d.point(&title)?;
+    d.click_at(point, PointerButton::Primary);
+    assert_ne!(d.app.catalog.snapshot.state, MC_PLAYBACK_PLAYING);
+    d.key(egui::Key::ArrowDown);
+    d.key(egui::Key::Enter);
+    d.until("keyboard starts second track", |d| {
+        d.app.catalog.snapshot.state == MC_PLAYBACK_PLAYING
+    })?;
+    assert_eq!(d.app.catalog.playing.id, d.app.catalog.ids()[1]);
+    println!("ok: click selects; arrow and Enter play the selected row");
+    d.frame(vec![]);
+    let second_title = d.app.catalog.row(1).unwrap().title.clone();
+    let second = d.point(&second_title)?;
+    let olive = fill_at(&d, second, crate::widgets::SELECTED)
+        .ok_or("Selected playing row lost olive selection")?;
+    let yellow =
+        fill_at(&d, second, crate::widgets::PLAYING).ok_or("Playing row lost yellow state")?;
+    assert!((olive.width() - yellow.width() - 6.0).abs() < 0.01);
+    d.click_at(point, PointerButton::Primary);
+    d.frame(vec![]);
+    assert!(fill_at(&d, point, crate::widgets::SELECTED).is_some());
+    assert!(fill_at(&d, point, crate::widgets::PLAYING).is_none());
+    assert!(fill_at(&d, second, crate::widgets::SELECTED).is_none());
+    assert!(fill_at(&d, second, crate::widgets::PLAYING).is_some());
+    println!("ok: selected-only, playing-only and selected-playing inset states");
+
+    /* opening the context menu must not activate the hovered row. */
+    d.click_at(point, PointerButton::Secondary);
+    d.frame(vec![]);
+    assert!(d.text("Play next").is_some() && d.text("Add to playlist").is_some());
+    d.key(egui::Key::Escape);
+    d.click("Play queue")?;
+    d.until("queue view", |d| {
+        d.app.catalog.page == Page::Queue
+            && d.app.catalog.count() == 72
+            && d.app.catalog.row(2).is_some()
+    })?;
+    assert!(d.text("Genres").is_none());
+    println!("ok: context menu actions and queue layout");
+    let before = d.app.catalog.ids().to_vec();
+    let first_title = d.app.catalog.row(0).unwrap().title.clone();
+    let third_title = d.app.catalog.row(2).unwrap().title.clone();
+    let from = d.point(&first_title)?;
+    let to = d.point(&third_title)? + egui::vec2(0.0, 6.0);
+    d.drag(from, to);
+    assert_eq!(
+        &d.app.catalog.ids()[..3],
+        &[before[1], before[2], before[0]]
+    );
+    assert!(
+        !d.app
+            .catalog
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.text == "Playlist updated.")
+    );
+    println!("ok: pointer drag reorders the exact queue row quietly");
+
+    d.click("Server settings")?;
+    d.frame(vec![]);
+    assert!(d.text("Connect to a library").is_some());
+    assert!(d.text("Metadata port").is_some() && d.text("Audio port").is_some());
+    d.key(egui::Key::Escape);
+    d.frame(vec![]);
+    assert!(d.text("Connect to a library").is_none());
+    println!("ok: remote modal fields, focus isolation and Escape dismissal");
+
+    d.click("Library")?;
+    d.until("restore library", |d| {
+        d.app.catalog.page == Page::Library && !d.app.catalog.searching
+    })?;
+    d.click("Electronic")?;
+    d.until("facet filters tracks", |d| {
+        !d.app.catalog.searching && d.app.catalog.count() == 24
+    })?;
+    assert!(d.app.catalog.ids().iter().all(|id| *id > 0));
+    println!("ok: pointer-driven facet selection refreshes the result");
+
+    /* later choices narrow downstream lists without rewriting earlier options. */
+    d.until("genre choices settle", |d| !d.app.catalog.facets_loading())?;
+    d.click("Artist 002")?;
+    d.until("genre then artist", |d| {
+        !d.app.catalog.searching && !d.app.catalog.facets_loading()
+    })?;
+    assert_eq!(
+        d.app.catalog.facets[0].choices.len(),
+        3,
+        "earlier genre list changed"
+    );
+    assert!(d.facet_border(crate::widgets::ACCENT));
+    assert!(d.facet_border(crate::widgets::PLAYING));
+    d.click("Artist 002 - Album 01")?;
+    d.until("third category", |d| {
+        !d.app.catalog.searching && !d.app.catalog.facets_loading()
+    })?;
+    assert_eq!(d.app.catalog.count(), 8);
+    assert!(d.facet_border(crate::widgets::RED));
+    /* replacing the first choice discards dependent choices and their outlines. */
+    d.click("Ambient")?;
+    d.until("replace first category", |d| {
+        !d.app.catalog.searching && !d.app.catalog.facets_loading()
+    })?;
+    assert_eq!(d.app.catalog.count(), 24);
+    assert!(d.app.catalog.facets[1].selected.is_none());
+    assert!(d.app.catalog.facets[2].selected.is_none());
+    assert!(!d.facet_border(crate::widgets::PLAYING));
+    assert!(!d.facet_border(crate::widgets::RED));
+    d.click("All artists")?;
+    d.until("All artists resets the chain", |d| {
+        !d.app.catalog.searching
+            && d.app.catalog.count() == 72
+            && d.app
+                .catalog
+                .facets
+                .iter()
+                .all(|facet| facet.selected.is_none())
+            && !d.app.catalog.facets_loading()
+    })?;
+    for color in [
+        crate::widgets::ACCENT,
+        crate::widgets::PLAYING,
+        crate::widgets::RED,
+    ] {
+        assert!(!d.facet_border(color), "reset retained a category outline");
+    }
+    d.click("Artist 002")?;
+    d.until("artist first", |d| {
+        !d.app.catalog.searching && !d.app.catalog.facets_loading()
+    })?;
+    d.click("Electronic")?;
+    d.until("artist then genre", |d| {
+        !d.app.catalog.searching && !d.app.catalog.facets_loading()
+    })?;
+    assert_eq!(
+        d.app.catalog.facets[1].choices.len(),
+        3,
+        "earlier artist list changed"
+    );
+    for reset in ["All genres", "All albums"] {
+        d.click(reset)?;
+        d.until("All resets every category", |d| {
+            !d.app.catalog.searching
+                && d.app.catalog.count() == 72
+                && d.app
+                    .catalog
+                    .facets
+                    .iter()
+                    .all(|facet| facet.selected.is_none())
+                && !d.app.catalog.facets_loading()
+        })?;
+        d.click("Electronic")?;
+        d.until("select after reset", |d| {
+            !d.app.catalog.searching && !d.app.catalog.facets_loading()
+        })?;
+    }
+    println!("ok: progressive facets preserve selection order and every All entry resets");
+    d.command(egui::Key::F);
+    d.frame(vec![Event::Text("no matches for fixture".into())]);
+    d.until("typed search", |d| {
+        !d.app.catalog.searching && d.app.catalog.count() == 0
+    })?;
+    assert!(d.app.catalog.facets[0].selected.is_some());
+    let search = d
+        .output
+        .shapes
+        .iter()
+        .find_map(|shape| {
+            if let Shape::Rect(rect) = &shape.shape {
+                if (rect.rect.width() - 226.0).abs() < 0.1
+                    && (rect.rect.height() - 34.0).abs() < 0.1
+                    && rect.fill == crate::widgets::TILE
+                {
+                    Some(rect.rect)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        })
+        .ok_or("Search geometry missing")?;
+    d.click_at(
+        egui::pos2(search.right() - 14.0, search.center().y),
+        PointerButton::Primary,
+    );
+    d.until("clear search", |d| {
+        d.app.catalog.filter.is_empty() && !d.app.catalog.searching && d.app.catalog.count() == 24
+    })?;
+    println!("ok: Command/Ctrl+F, text input and clear preserve active facets");
+    /* All is a full reset even when text search currently hides every track. */
+    d.command(egui::Key::F);
+    d.frame(vec![Event::Text("another absent title".into())]);
+    d.until("search before full reset", |d| {
+        !d.app.catalog.searching && d.app.catalog.count() == 0
+    })?;
+    d.click("All genres")?;
+    d.until("All clears text search too", |d| {
+        !d.app.catalog.searching
+            && !d.app.catalog.facets_loading()
+            && d.app.catalog.count() == 72
+            && d.app.catalog.filter.is_empty()
+    })?;
+    d.click("Electronic")?;
+    d.until("restore selected genre", |d| {
+        !d.app.catalog.searching && !d.app.catalog.facets_loading()
+    })?;
+
+    let from = d.point("Title")?;
+    let to = d.point("Album")?;
+    d.drag(from, to);
+    assert_eq!(
+        d.app.columns,
+        vec![
+            crate::model::Column::Artist,
+            crate::model::Column::Album,
+            crate::model::Column::Title,
+            crate::model::Column::Time
+        ]
+    );
+    assert!(d.app.catalog.row(0).is_some());
+    println!("ok: dragging headers reorders columns without discarding metadata");
+
+    /* a far-away selected facet must be scrolled into view before virtualization,
+    since an unrealized row cannot request ScrollIntoView for itself. */
+    d.until("settle facet lists", |d| !d.app.catalog.facets_loading())?;
+    let actual = std::mem::take(&mut d.app.catalog.facets[1].choices);
+    let actual_selection = d.app.catalog.facets[1].selected.clone();
+    d.app.catalog.facets[1].choices = (0..100)
+        .map(|i| crate::model::Choice {
+            id: i + 1,
+            name: format!("Fixture artist {i:03}"),
+        })
+        .collect();
+    d.app.catalog.facets[1].selected = Some(d.app.catalog.facets[1].choices[94].clone());
+    d.app.restore_facets = true;
+    d.frame(vec![]);
+    d.frame(vec![]);
+    assert!(d.text("Fixture artist 094").is_some());
+    d.app.catalog.facets[1].choices = actual;
+    d.app.catalog.facets[1].selected = actual_selection;
+    println!("ok: clearing search can reveal an unrealized selected facet");
+
+    d.app.catalog.control(MC_PLAYBACK_STOP, 0.0)?;
+    d.until("stop before layout checks", |d| {
+        d.app.catalog.snapshot.state == MC_PLAYBACK_STOPPED
+    })?;
+    d.size = egui::vec2(800.0, 490.0);
+    d.frame(vec![]);
+    /* source labels must not wrap and grow beyond the shared button height. */
+    for label in ["Local", "Remote"] {
+        assert!(d.text(label).ok_or("Missing source label")?.0.height() <= 20.0);
+    }
+    /* every editor must keep its actions reachable at the supported minimum. */
+    for name in [
+        "folders",
+        "equalizer",
+        "settings",
+        "server",
+        "new-playlist",
+        "visualizers",
+    ] {
+        match name {
+            "folders" => d.app.dialogs.folders(),
+            "equalizer" => d.app.dialogs.equalizer()?,
+            "settings" => d.app.dialogs.settings()?,
+            "server" => d.app.dialogs.remote(),
+            "new-playlist" => d
+                .app
+                .dialogs
+                .open(crate::dialogs::Editor::NewPlaylist(String::new())),
+            _ => d.app.dialogs.visualizers()?,
+        }
+        for _ in 0..5 {
+            d.frame(vec![]);
+        }
+        let action = if matches!(name, "server" | "new-playlist" | "visualizers") {
+            "Cancel"
+        } else {
+            "Close"
+        };
+        let rect = d
+            .text(action)
+            .ok_or_else(|| format!("Missing {name} footer action"))?
+            .0;
+        assert!(
+            rect.top() >= 0.0 && rect.bottom() <= d.size.y,
+            "{name} footer outside viewport: {rect:?}"
+        );
+        d.key(egui::Key::Escape);
+        d.frame(vec![]);
+        assert!(d.app.dialogs.open.is_none());
+    }
+    println!("ok: all modal actions remain visible at 800x490");
+
+    d.app.dialogs.open(crate::dialogs::Editor::NewPlaylist(
+        "Must not cross sources".into(),
+    ));
+    d.frame(vec![]);
+    assert!(d.text("New playlist").is_some());
+    d.app.catalog.select(false)?;
+    d.frame(vec![]);
+    assert!(d.app.dialogs.open.is_none());
+    println!("ok: source changes invalidate source-scoped editors");
+    d.until("settle source reset", |d| {
+        !d.app.catalog.searching && !d.app.catalog.facets_loading()
+    })?;
+
+    /* long and unbroken metadata remains within its own clipped transport region
+    across the old collision breakpoint, including when artwork is absent. */
+    for width in [800.0, 819.0, 820.0, 832.0, 1222.0] {
+        d.size = egui::vec2(width, 780.0);
+        d.app.catalog.playing = crate::model::Row {
+            id: 1,
+            title: "LongTitleWithNoSpaces".repeat(16),
+            artist: "An artist with a long name".into(),
+            album: "A long album".into(),
+            ..Default::default()
+        };
+        d.app.player_at = Instant::now();
+        d.frame(vec![]);
+        let mut found = false;
+        for shape in &d.output.shapes {
+            if let Shape::Text(text) = &shape.shape
+                && text.galley.job.text.contains("LongTitleWithNoSpaces")
+            {
+                found = true;
+                assert!(text.galley.rows.len() <= 2);
+                assert!(text.pos.x + text.galley.size().x <= shape.clip_rect.right() + 1.0);
+                assert!(shape.clip_rect.right() < width / 2.0);
+            }
+        }
+        assert!(found, "Long metadata was not rendered");
+    }
+    println!("ok: long metadata wraps within two clipped lines without control overlap");
+    d.app.catalog.update_player();
+    d.frame(vec![Event::PointerGone]);
+    /* worker callbacks can request another frame after shutdown/source changes.
+    wait for them to drain rather than assuming ten instantaneous frames suffice. */
+    d.until("event-driven idle after outstanding completions", |d| {
+        d.output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .unwrap()
+            .repaint_delay
+            >= Duration::from_secs(1)
+    })?;
+    println!("ok: stopped UI returns to event-driven idle");
+    Ok(())
+}
