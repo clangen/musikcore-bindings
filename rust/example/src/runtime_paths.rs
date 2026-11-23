@@ -1,7 +1,10 @@
-use std::path::{Path, PathBuf};
+#[cfg(any(not(target_os = "windows"), test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 /* follow the dynamic loader's runtime order. stop at the first library so a
 missing plugin folder cannot silently mix that core with another SDK's plugins. */
+#[cfg(any(not(target_os = "windows"), test))]
 fn locate(executable: &Path, staged_plugins: &Path) -> Result<PathBuf, String> {
     let directory = executable.parent().ok_or("Executable directory is unavailable")?;
     let library =
@@ -17,17 +20,49 @@ fn locate(executable: &Path, staged_plugins: &Path) -> Result<PathBuf, String> {
     for runtime in candidates {
         if runtime.join(&library).is_file() {
             let plugins = runtime.join("plugins");
-            return if plugins.is_dir() {
-                Ok(plugins)
-            } else {
-                Err(format!(
-                    "musikcore found at {}, but its plugins directory is missing",
-                    runtime.display()
-                ))
-            };
+            return require_plugins(runtime, plugins);
         }
     }
     Err("No musikcore runtime found beside the executable, in its musikcore/ directory, or in the development SDK. Set MUSIKCORE_PLUGIN_DIR to select plugins explicitly.".into())
+}
+
+fn require_plugins(runtime: PathBuf, plugins: PathBuf) -> Result<PathBuf, String> {
+    if plugins.is_dir() {
+        Ok(plugins)
+    } else {
+        Err(format!(
+            "musikcore found at {}, but its plugins directory is missing",
+            runtime.display()
+        ))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn loaded_runtime() -> Result<PathBuf, String> {
+    use std::{ffi::c_void, os::windows::ffi::OsStringExt};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetModuleFileNameW(module: *mut c_void, name: *mut u16, size: u32) -> u32;
+    }
+
+    /* Windows resolves immediate imports before main. Open the actual module
+    path so plugin lookup follows the runtime selected by the Windows loader. */
+    let name: Vec<u16> = "musikcore.dll\0".encode_utf16().collect();
+    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if module.is_null() {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let mut name = vec![0; 32_768];
+    let length =
+        unsafe { GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) } as usize;
+    if length == 0 || length >= name.len() {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&name[..length]));
+    let runtime = path.parent().ok_or("Loaded musikcore has no directory")?;
+    require_plugins(runtime.to_owned(), runtime.join("plugins"))
 }
 
 /* an explicit override remains useful for development and custom deployments.
@@ -36,8 +71,15 @@ pub fn plugins() -> Result<PathBuf, String> {
     if let Some(directory) = std::env::var_os("MUSIKCORE_PLUGIN_DIR") {
         return Ok(directory.into());
     }
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    locate(&executable, ::musikcore::default_plugin_directory())
+    #[cfg(target_os = "windows")]
+    {
+        loaded_runtime()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+        locate(&executable, ::musikcore::default_plugin_directory())
+    }
 }
 
 #[cfg(test)]

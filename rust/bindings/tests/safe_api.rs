@@ -8,8 +8,9 @@ use musikcore::{
 };
 use std::{
     cell::{Cell, RefCell},
+    io::Write,
     path::PathBuf,
-    process::Command,
+    process::{Command, Stdio},
     rc::Rc,
     sync::{
         Mutex, MutexGuard,
@@ -44,11 +45,18 @@ impl Fixture {
             CREATE TABLE meta_values(id INTEGER PRIMARY KEY,meta_key_id INTEGER,sort_order INTEGER,content TEXT);
             INSERT INTO meta_values VALUES(1,1,0,''),(2,2,0,'First'),(3,2,1,'Second');
             CREATE TABLE track_meta(track_id INTEGER,meta_value_id INTEGER); INSERT INTO track_meta VALUES(1,1),(1,2),(1,3);";
-        let output = Command::new("sqlite3")
+        /* pass UTF-8 on stdin. older Windows shells can transcode argv through
+        their ANSI code page, corrupting the bytes this fixture must test. */
+        let mut sqlite = Command::new("sqlite3")
+            .arg("-batch")
             .arg(root.join("musik.db"))
-            .arg(sql)
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .expect("sqlite3 is needed to create the test database");
+        sqlite.stdin.take().unwrap().write_all(sql.as_bytes()).unwrap();
+        let output = sqlite.wait_with_output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         Self(root)
     }

@@ -5,6 +5,7 @@ mod dialogs;
 mod geometry;
 mod model;
 mod musikcore;
+#[cfg(any(not(target_os = "windows"), test))]
 #[path = "../runtime-layout.rs"]
 mod runtime_layout;
 mod runtime_paths;

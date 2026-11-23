@@ -50,6 +50,17 @@ cargo run --locked
 For an out-of-tree core build, pass its build directory to both
 `cmake --install` commands. Set `MUSIKCORE_SDK` to use another installed SDK.
 
+## Build and run on Windows
+
+Follow the [Windows x64 SDK setup](../../README.md#native-windows-x64-setup).
+The Windows loader resolves `musikcore.dll` before startup. For development,
+keep the SDK's `bin` directory in the launching process's `PATH`. A portable
+folder puts the DLLs and `plugins/` beside `musikcube.exe`. The sample discovers
+plugins relative to the DLL Windows actually loaded.
+
+The sample stores nonsecret server settings in `APPDATA/musikcube-egui` on
+Windows by default. Passwords stay in memory for the current session.
+
 ## Using the app
 
 - Local and Remote select the collection. Search is retained across sources;

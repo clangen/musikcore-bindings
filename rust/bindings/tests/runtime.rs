@@ -77,6 +77,7 @@ fn runtime_contracts() {
             .args(["--exact", "runtime_contracts", "--nocapture"])
             .env("MUSIKCORE_RUST_TEST_CHILD", &profile)
             .env("XDG_CONFIG_HOME", &profile)
+            .env("APPDATA", &profile)
             .env("MUSIKCUBE_GUI_CONFIG", &profile),
     );
     std::fs::remove_dir_all(&profile).unwrap();

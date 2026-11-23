@@ -173,7 +173,7 @@ pub enum PlaybackEvent {
 }
 
 impl PlaybackEvent {
-    fn from_raw(raw: u32) -> Self {
+    fn from_raw(raw: ffi::mc_playback_event) -> Self {
         match raw {
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_TRACK => Self::Track,
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_STATE => Self::State,
@@ -181,7 +181,7 @@ impl PlaybackEvent {
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_POSITION => Self::Position,
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_VOLUME => Self::Volume,
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_MODE => Self::Mode,
-            other => Self::Unknown(other),
+            other => Self::Unknown(u32::from_ne_bytes(other.to_ne_bytes())),
         }
     }
 }

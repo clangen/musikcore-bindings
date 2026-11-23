@@ -46,6 +46,7 @@ pub struct SettingsEditor {
 enum Background {
     Loaded(Result<Option<settings::LoadedServer>>),
     Saved(Result<()>),
+    #[cfg(target_os = "macos")]
     Folder(Result<Option<String>>),
     #[cfg(target_os = "macos")]
     PasswordLoaded(u64, Result<String>),
@@ -241,6 +242,7 @@ impl Dialogs {
                         self.saved = true;
                     }
                 }
+                #[cfg(target_os = "macos")]
                 Background::Folder(result) => {
                     self.picking_folder = false;
                     match result {

@@ -168,5 +168,6 @@ private profile under `build/`; they never use the user's collection. The small
 metadata fixtures use the `sqlite3` command. No external server or network
 service is required; live lyrics/Last.fm provider responses are not tested.
 
-Validation currently targets the staged macOS SDK. Linux and Windows parity
-remain separate work.
+The native binding suite has been run against the staged macOS and Windows x64
+SDKs. See the [Windows setup](../../README.md#native-windows-x64-setup) for
+linking and runtime paths.

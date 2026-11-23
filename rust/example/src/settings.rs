@@ -1,11 +1,9 @@
 /* owned settings snapshots keep callback-scoped SDK strings out of the UI.
 credential persistence is separate from ordinary connection metadata. */
 use crate::musikcore::Result;
-use std::{
-    ffi::c_void,
-    path::{Path, PathBuf},
-    ptr,
-};
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::{ffi::c_void, ptr};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Server {
@@ -57,6 +55,13 @@ impl Server {
             .map(PathBuf::from)
             .or_else(|| {
                 std::env::var_os("XDG_CONFIG_HOME").map(|p| PathBuf::from(p).join("musikcube-egui"))
+            })
+            .or_else(|| {
+                if cfg!(target_os = "windows") {
+                    std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("musikcube-egui"))
+                } else {
+                    None
+                }
             })
             .unwrap_or_else(|| {
                 PathBuf::from(std::env::var_os("HOME").unwrap_or_default())

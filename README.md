@@ -32,6 +32,35 @@ cargo run --locked --release -p musikcube
 executables embed the SDK runtime path, so rebuild after relocating that SDK.
 SDK and build output are ignored; they are recreated locally rather than committed.
 
+## Native Windows x64 setup
+
+Use the x64 MSVC Rust toolchain, Visual Studio C++ build tools, and x64
+libclang for bindgen. In a Visual Studio Developer PowerShell, point
+`LIBCLANG_PATH` at the folder containing `libclang.dll` if bindgen cannot find it.
+
+From `rust/`, use the sibling core checkout with its Windows vendor libraries:
+
+```powershell
+cmake --preset windows-x64 -S ../../musikcube -B build/core-windows -DBUILD_TESTING=OFF
+cmake --build build/core-windows --config Release
+cmake --install build/core-windows --config Release --prefix sdk --component musikcoreSDK
+cmake --install build/core-windows --config Release --prefix sdk --component musikcorePlugins
+$env:MUSIKCORE_SDK = (Resolve-Path sdk).Path
+$env:Path = "$env:MUSIKCORE_SDK\bin;$env:Path"
+cargo build --locked --release
+cargo run --locked --release
+```
+
+You can also set `MUSIKCORE_SDK` to an existing installed Windows SDK,
+such as `../dotnet/sdk`, containing `include/`, `lib/musikcore.lib`, and
+`bin/musikcore.dll` with the vendor DLLs and plugins. For an Explorer launch,
+copy the SDK's `bin` contents and `build/cargo/release/musikcube.exe` into the
+same folder. Set `APPDATA` to an isolated directory to test without using your
+normal library.
+
+With `sqlite3` on `PATH`, run `cargo test --locked --release --workspace`
+to validate the bindings and sample on Windows.
+
 ## Validation
 
 From `rust/`:
@@ -48,7 +77,8 @@ SDK, runs a loopback server, and drives the example UI.
 
 See [the binding crate](rust/bindings/README.md) for the current API boundary and
 [the example](rust/example/README.md) for application behavior and captures.
-macOS is currently validated; native Linux/Windows validation remains separate.
+The Windows check covers the workspace tests and packaged startup. The desktop
+UI automation workflow is described in the example README.
 
 Each language/runtime has its own directory containing `bindings/` and `example/`.
 See [binding guidance](AGENTS.md) and the [Rust API guide](rust/bindings/README.md).
