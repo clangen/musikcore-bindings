@@ -61,8 +61,8 @@ plugins relative to the DLL Windows actually loaded.
 Windows Release builds open as GUI applications. Debug builds and builds
 with `--features checks` keep a console for diagnostics.
 
-The sample stores nonsecret server settings in `APPDATA/musikcube-egui` on
-Windows by default. Passwords stay in memory for the current session.
+The sample stores server settings in `APPDATA/musikcube-egui` on Windows by
+default.
 
 ## Using the app
 
@@ -94,15 +94,11 @@ Windows by default. Passwords stay in memory for the current session.
 
 Server settings configure the hostname, metadata/audio ports, TLS, and an
 optional audio/artwork certificate exception. The exception retains hostname
-verification. Successful connections save their metadata separately from the
-password, which is stored in macOS Keychain. Changes to the endpoint clear
-saved authentication from the edit. `MUSIKCUBE_GUI_CONFIG` can isolate frontend
-preferences separately from the engine profile. Background Keychain reads never
-open authorization dialogs. If macOS denies access (for example, after rebuilding
-an ad hoc executable), the connection details remain available and the dialog
-asks for the password again; failed credential storage never discards those details.
-On macOS, **Load saved password…** explicitly permits an authorization prompt on
-a worker. It fills the unchanged draft only and never connects automatically.
+verification. Successful connections save their settings and plaintext password
+in `server.conf`. Changes to the endpoint clear saved authentication from the
+edit. `MUSIKCUBE_GUI_CONFIG` can isolate frontend preferences from the engine
+profile. For an existing settings file from an older version, enter the
+password once and connect to save it in the new format.
 
 Artwork is cached locally by source, cover, album, and artist. Cache reads,
 image decoding, writes, and eviction run off the UI thread. The cache budget
@@ -171,9 +167,7 @@ MUSIKCUBE_GUI_CONFIG=/path/to/frontend-profile \
 ## Platform scope
 
 macOS and Linux use their native SDKs. Windows execution remains separate
-validation work. Non-macOS
-secure credential persistence is not implemented: passwords remain in memory
-rather than being written in plaintext. Native visualizer selection follows
+validation work. Native visualizer selection follows
 the installed plugins; the current macOS staging set has no visualizer plugin.
 
 See [SDK observations](../bindings/SDK-NOTES.md) for API contracts and future wrapper work.

@@ -149,8 +149,7 @@ cross-language subscriptions; Rust callers use publish rather than pairing them
 manually.
 
 The egui example uses the safe layer throughout, including catalog operations,
-settings, playback, and observers. It has no direct musikcore FFI calls. Its
-platform Keychain integration still uses Apple's APIs. UI filters, viewport
+settings, playback, and observers. It has no direct musikcore FFI calls. UI filters, viewport
 caches, credentials, and artwork textures stay in the example.
 
 ## Build, docs, and checks

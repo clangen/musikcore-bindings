@@ -78,19 +78,24 @@ fn spectrum_handles_small_windows_unusual_rates_and_invalid_bins() {
     }
 }
 #[test]
-fn persisted_connection_metadata_never_contains_the_password() {
-    /* secrets belong in secure storage, not the ordinary config file. */
+fn saved_connections_round_trip_plaintext_and_read_legacy_settings() {
     let server = Server {
         host: "music.example.net".into(),
-        password: "private-secret".into(),
+        password: "fixture\r\npassword\n".into(),
         tls: true,
         allow_untrusted: true,
         ..Default::default()
     };
     let encoded = server.encode();
-    assert!(!encoded.contains("private-secret"));
+    assert!(encoded.ends_with(&server.password));
     let decoded = Server::decode(&encoded).unwrap();
-    assert!(decoded.password.is_empty());
+    assert_eq!(decoded.password, server.password);
+    let legacy = Server::decode(
+        "musikcube-server-v1\r\nmusic.example.net\r\n7905\r\n7906\r\ntrue\r\ntrue\r\n",
+    )
+    .unwrap();
+    assert!(legacy.password.is_empty());
+    assert_eq!(legacy.identity(), server.identity());
     assert_eq!(decoded.identity(), server.identity());
     assert!(decoded.allow_untrusted);
     assert!(Server::decode("invalid").is_err());

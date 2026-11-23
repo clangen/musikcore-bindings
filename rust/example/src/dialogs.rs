@@ -44,46 +44,22 @@ pub struct SettingsEditor {
     tab: usize,
 }
 enum Background {
-    Loaded(Result<Option<settings::LoadedServer>>),
+    Loaded(Result<Option<Server>>),
     Saved(Result<()>),
     #[cfg(target_os = "macos")]
     Folder(Result<Option<String>>),
-    #[cfg(target_os = "macos")]
-    PasswordLoaded(u64, Result<String>),
-}
-#[cfg(any(target_os = "macos", test))]
-struct PasswordRequest {
-    token: u64,
-    editor_generation: u64,
-    identity: String,
-    password: String,
-}
-#[cfg(any(target_os = "macos", test))]
-impl PasswordRequest {
-    fn accepts(&self, token: u64, editor_generation: u64, draft: &Server) -> bool {
-        self.token == token
-            && self.editor_generation == editor_generation
-            && self.identity == draft.identity()
-            && self.password == draft.password
-    }
 }
 pub struct Dialogs {
     pub open: Option<Editor>,
     first_frame: bool,
     pub server: Server,
     pub saved: bool,
-    credential_notice: Option<String>,
     tx: mpsc::Sender<Background>,
     rx: mpsc::Receiver<Background>,
     pending_save: Option<Server>,
     status: Option<String>,
     picking_folder: bool,
     source_revision: u64,
-    editor_generation: u64,
-    #[cfg(target_os = "macos")]
-    next_password_request: u64,
-    #[cfg(target_os = "macos")]
-    password_request: Option<PasswordRequest>,
 }
 impl Dialogs {
     pub fn new(ctx: &egui::Context) -> Self {
@@ -91,7 +67,7 @@ impl Dialogs {
         let sender = tx.clone();
         let wake = ctx.clone();
         std::thread::spawn(move || {
-            let _ = sender.send(Background::Loaded(Server::load_for_ui()));
+            let _ = sender.send(Background::Loaded(Server::load()));
             wake.request_repaint();
         });
         Self {
@@ -99,22 +75,15 @@ impl Dialogs {
             first_frame: false,
             server: Server::default(),
             saved: false,
-            credential_notice: None,
             tx,
             rx,
             pending_save: None,
             status: None,
             picking_folder: false,
             source_revision: 0,
-            editor_generation: 0,
-            #[cfg(target_os = "macos")]
-            next_password_request: 0,
-            #[cfg(target_os = "macos")]
-            password_request: None,
         }
     }
     pub fn open(&mut self, editor: Editor) {
-        self.editor_generation += 1;
         self.open = Some(editor);
         self.first_frame = true;
         self.status = None;
@@ -123,28 +92,6 @@ impl Dialogs {
         self.open(Editor::Remote {
             draft: self.server.clone(),
             identity: self.server.identity(),
-        });
-        self.status = self.credential_notice.clone();
-    }
-    #[cfg(target_os = "macos")]
-    fn load_password(&mut self, draft: &Server, ctx: &egui::Context) {
-        self.next_password_request += 1;
-        let token = self.next_password_request;
-        self.password_request = Some(PasswordRequest {
-            token,
-            editor_generation: self.editor_generation,
-            identity: draft.identity(),
-            password: draft.password.clone(),
-        });
-        let mut server = draft.clone();
-        server.password.clear();
-        let tx = self.tx.clone();
-        let ui = ctx.clone();
-        self.status = Some("Waiting for Keychain authorization…".into());
-        std::thread::spawn(move || {
-            let result = server.load_password_interactive();
-            let _ = tx.send(Background::PasswordLoaded(token, result));
-            ui.request_repaint();
         });
     }
     pub fn folders(&mut self) {
@@ -191,50 +138,19 @@ impl Dialogs {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Background::Loaded(Ok(Some(loaded))) => {
-                    self.saved = loaded.credential_error.is_none();
-                    self.credential_notice = loaded.credential_error;
+                    self.saved = true;
                     if let Some(Editor::Remote {
                         draft,
                         identity,
                     }) = &mut self.open
                         && *draft == Server::default()
                     {
-                        *draft = loaded.server.clone();
+                        *draft = loaded.clone();
                         *identity = draft.identity();
-                        self.status = self.credential_notice.clone();
                     }
-                    self.server = loaded.server;
+                    self.server = loaded;
                 }
                 Background::Loaded(Err(error)) => catalog.report(error, true, false),
-                #[cfg(target_os = "macos")]
-                Background::PasswordLoaded(token, result) => {
-                    if !self.password_request.as_ref().is_some_and(|request| request.token == token)
-                    {
-                        continue;
-                    }
-                    let request = self.password_request.take().unwrap();
-                    if let Some(Editor::Remote {
-                        draft,
-                        ..
-                    }) = &mut self.open
-                    {
-                        if request.accepts(token, self.editor_generation, draft) {
-                            self.status = Some(match result {
-                                Ok(password) if !password.is_empty() => {
-                                    draft.password = password;
-                                    "Saved password loaded. Select Connect when ready.".into()
-                                }
-                                Ok(_) => "No saved password found. Enter it manually.".into(),
-                                Err(error) => error,
-                            });
-                        } else if request.editor_generation == self.editor_generation {
-                            self.status = Some(
-                                "Connection details changed; saved password was not applied."
-                                    .into(),
-                            );
-                        }
-                    }
-                }
                 Background::Saved(result) => {
                     if let Err(error) = result {
                         catalog.report(error, true, false);
@@ -268,6 +184,8 @@ impl Dialogs {
                     ui.request_repaint();
                 });
             }
+        } else if !catalog.connecting {
+            self.pending_save = None;
         }
         if self.picking_folder {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -356,7 +274,10 @@ impl Dialogs {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         match &mut editor {
-                            Editor::Remote { draft, identity } => {
+                            Editor::Remote {
+                                draft,
+                                identity,
+                            } => {
                                 ui.label("Host");
                                 let response = ui.add(
                                     egui::TextEdit::singleline(&mut draft.host)
@@ -373,20 +294,6 @@ impl Dialogs {
                                         .password(true)
                                         .desired_width(f32::INFINITY),
                                 );
-                                #[cfg(target_os = "macos")]
-                                ui.horizontal(|ui| {
-                                    let pending = self.password_request.is_some();
-                                    if ui.add_enabled(!pending && draft.validate().is_ok(),
-                                        egui::Button::new("Load saved password…"))
-                                        .on_hover_text("Allow macOS to ask for permission to read this server's saved password.")
-                                        .clicked()
-                                    {
-                                        self.load_password(draft, ctx);
-                                    }
-                                    if pending {
-                                        ui.label("Waiting for macOS…");
-                                    }
-                                });
                                 ui.add_space(8.0);
                                 ui.columns(2, |columns| {
                                     columns[0].label("Metadata port");
@@ -437,7 +344,10 @@ impl Dialogs {
                             Editor::Delete(_, name) => {
                                 ui.label(format!("Remove “{name}” from your library?"));
                             }
-                            Editor::AddToPlaylist { selected, .. } => {
+                            Editor::AddToPlaylist {
+                                selected,
+                                ..
+                            } => {
                                 ui.label("Playlist");
                                 if catalog.playlists.is_empty() {
                                     ui.label("Create a playlist first.");
@@ -460,7 +370,10 @@ impl Dialogs {
                                         });
                                 }
                             }
-                            Editor::Folders { selected, path } => {
+                            Editor::Folders {
+                                selected,
+                                path,
+                            } => {
                                 ui.label("Folders indexed by this computer");
                                 ui.add_space(8.0);
                                 egui::ScrollArea::vertical()
@@ -508,15 +421,24 @@ impl Dialogs {
                                         catalog.action(result);
                                         *selected = None;
                                     }
-                                    let scanning = catalog.index_state == ::musikcore::IndexerState::Indexing;
+                                    let scanning =
+                                        catalog.index_state == ::musikcore::IndexerState::Indexing;
                                     if ui
                                         .add_enabled(
                                             scanning || !catalog.paths.is_empty(),
-                                            egui::Button::new(if scanning { "Stop scan" } else { "Scan now" }),
+                                            egui::Button::new(if scanning {
+                                                "Stop scan"
+                                            } else {
+                                                "Scan now"
+                                            }),
                                         )
                                         .clicked()
                                     {
-                                        let result = if scanning { catalog.cancel_scan() } else { catalog.scan() };
+                                        let result = if scanning {
+                                            catalog.cancel_scan()
+                                        } else {
+                                            catalog.scan()
+                                        };
                                         catalog.action(result);
                                     }
                                 });
@@ -535,7 +457,8 @@ impl Dialogs {
                                 #[cfg(target_os = "macos")]
                                 let _ = path;
                                 ui.add_space(8.0);
-                                let running = catalog.index_state == ::musikcore::IndexerState::Indexing
+                                let running = catalog.index_state
+                                    == ::musikcore::IndexerState::Indexing
                                     || catalog.index_state == ::musikcore::IndexerState::Stopping;
                                 ui.label(if self.picking_folder {
                                     "Choosing a folder…".into()
@@ -545,10 +468,17 @@ impl Dialogs {
                                     format!("{} configured.", catalog.paths.len())
                                 });
                             }
-                            Editor::Equalizer { state, preset } => {
+                            Editor::Equalizer {
+                                state,
+                                preset,
+                            } => {
                                 ui.horizontal(|ui| {
                                     if ui.checkbox(&mut state.enabled, "Enabled").changed() {
-                                        let result = catalog.core().equalizer().set_enabled(state.enabled).map_err(|e| e.to_string());
+                                        let result = catalog
+                                            .core()
+                                            .equalizer()
+                                            .set_enabled(state.enabled)
+                                            .map_err(|e| e.to_string());
                                         catalog.action(result);
                                     }
                                     let old = *preset;
@@ -642,7 +572,10 @@ impl Dialogs {
                                     catalog.action(result);
                                 }
                             }
-                            Editor::Visualizers { names, selected } => {
+                            Editor::Visualizers {
+                                names,
+                                selected,
+                            } => {
                                 if names.is_empty() {
                                     ui.label("No enabled visualizer plugins found.");
                                 } else {
@@ -686,7 +619,10 @@ impl Dialogs {
                 footer(ui, |ui| {
                     let pair = (ui.available_width() - 8.0) / 2.0;
                     match &mut editor {
-                        Editor::Remote { draft, .. } => {
+                        Editor::Remote {
+                            draft,
+                            ..
+                        } => {
                             let enabled = !catalog.connecting;
                             if action(ui, "Connect", true, enabled, pair) || enter && enabled {
                                 match draft.validate().and_then(|()| catalog.connect(draft)) {
@@ -738,7 +674,10 @@ impl Dialogs {
                             }
                             close |= action(ui, "Cancel", false, true, pair);
                         }
-                        Editor::AddToPlaylist { track, selected } => {
+                        Editor::AddToPlaylist {
+                            track,
+                            selected,
+                        } => {
                             let enabled = !catalog.writing() && selected.is_some();
                             if (action(ui, "Add", true, enabled, pair) || enter && enabled)
                                 && let Some(id) = selected
@@ -750,10 +689,18 @@ impl Dialogs {
                             }
                             close |= action(ui, "Cancel", false, true, pair);
                         }
-                        Editor::Visualizers { names, selected } => {
+                        Editor::Visualizers {
+                            names,
+                            selected,
+                        } => {
                             let width = (ui.available_width() - 16.0) / 3.0;
                             if action(ui, "Open", true, !names.is_empty(), width) {
-                                match catalog.core().visualizers().show(*selected).map_err(|e| e.to_string()) {
+                                match catalog
+                                    .core()
+                                    .visualizers()
+                                    .show(*selected)
+                                    .map_err(|e| e.to_string())
+                                {
                                     Ok(()) => close = true,
                                     Err(error) => self.status = Some(error),
                                 }
@@ -1081,38 +1028,4 @@ fn footer(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
         ui.spacing_mut().item_spacing.x = 8.0;
         content(ui);
     });
-}
-
-#[cfg(test)]
-mod credential_tests {
-    use super::*;
-
-    #[test]
-    fn password_result_requires_unchanged_editor_and_draft() {
-        /* delayed authorization must not replace a newer endpoint, typed password,
-        or a different dialog's draft after the original editor was closed. */
-        let draft = Server {
-            host: "fixture.example".into(),
-            password: "typed draft".into(),
-            ..Default::default()
-        };
-        let request = PasswordRequest {
-            token: 7,
-            editor_generation: 3,
-            identity: draft.identity(),
-            password: draft.password.clone(),
-        };
-        assert!(request.accepts(7, 3, &draft));
-        assert!(!request.accepts(8, 3, &draft));
-        assert!(!request.accepts(7, 4, &draft));
-        let mut changed = draft.clone();
-        changed.host = "another.example".into();
-        assert!(!request.accepts(7, 3, &changed));
-        changed = draft.clone();
-        changed.audio_port += 1;
-        assert!(!request.accepts(7, 3, &changed));
-        changed = draft.clone();
-        changed.password = "newly typed password".into();
-        assert!(!request.accepts(7, 3, &changed));
-    }
 }

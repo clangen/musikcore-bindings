@@ -1,5 +1,5 @@
 /* read-only checks against the connection explicitly configured in the preview.
-credentials are loaded by the same secure path as the app and never printed. */
+settings are loaded through the same path as the app. */
 use crate::{
     catalog::Catalog,
     musikcore::{Result, Wake},
