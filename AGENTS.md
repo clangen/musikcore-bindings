@@ -1,5 +1,6 @@
 # Binding guidance
 
+- **The most important rule of binding API design is to make the API easy to use correctly and hard to use incorrectly.** Aim for a pit of success, where the most natural call is also the correct and safe one. Use types, named operations, and validation to prevent mistakes with identifiers, units, options, ownership, and lifetimes. Keep necessary flexibility, such as custom metadata keys, behind explicit opt-ins. Review how callers could misuse every new public API and test meaningful safeguards. [Scott Meyers on interface design](https://www.oreilly.com/library/view/97-things-every/9780596809515/ch55.html) · [Rico Mariani on the pit of success](https://ricomariani.medium.com/the-pit-of-success-cfefc6cb64c8)
 - Give each language or runtime its own top-level directory, with `bindings/` for the reusable package and `example/` for a runnable consumer. Keep shared repository guidance here and language-specific guidance within that language directory.
 - Design each language binding for its callers. Follow the language's naming, ownership, error handling, documentation, and package conventions rather than translating the C API literally.
 - Keep the public C ABI as the native boundary. Use the C++ wrapper to understand contracts and semantic decisions, not as an API to port directly.
