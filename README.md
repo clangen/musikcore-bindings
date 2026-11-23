@@ -52,3 +52,5 @@ macOS is currently validated; native Linux/Windows validation remains separate.
 
 Each language/runtime has its own directory containing `bindings/` and `example/`.
 See [binding guidance](AGENTS.md) and the [Rust API guide](rust/bindings/README.md).
+The [.NET guide](dotnet/README.md) covers the C# library, native SDK staging,
+and the [WinUI sample app](dotnet/example/README.md).

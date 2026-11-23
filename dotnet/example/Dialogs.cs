@@ -1,0 +1,607 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Musikcore;
+
+namespace Musikcube.WinUI;
+
+public sealed partial class MainWindow
+{
+    private bool dialogActive;
+    private bool connectingRemote;
+
+    private async Task<ContentDialogResult> Dialog(string title, object content, string primary = "", string secondary = "")
+    {
+        if (dialogActive)
+        {
+            return ContentDialogResult.None;
+        }
+
+        dialogActive = true;
+        try
+        {
+            return await new ContentDialog
+            {
+                XamlRoot = Shell.XamlRoot, RequestedTheme = ElementTheme.Dark, Title = title, Content = content,
+                PrimaryButtonText = primary, SecondaryButtonText = secondary, CloseButtonText = primary.Length == 0 && secondary.Length == 0 ? "Close" : "Cancel",
+                DefaultButton = primary.Length == 0 ? ContentDialogButton.Close : ContentDialogButton.Primary
+            }.ShowAsync();
+        }
+        finally
+        {
+            dialogActive = false;
+        }
+    }
+
+    private async void SwitchToLocal(object sender, RoutedEventArgs args)
+    {
+        if (core is not { IsRemote: true })
+        {
+            return;
+        }
+        await Run(async () =>
+        {
+            core.UseLocal();
+            await ShowSelectedLibrary();
+        });
+    }
+
+    private async void SwitchToRemote(object sender, RoutedEventArgs args)
+    {
+        if (core is null)
+        {
+            return;
+        }
+        if (core.CanUseRemote)
+        {
+            await Run(async () =>
+            {
+                core.UseRemote();
+                await ShowSelectedLibrary();
+            });
+        }
+        else if (await ServerSettings.Load() is { } saved)
+        {
+            await Run(() => ConnectRemote(saved, remember: false));
+        }
+        else
+        {
+            await ConfigureRemote();
+        }
+    }
+
+    private async Task ShowSelectedLibrary()
+    {
+        LocalSourceButton.IsEnabled = core!.IsRemote;
+        RemoteSourceButton.IsEnabled = !core.IsRemote;
+        DismissFeedback();
+        SetPage(Page.Library);
+        applying = true;
+        try
+        {
+            genres = artists = albums = [];
+            SetFacet(Genres, "All genres", genres, null);
+            SetFacet(Artists, "All artists", artists, null);
+            SetFacet(Albums, "All albums", albums, null);
+            UpdateFacetRanks();
+        }
+        finally
+        {
+            applying = false;
+        }
+        if (!core.IsRemote && !string.IsNullOrWhiteSpace(SearchBox.Text))
+        {
+            // The retained search can use the local catalog before the sidebar finishes loading.
+            await Task.WhenAll(RefreshTracks(), RefreshCatalog(refreshTracks: false));
+        }
+        else
+        {
+            await RefreshCatalog();
+        }
+    }
+
+    private async void RemoteDialog(object sender, RoutedEventArgs args) => await ConfigureRemote();
+
+    private async Task ConfigureRemote()
+    {
+        if (core is null)
+        {
+            return;
+        }
+        await Run(async () =>
+        {
+            var saved = await ServerSettings.Load();
+            var host = new TextBox { Header = "Host", Text = saved?.Host ?? core.RemoteHost, PlaceholderText = "music.example.net" };
+            var password = new PasswordBox { Header = "Password", Password = saved?.Password ?? "" };
+            var ports = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            var metadata = new TextBox { Header = "Metadata port", Text = (saved?.MetadataPort ?? 7905).ToString(), Width = 136 };
+            var audio = new TextBox { Header = "Audio port", Text = (saved?.AudioPort ?? 7906).ToString(), Width = 136 };
+            ports.Children.Add(metadata);
+            ports.Children.Add(audio);
+            var tls = new CheckBox { Content = "Use TLS", IsChecked = saved?.Tls ?? false };
+            var certificate = new CheckBox { Content = "Allow an untrusted or expired audio certificate",
+                IsEnabled = saved?.Tls ?? false, IsChecked = saved is { Tls: true, AllowUntrustedCertificate: true } };
+            tls.Checked += (_, _) => certificate.IsEnabled = true;
+            tls.Unchecked += (_, _) => { certificate.IsChecked = false; certificate.IsEnabled = false; };
+            void ResetSavedAuthentication()
+            {
+                if (saved is null ||
+                    (string.Equals(host.Text.Trim(), saved.Host, StringComparison.OrdinalIgnoreCase) &&
+                     ushort.TryParse(metadata.Text, out var meta) && meta == saved.MetadataPort &&
+                     ushort.TryParse(audio.Text, out var http) && http == saved.AudioPort &&
+                     tls.IsChecked == saved.Tls))
+                {
+                    return;
+                }
+                if (password.Password == saved.Password)
+                {
+                    password.Password = "";
+                }
+                certificate.IsChecked = false;
+            }
+            host.TextChanged += (_, _) => ResetSavedAuthentication();
+            metadata.TextChanged += (_, _) => ResetSavedAuthentication();
+            audio.TextChanged += (_, _) => ResetSavedAuthentication();
+            tls.Checked += (_, _) => ResetSavedAuthentication();
+            tls.Unchecked += (_, _) => ResetSavedAuthentication();
+
+            var panel = new StackPanel { Spacing = 12 };
+            panel.Children.Add(host);
+            panel.Children.Add(password);
+            panel.Children.Add(ports);
+            panel.Children.Add(tls);
+            panel.Children.Add(certificate);
+
+            if (await Dialog("Connect to a library", panel, "Connect") != ContentDialogResult.Primary)
+            {
+                return;
+            }
+            if (host.Text.Trim().Length == 0 || !ushort.TryParse(metadata.Text, out var metadataPort) ||
+                !ushort.TryParse(audio.Text, out var audioPort) || metadataPort == 0 || audioPort == 0)
+            {
+                Report("Enter a host and valid port numbers.");
+                return;
+            }
+            await ConnectRemote(new ServerSettings(host.Text.Trim(), password.Password, metadataPort, audioPort,
+                tls.IsChecked == true, certificate.IsChecked == true), remember: true);
+        });
+    }
+
+    private async Task ConnectRemote(ServerSettings settings, bool remember)
+    {
+        if (connectingRemote || core is not { } runtime)
+        {
+            return;
+        }
+        connectingRemote = true;
+        try
+        {
+            Report($"Connecting to {settings.Host}?", InfoBarSeverity.Informational);
+            requestRevision++;
+            await runtime.Connect(settings.Host, settings.Password, settings.MetadataPort, settings.AudioPort,
+                settings.Tls, settings.AllowUntrustedCertificate);
+            Exception? saveError = null;
+            if (remember)
+            {
+                try
+                {
+                    await settings.Save();
+                }
+                catch (Exception error)
+                {
+                    saveError = error;
+                }
+            }
+            await ShowSelectedLibrary();
+            if (saveError is not null)
+            {
+                Report("Connected, but Windows couldn't save the server settings.");
+            }
+        }
+        finally
+        {
+            connectingRemote = false;
+        }
+    }
+
+    private async void CreatePlaylist(object sender, RoutedEventArgs args)
+    {
+        if (core is null)
+        {
+            return;
+        }
+        await Run(async () =>
+        {
+            var name = new TextBox { Header = "Name", PlaceholderText = "Playlist name" };
+            if (await Dialog("New playlist", name, "Create") == ContentDialogResult.Primary && name.Text.Trim().Length > 0)
+            {
+                var title = name.Text.Trim();
+                await core.CreatePlaylist(title);
+                await ReloadPlaylists(refreshTracks: false);
+                Report($"Created {title}. Drag a track onto it to add it.", InfoBarSeverity.Success);
+                playlistNoticeTimer.Start();
+            }
+        });
+    }
+
+    private void PlaylistContextMenu(UIElement sender, ContextRequestedEventArgs args)
+    {
+        var row = DropContainer(args.OriginalSource);
+        if (row is null && !args.TryGetPosition(PlaylistList, out _))
+        {
+            row = PlaylistList.ContainerFromItem(PlaylistList.SelectedItem) as ListViewItem;
+        }
+        if (row?.Content is not Choice target)
+        {
+            return;
+        }
+        var rename = new MenuFlyoutItem { Text = "Rename playlist" };
+        rename.Click += async (_, _) => await Run(() => RenamePlaylist(target));
+        var delete = new MenuFlyoutItem { Text = "Delete playlist" };
+        delete.Click += async (_, _) => await Run(() => DeletePlaylist(target));
+        var menu = new MenuFlyout();
+        menu.Items.Add(rename);
+        menu.Items.Add(delete);
+        if (args.TryGetPosition(row, out var position))
+        {
+            menu.ShowAt(row, position);
+        }
+        else
+        {
+            menu.ShowAt(row);
+        }
+        args.Handled = true;
+    }
+
+    private async Task DeletePlaylist(Choice target)
+    {
+        if (await Dialog("Delete playlist?", $"Remove ?{target.Name}? from your library?", "Delete") == ContentDialogResult.Primary)
+        {
+            await core!.DeletePlaylist(target.Id);
+            await ReloadPlaylists(refreshTracks: page == Page.Playlist && playlist?.Id == target.Id);
+        }
+    }
+
+    private async Task RenamePlaylist(Choice target)
+    {
+        var name = new TextBox { Header = "Name", Text = target.Name };
+        if (await Dialog("Rename playlist", name, "Save name") == ContentDialogResult.Primary &&
+            name.Text.Trim() is { Length: > 0 } updated)
+        {
+            await core!.RenamePlaylist(target.Id, updated);
+            await ReloadPlaylists();
+        }
+    }
+
+    private void ShowTrackMenu(object sender, RightTappedRoutedEventArgs args)
+    {
+        if (DropRow<TrackRow>(args.OriginalSource) is not TrackRow { IsLoaded: true } row || shown is null || core is null)
+        {
+            return;
+        }
+        TrackList.SelectedItem = row;
+        var menu = new MenuFlyout();
+        void Add(string title, Func<Task> action)
+        {
+            var item = new MenuFlyoutItem { Text = title };
+            item.Click += async (_, _) => await Run(action);
+            menu.Items.Add(item);
+        }
+        Add("Play", () => { PlaySelected(); return Task.CompletedTask; });
+        Add("Play next", () => { core.PlayNext(row.Track.Id); return Task.CompletedTask; });
+        Add("Add to playlist", () => ChoosePlaylist(row.Track.Id));
+        if (page == Page.Playlist && playlist is not null)
+        {
+            var id = playlist.Id;
+            var ids = shown.GetIds();
+            var index = row.Track.Row;
+            Add("Remove from playlist", async () =>
+            {
+                await core.ReplacePlaylistTracks(id, ids.Where((_, position) => position != index).ToArray());
+                await RefreshTracks();
+            });
+            void Move(string title, int delta) => Add(title, async () =>
+            {
+                var copy = (long[])ids.Clone();
+                (copy[index], copy[index + delta]) = (copy[index + delta], copy[index]);
+                await core.ReplacePlaylistTracks(id, copy);
+                await RefreshTracks();
+            });
+            if (index > 0)
+            {
+                Move("Move up", -1);
+            }
+            if (index + 1 < ids.Length)
+            {
+                Move("Move down", 1);
+            }
+        }
+        menu.ShowAt(TrackList, args.GetPosition(TrackList));
+        args.Handled = true;
+    }
+
+    private async void EqualizerDialog(object sender, RoutedEventArgs args)
+    {
+        if (core is not { } runtime)
+        {
+            return;
+        }
+        await Run(async () =>
+        {
+            var state = runtime.Equalizer();
+            var enabled = new ToggleSwitch { OnContent = "Enabled", OffContent = "Disabled", IsOn = state.Enabled };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(enabled, "Equalizer enabled");
+            var presets = new ComboBox
+            {
+                ItemsSource = new[] { "Custom", "Flat", "Warm", "Bright" }, SelectedIndex = 0,
+                MinWidth = 104, VerticalAlignment = VerticalAlignment.Center
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(presets, "Preset");
+
+            var body = new StackPanel { Spacing = 8 };
+            var header = new Grid { ColumnSpacing = 12 };
+            header.ColumnDefinitions.Add(new ColumnDefinition());
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(presets, 1);
+            header.Children.Add(enabled);
+            header.Children.Add(presets);
+            body.Children.Add(header);
+
+            const int columns = 9;
+            var sliders = new List<Slider>(state.Bands.Count);
+            foreach (var bank in state.Bands.Chunk(columns))
+            {
+                var bands = new Grid { ColumnSpacing = 3 };
+                foreach (var band in bank)
+                {
+                    string label = band.Frequency >= 1000 ? $"{band.Frequency / 1000d:0.#}k" : $"{band.Frequency}";
+                    var column = new StackPanel { Spacing = 2 };
+                    Grid.SetColumn(column, bands.ColumnDefinitions.Count);
+                    bands.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    var gain = new Slider
+                    {
+                        Minimum = -20, Maximum = 20, Value = band.Gain, StepFrequency = 0.5, Height = 80,
+                        Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center
+                    };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(gain, $"{band.Frequency} Hz");
+                    column.Children.Add(gain);
+                    column.Children.Add(new TextBlock { Text = label, HorizontalAlignment = HorizontalAlignment.Center, FontSize = 11 });
+                    bands.Children.Add(column);
+                    sliders.Add(gain);
+                }
+                body.Children.Add(bands);
+            }
+
+            bool applyingPreset = false;
+            void UpdateGains() => Try(() => runtime.SetEqualizerGains(sliders.Select(slider => slider.Value).ToArray()));
+            enabled.Toggled += (_, _) => Try(() =>
+            {
+                runtime.SetEqualizerEnabled(enabled.IsOn);
+                SetToolActive(EqualizerButton, "Equalizer", enabled.IsOn);
+            });
+            foreach (var slider in sliders)
+            {
+                slider.ValueChanged += (_, _) =>
+                {
+                    if (!applyingPreset)
+                    {
+                        presets.SelectedIndex = 0;
+                        UpdateGains();
+                    }
+                };
+            }
+            presets.SelectionChanged += (_, _) =>
+            {
+                if (presets.SelectedIndex <= 0)
+                {
+                    return;
+                }
+                applyingPreset = true;
+                for (int i = 0; i < sliders.Count; i++)
+                {
+                    sliders[i].Value = presets.SelectedIndex switch
+                    {
+                        2 => i < 5 ? 4 : i < 10 ? 1 : -2,
+                        3 => i < 8 ? -2 : i < 13 ? 1 : 4,
+                        _ => 0
+                    };
+                }
+                applyingPreset = false;
+                UpdateGains();
+            };
+            await Dialog("Equalizer", body);
+        });
+    }
+
+    private async void SettingsDialog(object sender, RoutedEventArgs args)
+    {
+        if (core is null)
+        {
+            return;
+        }
+        await Run(async () =>
+        {
+            var output = core.Output();
+            var panel = new StackPanel { Spacing = 12 };
+            var driver = new ComboBox { Header = "Output driver (applies immediately)", ItemsSource = output.Drivers, SelectedItem = output.Driver, MinWidth = 300 };
+            var devices = new ComboBox { Header = "Output device", MinWidth = 300 };
+            var transport = new ComboBox { Header = "Transitions", ItemsSource = new[] { "Gapless", "Crossfade" },
+                SelectedIndex = (int)output.Transport, MinWidth = 300 };
+            void SetDevices()
+            {
+                var configured = core.Output();
+                OutputDevice[] options = [new("", "System default"), ..configured.Devices];
+                devices.ItemsSource = options;
+                devices.SelectedItem = options.FirstOrDefault(option => option.Id == configured.Device) ?? options[0];
+            }
+            SetDevices();
+            driver.SelectionChanged += (_, _) => Try(() =>
+            {
+                if (driver.SelectedItem is string selected)
+                {
+                    core.SelectDriver(selected);
+                    SetDevices();
+                    core.Control(PlaybackCommand.ReloadOutput);
+                }
+            });
+            panel.Children.Add(driver);
+            panel.Children.Add(devices);
+            panel.Children.Add(transport);
+            var outputStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var applyOutput = new Button { Content = "Apply output settings" };
+            applyOutput.Click += (_, _) =>
+            {
+                if (driver.SelectedItem is not string name || devices.SelectedItem is not OutputDevice device)
+                {
+                    return;
+                }
+                try
+                {
+                    core.SelectDevice(name, device.Id);
+                    core.SelectTransport((OutputTransport)Math.Max(0, transport.SelectedIndex));
+                    core.Control(PlaybackCommand.ReloadOutput);
+                    outputStatus.Text = "Output settings applied.";
+                }
+                catch (Exception error)
+                {
+                    outputStatus.Text = error.Message;
+                }
+            };
+            panel.Children.Add(applyOutput);
+            panel.Children.Add(outputStatus);
+
+            var pluginPicker = new ComboBox
+            {
+                Header = "Installed plugin",
+                ItemsSource = core.Plugins(),
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            var settingsHost = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            pluginPicker.SelectionChanged += (_, _) =>
+            {
+                if (pluginPicker.SelectedItem is Plugin selected)
+                {
+                    var current = core.Plugins().FirstOrDefault(item => item.Id == selected.Id) ?? selected;
+                    try
+                    {
+                        settingsHost.Content = BuildPluginSettings(current);
+                    }
+                    catch (Exception error)
+                    {
+                        settingsHost.Content = new TextBlock { Text = error.Message, TextWrapping = TextWrapping.Wrap };
+                    }
+                }
+            };
+            pluginPicker.SelectedIndex = 0;
+            var pluginPanel = new StackPanel { Spacing = 9 };
+            pluginPanel.Children.Add(pluginPicker);
+            pluginPanel.Children.Add(settingsHost);
+
+            var tabs = new Pivot { MinWidth = 330 };
+            tabs.Items.Add(new PivotItem { Header = "Output", Content = panel });
+            tabs.Items.Add(new PivotItem { Header = "Plugins", Content = pluginPanel });
+            await Dialog("Settings", tabs);
+        });
+    }
+
+    private UIElement BuildPluginSettings(Plugin plugin)
+    {
+        var panel = new StackPanel { Spacing = 9 };
+        var enabled = new ToggleSwitch { Header = "Enabled", IsOn = plugin.Enabled };
+        panel.Children.Add(enabled);
+        var entries = new List<(PluginSetting Setting, Func<PreferenceValue> Read)>();
+        foreach (var setting in core!.Settings(plugin.Id))
+        {
+            var label = setting.Key.Replace('_', ' ');
+            switch (setting.Value)
+            {
+                case PreferenceValue.Boolean flag:
+                {
+                    var toggle = new ToggleSwitch { Header = label, IsOn = flag.Value };
+                    panel.Children.Add(toggle);
+                    entries.Add((setting, () => new PreferenceValue.Boolean(toggle.IsOn)));
+                    break;
+                }
+                case PreferenceValue.Integer:
+                case PreferenceValue.Number:
+                {
+                    var initial = setting.Value is PreferenceValue.Integer integer
+                        ? integer.Value : ((PreferenceValue.Number)setting.Value).Value;
+                    var number = new NumberBox
+                    {
+                        Header = label, Minimum = setting.Minimum, Maximum = setting.Maximum,
+                        Value = initial, SmallChange = Math.Pow(10, -setting.Precision),
+                        SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+                    };
+                    panel.Children.Add(number);
+                    entries.Add((setting, () => setting.Value is PreferenceValue.Integer
+                        ? new PreferenceValue.Integer(Convert.ToInt32(number.Value))
+                        : new PreferenceValue.Number(number.Value)));
+                    break;
+                }
+                case PreferenceValue.Text textValue:
+                {
+                    if (setting.Choices.Count != 0)
+                    {
+                        var choice = new ComboBox { Header = label, ItemsSource = setting.Choices, SelectedItem = textValue.Value };
+                        panel.Children.Add(choice);
+                        entries.Add((setting, () => new PreferenceValue.Text(choice.SelectedItem as string ?? textValue.Value)));
+                    }
+                    else
+                    {
+                        var text = new TextBox { Header = label, Text = textValue.Value };
+                        panel.Children.Add(text);
+                        entries.Add((setting, () => new PreferenceValue.Text(text.Text)));
+                    }
+                    break;
+                }
+            }
+        }
+        if (entries.Count == 0)
+        {
+            panel.Children.Add(new TextBlock { Text = "This plugin exposes no settings schema.", TextWrapping = TextWrapping.Wrap });
+        }
+        var applied = entries.ToDictionary(entry => entry.Setting.Key, entry => entry.Setting.Value);
+        var scroll = new ScrollViewer { Content = panel, MaxHeight = 300, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var apply = new Button { Content = "Apply plugin settings" };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        apply.Click += (_, _) =>
+        {
+            try
+            {
+                foreach (var entry in entries)
+                {
+                    var value = entry.Read();
+                    if (!entry.Setting.AllowEmpty && value is PreferenceValue.Text { Value.Length: 0 })
+                    {
+                        throw new InvalidOperationException($"{entry.Setting.Key} requires a value.");
+                    }
+                    if (!Equals(value, applied[entry.Setting.Key]))
+                    {
+                        core!.WriteSetting(plugin.Id, entry.Setting.Key, value);
+                        applied[entry.Setting.Key] = value;
+                    }
+                }
+                if (enabled.IsOn != plugin.Enabled)
+                {
+                    core!.EnablePlugin(plugin.Filename, enabled.IsOn);
+                    plugin = plugin with { Enabled = enabled.IsOn };
+                    status.Text = "Settings applied. Plugin availability changes take effect after restart.";
+                }
+                else
+                {
+                    status.Text = "Plugin settings applied.";
+                }
+            }
+            catch (Exception error)
+            {
+                status.Text = error.Message;
+            }
+        };
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(scroll);
+        body.Children.Add(apply);
+        body.Children.Add(status);
+        return body;
+    }
+}

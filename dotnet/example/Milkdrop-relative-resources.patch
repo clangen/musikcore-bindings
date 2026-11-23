@@ -1,0 +1,19 @@
+diff --git a/vis_milk2/Milkdrop2PcmVisualizer.cpp b/vis_milk2/Milkdrop2PcmVisualizer.cpp
+index b3d7fde..7170c8d 100644
+--- a/vis_milk2/Milkdrop2PcmVisualizer.cpp
++++ b/vis_milk2/Milkdrop2PcmVisualizer.cpp
+@@ -357 +357 @@ unsigned __stdcall CreateWindowAndRun(void* data) {
+-    g_plugin.PluginPreInitialize(0, 0);
++    g_plugin.PluginPreInitialize(nullptr, instance);
+diff --git a/vis_milk2/plugin.cpp b/vis_milk2/plugin.cpp
+index a36ae9f..0654ba4 100644
+--- a/vis_milk2/plugin.cpp
++++ b/vis_milk2/plugin.cpp
+@@ -1122,6 +1122 @@ void CPlugin::MyPreInitialize()
+-    wchar_t buffer[MAX_PATH];
+-    GetModuleFileNameW(NULL, buffer, MAX_PATH);
+-    std::wstring::size_type pos = std::wstring(buffer).find_last_of(L"\\/");
+-    std::wstring dir = std::wstring(buffer).substr(0, pos);
+-
+-    swprintf(m_szMilkdrop2Path, L"%s\\plugins\\%s", dir.c_str(), SUBDIR);
++    swprintf_s(m_szMilkdrop2Path, L"%ls%ls", GetPluginsDirPath(), SUBDIR);

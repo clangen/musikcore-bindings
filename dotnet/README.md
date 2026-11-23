@@ -1,0 +1,92 @@
+# musikcore for .NET
+
+`bindings/` is a .NET 10 class library for the experimental musikcore C ABI 0.3.
+[`example/`](example/README.md) is the WinUI sample. It references the library
+in this checkout. `tests/` exercises the installed native SDK in an isolated profile.
+
+The managed API covers the same subsystems as the Rust bindings:
+
+- Contexts, service selection, request cancellation, diagnostics, and dispatcher observers.
+- Local and remote catalog identities, retained search results, metadata pages, tracks and ratings, facets, artwork, and playlists.
+- Catalog playback, queue snapshots and edits, independent URI players, output configuration, and equalizer and replay gain settings.
+- Local indexing, preferences, plugins, server settings, paths, locales, visualizers, and spectrum.
+- Lyrics and Last.fm requests, and typed synchronous event sources.
+
+The .NET API uses tasks with cancellation tokens, disposable handles, and managed
+snapshots. Calls that accept a library use the current selection by default.
+Pass `library:` with an owned `Library` to target a specific catalog or remote
+connection generation. Remote generations become unusable after disconnect.
+Borrowed native handles and `NativeRuntime.GetExport` support additional C
+interop using the matching SDK headers.
+
+Use `TrackFields.Title` and other named fields when projecting metadata.
+`TrackField.Custom(name)` opts in to a catalog-specific tag. An omitted or
+empty projection defaults to the title. `TryGetValues` returns false when the
+field was outside the projection and returns an empty list when a projected
+field has no values for the row. `TryGetFirstValue` also preserves explicitly
+empty text.
+
+Use `Seek(TimeSpan)` for a playback position and `SetVolume(double)` for a
+fraction from zero to one. `CreatePlaylistAsync` and
+`ReplacePlaylistTracksAsync` name the two playlist operations. Built-in
+`PreferenceKeys` carry their value types. Use `GetCustomPreference` and
+`SetCustomPreferences` for application-defined keys.
+
+## Stage a fresh Windows SDK
+
+With a sibling `musikcube` checkout and its Windows vendor dependencies, run from
+`dotnet/` in a Visual Studio Developer PowerShell:
+
+```powershell
+cmake --preset windows-x64 -S ../../musikcube -B build/core -DBUILD_TESTING=OFF
+cmake --build build/core --config Release
+cmake --install build/core --config Release --prefix sdk --component musikcoreSDK
+cmake --install build/core --config Release --prefix sdk --component musikcorePlugins
+```
+
+`NativeRuntime.LoadFromDirectory` takes the directory containing the shared library
+and, on Windows, the vendor DLLs. On Windows it resolves the core's direct
+dependencies without changing the host's default search policy. Windows hosts
+that use the bundled plugins can explicitly call
+`NativeRuntime.ConfigureWindowsPluginSearch()` after loading and before
+creating a context. That operation changes the process-wide search policy
+so plugins can find the vendor DLLs. The loaded module stays available for
+the life of the process.
+
+## Dispatch and ownership
+
+Create, use, and dispose a context on one thread. Call `Dispatch` on that thread
+to settle asynchronous work. The wake callback can run on a worker thread.
+It should signal a wait handle or enqueue a dispatcher message and return
+promptly. The integration executable uses a wait handle, and WinUI uses its
+dispatcher queue. If signaling throws, `LastWakeFailure` records the error
+and `ContextOptions.WakeFailureHandler` can notify the host on the signaling
+thread. The host can recover by dispatching manually on the owner thread.
+Cancellation requests are processed on the next dispatch, and the task reports
+the terminal native outcome. Disposing the context also settles accepted work.
+Managed track pages can be read after disposal.
+Dispatcher observers run on the owner thread. A single observer failure is
+re-thrown after native dispatch returns. Multiple failures in one dispatch
+produce an `AggregateException`. Use `EventSource<T>` for independent,
+synchronous delivery on its creating thread.
+
+## Build the sample and run the tests
+
+The WinUI sample opens the normal local catalog. Set `APPDATA` before launch
+to use a separate profile.
+
+```powershell
+dotnet build Musikcore.slnx -c Release -p:Platform=x64
+& .\example\bin\Release\net10.0-windows10.0.19041.0\win-x64\Musikcube.WinUI.exe
+dotnet run -c Release --project tests -- sdk/bin ("build/test-" + [guid]::NewGuid().ToString("N"))
+dotnet format bindings/Musikcore.csproj --verify-no-changes
+dotnet format tests/Musikcore.Integration.csproj --verify-no-changes
+```
+
+The integration executable uses a fresh profile and generates its own WAV
+fixture. It exercises context rejection and affinity, Unicode indexing, retained
+results, playlist changes, authenticated loopback remote paging and disconnect,
+queue revisions, URI playback, spectrum, output and equalizer settings,
+preferences, diagnostics, and subscription lifetime. Windows x64 is the
+validated SDK configuration. Live lyrics and Last.fm accounts require external
+services and are outside the automated run.
