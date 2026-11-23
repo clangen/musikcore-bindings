@@ -54,6 +54,7 @@ pub struct Browser {
     visualizer_at: Instant,
     eq_enabled: bool,
     reduced_motion: bool,
+    choosing_remote: bool,
     pending_play: Option<(u64, usize)>,
     sidebar_chosen: bool,
     artwork_texture: Option<egui::TextureId>,
@@ -110,6 +111,7 @@ impl Browser {
             visualizer_at: Instant::now(),
             eq_enabled,
             reduced_motion,
+            choosing_remote: false,
             pending_play: None,
             sidebar_chosen: false,
             artwork_texture: None,
@@ -137,10 +139,14 @@ impl Browser {
         self.catalog.action(result);
     }
     fn source(&mut self, remote: bool) {
-        let result = if remote && !self.catalog.has_remote() {
+        let result = if !remote && self.catalog.connecting {
+            self.catalog.notice = None;
+            self.catalog.disconnect()
+        } else if remote && !self.catalog.has_remote() {
             if self.dialogs.saved {
                 self.dialogs.connect_saved(&mut self.catalog)
             } else {
+                self.choosing_remote = true;
                 self.dialogs.remote();
                 Ok(())
             }
@@ -220,41 +226,26 @@ impl Browser {
         });
         ui.add_space(8.0);
         ui.label(RichText::new("Sources").color(MUTED));
-        ui.columns(2, |columns| {
-            /* source labels must stay on one line at the narrow sidebar limit. */
-            for column in columns.iter_mut() {
-                column.spacing_mut().button_padding.x = 6.0;
-            }
-            if columns[0]
-                .add_enabled(
-                    self.catalog.using_remote,
-                    egui::Button::new("Local")
-                        .truncate()
-                        .min_size(vec2(columns[0].available_width(), 32.0)),
-                )
-                .clicked()
-            {
-                self.source(false);
-            }
-            if columns[1]
-                .add_enabled(
-                    !self.catalog.using_remote,
-                    egui::Button::new("Remote")
-                        .truncate()
-                        .min_size(vec2(columns[1].available_width(), 32.0)),
-                )
-                .clicked()
-            {
-                self.source(true);
-            }
-        });
-        if widgets::nav(ui, Icon::Albums, "Library", self.catalog.page == Page::Library).clicked() {
+        let remote_selected =
+            self.catalog.using_remote || self.catalog.connecting || self.choosing_remote;
+        if let Some(remote) = widgets::source_switcher(ui, remote_selected, self.reduced_motion) {
+            self.source(remote);
+            ui.ctx().request_repaint();
+        }
+        let loading = self.catalog.remote_loading();
+        if widgets::nav(ui, Icon::Albums, "Library", loading || self.catalog.page == Page::Library)
+            .clicked()
+            && !loading
+        {
             self.navigate(Page::Library);
         }
-        if widgets::nav(ui, Icon::List, "Play queue", self.catalog.page == Page::Queue).clicked() {
+        if widgets::nav(ui, Icon::List, "Play queue", !loading && self.catalog.page == Page::Queue)
+            .clicked()
+            && !loading
+        {
             self.navigate(Page::Queue);
         }
-        if widgets::nav(ui, Icon::Indexer, "Server settings", false).clicked() {
+        if widgets::nav(ui, Icon::Indexer, "Server settings", false).clicked() && !loading {
             self.dialogs.remote();
         }
         ui.add_space(8.0);
@@ -262,7 +253,14 @@ impl Browser {
             ui.label(RichText::new("Playlists").color(MUTED));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .add_sized(vec2(36.0, 26.0), egui::Button::new("+"))
+                    .add_sized(
+                        vec2(36.0, 26.0),
+                        egui::Button::new("+").sense(if loading {
+                            Sense::hover()
+                        } else {
+                            Sense::click()
+                        }),
+                    )
                     .on_hover_text("New playlist")
                     .clicked()
                 {
@@ -276,7 +274,11 @@ impl Browser {
             pos2(ui.max_rect().right(), bottom),
         );
         let playlist_height = (tools.top() - ui.cursor().top() - 12.0).max(20.0);
-        let playlists = self.catalog.playlists.clone();
+        let playlists = if loading {
+            Vec::new()
+        } else {
+            self.catalog.playlists.clone()
+        };
         egui::ScrollArea::vertical().id_salt("sidebar-playlists").max_height(playlist_height).show(
             ui,
             |ui| {
@@ -299,7 +301,7 @@ impl Browser {
                         rect,
                         0,
                         if drag.is_some() {
-                            Color32::from_rgb(64, 89, 58)
+                            DROP_TARGET
                         } else if selected || response.hovered() {
                             TILE
                         } else {
@@ -310,7 +312,11 @@ impl Browser {
                         ui.painter(),
                         rect.shrink2(vec2(16.0, 0.0)),
                         &playlist.name,
-                        TEXT,
+                        if drag.is_some() {
+                            BASE
+                        } else {
+                            TEXT
+                        },
                         13.0,
                         false,
                     );
@@ -342,13 +348,14 @@ impl Browser {
         ui.scope_builder(
             UiBuilder::new().max_rect(tools).layout(Layout::left_to_right(Align::Center)),
             |ui| {
-                let count = if self.catalog.using_remote {
+                let count = if self.catalog.using_remote || loading {
                     3.0
                 } else {
                     4.0
                 };
                 let width = ((tools.width() - (count - 1.0) * 4.0) / count).max(24.0);
-                if !self.catalog.using_remote
+                if !loading
+                    && !self.catalog.using_remote
                     && icon_button_size(
                         ui,
                         Icon::Folder,
@@ -396,8 +403,12 @@ impl Browser {
             },
         );
     }
-    fn header(&mut self, ui: &mut Ui) {
-        let title = match self.catalog.page {
+    fn header(&mut self, ui: &mut Ui, library: bool, loading: bool) {
+        let title = match if library {
+            Page::Library
+        } else {
+            self.catalog.page
+        } {
             Page::Library => "Library".into(),
             Page::Queue => "Play queue".into(),
             Page::Playlist(id) => self.catalog.playlist_name(id),
@@ -409,20 +420,20 @@ impl Browser {
             226.0
         };
         let geometry = crate::geometry::Header::new(rect, width, !self.catalog.filter.is_empty());
-        let title_rect = if self.catalog.page == Page::Library {
+        let title_rect = if library {
             geometry.title
         } else {
             rect
         };
         clipped_text_font(ui.painter(), title_rect, &title, TEXT, widgets::bold(27.0), false);
-        if self.catalog.page == Page::Library {
+        if library {
             ui.painter().rect_filled(geometry.search, 4, TILE);
             ui.painter().rect_stroke(
                 geometry.search,
                 4,
                 Stroke::new(
                     1.0,
-                    if self.catalog.filter.is_empty() {
+                    if loading || self.catalog.filter.is_empty() {
                         LINE
                     } else {
                         ACCENT
@@ -430,41 +441,56 @@ impl Browser {
                 ),
                 egui::StrokeKind::Inside,
             );
-            let mut changed = false;
-            ui.scope_builder(
+            let mut search = ui.new_child(
                 UiBuilder::new()
                     .max_rect(geometry.search)
                     .layout(Layout::left_to_right(Align::Center)),
-                |ui| {
-                    ui.set_clip_rect(geometry.search);
-                    let response = ui.put(
-                        geometry.input,
-                        egui::TextEdit::singleline(&mut self.catalog.filter)
-                            .hint_text("Search your library")
-                            .frame(Frame::NONE)
-                            .margin(egui::Margin::ZERO)
-                            .align(egui::Align2::LEFT_CENTER),
-                    );
-                    if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
-                        response.request_focus();
-                    }
-                    changed = response.changed();
-                    if !self.catalog.filter.is_empty()
-                        && ui
-                            .put(geometry.clear, egui::Button::new("×").frame(false))
-                            .on_hover_text("Clear search")
-                            .clicked()
-                    {
-                        self.catalog.filter.clear();
-                        changed = true;
-                        response.request_focus();
-                        self.restore_facets = true;
-                    }
-                    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        self.search_at = Some(Instant::now());
-                    }
-                },
             );
+            let ui = &mut search;
+            ui.set_clip_rect(geometry.search);
+
+            if loading {
+                let status = if self.catalog.connecting {
+                    "Connecting…"
+                } else {
+                    "Loading…"
+                };
+                let mut label = geometry.search.shrink2(vec2(8.0, 0.0));
+                if !self.reduced_motion {
+                    let center = pos2(label.left() + 8.0, label.center().y);
+                    let spinner = Rect::from_center_size(center, vec2(16.0, 16.0));
+                    ui.put(spinner, egui::Spinner::new().size(16.0).color(ACCENT));
+                    label.min.x += 22.0;
+                }
+                clipped_text(ui.painter(), label, status, MUTED, 13.0, false);
+                return;
+            }
+            let response = ui.put(
+                geometry.input,
+                egui::TextEdit::singleline(&mut self.catalog.filter)
+                    .hint_text("Search your library")
+                    .frame(Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .align(egui::Align2::LEFT_CENTER),
+            );
+            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+                response.request_focus();
+            }
+            let mut changed = response.changed();
+            if !self.catalog.filter.is_empty()
+                && ui
+                    .put(geometry.clear, egui::Button::new("×").frame(false))
+                    .on_hover_text("Clear search")
+                    .clicked()
+            {
+                self.catalog.filter.clear();
+                changed = true;
+                response.request_focus();
+                self.restore_facets = true;
+            }
+            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.search_at = Some(Instant::now());
+            }
             if changed {
                 self.search_at = Some(Instant::now() + SEARCH_DELAY);
                 ui.ctx().request_repaint_after(SEARCH_DELAY);
@@ -528,7 +554,7 @@ impl Browser {
             }
         }
     }
-    fn facets(&mut self, ui: &mut Ui) {
+    fn facets(&mut self, ui: &mut Ui, loading: bool) {
         let height = self.facet_height.clamp(72.0, (ui.available_height() - 150.0).max(72.0));
         let mut changed = false;
         ui.allocate_ui_with_layout(
@@ -568,6 +594,17 @@ impl Browser {
                                         widgets::bold(13.0),
                                         ACCENT,
                                     );
+                                    if loading {
+                                        for row in 0..((height - 28.0) / ROW_HEIGHT) as usize {
+                                            let rect = Rect::from_min_size(
+                                                ui.cursor().min
+                                                    + vec2(8.0, row as f32 * ROW_HEIGHT),
+                                                vec2((width - 20.0).max(0.0), ROW_HEIGHT),
+                                            );
+                                            placeholder(ui, rect, width * 0.55);
+                                        }
+                                        return;
+                                    }
                                     let selected =
                                         self.catalog.facets[i].selected.as_ref().map(|c| c.id);
                                     let mut choices = vec![Choice {
@@ -752,7 +789,7 @@ impl Browser {
             })
             .collect()
     }
-    fn tracks(&mut self, ui: &mut Ui) {
+    fn tracks(&mut self, ui: &mut Ui, loading: bool) {
         let width = ui.available_width();
         let (header, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
         ui.painter().rect_filled(header, 0, TILE);
@@ -772,12 +809,16 @@ impl Browser {
             let response = ui.interact(
                 control,
                 Id::unique(("column", column.label())),
-                Sense::click_and_drag(),
+                if loading {
+                    Sense::hover()
+                } else {
+                    Sense::click_and_drag()
+                },
             );
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, column.label())
             });
-            if response.hovered() {
+            if !loading && response.hovered() {
                 ui.painter().rect_filled(control, 2, Color32::from_white_alpha(18));
             }
             ui.painter().line_segment(
@@ -834,6 +875,17 @@ impl Browser {
             model::move_row(&mut self.columns, from, to);
         }
         ui.spacing_mut().item_spacing.y = 0.0;
+        if loading {
+            let rows = (ui.available_height() / ROW_HEIGHT) as usize;
+            for index in 0..rows {
+                let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
+                row_surface(ui, rect, index, false, false, false);
+                for (column, cell) in self.cell_rects(rect) {
+                    track_placeholder(ui, index, column, cell);
+                }
+            }
+            return;
+        }
         let count = self.catalog.count();
         let mut play = None;
         let mut reorder = None;
@@ -972,20 +1024,8 @@ impl Browser {
                                     false,
                                 );
                             }
-                        } else if column != Column::Time {
-                            let width = match column {
-                                Column::Title => 48.0 + (index % 7) as f32 * 9.0,
-                                Column::Artist => 26.0 + ((index + 2) % 5) as f32 * 8.0,
-                                _ => 30.0 + ((index + 4) % 5) as f32 * 9.0,
-                            };
-                            ui.painter().rect_filled(
-                                Rect::from_min_size(
-                                    pos2(cell.left(), cell.center().y - 2.5),
-                                    vec2(width.min(cell.width()), 5.0),
-                                ),
-                                2,
-                                Color32::from_rgba_unmultiplied(189, 174, 147, 69),
-                            );
+                        } else {
+                            track_placeholder(ui, index, column, cell);
                         }
                     }
                     if response.is_pointer_button_down_on()
@@ -1089,7 +1129,7 @@ impl Browser {
                             };
                             ui.painter().line_segment(
                                 [pos2(rect.left(), y), pos2(rect.right(), y)],
-                                Stroke::new(2.0, ACCENT),
+                                Stroke::new(2.0, DROP_TARGET),
                             );
                         }
                     }
@@ -1450,6 +1490,7 @@ impl Browser {
         let result = self.catalog.dispatch(ui.ctx());
         self.catalog.action(result);
         self.dialogs.poll(&mut self.catalog, ui.ctx());
+        self.choosing_remote &= matches!(self.dialogs.open, Some(Editor::Remote { .. }));
         if self.catalog.source_changed {
             self.catalog.source_changed = false;
             self.selected = None;
@@ -1526,14 +1567,16 @@ impl Browser {
             }))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                self.header(ui);
-                if self.catalog.page == Page::Library {
-                    ui.add_space(if self.catalog.notice.is_some() {
+                let loading = self.catalog.remote_loading();
+                let library = loading || self.catalog.page == Page::Library;
+                self.header(ui, library, loading);
+                if library {
+                    ui.add_space(if !loading && self.catalog.notice.is_some() {
                         7.0
                     } else {
                         12.0
                     });
-                    self.facets(ui);
+                    self.facets(ui, loading);
                     if !self.catalog.facets_loading() {
                         self.restore_facets = false;
                     }
@@ -1542,13 +1585,34 @@ impl Browser {
                 }
                 self.meter(ui);
                 ui.add_space(5.0);
-                self.tracks(ui);
+                self.tracks(ui, loading);
             });
         self.dialogs.show(ui.ctx(), &mut self.catalog);
         #[cfg(feature = "ui-tests")]
         self.capture.tick(ui.ctx());
     }
 }
+fn placeholder(ui: &Ui, cell: Rect, width: f32) {
+    ui.painter().rect_filled(
+        Rect::from_min_size(
+            pos2(cell.left(), cell.center().y - 2.5),
+            vec2(width.min(cell.width()), 5.0),
+        ),
+        2,
+        Color32::from_rgba_unmultiplied(189, 174, 147, 69),
+    );
+}
+
+fn track_placeholder(ui: &Ui, index: usize, column: Column, cell: Rect) {
+    let width = match column {
+        Column::Title => 48.0 + (index % 7) as f32 * 9.0,
+        Column::Artist => 26.0 + ((index + 2) % 5) as f32 * 8.0,
+        Column::Album => 30.0 + ((index + 4) % 5) as f32 * 9.0,
+        Column::Time => return,
+    };
+    placeholder(ui, cell, width);
+}
+
 fn reduce_motion() -> bool {
     if std::env::var_os("MUSIKCUBE_REDUCED_MOTION").is_some() {
         return true;

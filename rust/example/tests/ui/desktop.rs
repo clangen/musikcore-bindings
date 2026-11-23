@@ -311,14 +311,42 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(!d.app.catalog.notice.as_ref().is_some_and(|n| n.text == "Playlist updated."));
     println!("ok: pointer drag reorders the exact queue row quietly");
 
-    d.click("Server settings")?;
+    d.click("Remote")?;
     d.frame(vec![]);
     assert!(d.text("Connect to a library").is_some());
     assert!(d.text("Metadata port").is_some() && d.text("Audio port").is_some());
     d.key(egui::Key::Escape);
     d.frame(vec![]);
     assert!(d.text("Connect to a library").is_none());
-    println!("ok: remote modal fields, focus isolation and Escape dismissal");
+    println!(
+        "ok: Remote segment opens connection settings with focus isolation and Escape dismissal"
+    );
+
+    d.click("Library")?;
+    // Switching to a connected catalog clears notices from the previous source.
+    d.app.catalog.notice = None;
+    d.frame(vec![]);
+    let library_layout = [d.point("Genres")?, d.point("#")?, d.point("Playlists")?];
+    // Hold the connecting state so the UI check does not depend on network timing.
+    d.app.catalog.connecting = true;
+    for _ in 0..6 {
+        d.frame(vec![]);
+    }
+    assert!(d.text("Connecting…").is_some());
+    let loading_layout = [d.point("Genres")?, d.point("#")?, d.point("Playlists")?];
+    for (ready, loading) in library_layout.into_iter().zip(loading_layout) {
+        assert!(
+            ready.distance(loading) < 1.0,
+            "Loading layout shifted from {ready:?} to {loading:?}"
+        );
+    }
+    assert!(d.text(&first_title).is_none());
+    assert!(fill_at(&d, d.point("Remote")?, crate::widgets::SELECTED).is_some());
+    d.click("Local")?;
+    d.frame(vec![]);
+    assert!(!d.app.catalog.connecting);
+    assert!(d.text("Connecting…").is_none());
+    println!("ok: pending connection selects Remote, hides local rows, and can be canceled");
 
     d.click("Library")?;
     d.until("restore library", |d| {

@@ -546,6 +546,9 @@ impl Catalog {
                 .as_ref()
                 .is_some_and(|remote| remote.state() == ::musikcore::RemoteState::Connected)
     }
+    pub fn remote_loading(&self) -> bool {
+        self.connecting || (self.using_remote && self.searching && self.tracks.is_none())
+    }
     pub fn connect(&mut self, settings: &crate::settings::Server) -> Result<()> {
         self.disconnect()?;
         self.remote_key = format!("remote:{}:{}", settings.identity(), settings.allow_untrusted);
