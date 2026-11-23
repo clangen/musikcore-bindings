@@ -99,11 +99,12 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     until(&mut c, &ui, "restore library", |c| !c.searching && c.count() == 72)?;
     crate::catalog::adapter_checks::run(&mut c, &ui)?;
     let ids = c.ids()[..3].to_vec();
-    c.save_playlist(0, "Integration playlist", &[ids[0], ids[1], ids[0], ids[2]], "Created.")?;
+    c.create_playlist("Integration playlist", &[ids[0], ids[1], ids[0], ids[2]], "Created.")?;
     until(&mut c, &ui, "create playlist", |c| {
         !c.writing() && c.playlists.iter().any(|p| p.name == "Integration playlist")
     })?;
-    let playlist = c.playlists.iter().find(|p| p.name == "Integration playlist").unwrap().id;
+    let playlist =
+        c.playlists.iter().find(|p| p.name == "Integration playlist").unwrap().id.as_raw();
     c.navigate(Page::Playlist(playlist))?;
     until(&mut c, &ui, "open playlist", |c| !c.searching && c.count() == 4)?;
     assert_eq!(c.ids(), [ids[0], ids[1], ids[0], ids[2]]);
@@ -152,7 +153,7 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     c.control(::musikcore::PlaybackCommand::Stop)?;
     c.delete(playlist)?;
     until(&mut c, &ui, "delete playlist", |c| {
-        !c.writing() && !c.playlists.iter().any(|p| p.id == playlist)
+        !c.writing() && !c.playlists.iter().any(|p| p.id.as_raw() == playlist)
     })?;
     println!("ok: real decoder playback, queue reorder, pause, exact-row playback and stop");
 

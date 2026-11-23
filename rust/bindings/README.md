@@ -42,7 +42,7 @@ on `Context::dispatch`, or while the context shuts down. They receive an owned
 `Result<T>` rather than native pointers or callback-scoped diagnostics.
 
 ```rust,no_run
-use musikcore::{Context, Search, TrackRange};
+use musikcore::{Context, Search, TrackRange, track_fields};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 let mut musikcore = Context::builder()
@@ -56,7 +56,7 @@ let output = completed.clone();
 let request = library.query(
     &musikcore,
     "Björk",
-    TrackRange { fields: &["title", "artist"], ..Default::default() },
+    TrackRange { fields: &[track_fields::TITLE, track_fields::ARTIST], ..Default::default() },
     move |result| *output.borrow_mut() = Some(result),
 )?;
 
@@ -69,7 +69,7 @@ while !request.is_finished() {
 
 let page = completed.borrow_mut().take().unwrap()?;
 for row in page.rows() {
-    if let Some(title) = row.get_named("title")? {
+    if let Some(title) = row.get_named(track_fields::TITLE)? {
         println!("{title}");
     }
 }
@@ -113,9 +113,25 @@ remote write may have applied, so reread before retrying it.
 - Explicit `close` reports teardown errors. An unexpected native refusal during
   `Drop` aborts instead of freeing callback storage still used by native code.
 
-Each subsystem uses Rust names and values: for example `RemoteState::Connected`,
-`PlaybackCommand::SeekTo(seconds)`, and `PreferenceValue::Text(String)`. C names,
-struct sizes, union members, and sentinel values remain in the raw module.
+Use `Duration` for playback seeks and `Volume::new(fraction)?` for normalized
+volume from 0.0 through 1.0.
+
+Use `TrackField::custom` for catalog-specific metadata. A named read returns an
+error if the field was omitted from the projection, and `None` if a projected
+field has no value. `values_named` reads every value for a projected field.
+
+Playlist reads and writes use `PlaylistId`, and playlist entries use `TrackId`.
+Keep the originating `Library` for subsequent operations. IDs obtained from its
+results retain that origin, including through `TrackRef::library`. A separately
+opened library has its own identity. If restoring a stored raw ID, establish
+which catalog it belongs to before using the library's explicit conversion
+method. Use `create_playlist` to name a new list and `replace_playlist_tracks`
+to replace the contents of an existing list while retaining its name.
+
+`Context::read_preference` and `Context::write_preference` use built-in
+`PreferenceKey<T>` values from `preference_keys`. Each key determines its value
+type and store. Use `Preferences::read_custom` or `write_custom` for custom
+keys. Writes update memory until the store is saved.
 
 ## Available surfaces
 
@@ -135,8 +151,7 @@ manually.
 The egui example uses the safe layer throughout, including catalog operations,
 settings, playback, and observers. It has no direct musikcore FFI calls. Its
 platform Keychain integration still uses Apple's APIs. UI filters, viewport
-caches, credentials, and artwork textures stay in the example. Built-in strings
-are available as Rust `&str` constants in `track_fields` and `preference_keys`.
+caches, credentials, and artwork textures stay in the example.
 
 ## Build, docs, and checks
 

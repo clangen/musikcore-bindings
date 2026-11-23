@@ -4,7 +4,7 @@ mod support;
 exercise the installed C ABI without starting plugins or reading user settings. */
 use musikcore::{
     Context, ErrorKind, Library, RemoteOptions, RemoteSession, RemoteState, Search, Services,
-    TrackRange,
+    TrackField, TrackRange, track_fields,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -121,7 +121,12 @@ fn pages_preserve_unicode_empty_missing_multivalue_and_outlive_context() {
             &context,
             "",
             TrackRange {
-                fields: &["title", "empty", "missing", "multi"],
+                fields: &[
+                    track_fields::TITLE,
+                    TrackField::custom("empty").unwrap(),
+                    TrackField::custom("missing").unwrap(),
+                    TrackField::custom("multi").unwrap(),
+                ],
                 ..Default::default()
             },
             move |result| *out.borrow_mut() = Some(result.unwrap()),
@@ -140,6 +145,16 @@ fn pages_preserve_unicode_empty_missing_multivalue_and_outlive_context() {
     assert_eq!(row.get(0).unwrap(), Some("音楽 — Björk 🎵"));
     assert_eq!(row.get(1).unwrap(), Some(""));
     assert_eq!(row.get(2).unwrap(), None);
+    assert_eq!(row.get_named(TrackField::custom("empty").unwrap()).unwrap(), Some(""));
+    assert_eq!(row.get_named(TrackField::custom("missing").unwrap()).unwrap(), None);
+    assert_eq!(row.get_named(track_fields::ARTIST).unwrap_err().kind, ErrorKind::InvalidArgument);
+    assert_eq!(
+        row.values_named(TrackField::custom("multi").unwrap())
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
+        vec!["First", "Second"]
+    );
     assert_eq!(row.value_count(3), 2);
     assert_eq!(row.value(3, 0).unwrap(), Some("First"));
     assert_eq!(row.value(3, 1).unwrap(), Some("Second"));
@@ -166,7 +181,7 @@ fn ordered_results_keep_duplicates_and_retain_origin_after_parent_drop() {
         .read(
             &context,
             TrackRange {
-                fields: &["title"],
+                fields: &[track_fields::TITLE],
                 ..Default::default()
             },
             move |result| *out.borrow_mut() = Some(result.unwrap()),
@@ -421,8 +436,8 @@ fn retired_event_view_does_not_unsubscribe_a_replacement_context() {
 #[test]
 fn builtin_keys_map_to_c_values_without_terminating_nul() {
     /* normal Rust string keys must not leak C's trailing NUL into requests. */
-    assert_eq!(musikcore::track_fields::TITLE, "title");
-    assert_eq!(musikcore::preference_keys::INDEXER_THREAD_COUNT, "IndexerThreadCount");
+    assert_eq!(musikcore::track_fields::TITLE.as_str(), "title");
+    assert_eq!(musikcore::preference_keys::INDEXER_THREAD_COUNT.as_str(), "IndexerThreadCount");
     assert_eq!(musikcore::runtime_abi_version(), musikcore::ABI_VERSION);
 }
 
@@ -536,7 +551,7 @@ fn query_limits_control_page_defaults_and_projection_budgets() {
         .unwrap();
     until(&context, || request.is_finished());
     assert_eq!(page.borrow_mut().take().unwrap().len(), 1);
-    let keys = vec!["title"; 65];
+    let keys = vec![track_fields::TITLE; 65];
     let out = page.clone();
     let request = library
         .query(

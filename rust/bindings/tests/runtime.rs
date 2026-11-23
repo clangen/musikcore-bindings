@@ -150,24 +150,34 @@ fn exercise(profile: &Path) {
         ("rust_number", PreferenceValue::Number(1.25)),
         ("rust_text", PreferenceValue::Text("音楽 🎵".into())),
     ];
-    preferences.write(&entries).unwrap();
+    preferences.write_custom(&entries).unwrap();
     for (key, value) in &entries {
-        assert_eq!(preferences.read(key, value.clone()).unwrap(), *value);
+        assert_eq!(preferences.read_custom(key, value.clone()).unwrap(), *value);
     }
     assert!(preferences.keys().unwrap().contains(&"rust_text".to_owned()));
     assert!(
         preferences
-            .write(&[
+            .write_custom(&[
                 ("rust_int", PreferenceValue::Integer(99)),
                 ("rust_number", PreferenceValue::Number(f64::NAN))
             ])
             .is_err()
     );
     assert_eq!(
-        preferences.read("rust_int", PreferenceValue::Integer(0)).unwrap(),
+        preferences.read_custom("rust_int", PreferenceValue::Integer(0)).unwrap(),
         PreferenceValue::Integer(-42)
     );
     preferences.save().unwrap();
+    let threads = musikcore::preference_keys::INDEXER_THREAD_COUNT;
+    context.write_preference(threads, 3).unwrap();
+    assert_eq!(context.read_preference(threads, 1).unwrap(), 3);
+    assert_eq!(
+        context
+            .preferences(threads.scope())
+            .read_custom(threads.as_str(), PreferenceValue::Integer(1))
+            .unwrap(),
+        PreferenceValue::Integer(3)
+    );
 
     /* plugin schemas copy callback-scoped data, and EQ rejects nonfinite gains. */
     let plugins = context.plugins().list().unwrap();
@@ -216,7 +226,14 @@ fn exercise(profile: &Path) {
     let id = tracks.id(0).unwrap();
     let track = tracks.track(0).unwrap();
     receive(&context, |done| track.set_rating(&context, 4, done)).unwrap();
-    let page = receive(&context, |done| track.read(&context, &["title", "rating"], done)).unwrap();
+    let page = receive(&context, |done| {
+        track.read(
+            &context,
+            &[musikcore::track_fields::TITLE, musikcore::track_fields::RATING],
+            done,
+        )
+    })
+    .unwrap();
     assert_eq!(page.row(0).unwrap().get(1).unwrap(), Some("4"));
     assert!(!receive(&context, |done| library.category_fields(&context, done)).unwrap().is_empty());
     assert!(!receive(&context, |done| library.albums(&context, "", done)).unwrap().is_empty());
@@ -227,20 +244,57 @@ fn exercise(profile: &Path) {
 
     /* saved playlists retain order and duplicates through create, rename,
     append, open and delete, with a useful ID returned to the creator. */
+    let track_id = tracks.track_id(0).unwrap();
+    assert_eq!(track.track_id().unwrap(), track_id);
+    assert_eq!(track.library().unwrap().track_id_from_raw(id).unwrap(), track_id);
     let playlist = receive(&context, |done| {
-        library.save_playlist(&context, 0, "Rust playlist", &[id, id], done)
+        library.create_playlist(
+            &context,
+            "Rust playlist",
+            &[track_id.clone(), track_id.clone()],
+            done,
+        )
     })
     .unwrap();
-    assert!(playlist > 0);
+    let playlist = playlist.unwrap();
+    let other = context.library().unwrap();
+    let foreign_track = other.track_id_from_raw(id).unwrap();
     assert_eq!(
-        receive(&context, |done| library.playlist(&context, playlist, done))
+        library
+            .append_playlist(&context, &playlist, &[foreign_track], |_| unreachable!())
+            .err()
+            .unwrap()
+            .kind,
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        other.playlist(&context, &playlist, |_| unreachable!()).err().unwrap().kind,
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        receive(&context, |done| library.playlist(&context, &playlist, done))
             .unwrap()
             .ids()
             .collect::<Vec<_>>(),
         [id, id]
     );
-    receive(&context, |done| library.rename_playlist(&context, playlist, "Renamed", done)).unwrap();
-    receive(&context, |done| library.append_playlist(&context, playlist, &[id], done)).unwrap();
+    receive(&context, |done| library.rename_playlist(&context, &playlist, "Renamed", done))
+        .unwrap();
+    receive(&context, |done| {
+        library.append_playlist(&context, &playlist, std::slice::from_ref(&track_id), done)
+    })
+    .unwrap();
+    receive(&context, |done| {
+        library.replace_playlist_tracks(&context, &playlist, std::slice::from_ref(&track_id), done)
+    })
+    .unwrap();
+    assert_eq!(
+        receive(&context, |done| library.playlist(&context, &playlist, done))
+            .unwrap()
+            .ids()
+            .collect::<Vec<_>>(),
+        [id]
+    );
     assert!(
         receive(&context, |done| library.playlists(&context, done))
             .unwrap()
@@ -267,7 +321,7 @@ fn exercise(profile: &Path) {
     assert_eq!(playback.current_track().unwrap().id(), id);
     assert_eq!(playback.current_metadata().unwrap().len(), 1);
     playback.control(PlaybackCommand::Stop).unwrap();
-    receive(&context, |done| library.delete_playlist(&context, playlist, done)).unwrap();
+    receive(&context, |done| library.delete_playlist(&context, &playlist, done)).unwrap();
 
     context.dispatch().unwrap();
     let delivered = events.take_events();
@@ -290,7 +344,9 @@ fn exercise(profile: &Path) {
 
     /* URI playback does not need a track result or catalog metadata. */
     let mut player = Player::new(&context).unwrap();
-    assert_eq!(player.set_volume(f64::NAN).unwrap_err().kind, ErrorKind::InvalidArgument);
+    assert_eq!(musikcore::Volume::new(f64::NAN).unwrap_err().kind, ErrorKind::InvalidArgument);
+    assert_eq!(musikcore::Volume::new(1.01).unwrap_err().kind, ErrorKind::InvalidArgument);
+    player.set_volume(musikcore::Volume::new(0.5).unwrap()).unwrap();
     player.play(media.join("Silence.wav").to_str().unwrap()).unwrap();
     until(&context, || player.snapshot().unwrap().state == PlayerState::Playing);
     player.pause().unwrap();
@@ -330,7 +386,7 @@ fn exercise(profile: &Path) {
         receive(&context, |done| remote_tracks.read(
             &context,
             TrackRange {
-                fields: &["title"],
+                fields: &[musikcore::track_fields::TITLE],
                 ..Default::default()
             },
             done

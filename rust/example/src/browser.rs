@@ -281,7 +281,7 @@ impl Browser {
             ui,
             |ui| {
                 for playlist in playlists {
-                    let selected = self.catalog.page == Page::Playlist(playlist.id);
+                    let selected = self.catalog.page == Page::Playlist(playlist.id.as_raw());
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
                     response.widget_info(|| {
@@ -315,15 +315,17 @@ impl Browser {
                         false,
                     );
                     if response.clicked() {
-                        self.navigate(Page::Playlist(playlist.id));
+                        self.navigate(Page::Playlist(playlist.id.as_raw()));
                     }
                     response.context_menu(|ui| {
                         if ui.button("Rename playlist").clicked() {
-                            self.dialogs.open(Editor::Rename(playlist.id, playlist.name.clone()));
+                            self.dialogs
+                                .open(Editor::Rename(playlist.id.as_raw(), playlist.name.clone()));
                             ui.close();
                         }
                         if ui.button("Delete playlist").clicked() {
-                            self.dialogs.open(Editor::Delete(playlist.id, playlist.name.clone()));
+                            self.dialogs
+                                .open(Editor::Delete(playlist.id.as_raw(), playlist.name.clone()));
                             ui.close();
                         }
                     });
@@ -331,7 +333,7 @@ impl Browser {
                         && drag.source == self.catalog.source_revision()
                     {
                         self.catalog.notice = None;
-                        let result = self.catalog.append_from_drop(playlist.id, drag.id);
+                        let result = self.catalog.append_from_drop(playlist.id.as_raw(), drag.id);
                         self.catalog.action(result);
                     }
                 }
@@ -1384,8 +1386,11 @@ impl Browser {
                     )
                     .changed()
                     {
-                        let result =
-                            self.catalog.control(::musikcore::PlaybackCommand::SeekTo(position));
+                        let result = Duration::try_from_secs_f64(position)
+                            .map_err(|e| e.to_string())
+                            .and_then(|position| {
+                                self.catalog.control(::musikcore::PlaybackCommand::SeekTo(position))
+                            });
                         self.catalog.action(result);
                     }
                 });
@@ -1425,7 +1430,10 @@ impl Browser {
         ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| {
             let mut value = snapshot.volume;
             if widgets::slider(ui, rail.width(), &mut value, 1.0, true, "Volume").changed() {
-                let result = self.catalog.control(::musikcore::PlaybackCommand::SetVolume(value));
+                let result =
+                    ::musikcore::Volume::new(value).map_err(|e| e.to_string()).and_then(|volume| {
+                        self.catalog.control(::musikcore::PlaybackCommand::SetVolume(volume))
+                    });
                 self.catalog.action(result);
             }
         });

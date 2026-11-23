@@ -70,11 +70,13 @@ impl Runtime {
         self.player.borrow_mut().as_mut().ok_or("No URI player")?.stop().map_err(|e| e.to_string())
     }
     pub fn seek(&self, seconds: f64) -> Result<()> {
+        let position =
+            std::time::Duration::try_from_secs_f64(seconds).map_err(|e| e.to_string())?;
         self.player
             .borrow_mut()
             .as_mut()
             .ok_or("No URI player")?
-            .seek(seconds)
+            .seek(position)
             .map_err(|e| e.to_string())
     }
     pub fn close(&mut self) -> Result<()> {

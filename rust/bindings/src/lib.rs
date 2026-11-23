@@ -9,7 +9,7 @@ pub mod ffi {
 
 mod context;
 mod keys;
-pub use keys::{preference_keys, track_fields};
+pub use keys::{TrackField, preference_keys, track_fields};
 mod subscriptions;
 pub use subscriptions::{EventSource, Subscription};
 mod equalizer;
@@ -35,19 +35,19 @@ pub use error::{Error, ErrorKind, Result};
 pub use events::{ContextEvent, ContextEvents, PlaylistEvent};
 pub use indexer::{Indexer, IndexerEvent, IndexerState, Scan};
 pub use library::{
-    Album, Category, Facet, Library, LibraryKind, Playlist, Search, SearchMode, Sort, TrackPage,
-    TrackRange, TrackRef, TrackResult, TrackRow,
+    Album, Category, Facet, Library, LibraryKind, Playlist, PlaylistId, Search, SearchMode, Sort,
+    TrackId, TrackPage, TrackRange, TrackRef, TrackResult, TrackRow,
 };
 pub use logging::{LogEntry, LogLevel};
 pub use online::LastfmLink;
 pub use output::{Output, OutputConfiguration, OutputDevice, OutputTransport};
 pub use playback::{
     GainSettings, InsertPosition, PlayQueue, Playback, PlaybackCommand, PlaybackEvent,
-    PlaybackSnapshot, PlaybackState, RepeatMode, ReplayGain, StreamState, TrackAction,
+    PlaybackSnapshot, PlaybackState, RepeatMode, ReplayGain, StreamState, TrackAction, Volume,
 };
 pub use player::{Player, PlayerSnapshot, PlayerState};
 pub use plugins::{PluginInfo, PluginSetting, Plugins};
-pub use preferences::{PreferenceScope, PreferenceValue, Preferences};
+pub use preferences::{PreferenceKey, PreferenceScope, PreferenceValue, Preferences};
 pub use remote::{RemoteOptions, RemoteSession, RemoteState};
 pub use resources::{Locale, PathKind, SPECTRUM_BINS, Spectrum, Visualizers};
 pub use server::{Server, ServerConfiguration};

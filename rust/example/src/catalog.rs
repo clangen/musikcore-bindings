@@ -5,6 +5,7 @@ use crate::{
     model::{self, Choice, Facet, Page as View, Row, Viewport},
     musikcore::{Result, Runtime, Wake},
 };
+use ::musikcore::track_fields;
 use eframe::egui;
 use std::{
     cell::{Cell, RefCell},
@@ -32,7 +33,6 @@ enum Kind {
     Thumbnail(i64, u64),
     VerifyEdit {
         playlist: i64,
-        name: String,
         expected: Vec<i64>,
         updated: Vec<i64>,
         message: String,
@@ -41,6 +41,7 @@ enum Kind {
 enum Payload {
     Tracks(Tracks),
     Choices(Vec<Choice>),
+    Playlists(Vec<::musikcore::Playlist>),
     Rows(TrackPage),
     Written,
     Connected,
@@ -139,7 +140,7 @@ pub struct Catalog {
     playback_key: Option<String>,
     pub page: View,
     pub facets: [Facet; 3],
-    pub playlists: Vec<Choice>,
+    pub playlists: Vec<::musikcore::Playlist>,
     pub filter: String,
     pub order: ::musikcore::Sort,
     pub descending: bool,
@@ -357,11 +358,12 @@ impl Catalog {
                 self.refresh_queue()?;
             }
             View::Playlist(id) => {
+                let playlist = self.playlist_id(id)?;
                 self.searching = true;
                 self.query_parts.insert(0, None);
                 self.request(
                     Kind::Search(0),
-                    |c, done| c.library().playlist(c.core(), id, done),
+                    |c, done| c.library().playlist(c.core(), &playlist, done),
                     Payload::Tracks,
                 )?;
             }
@@ -387,7 +389,8 @@ impl Catalog {
                 for i in 0..3 {
                     if let Some(choice) = &self.facets[i].selected {
                         let id = choice.id;
-                        let field = ["genre", "artist", "album"][i];
+                        let field =
+                            [track_fields::GENRE, track_fields::ARTIST, track_fields::ALBUM][i];
                         self.query_parts.insert(i + 1, None);
                         self.request(
                             Kind::Search(i + 1),
@@ -480,17 +483,7 @@ impl Catalog {
         self.playlist_ticket = self.request(
             Kind::Playlists,
             |c, done| c.library().playlists(c.core(), done),
-            |playlists| {
-                Payload::Choices(
-                    playlists
-                        .into_iter()
-                        .map(|p| Choice {
-                            id: p.id,
-                            name: p.name,
-                        })
-                        .collect(),
-                )
-            },
+            Payload::Playlists,
         )?;
         Ok(())
     }
@@ -743,13 +736,13 @@ impl Catalog {
                         (Kind::Facet(i), Payload::Choices(choices)) => {
                             self.facets[i].replace(choices)
                         }
-                        (Kind::Playlists, Payload::Choices(choices)) => {
+                        (Kind::Playlists, Payload::Playlists(choices)) => {
                             if c.ticket != self.playlist_ticket {
                                 continue;
                             }
                             self.playlists = choices;
                             if let View::Playlist(id) = self.page
-                                && !self.playlists.iter().any(|p| p.id == id)
+                                && !self.playlists.iter().any(|p| p.id.as_raw() == id)
                             {
                                 self.navigate(View::Library)?;
                             }
@@ -820,7 +813,6 @@ impl Catalog {
                         (
                             Kind::VerifyEdit {
                                 playlist,
-                                name,
                                 expected,
                                 updated,
                                 message,
@@ -835,7 +827,7 @@ impl Catalog {
                                 );
                                 self.refresh()?;
                             } else {
-                                self.save_playlist(playlist, &name, &updated, &message)?;
+                                self.replace_playlist_tracks(playlist, &updated, &message)?;
                             }
                         }
                         _ => {}
@@ -973,7 +965,12 @@ impl Catalog {
                     ::musikcore::TrackRange {
                         offset,
                         limit: c.page_size(),
-                        fields: &["title", "artist", "album", "duration"],
+                        fields: &[
+                            track_fields::TITLE,
+                            track_fields::ARTIST,
+                            track_fields::ALBUM,
+                            track_fields::DURATION,
+                        ],
                     },
                     done,
                 )
@@ -1048,34 +1045,62 @@ impl Catalog {
     pub fn playlist_name(&self, id: i64) -> String {
         self.playlists
             .iter()
-            .find(|p| p.id == id)
+            .find(|p| p.id.as_raw() == id)
             .map_or_else(|| "Playlist".into(), |p| p.name.clone())
     }
+    fn playlist_id(&self, id: i64) -> Result<::musikcore::PlaylistId> {
+        self.playlists
+            .iter()
+            .find(|playlist| playlist.id.as_raw() == id)
+            .map(|playlist| playlist.id.clone())
+            .ok_or_else(|| "This playlist is no longer in the selected catalog.".into())
+    }
+
+    fn track_ids_for_edit(&self, ids: &[i64]) -> Result<Vec<::musikcore::TrackId>> {
+        ids.iter()
+            .map(|&id| self.library().track_id_from_raw(id).map_err(|error| error.to_string()))
+            .collect()
+    }
+
     fn edit_playlist(&mut self, playlist: i64, updated: Vec<i64>, message: &str) -> Result<()> {
         if self.writing() {
             return Err("Wait for the current playlist edit to finish.".into());
         }
         let kind = Kind::VerifyEdit {
             playlist,
-            name: self.playlist_name(playlist),
             expected: self.ids.clone(),
             updated,
             message: message.into(),
         };
+        let playlist = self.playlist_id(playlist)?;
         self.request(
             kind,
-            |c, done| c.library().playlist(c.core(), playlist, done),
+            |c, done| c.library().playlist(c.core(), &playlist, done),
             Payload::Tracks,
         )?;
         Ok(())
     }
-    pub fn save_playlist(&mut self, id: i64, name: &str, ids: &[i64], message: &str) -> Result<()> {
+    pub fn create_playlist(&mut self, name: &str, ids: &[i64], message: &str) -> Result<()> {
         if self.writing() {
             return Err("Wait for the current playlist edit to finish.".into());
         }
+        let tracks = self.track_ids_for_edit(ids)?;
         self.request(
             Kind::Write(message.into()),
-            |c, done| c.library().save_playlist(c.core(), id, name, ids, done),
+            |c, done| c.library().create_playlist(c.core(), name, &tracks, done),
+            |_| Payload::Written,
+        )?;
+        Ok(())
+    }
+    fn replace_playlist_tracks(&mut self, playlist: i64, ids: &[i64], message: &str) -> Result<()> {
+        if self.writing() {
+            return Err("Wait for the current playlist edit to finish.".into());
+        }
+        let playlist = self.playlist_id(playlist)?;
+        let tracks = self.track_ids_for_edit(ids)?;
+        self.request(
+            Kind::Write(message.into()),
+            |c, done| c.library().replace_playlist_tracks(c.core(), &playlist, &tracks, done),
             |_| Payload::Written,
         )?;
         Ok(())
@@ -1098,9 +1123,11 @@ impl Catalog {
         } else {
             String::new()
         };
+        let playlist = self.playlist_id(playlist)?;
+        let tracks = self.track_ids_for_edit(&[track])?;
         self.request(
             Kind::Write(message),
-            |c, done| c.library().append_playlist(c.core(), playlist, &[track], done),
+            |c, done| c.library().append_playlist(c.core(), &playlist, &tracks, done),
             |_| Payload::Written,
         )?;
         Ok(())
@@ -1109,9 +1136,10 @@ impl Catalog {
         if self.writing() {
             return Err("Wait for the current playlist edit to finish.".into());
         }
+        let playlist = self.playlist_id(playlist)?;
         self.request(
             Kind::Write("Playlist renamed.".into()),
-            |c, done| c.library().rename_playlist(c.core(), playlist, name, done),
+            |c, done| c.library().rename_playlist(c.core(), &playlist, name, done),
             |_| Payload::Written,
         )?;
         Ok(())
@@ -1120,9 +1148,10 @@ impl Catalog {
         if self.writing() {
             return Err("Wait for the current playlist edit to finish.".into());
         }
+        let playlist = self.playlist_id(playlist)?;
         self.request(
             Kind::Write("Playlist deleted.".into()),
-            |c, done| c.library().delete_playlist(c.core(), playlist, done),
+            |c, done| c.library().delete_playlist(c.core(), &playlist, done),
             |_| Payload::Written,
         )?;
         Ok(())
@@ -1162,11 +1191,11 @@ impl Catalog {
                 let text = |key| row.get_named(key).ok().flatten().unwrap_or_default().to_owned();
                 Some(Row {
                     id: row.id(),
-                    title: text("title"),
-                    artist: text("artist"),
-                    album: text("album"),
-                    duration: text("duration").parse().unwrap_or(0.0),
-                    genre: text("genre"),
+                    title: text(track_fields::TITLE),
+                    artist: text(track_fields::ARTIST),
+                    album: text(track_fields::ALBUM),
+                    duration: text(track_fields::DURATION).parse().unwrap_or(0.0),
+                    genre: text(track_fields::GENRE),
                 })
             })
             .unwrap_or_default();

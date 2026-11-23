@@ -40,6 +40,67 @@ pub enum PreferenceValue {
     Text(String),
 }
 
+/// A known preference with its native value type and storage scope.
+#[derive(Clone, Copy)]
+pub struct PreferenceKey<T> {
+    name: &'static str,
+    scope: PreferenceScope,
+    encode: fn(T) -> PreferenceValue,
+    decode: fn(PreferenceValue) -> Option<T>,
+}
+
+impl<T> PreferenceKey<T> {
+    /// The underlying key name.
+    pub const fn as_str(&self) -> &'static str {
+        self.name
+    }
+
+    /// The store that owns the key.
+    pub const fn scope(&self) -> PreferenceScope {
+        self.scope
+    }
+
+    const fn settings(
+        name: &'static str,
+        encode: fn(T) -> PreferenceValue,
+        decode: fn(PreferenceValue) -> Option<T>,
+    ) -> Self {
+        Self {
+            name,
+            scope: PreferenceScope::Settings,
+            encode,
+            decode,
+        }
+    }
+}
+
+impl PreferenceKey<bool> {
+    pub(crate) const fn boolean(name: &'static str) -> Self {
+        Self::settings(name, PreferenceValue::Boolean, |value| match value {
+            PreferenceValue::Boolean(value) => Some(value),
+            _ => None,
+        })
+    }
+}
+
+impl PreferenceKey<i32> {
+    pub(crate) const fn integer(name: &'static str) -> Self {
+        Self::settings(name, PreferenceValue::Integer, |value| match value {
+            PreferenceValue::Integer(value) => Some(value),
+            _ => None,
+        })
+    }
+}
+
+impl PreferenceKey<String> {
+    pub(crate) const fn text(name: &'static str) -> Self {
+        Self::settings(name, PreferenceValue::Text, |value| match value {
+            PreferenceValue::Text(value) => Some(value),
+            _ => None,
+        })
+    }
+}
+
 impl PreferenceValue {
     pub(crate) fn raw(&self) -> Result<ffi::mc_preference_value> {
         let (kind, data) = match self {
@@ -114,6 +175,23 @@ pub struct Preferences<'a> {
 }
 
 impl Context {
+    /// Read a built-in preference from its store with the declared value type.
+    pub fn read_preference<T>(&self, key: PreferenceKey<T>, fallback: T) -> Result<T> {
+        let value = self.preferences(key.scope).read_custom(key.name, (key.encode)(fallback))?;
+        (key.decode)(value).ok_or_else(|| {
+            Error::binding(
+                ErrorKind::InvalidResponse,
+                "read preference",
+                "wrong native preference type",
+            )
+        })
+    }
+
+    /// Update a built-in preference in memory. Save its store to persist the change.
+    pub fn write_preference<T>(&self, key: PreferenceKey<T>, value: T) -> Result<()> {
+        self.preferences(key.scope).write_custom(&[(key.name, (key.encode)(value))])
+    }
+
     /// Open a preference store. This does not read or write it yet.
     pub fn preferences(&self, scope: PreferenceScope) -> Preferences<'_> {
         Preferences {
@@ -126,7 +204,7 @@ impl Context {
 impl Preferences<'_> {
     /// Read using the fallback's type. Missing/incompatible values use the
     /// fallback; native semantics also replace empty text with nonempty fallback.
-    pub fn read(&self, key: &str, fallback: PreferenceValue) -> Result<PreferenceValue> {
+    pub fn read_custom(&self, key: &str, fallback: PreferenceValue) -> Result<PreferenceValue> {
         self.context.ensure_running()?;
 
         let key = text(key)?;
@@ -151,7 +229,7 @@ impl Preferences<'_> {
     }
     /// Apply a batch as one update. Duplicate keys use the last value, and
     /// invalid values reject the entire batch without changing the store.
-    pub fn write(&mut self, entries: &[(&str, PreferenceValue)]) -> Result<()> {
+    pub fn write_custom(&mut self, entries: &[(&str, PreferenceValue)]) -> Result<()> {
         self.context.ensure_running()?;
 
         let entries: Vec<_> = entries

@@ -443,7 +443,7 @@ impl Dialogs {
                                     ui.label("Create a playlist first.");
                                 } else {
                                     if selected.is_none() {
-                                        *selected = Some(catalog.playlists[0].id);
+                                        *selected = Some(catalog.playlists[0].id.as_raw());
                                     }
                                     egui::ComboBox::from_id_salt("playlist-target")
                                         .selected_text(selected.map_or_else(String::new, |id| {
@@ -453,7 +453,7 @@ impl Dialogs {
                                             for playlist in &catalog.playlists {
                                                 ui.selectable_value(
                                                     selected,
-                                                    Some(playlist.id),
+                                                    Some(playlist.id.as_raw()),
                                                     &playlist.name,
                                                 );
                                             }
@@ -703,8 +703,7 @@ impl Dialogs {
                         Editor::NewPlaylist(name) => {
                             let enabled = !catalog.writing() && !name.trim().is_empty();
                             if action(ui, "Create", true, enabled, pair) || enter && enabled {
-                                let result = catalog.save_playlist(
-                                    0,
+                                let result = catalog.create_playlist(
                                     name.trim(),
                                     &[],
                                     &format!(

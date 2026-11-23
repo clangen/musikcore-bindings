@@ -154,17 +154,17 @@ impl Player {
 
         check("stop", unsafe { ffi::mc_player_stop(self.raw) })
     }
-    /// Seek to finite, nonnegative seconds. Seeking resumes playback.
-    pub fn seek(&mut self, seconds: f64) -> Result<()> {
+    /// Seek to an offset from the start of the track. Seeking resumes playback.
+    pub fn seek(&mut self, position: std::time::Duration) -> Result<()> {
         self.ensure_open()?;
 
-        check("seek", unsafe { ffi::mc_player_seek(self.raw, seconds) })
+        check("seek", unsafe { ffi::mc_player_seek(self.raw, position.as_secs_f64()) })
     }
     /// Set a finite volume between zero and one.
-    pub fn set_volume(&mut self, volume: f64) -> Result<()> {
+    pub fn set_volume(&mut self, volume: crate::Volume) -> Result<()> {
         self.ensure_open()?;
 
-        check("set volume", unsafe { ffi::mc_player_set_volume(self.raw, volume) })
+        check("set volume", unsafe { ffi::mc_player_set_volume(self.raw, volume.fraction()) })
     }
     /// Close explicitly to observe a native teardown error. Repeated closes succeed.
     pub fn close(&mut self) -> Result<()> {

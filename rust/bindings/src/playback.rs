@@ -1,5 +1,5 @@
 use crate::{
-    Context, Result, TrackPage, TrackRef, TrackResult,
+    Context, Error, ErrorKind, Result, TrackPage, TrackRef, TrackResult,
     error::check,
     ffi,
     library::{handle, slice},
@@ -209,8 +209,31 @@ pub struct PlaybackSnapshot {
     pub has_replay_gain: bool,
 }
 
-/// A transport operation. Values travel with commands, avoiding unused or
-/// incorrectly paired numeric arguments. SeekTo uses seconds, SetVolume 0–1.
+/// A finite volume fraction from zero (silent) to one (full volume).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volume(f64);
+
+impl Volume {
+    /// Validate a normalized volume fraction.
+    pub fn new(fraction: f64) -> Result<Self> {
+        if !(0.0..=1.0).contains(&fraction) {
+            return Err(Error::binding(
+                ErrorKind::InvalidArgument,
+                "set volume",
+                "volume must be a finite fraction between zero and one",
+            ));
+        }
+        Ok(Self(fraction))
+    }
+
+    /// The normalized fraction passed to the native player.
+    pub fn fraction(self) -> f64 {
+        self.0
+    }
+}
+
+/// A transport operation. Values travel with commands, using units and bounds
+/// appropriate for the operation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlaybackCommand {
     /// Toggle between playing and paused.
@@ -241,10 +264,10 @@ pub enum PlaybackCommand {
     ToggleShuffle,
     /// Reload audio output with the configured settings.
     ReloadOutput,
-    /// Seek to the supplied position in seconds.
-    SeekTo(f64),
+    /// Seek to the supplied offset from the start of the track.
+    SeekTo(std::time::Duration),
     /// Set output volume to the supplied fraction from zero to one.
-    SetVolume(f64),
+    SetVolume(Volume),
 }
 
 impl PlaybackCommand {
@@ -264,8 +287,8 @@ impl PlaybackCommand {
             Self::ToggleRepeat => (ffi::MC_PLAYBACK_TOGGLE_REPEAT, 0.0),
             Self::ToggleShuffle => (ffi::MC_PLAYBACK_TOGGLE_SHUFFLE, 0.0),
             Self::ReloadOutput => (ffi::MC_PLAYBACK_RELOAD_OUTPUT, 0.0),
-            Self::SeekTo(seconds) => (ffi::MC_PLAYBACK_SET_POSITION, seconds),
-            Self::SetVolume(volume) => (ffi::MC_PLAYBACK_SET_VOLUME, volume),
+            Self::SeekTo(position) => (ffi::MC_PLAYBACK_SET_POSITION, position.as_secs_f64()),
+            Self::SetVolume(volume) => (ffi::MC_PLAYBACK_SET_VOLUME, volume.fraction()),
         }
     }
 }

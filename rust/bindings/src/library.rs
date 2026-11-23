@@ -1,20 +1,21 @@
 use crate::{
-    Context, Error, ErrorKind, Request, Result,
+    Context, Error, ErrorKind, Request, Result, TrackField,
     context::Pending,
     error::{check, owned, string, text},
     ffi,
 };
-use std::{ffi::c_void, ptr};
+use std::{ffi::c_void, num::NonZeroI64, ptr, rc::Rc};
 
 /* each native owner has one destructor. the marker keeps thread-affine
 operations on the same thread even when no context is retained. */
 macro_rules! handle {
-    ($name:ident, $native:ident, $destroy:ident, $doc:literal) => {
+    ($name:ident, $native:ident, $destroy:ident, $doc:literal $(, $scope:ident)?) => {
         #[doc = $doc]
         #[doc = "Move-only; not Clone, Copy, Send, or Sync. Drop releases the handle."]
         pub struct $name {
             pub(crate) raw: *mut ffi::$native,
             _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+            $( $scope: std::rc::Rc<()>, )?
         }
         impl $name {
             pub(crate) unsafe fn adopt(raw: *mut ffi::$native) -> Result<Self> {
@@ -28,6 +29,7 @@ macro_rules! handle {
                 Ok(Self {
                     raw,
                     _thread: std::marker::PhantomData,
+                    $( $scope: std::rc::Rc::new(()), )?
                 })
             }
             /// Access the native handle without transferring ownership.
@@ -49,19 +51,22 @@ handle!(
     Library,
     mc_library,
     mc_library_destroy,
-    "A catalog identity. Accepted requests retain it after this handle is dropped."
+    "A catalog identity. Accepted requests retain it after this handle is dropped.",
+    scope
 );
 handle!(
     TrackResult,
     mc_track_result,
     mc_track_result_destroy,
-    "An ordered track selection. Membership and order stay fixed while metadata can change."
+    "An ordered track selection. Membership and order stay fixed while metadata can change.",
+    scope
 );
 handle!(
     TrackRef,
     mc_track_ref,
     mc_track_ref_destroy,
-    "One track in its originating catalog. Use this rather than passing an ID between catalogs."
+    "One track in its originating catalog. Use this rather than passing an ID between catalogs.",
+    scope
 );
 handle!(
     TrackPage,
@@ -167,7 +172,7 @@ pub struct TrackRange<'a> {
     /// Maximum rows to read. Zero uses the context default.
     pub limit: usize,
     /// Metadata keys in the desired output order. Empty requests title.
-    pub fields: &'a [&'a str],
+    pub fields: &'a [TrackField<'a>],
 }
 
 /// A host-configured catalog to select.
@@ -218,11 +223,66 @@ pub struct Category {
     pub value: String,
 }
 
+macro_rules! catalog_id {
+    ($name:ident, $doc:literal) => {
+        #[doc = $doc]
+        #[derive(Clone, Debug)]
+        pub struct $name {
+            value: NonZeroI64,
+            scope: Rc<()>,
+        }
+
+        impl $name {
+            fn new(value: i64, scope: &Rc<()>) -> Result<Self> {
+                let value =
+                    NonZeroI64::new(value).filter(|value| value.get() > 0).ok_or_else(|| {
+                        Error::binding(
+                            ErrorKind::InvalidArgument,
+                            "catalog ID",
+                            "a catalog ID must be positive",
+                        )
+                    })?;
+                Ok(Self {
+                    value,
+                    scope: Rc::clone(scope),
+                })
+            }
+
+            /// The numeric value, scoped to the original library.
+            pub fn as_raw(&self) -> i64 {
+                self.value.get()
+            }
+
+            fn in_scope(&self, scope: &Rc<()>) -> Result<i64> {
+                if Rc::ptr_eq(&self.scope, scope) {
+                    Ok(self.as_raw())
+                } else {
+                    Err(Error::binding(
+                        ErrorKind::InvalidArgument,
+                        "catalog ID",
+                        "ID belongs to another library handle or connection",
+                    ))
+                }
+            }
+        }
+
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                self.value == other.value && Rc::ptr_eq(&self.scope, &other.scope)
+            }
+        }
+        impl Eq for $name {}
+    };
+}
+
+catalog_id!(PlaylistId, "A saved playlist ID scoped to its originating library.");
+catalog_id!(TrackId, "A track ID scoped to its originating library.");
+
 /// A saved playlist in the queried catalog.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Playlist {
-    /// Identifier scoped to the originating catalog, driver, or plugin.
-    pub id: i64,
+    /// Identifier scoped to the originating library.
+    pub id: PlaylistId,
     /// Human-readable display name.
     pub name: String,
 }
@@ -266,8 +326,8 @@ pub(crate) unsafe fn slice<'a, T>(data: *const T, count: usize) -> Result<&'a [T
     Ok(unsafe { std::slice::from_raw_parts(data, count) })
 }
 
-fn fields(values: &[&str]) -> Result<Vec<ffi::mc_string_view>> {
-    values.iter().map(|s| text(s)).collect()
+fn fields(values: &[TrackField<'_>]) -> Result<Vec<ffi::mc_string_view>> {
+    values.iter().map(|field| text(field.as_str())).collect()
 }
 
 /* C transfers handle payloads but only lends diagnostics and list storage.
@@ -353,6 +413,8 @@ unsafe extern "C" fn fields_done(
     }
 }
 
+type PlaylistEntries = Vec<(i64, String)>;
+
 unsafe extern "C" fn playlists_done(
     code: i32,
     entries: *const ffi::mc_playlist_entry,
@@ -361,17 +423,9 @@ unsafe extern "C" fn playlists_done(
     data: *mut c_void,
 ) {
     unsafe {
-        Pending::<Vec<Playlist>>::finish(data, || {
+        Pending::<PlaylistEntries>::finish(data, || {
             status(code, error, "list playlists", || {
-                slice(entries, count)?
-                    .iter()
-                    .map(|e| {
-                        Ok(Playlist {
-                            id: e.id,
-                            name: owned(e.name)?,
-                        })
-                    })
-                    .collect()
+                slice(entries, count)?.iter().map(|e| Ok((e.id, owned(e.name)?))).collect()
             })
         });
     }
@@ -469,6 +523,38 @@ impl Context {
 }
 
 impl Library {
+    /// Bind a numeric track ID known to belong to this library.
+    /// Prefer `TrackResult::track_id` or `TrackRef::track_id` for IDs obtained from a result.
+    pub fn track_id_from_raw(&self, id: i64) -> Result<TrackId> {
+        TrackId::new(id, &self.scope)
+    }
+
+    /// Bind a numeric playlist ID known to belong to this library.
+    /// Prefer the scoped ID returned by `playlists` or `create_playlist`.
+    pub fn playlist_id_from_raw(&self, id: i64) -> Result<PlaylistId> {
+        PlaylistId::new(id, &self.scope)
+    }
+
+    fn submit_tracks(
+        &self,
+        context: &Context,
+        operation: &'static str,
+        done: impl FnOnce(Result<TrackResult>) + 'static,
+        call: impl FnOnce(*mut c_void, *mut ffi::mc_request_id) -> i32,
+    ) -> Result<Request> {
+        let scope = Rc::clone(&self.scope);
+        context.submit(
+            operation,
+            move |result: Result<TrackResult>| {
+                done(result.map(|mut tracks| {
+                    tracks.scope = scope;
+                    tracks
+                }));
+            },
+            call,
+        )
+    }
+
     /// Open a local database identity. This does not start an indexer or player.
     pub fn local(directory: &std::path::Path) -> Result<Self> {
         let path = directory.to_str().ok_or_else(|| {
@@ -490,7 +576,9 @@ impl Library {
         check("make tracks", unsafe {
             ffi::mc_library_make_track_result(self.raw, ids.as_ptr(), ids.len(), &mut raw)
         })?;
-        unsafe { TrackResult::adopt(raw) }
+        let mut tracks = unsafe { TrackResult::adopt(raw)? };
+        tracks.scope = Rc::clone(&self.scope);
+        Ok(tracks)
     }
     /// Search asynchronously. `done` runs once during context dispatch or shutdown,
     /// never before this method returns. Dropping Request does not cancel it.
@@ -506,7 +594,7 @@ impl Library {
             mode: search.mode.raw(),
             order: search.sort.raw(),
         };
-        context.submit("search tracks", done, |data, id| unsafe {
+        self.submit_tracks(context, "search tracks", done, |data, id| unsafe {
             ffi::mc_library_open_track_search_async(
                 context.as_raw(),
                 self.raw,
@@ -553,10 +641,11 @@ impl Library {
     pub fn playlist(
         &self,
         context: &Context,
-        playlist: i64,
+        playlist: &PlaylistId,
         done: impl FnOnce(Result<TrackResult>) + 'static,
     ) -> Result<Request> {
-        context.submit("playlist", done, |data, id| unsafe {
+        let playlist = playlist.in_scope(&self.scope)?;
+        self.submit_tracks(context, "playlist", done, |data, id| unsafe {
             ffi::mc_library_open_playlist_async(
                 context.as_raw(),
                 self.raw,
@@ -572,13 +661,13 @@ impl Library {
     pub fn category(
         &self,
         context: &Context,
-        field: &str,
+        field: TrackField<'_>,
         category: i64,
         sort: Sort,
         done: impl FnOnce(Result<TrackResult>) + 'static,
     ) -> Result<Request> {
-        let field = text(field)?;
-        context.submit("category", done, |data, id| unsafe {
+        let field = text(field.as_str())?;
+        self.submit_tracks(context, "category", done, |data, id| unsafe {
             ffi::mc_library_open_category_async(
                 context.as_raw(),
                 self.raw,
@@ -600,7 +689,7 @@ impl Library {
         done: impl FnOnce(Result<TrackResult>) + 'static,
     ) -> Result<Request> {
         let directory = text(directory)?;
-        context.submit("directory", done, |data, id| unsafe {
+        self.submit_tracks(context, "directory", done, |data, id| unsafe {
             ffi::mc_library_open_directory_async(
                 context.as_raw(),
                 self.raw,
@@ -633,12 +722,12 @@ impl Library {
     pub fn categories(
         &self,
         context: &Context,
-        field: &str,
+        field: TrackField<'_>,
         filter: &str,
         mode: SearchMode,
         done: impl FnOnce(Result<Vec<Category>>) + 'static,
     ) -> Result<Request> {
-        let field = text(field)?;
+        let field = text(field.as_str())?;
 
         let filter = text(filter)?;
         context.submit("categories", done, |data, id| unsafe {
@@ -733,27 +822,88 @@ impl Library {
         context: &Context,
         done: impl FnOnce(Result<Vec<Playlist>>) + 'static,
     ) -> Result<Request> {
-        context.submit("playlists", done, |data, id| unsafe {
-            ffi::mc_library_list_playlists_async(
-                context.as_raw(),
-                self.raw,
-                Some(playlists_done),
-                data,
-                id,
-            )
+        let scope = Rc::clone(&self.scope);
+        context.submit(
+            "playlists",
+            move |result: Result<PlaylistEntries>| {
+                done(result.and_then(|entries| {
+                    entries
+                        .into_iter()
+                        .map(|(id, name)| {
+                            Ok(Playlist {
+                                id: PlaylistId::new(id, &scope)?,
+                                name,
+                            })
+                        })
+                        .collect()
+                }));
+            },
+            |data, id| unsafe {
+                ffi::mc_library_list_playlists_async(
+                    context.as_raw(),
+                    self.raw,
+                    Some(playlists_done),
+                    data,
+                    id,
+                )
+            },
+        )
+    }
+    /// Create a named playlist, retaining track order and duplicates.
+    /// Older servers return no ID on success. Refresh before retrying OutcomeUnknown.
+    pub fn create_playlist(
+        &self,
+        context: &Context,
+        name: &str,
+        tracks: &[TrackId],
+        done: impl FnOnce(Result<Option<PlaylistId>>) + 'static,
+    ) -> Result<Request> {
+        if name.trim().is_empty() {
+            return Err(Error::binding(
+                ErrorKind::InvalidArgument,
+                "create playlist",
+                "playlist name cannot be empty",
+            ));
+        }
+        let scope = Rc::clone(&self.scope);
+        self.save_playlist(context, 0, name, tracks, move |result| {
+            done(result.and_then(|id| {
+                if id == 0 {
+                    Ok(None)
+                } else {
+                    PlaylistId::new(id, &scope).map(Some)
+                }
+            }));
         })
     }
-    /// Create a playlist with ID zero, or replace an existing one. Order and duplicates are preserved.
-    /// Accepted callbacks run once during context dispatch or shutdown.
-    pub fn save_playlist(
+
+    /// Replace the tracks of an existing playlist without renaming it.
+    /// Refresh before retrying OutcomeUnknown.
+    pub fn replace_playlist_tracks(
+        &self,
+        context: &Context,
+        playlist: &PlaylistId,
+        tracks: &[TrackId],
+        done: impl FnOnce(Result<()>) + 'static,
+    ) -> Result<Request> {
+        let playlist = playlist.in_scope(&self.scope)?;
+        self.save_playlist(context, playlist, "", tracks, move |result| done(result.map(|_| ())))
+    }
+
+    fn raw_playlist_tracks(&self, tracks: &[TrackId]) -> Result<Vec<i64>> {
+        tracks.iter().map(|id| id.in_scope(&self.scope)).collect()
+    }
+
+    fn save_playlist(
         &self,
         context: &Context,
         playlist: i64,
         name: &str,
-        tracks: &[i64],
+        tracks: &[TrackId],
         done: impl FnOnce(Result<i64>) + 'static,
     ) -> Result<Request> {
         let name = text(name)?;
+        let tracks = self.raw_playlist_tracks(tracks)?;
         context.submit("save playlist", done, |data, id| unsafe {
             ffi::mc_library_save_playlist_async(
                 context.as_raw(),
@@ -773,67 +923,88 @@ impl Library {
     pub fn rename_playlist(
         &self,
         context: &Context,
-        playlist: i64,
+        playlist: &PlaylistId,
         name: &str,
-        done: impl FnOnce(Result<i64>) + 'static,
+        done: impl FnOnce(Result<()>) + 'static,
     ) -> Result<Request> {
+        let playlist = playlist.in_scope(&self.scope)?;
         let name = text(name)?;
-        context.submit("rename playlist", done, |data, id| unsafe {
-            ffi::mc_library_rename_playlist_async(
-                context.as_raw(),
-                self.raw,
-                playlist,
-                name,
-                Some(write_done),
-                data,
-                id,
-            )
-        })
+        context.submit(
+            "rename playlist",
+            move |result: Result<i64>| done(result.map(|_| ())),
+            |data, id| unsafe {
+                ffi::mc_library_rename_playlist_async(
+                    context.as_raw(),
+                    self.raw,
+                    playlist,
+                    name,
+                    Some(write_done),
+                    data,
+                    id,
+                )
+            },
+        )
     }
     /// Delete a saved playlist. For OutcomeUnknown, reread before retrying.
     /// Accepted callbacks run once during context dispatch or shutdown.
     pub fn delete_playlist(
         &self,
         context: &Context,
-        playlist: i64,
-        done: impl FnOnce(Result<i64>) + 'static,
+        playlist: &PlaylistId,
+        done: impl FnOnce(Result<()>) + 'static,
     ) -> Result<Request> {
-        context.submit("delete playlist", done, |data, id| unsafe {
-            ffi::mc_library_delete_playlist_async(
-                context.as_raw(),
-                self.raw,
-                playlist,
-                Some(write_done),
-                data,
-                id,
-            )
-        })
+        let playlist = playlist.in_scope(&self.scope)?;
+        context.submit(
+            "delete playlist",
+            move |result: Result<i64>| done(result.map(|_| ())),
+            |data, id| unsafe {
+                ffi::mc_library_delete_playlist_async(
+                    context.as_raw(),
+                    self.raw,
+                    playlist,
+                    Some(write_done),
+                    data,
+                    id,
+                )
+            },
+        )
     }
     /// Append tracks in order, retaining duplicates. For OutcomeUnknown, reread before retrying.
     /// Accepted callbacks run once during context dispatch or shutdown.
     pub fn append_playlist(
         &self,
         context: &Context,
-        playlist: i64,
-        tracks: &[i64],
-        done: impl FnOnce(Result<i64>) + 'static,
+        playlist: &PlaylistId,
+        tracks: &[TrackId],
+        done: impl FnOnce(Result<()>) + 'static,
     ) -> Result<Request> {
-        context.submit("append playlist", done, |data, id| unsafe {
-            ffi::mc_library_append_playlist_async(
-                context.as_raw(),
-                self.raw,
-                playlist,
-                tracks.as_ptr(),
-                tracks.len(),
-                Some(write_done),
-                data,
-                id,
-            )
-        })
+        let playlist = playlist.in_scope(&self.scope)?;
+        let tracks = self.raw_playlist_tracks(tracks)?;
+        context.submit(
+            "append playlist",
+            move |result: Result<i64>| done(result.map(|_| ())),
+            |data, id| unsafe {
+                ffi::mc_library_append_playlist_async(
+                    context.as_raw(),
+                    self.raw,
+                    playlist,
+                    tracks.as_ptr(),
+                    tracks.len(),
+                    Some(write_done),
+                    data,
+                    id,
+                )
+            },
+        )
     }
 }
 
 impl TrackResult {
+    /// A typed track ID that can only be submitted to its originating library handle.
+    pub fn track_id(&self, row: usize) -> Option<TrackId> {
+        self.id(row).and_then(|id| TrackId::new(id, &self.scope).ok())
+    }
+
     /// Number of tracks, including repeated IDs.
     pub fn len(&self) -> usize {
         unsafe { ffi::mc_track_result_get_count(self.raw) }
@@ -864,7 +1035,9 @@ impl TrackResult {
     pub fn track(&self, row: usize) -> Result<TrackRef> {
         let mut raw = ptr::null_mut();
         check("get track", unsafe { ffi::mc_track_result_get_ref(self.raw, row, &mut raw) })?;
-        unsafe { TrackRef::adopt(raw) }
+        let mut track = unsafe { TrackRef::adopt(raw)? };
+        track.scope = Rc::clone(&self.scope);
+        Ok(track)
     }
     /// Read current metadata on dispatch. Removed tracks keep their IDs but
     /// have no values. The accepted request retains this selection.
@@ -897,6 +1070,11 @@ impl TrackResult {
 }
 
 impl TrackRef {
+    /// The scoped ID of this track, for use with a playlist in its library.
+    pub fn track_id(&self) -> Result<TrackId> {
+        TrackId::new(self.id(), &self.scope)
+    }
+
     /// ID in this track's catalog, not a globally unique ID.
     pub fn id(&self) -> i64 {
         unsafe { ffi::mc_track_ref_get_id(self.raw) }
@@ -905,13 +1083,15 @@ impl TrackRef {
     pub fn library(&self) -> Result<Library> {
         let mut raw = ptr::null_mut();
         check("get track library", unsafe { ffi::mc_track_ref_get_library(self.raw, &mut raw) })?;
-        unsafe { Library::adopt(raw) }
+        let mut library = unsafe { Library::adopt(raw)? };
+        library.scope = Rc::clone(&self.scope);
+        Ok(library)
     }
     /// Read metadata on dispatch; a missing or hidden track returns NotFound.
     pub fn read(
         &self,
         context: &Context,
-        keys: &[&str],
+        keys: &[TrackField<'_>],
         done: impl FnOnce(Result<TrackPage>) + 'static,
     ) -> Result<Request> {
         let keys = fields(keys)?;
@@ -965,9 +1145,9 @@ impl TrackPage {
         unsafe { string(ffi::mc_track_page_get_field_name(self.raw, field)) }
     }
     /// Find a requested key by name without allocating or copying strings.
-    pub fn field_index(&self, key: &str) -> Result<Option<usize>> {
+    pub fn field_index(&self, key: TrackField<'_>) -> Result<Option<usize>> {
         for field in 0..self.field_count() {
-            if self.field_name(field)? == Some(key) {
+            if self.field_name(field)? == Some(key.as_str()) {
                 return Ok(Some(field));
             }
         }
@@ -1016,12 +1196,32 @@ impl<'a> TrackRow<'a> {
         self.value(field, 0)
     }
     /// Read the first value by metadata key, rather than its requested position.
-    /// Unknown keys and missing values return None; no strings are copied.
-    pub fn get_named(self, key: &str) -> Result<Option<&'a str>> {
-        match self.page.field_index(key)? {
-            Some(field) => self.get(field),
-            None => Ok(None),
-        }
+    /// A missing value returns None. A key outside the projection returns
+    /// InvalidArgument. An explicitly empty value returns Some("").
+    pub fn get_named(self, key: TrackField<'_>) -> Result<Option<&'a str>> {
+        let field = self.require_field(key)?;
+        self.get(field)
+    }
+
+    /// Iterate all values of a projected key without copying, or get an
+    /// empty iterator when a projected field has no values for this row.
+    /// A key outside the projection returns InvalidArgument.
+    pub fn values_named(
+        self,
+        key: TrackField<'_>,
+    ) -> Result<impl ExactSizeIterator<Item = Result<&'a str>>> {
+        let field = self.require_field(key)?;
+        Ok((0..self.value_count(field)).map(move |index| {
+            self.value(field, index)?.ok_or_else(|| {
+                Error::binding(ErrorKind::InvalidResponse, "read metadata", "missing native value")
+            })
+        }))
+    }
+
+    fn require_field(self, key: TrackField<'_>) -> Result<usize> {
+        self.page.field_index(key)?.ok_or_else(|| {
+            Error::binding(ErrorKind::InvalidArgument, "read metadata", "field was not projected")
+        })
     }
 
     /// Number of values for a key; zero means missing or invalid.
