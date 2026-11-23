@@ -1,0 +1,193 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using static Musikcore.Interop;
+using static Musikcore.MusikcoreException;
+
+namespace Musikcore;
+
+/// <summary>How playback transitions between tracks.</summary>
+public enum OutputTransport : uint
+{
+    Gapless,
+    Crossfade
+}
+
+/// <summary>An audio output device. Its ID is scoped to its driver.</summary>
+public sealed record OutputDevice(string Id, string Name);
+
+/// <summary>A copied snapshot of drivers, devices for the current driver, and transport settings.</summary>
+public sealed record OutputConfiguration(IReadOnlyList<string> Drivers, string SelectedDriver,
+    IReadOnlyList<OutputDevice> Devices, OutputDevice SelectedDevice, OutputTransport Transport);
+
+/// <summary>The center frequency in Hz and gain in decibels for an equalizer band.</summary>
+public readonly record struct EqualizerBand(uint Frequency, double Gain);
+
+/// <summary>A snapshot of the equalizer, with bands in ascending frequency order.</summary>
+public sealed record EqualizerState(bool Enabled, IReadOnlyList<EqualizerBand> Bands);
+
+public sealed unsafe partial class Context
+{
+    /// <summary>The number of bands supported by the native equalizer.</summary>
+    public const int EqualizerBandCount = 18;
+
+    /// <summary>Copies the output configuration on the context owner thread.</summary>
+    public OutputConfiguration GetOutputConfiguration()
+    {
+        _ = DangerousGetHandle();
+        OutputConfiguration? result = null;
+        ExceptionDispatchInfo? failure = null;
+        ThrowIfFailed(mc_output_read_configuration((_, native) =>
+        {
+            try
+            {
+                var drivers = new string[checked((int)native->DriverCount)];
+                for (int i = 0; i < drivers.Length; i++)
+                {
+                    drivers[i] = native->Drivers[i].Decode() ?? string.Empty;
+                }
+
+                var devices = new OutputDevice[checked((int)native->DeviceCount)];
+                for (int i = 0; i < devices.Length; i++)
+                {
+                    devices[i] = CopyDevice(native->Devices[i]);
+                }
+
+                result = new OutputConfiguration(Array.AsReadOnly(drivers), native->SelectedDriver.Decode() ?? "",
+                    Array.AsReadOnly(devices), CopyDevice(native->SelectedDevice), native->Transport);
+            }
+            catch (Exception error)
+            {
+                failure = ExceptionDispatchInfo.Capture(error);
+            }
+        }, 0));
+        failure?.Throw();
+        return result ?? throw new InvalidOperationException("musikcore did not return an output configuration.");
+    }
+
+    /// <summary>Selects a device for the active driver. An empty device ID restores the driver default.</summary>
+    public void SelectOutputDevice(string driver, string deviceId)
+    {
+        _ = DangerousGetHandle();
+        ArgumentException.ThrowIfNullOrEmpty(driver);
+        ArgumentNullException.ThrowIfNull(deviceId);
+        var name = AllocateUtf8(driver);
+        StringView device = default;
+        try
+        {
+            device = AllocateUtf8(deviceId);
+            ThrowIfFailed(mc_output_select_device(name, device));
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(device.Data);
+            Marshal.FreeCoTaskMem(name.Data);
+        }
+    }
+
+    /// <summary>Sets the transport for the next output reload.</summary>
+    public void SetOutputTransport(OutputTransport transport)
+    {
+        _ = DangerousGetHandle();
+        ThrowIfFailed(mc_output_set_transport(transport));
+    }
+
+    /// <summary>Copies the current equalizer state. Throws if the runtime has no equalizer.</summary>
+    public EqualizerState GetEqualizer()
+    {
+        _ = DangerousGetHandle();
+        var native = new NativeEqualizer { Size = (uint)sizeof(NativeEqualizer) };
+        ThrowIfFailed(mc_equalizer_get_state(ref native));
+        var bands = new EqualizerBand[EqualizerBandCount];
+        for (int i = 0; i < bands.Length; i++)
+        {
+            bands[i] = new EqualizerBand(native.Bands[i].Frequency, native.Bands[i].Gain);
+        }
+
+        return new EqualizerState(native.Enabled != 0, Array.AsReadOnly(bands));
+    }
+
+    /// <summary>Enables or disables the equalizer.</summary>
+    public void SetEqualizerEnabled(bool enabled)
+    {
+        _ = DangerousGetHandle();
+        ThrowIfFailed(mc_equalizer_set_enabled(enabled ? (byte)1 : (byte)0));
+    }
+
+    /// <summary>Applies 18 ordered gains in decibels. Each must be finite and within -20 to 20.</summary>
+    public void SetEqualizerGains(ReadOnlySpan<double> gains)
+    {
+        _ = DangerousGetHandle();
+        fixed (double* values = gains)
+        {
+            ThrowIfFailed(mc_equalizer_set_gains(values, (nuint)gains.Length));
+        }
+    }
+
+    private static OutputDevice CopyDevice(NativeDevice device) =>
+        new(device.Id.Decode() ?? string.Empty, device.Name.Decode() ?? string.Empty);
+}
+
+internal static unsafe partial class Interop
+{
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeDevice
+    {
+        internal StringView Id;
+        internal StringView Name;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeOutput
+    {
+        internal StringView* Drivers;
+        internal nuint DriverCount;
+        internal StringView SelectedDriver;
+        internal NativeDevice* Devices;
+        internal nuint DeviceCount;
+        internal NativeDevice SelectedDevice;
+        internal OutputTransport Transport;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void ReadOutput(nint data, NativeOutput* output);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeEqualizerBand
+    {
+        internal uint Frequency;
+        internal double Gain;
+    }
+
+    [InlineArray(Context.EqualizerBandCount)]
+    internal struct EqualizerBands
+    {
+        private NativeEqualizerBand first;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeEqualizer
+    {
+        internal uint Size;
+        internal byte Enabled;
+        internal EqualizerBands Bands;
+    }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_output_read_configuration(ReadOutput read, nint data);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_output_select_device(StringView driver, StringView device);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_output_set_transport(OutputTransport transport);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_equalizer_get_state(ref NativeEqualizer state);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_equalizer_set_enabled(byte enabled);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_equalizer_set_gains(double* gains, nuint count);
+}
