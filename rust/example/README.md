@@ -58,6 +58,9 @@ keep the SDK's `bin` directory in the launching process's `PATH`. A portable
 folder puts the DLLs and `plugins/` beside `musikcube.exe`. The sample discovers
 plugins relative to the DLL Windows actually loaded.
 
+Windows Release builds open as GUI applications. Debug builds and builds
+with `--features checks` keep a console for diagnostics.
+
 The sample stores nonsecret server settings in `APPDATA/musikcube-egui` on
 Windows by default. Passwords stay in memory for the current session.
 
@@ -188,8 +191,7 @@ node script/archive-release.js
 ```
 
 The script builds a release frontend with Cargo symbol stripping, stages it
-under `build/package-stage/`, copies the SDK runtime into `musikcore/` beside
-the executable, and archives it under `build/dist/`. Use `--sdk PREFIX` to select
+under `build/package-stage/`, and archives it under `build/dist/`. Use `--sdk PREFIX` to select
 another installed SDK and `--output DIRECTORY` for another archive destination.
 The SDK must include its public headers, core library, plugins, and runtime
 dependencies. Headers and build caches are not included in the app archive.
@@ -197,9 +199,9 @@ Diagnostics are retained in `build/distribution.log`.
 
 ```text
 musikcube-<version>-<platform>-<arch>/
-  musikcube                 # musikcube.exe on Windows
+  musikcube
   musikcore/
-    libmusikcore.dylib       # libmusikcore.so or musikcore.dll
+    libmusikcore.dylib       # libmusikcore.so on Linux
     plugins/
     lib/                    # SDK runtime dependencies, when supplied
   build-info.json
@@ -229,9 +231,11 @@ defaults to a glibc 2.28 ceiling. It requires a compatible native SDK.
 `MUSIKCUBE_SOURCE` can select a different core checkout. Omitting `--zig`
 uses Cargo's normal linker selection.
 
-Windows archives use PowerShell Compress-Archive; runtime DLLs are also
-copied beside the executable because Windows resolves imports before main runs.
-Keep those DLLs with the executable when moving the package.
+On Windows, run the same script from the Visual Studio Developer PowerShell
+used to build the sample. The ZIP puts `musikcube.exe`, `musikcore.dll`, the
+vendor DLLs, and `plugins/` together at the top level of the app folder.
+Extract the whole folder before launching. Install the Microsoft Visual C++
+x64 Redistributable if Windows reports that `VCRUNTIME140.dll` is missing.
 
 macOS is validated by extracting and playing silence from another working
 directory, with spaces in the extracted path and no loader/plugin overrides.
@@ -239,4 +243,4 @@ Remaining release validation:
 
 - TODO(macOS): Developer ID signing/notarization and minimum deployment-target validation for a public signed release.
 - Linux: verify the graphics stack and HTTPS trust on the target distro.
-- TODO(Windows): verify MSVC/MinGW runtime dependencies, DLL/plugin loading, signing, and paths with spaces on a clean host.
+- Windows: verify the Visual C++ runtime prerequisite and code signing on a clean host.

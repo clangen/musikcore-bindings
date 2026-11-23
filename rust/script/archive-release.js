@@ -26,12 +26,27 @@ function platformPlan(platform) {
 /* accept installed SDK runtime layouts without copying
 headers, build caches, or another application's executables into the archive. */
 function findRuntime(sdk, plan) {
-    for (const runtime of [path.join(sdk, 'share', 'musikcube'), path.join(sdk, 'bin'), sdk]) {
-        if (fs.existsSync(path.join(runtime, plan.library)) && fs.existsSync(path.join(runtime, 'plugins'))) {
+    const bin = path.join(sdk, 'bin');
+    const candidates = plan.name === 'windows' ? [bin] : [path.join(sdk, 'share', 'musikcube'), bin, sdk];
+    for (const runtime of candidates) {
+        if (fs.statSync(path.join(runtime, plan.library), { throwIfNoEntry: false })?.isFile()
+            && fs.statSync(path.join(runtime, 'plugins'), { throwIfNoEntry: false })?.isDirectory()) {
             return runtime;
         }
     }
     throw new Error(`SDK runtime must contain ${plan.library} and plugins/: ${sdk}`);
+}
+
+/* the Windows loader resolves the core and its vendor DLLs beside the EXE.
+the frontend discovers plugins relative to that exact loaded core. */
+function stageWindowsRuntime(runtime, stage) {
+    for (const entry of fs.readdirSync(runtime, { withFileTypes: true })) {
+        const source = path.join(runtime, entry.name);
+        if (path.extname(entry.name).toLowerCase() === '.dll' && fs.statSync(source).isFile()) {
+            fs.copyFileSync(source, path.join(stage, entry.name));
+        }
+    }
+    copyRuntime(path.join(runtime, 'plugins'), path.join(stage, 'plugins'));
 }
 
 /* preserve relative soname aliases. Node's default symlink copying can turn
@@ -63,7 +78,10 @@ function walk(directory) {
 }
 
 function parseOptions(args) {
-    const options = { sdk: process.env.MUSIKCORE_SDK || path.join(workspace, 'sdk'), output: path.join(workspace, 'build', 'dist') };
+    const options = {
+        sdk: path.resolve(process.env.MUSIKCORE_SDK || path.join(workspace, 'sdk')),
+        output: path.join(workspace, 'build', 'dist'),
+    };
     for (let index = 0; index < args.length; ++index) {
         const option = args[index];
         if (option === '--zig') {
@@ -97,6 +115,9 @@ async function main(args) {
     if (!fs.existsSync(path.join(options.sdk, 'include', 'musikcore', 'musikcore.h'))) {
         throw new Error(`SDK public headers are missing: ${options.sdk}`);
     }
+    if (process.platform === 'win32' && !fs.existsSync(path.join(options.sdk, 'lib', 'musikcore.lib'))) {
+        throw new Error(`Windows SDK import library is missing: ${path.join(options.sdk, 'lib', 'musikcore.lib')}`);
+    }
     const log = path.join(workspace, 'build', 'distribution.log');
     fs.mkdirSync(path.dirname(log), { recursive: true });
     fs.writeFileSync(log, '');
@@ -119,7 +140,11 @@ async function main(args) {
     const metadata = JSON.parse(run('cargo', ['metadata', '--locked', '--no-deps', '--format-version=1']));
     const version = metadata.packages.find(package_ => package_.name === 'musikcube').version;
     const name = `musikcube-${version}-${plan.name}-${process.arch}`;
-    const stage = path.join(workspace, 'build', 'package-stage', name);
+    const stageRoot = path.join(workspace, 'build', 'package-stage');
+    const stage = path.resolve(stageRoot, name);
+    if (path.dirname(stage) !== stageRoot) {
+        throw new Error(`Invalid package directory: ${stage}`);
+    }
     fs.rmSync(stage, { recursive: true, force: true });
     fs.mkdirSync(stage, { recursive: true });
     fs.mkdirSync(options.output, { recursive: true });
@@ -146,7 +171,11 @@ async function main(args) {
     if (process.platform !== 'win32') {
         fs.chmodSync(executable, 0o755);
     }
-    copyRuntime(runtime, path.join(stage, 'musikcore'));
+    if (process.platform === 'win32') {
+        stageWindowsRuntime(runtime, stage);
+    } else {
+        copyRuntime(runtime, path.join(stage, 'musikcore'));
+    }
     let linuxRuntime;
 
     if (process.platform === 'darwin') {
@@ -177,21 +206,6 @@ async function main(args) {
             fs.lstatSync(file).isFile() && /\.so(?:\.[^/]+)?$/.test(file));
         linuxRuntime = auditLinuxRuntime(stage, executable, libraries, options.maxGlibc, run);
         console.log(`Linux runtime requires glibc ${linuxRuntime.glibc} or newer.`);
-    } else {
-        /* Windows resolves imports before main runs and has no ELF/Mach-O
-        rpath. provide runtime DLLs beside the executable for direct launching,
-        retaining musikcore/plugins and the full runtime beneath musikcore/. */
-        for (const file of walk(path.join(stage, 'musikcore'))) {
-            const relative = path.relative(path.join(stage, 'musikcore'), file).split(path.sep);
-            if (file.toLowerCase().endsWith('.dll') && !relative.some(part => part.toLowerCase() === 'plugins')) {
-                const destination = path.join(stage, path.basename(file));
-                if (fs.existsSync(destination) && !fs.readFileSync(destination).equals(fs.readFileSync(file))) {
-                    throw new Error(`Conflicting runtime DLL name: ${path.basename(file)}`);
-                }
-                fs.copyFileSync(file, destination);
-            }
-        }
-        // TODO(Windows): validate MSVC/MinGW runtime dependencies, DLL/plugin loading, signing, and paths containing spaces on a clean Windows host.
     }
 
     const provenance = path.join(options.sdk, 'build-info.json');
@@ -202,19 +216,23 @@ async function main(args) {
         ...(linuxRuntime ? { linuxRuntime } : {}),
         sdk: fs.existsSync(provenance) ? JSON.parse(fs.readFileSync(provenance, 'utf8')) : null,
     }, null, 2)}\n`);
+    const launch = process.platform === 'win32'
+        ? 'Launch musikcube.exe with the supplied DLLs and plugins/ beside it.\n'
+        : 'Launch musikcube with musikcore/ beside the executable.\n';
     const prerequisites = linuxRuntime
         ? `Linux requires glibc ${linuxRuntime.glibc} or newer, an X11 or Wayland session with OpenGL drivers, and system CA certificates for HTTPS.\n`
-        : process.platform === 'win32' ? 'Keep the supplied DLLs beside musikcube.exe.\n' : '';
-    fs.writeFileSync(path.join(stage, 'README.txt'),
-        'Launch musikcube with musikcore/ beside the executable.\n' + prerequisites);
+        : process.platform === 'win32'
+            ? 'Install the matching Microsoft Visual C++ Redistributable if VCRUNTIME140.dll is missing.\n'
+            : '';
+    fs.writeFileSync(path.join(stage, 'README.txt'), launch + prerequisites);
 
     console.log(`Archiving ${name}...`);
     const archive = path.join(options.output, `${name}${plan.archive}`);
     const temporary = `${archive}.tmp${process.platform === 'win32' ? '.zip' : ''}`;
     try {
         if (process.platform === 'win32') {
-            run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-                '$ErrorActionPreference = "Stop"; Compress-Archive -LiteralPath $env:MUSIKCUBE_PACKAGE_STAGE -DestinationPath $env:MUSIKCUBE_PACKAGE_ARCHIVE -Force'],
+            const compress = '$ErrorActionPreference = "Stop"; Compress-Archive -LiteralPath $env:MUSIKCUBE_PACKAGE_STAGE -DestinationPath $env:MUSIKCUBE_PACKAGE_ARCHIVE -Force';
+            run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(compress, 'utf16le').toString('base64')],
             { MUSIKCUBE_PACKAGE_STAGE: stage, MUSIKCUBE_PACKAGE_ARCHIVE: temporary });
         } else {
             run('tar', ['-czf', temporary, '-C', path.dirname(stage), name]);
@@ -227,7 +245,7 @@ async function main(args) {
     return { stage, archive };
 }
 
-module.exports = { platformPlan, findRuntime, copyRuntime, parseOptions };
+module.exports = { platformPlan, findRuntime, copyRuntime, stageWindowsRuntime, parseOptions };
 if (require.main === module) {
     main(process.argv.slice(2)).catch(error => {
         console.error(error.message);

@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { platformPlan, findRuntime, copyRuntime, parseOptions } = require('../../../script/archive-release');
+const { platformPlan, findRuntime, copyRuntime, stageWindowsRuntime, parseOptions } = require('../../../script/archive-release');
 const { auditLinuxRuntime } = require('../../../script/audit-linux-runtime');
 const { build } = require('./paths');
 
@@ -54,6 +54,27 @@ test('runtime copy retains plugins and relative aliases without SDK headers', t 
     if (os.platform() !== 'win32') {
         assert.equal(fs.readlinkSync(path.join(destination, 'libmusikcore.so')), 'libmusikcore.so.1');
     }
+});
+
+test('Windows archive puts plugins beside the DLL the loader opens', t => {
+    const root = fixture(t);
+    const plan = platformPlan('win32');
+    const sdk = path.join(root, 'sdk');
+    const runtime = path.join(sdk, 'bin');
+    const stage = path.join(root, 'package');
+    fs.mkdirSync(path.join(runtime, 'plugins', 'presets'), { recursive: true });
+    fs.mkdirSync(stage);
+    fs.writeFileSync(path.join(runtime, plan.library), 'core');
+    fs.writeFileSync(path.join(runtime, 'vendor.DLL'), 'dependency');
+    fs.writeFileSync(path.join(runtime, 'unrelated.exe'), 'tool');
+    fs.writeFileSync(path.join(runtime, 'plugins', 'visualizer.dll'), 'plugin');
+    fs.writeFileSync(path.join(runtime, 'plugins', 'presets', 'example.txt'), 'resource');
+
+    assert.equal(findRuntime(sdk, plan), runtime);
+    stageWindowsRuntime(runtime, stage);
+    assert.deepEqual(fs.readdirSync(stage).sort(), [plan.library, 'plugins', 'vendor.DLL'].sort());
+    assert.equal(fs.readFileSync(path.join(stage, 'plugins', 'visualizer.dll'), 'utf8'), 'plugin');
+    assert.equal(fs.readFileSync(path.join(stage, 'plugins', 'presets', 'example.txt'), 'utf8'), 'resource');
 });
 
 test('invalid options fail instead of silently selecting another SDK', () => {
