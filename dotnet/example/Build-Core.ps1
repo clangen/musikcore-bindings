@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$CoreSource = 'https://github.com/clangen/musikcube.git',
     [string]$VendorDirectory,
     [string]$MilkdropSource
@@ -53,28 +53,7 @@ if (!$MilkdropSource) {
     }
 }
 if ($MilkdropSource) {
-    $milkdropSourcePath = (Resolve-Path -LiteralPath $MilkdropSource).Path
-    $milkdropRevision = (& git -C $milkdropSourcePath rev-parse HEAD).Trim()
-    if ($LASTEXITCODE -ne 0) { throw "Cannot resolve the MilkDrop checkout revision" }
-    $milkdropBuildSource = Join-Path $work "milkdrop-$milkdropRevision"
-    if (!(Test-Path (Join-Path $milkdropBuildSource '.git'))) {
-        Invoke-Checked git clone --local --no-checkout $milkdropSourcePath $milkdropBuildSource
-        Invoke-Checked git -C $milkdropBuildSource checkout --detach $milkdropRevision
-    }
-    $patch = Join-Path $PSScriptRoot 'Milkdrop-relative-resources.patch'
-    $renderer = Join-Path $milkdropBuildSource 'vis_milk2/plugin.cpp'
-    if (!(Select-String -Quiet -SimpleMatch -LiteralPath $renderer 'GetPluginsDirPath(), SUBDIR')) {
-        Invoke-Checked git -C $milkdropBuildSource apply --unidiff-zero $patch
-    }
-    $milkdrop = Join-Path $milkdropBuildSource 'milkdrop2-musikcube.sln'
-    $msbuild = Join-Path $vs 'MSBuild/Current/Bin/amd64/MSBuild.exe'
-    $previousCompilerOptions = $env:CL
-    try {
-        $env:CL = '/I"{0}" {1}' -f (Join-Path $source 'src'), $previousCompilerOptions
-        Invoke-Checked $msbuild $milkdrop /restore /p:RestorePackagesConfig=true /m /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 "/p:MusikcubeOutput=$prefix/bin/"
-    } finally {
-        $env:CL = $previousCompilerOptions
-    }
+    & (Join-Path $PSScriptRoot '../../script/Build-Milkdrop.ps1') -CoreSource $source -SdkPrefix $prefix -MilkdropSource $MilkdropSource -WorkDirectory $work
 }
 
 New-Item -ItemType Directory -Path $stage -Force | Out-Null

@@ -84,13 +84,14 @@ function parseOptions(args) {
     };
     for (let index = 0; index < args.length; ++index) {
         const option = args[index];
-        if (option === '--zig') {
-            options.zig = true;
+        if (option === '--zig' || option === '--stage-only') {
+            if (option === '--zig') options.zig = true;
+            else options.stageOnly = true;
             continue;
         }
         const value = args[++index];
         if (!['--sdk', '--output', '--max-glibc'].includes(option) || !value || value.startsWith('--')) {
-            throw new Error('Usage: node script/archive-release.js [--sdk PREFIX] [--output DIRECTORY] [--zig] [--max-glibc VERSION]');
+            throw new Error('Usage: node script/archive-release.js [--sdk PREFIX] [--output DIRECTORY] [--stage-only] [--zig] [--max-glibc VERSION]');
         }
         if (option === '--max-glibc') {
             if (!versionPattern.test(value)) throw new Error('--max-glibc expects a version such as 2.34');
@@ -145,10 +146,6 @@ async function main(args) {
     if (path.dirname(stage) !== stageRoot) {
         throw new Error(`Invalid package directory: ${stage}`);
     }
-    fs.rmSync(stage, { recursive: true, force: true });
-    fs.mkdirSync(stage, { recursive: true });
-    fs.mkdirSync(options.output, { recursive: true });
-
     const cargoEnv = {};
     if (options.zig) {
         const core = path.resolve(process.env.MUSIKCUBE_SOURCE || path.join(workspace, '..', '..', 'musikcube'));
@@ -166,6 +163,8 @@ async function main(args) {
     if (!artifact) {
         throw new Error('Cargo did not report the release executable');
     }
+    fs.rmSync(stage, { recursive: true, force: true });
+    fs.mkdirSync(stage, { recursive: true });
     const executable = path.join(stage, plan.executable);
     fs.copyFileSync(artifact.executable, executable);
     if (process.platform !== 'win32') {
@@ -226,6 +225,12 @@ async function main(args) {
             : '';
     fs.writeFileSync(path.join(stage, 'README.txt'), launch + prerequisites);
 
+    if (options.stageOnly) {
+        console.log(`Launch: ${executable}\nLog: ${log}`);
+        return { stage };
+    }
+
+    fs.mkdirSync(options.output, { recursive: true });
     console.log(`Archiving ${name}...`);
     const archive = path.join(options.output, `${name}${plan.archive}`);
     const temporary = `${archive}.tmp${process.platform === 'win32' ? '.zip' : ''}`;

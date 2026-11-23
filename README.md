@@ -38,28 +38,27 @@ Use the x64 MSVC Rust toolchain, Visual Studio C++ build tools, and x64
 libclang for bindgen. In a Visual Studio Developer PowerShell, point
 `LIBCLANG_PATH` at the folder containing `libclang.dll` if bindgen cannot find it.
 
-From `rust/`, use the sibling core checkout with its Windows vendor libraries:
+From `rust/`, use sibling `musikcube` and `milkdrop2-musikcube` checkouts.
+The core checkout needs its Windows vendor libraries. The SDK build includes
+MilkDrop, its presets, and its DirectX runtime DLLs.
 
 ```powershell
-cmake --preset windows-x64 -S ../../musikcube -B build/core-windows -DBUILD_TESTING=OFF
-cmake --build build/core-windows --config Release
-cmake --install build/core-windows --config Release --prefix sdk --component musikcoreSDK
-cmake --install build/core-windows --config Release --prefix sdk --component musikcorePlugins
-$env:MUSIKCORE_SDK = (Resolve-Path sdk).Path
-$env:Path = "$env:MUSIKCORE_SDK\bin;$env:Path"
-cargo build --locked --release
-cargo run --locked --release
+.\script\Build-WindowsSdk.ps1
+node script/archive-release.js --sdk sdk --stage-only
+.\build\package-stage\musikcube-0.1.0-windows-x64\musikcube.exe
 ```
 
 You can also set `MUSIKCORE_SDK` to an existing installed Windows SDK,
 such as `../dotnet/sdk`, containing `include/`, `lib/musikcore.lib`, and
-`bin/musikcore.dll` with the vendor DLLs and plugins. For an Explorer launch,
-copy the SDK's `bin` contents and `build/cargo/release/musikcube.exe` into the
-same folder. Set `APPDATA` to an isolated directory to test without using your
-normal library.
+`bin/musikcore.dll` with the vendor DLLs and plugins. Pass its location to
+`--sdk` when staging. Open the staged executable directly in Explorer. The
+Cargo output folder contains the executable without its runtime DLLs.
+Set `APPDATA` to an isolated directory to test without using your normal
+library.
 
-With `sqlite3` on `PATH`, run `cargo test --locked --release --workspace`
-to validate the bindings and sample on Windows.
+For tests, point `MUSIKCORE_SDK` at the SDK and add its `bin` directory to
+`PATH`. With `sqlite3` also on `PATH`, run
+`cargo test --locked --release --workspace`.
 
 ## Validation
 
