@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('wasapiout', 'directsoundout', 'waveout', 'nullout')]
+    [ValidateSet('wasapiout', 'directsoundout', 'nullout')]
     [string]$Output = 'wasapiout',
     [string]$CoreSource = (Join-Path $PSScriptRoot '../../../musikcube'),
     [string]$BuildDirectory = (Join-Path $PSScriptRoot '../../../musikcube/build/windows-x64'),

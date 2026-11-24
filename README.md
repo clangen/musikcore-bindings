@@ -58,7 +58,7 @@ library.
 
 For output-plugin iterations, close the staged app and run the following from
 `rust/`. This rebuilds just the selected output and copies its DLL to both the
-SDK and the staged release; use `directsoundout`, `waveout`, or `nullout` in
+SDK and the staged release; use `directsoundout` or `nullout` in
 place of `wasapiout` as needed. Restage the full SDK and app when the core ABI
 or runtime dependencies change.
 
