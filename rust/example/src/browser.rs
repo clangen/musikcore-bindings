@@ -58,6 +58,7 @@ pub struct Browser {
     pending_play: Option<(u64, usize)>,
     sidebar_chosen: bool,
     artwork_texture: Option<egui::TextureId>,
+    logo: egui::TextureHandle,
     artwork_appeared: Instant,
     restore_facets: bool,
     #[cfg(feature = "ui-tests")]
@@ -115,6 +116,7 @@ impl Browser {
             pending_play: None,
             sidebar_chosen: false,
             artwork_texture: None,
+            logo: crate::app_icon::texture(ctx),
             artwork_appeared: Instant::now(),
             restore_facets: false,
             #[cfg(feature = "ui-tests")]
@@ -178,12 +180,11 @@ impl Browser {
                 ui.ctx().animate_bool_with_time(Id::unique("index-logo"), indexing, 0.18)
             };
             if transition < 1.0 {
-                widgets::glyph(
-                    ui.painter(),
-                    rect.center(),
-                    Icon::Note,
-                    ACCENT.gamma_multiply(1.0 - transition),
-                    0.9,
+                ui.painter().image(
+                    self.logo.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    Color32::WHITE.gamma_multiply(1.0 - transition),
                 );
             }
             if transition > 0.0 {

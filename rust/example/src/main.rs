@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 
+mod app_icon;
 mod artwork;
 mod browser;
 mod catalog;
@@ -220,13 +221,14 @@ fn main() -> Result<()> {
     };
 
     let options = eframe::NativeOptions {
-        viewport: if browse {
+        viewport: (if browse {
             egui::ViewportBuilder::default()
                 .with_inner_size(browser_window_size())
                 .with_min_inner_size([800.0, 490.0])
         } else {
             egui::ViewportBuilder::default().with_inner_size([560.0, 300.0])
-        },
+        })
+        .with_icon(app_icon::window_icon()),
         ..Default::default()
     };
     eframe::run_native(
