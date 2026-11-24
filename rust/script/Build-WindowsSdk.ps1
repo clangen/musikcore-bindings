@@ -15,9 +15,24 @@ $source = (Resolve-Path -LiteralPath $CoreSource).Path
 $milkdrop = (Resolve-Path -LiteralPath $MilkdropSource).Path
 $build = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
 Invoke-CMake --preset windows-x64 -S $source -B $build '-DBUILD_TESTING=OFF' "-DMUSIKCUBE_RUNTIME_OUTPUT_DIRECTORY=$build/runtime"
-Invoke-CMake --build $build --config Release --target musikcore --parallel 6
+Invoke-CMake --build $build --config Release --target musikcore musikcube_runtime --parallel 6
 foreach ($component in 'musikcoreSDK', 'musikcorePlugins') {
     Invoke-CMake --install $build --config Release --prefix $SdkPrefix --component $component
 }
 & (Join-Path $PSScriptRoot '../../script/Build-Milkdrop.ps1') -CoreSource $source -SdkPrefix $SdkPrefix -MilkdropSource $milkdrop -WorkDirectory $build
+$versionLine = Select-String -LiteralPath (Join-Path $source 'src/musikcore/sdk/version.h') -Pattern '^#define MUSIKCUBE_VERSION "([^"]+)"'
+if (!$versionLine) { throw 'Cannot read the musikcore version' }
+$revision = & git -C $source rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Cannot read the musikcore revision' }
+$changes = @(& git -C $source status --porcelain)
+if ($LASTEXITCODE -ne 0) { throw 'Cannot read the musikcore working-tree status' }
+$manifest = @{
+    version = $versionLine.Matches[0].Groups[1].Value
+    sourceCommit = $revision.Trim()
+    sourceModified = $changes.Count -gt 0
+    platform = 'win32'
+    architecture = 'x64'
+    configuration = 'Release'
+} | ConvertTo-Json
+[IO.File]::WriteAllText((Join-Path $SdkPrefix 'build-info.json'), $manifest + "`n", [Text.UTF8Encoding]::new($false))
 Write-Host "Windows SDK with MilkDrop: $((Resolve-Path -LiteralPath $SdkPrefix).Path)"

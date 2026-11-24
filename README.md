@@ -56,6 +56,16 @@ Cargo output folder contains the executable without its runtime DLLs.
 Set `APPDATA` to an isolated directory to test without using your normal
 library.
 
+For output-plugin iterations, close the staged app and run the following from
+`rust/`. This rebuilds just the selected output and copies its DLL to both the
+SDK and the staged release; use `directsoundout`, `waveout`, or `nullout` in
+place of `wasapiout` as needed. Restage the full SDK and app when the core ABI
+or runtime dependencies change.
+
+```powershell
+.\script\Update-WindowsOutput.ps1 -Output wasapiout
+```
+
 For tests, point `MUSIKCORE_SDK` at the SDK and add its `bin` directory to
 `PATH`. With `sqlite3` also on `PATH`, run
 `cargo test --locked --release --workspace`.

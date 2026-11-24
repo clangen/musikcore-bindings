@@ -55,6 +55,94 @@ fn wav(path: &Path) {
 }
 
 #[test]
+fn server_settings_round_trip() {
+    if std::env::var_os("MUSIKCORE_RUST_SERVER_TEST_CHILD").is_some() {
+        let mut context = Context::builder()
+            .plugin_directory(default_plugin_directory())
+            .start_local(true)
+            .build()
+            .unwrap();
+        use musikcore::PreferenceValue::{Boolean, Integer, Text};
+        const SERVER_ID: &str = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
+        let mut plugins = context.plugins();
+        let values = [
+            ("websocket_server_enabled", Boolean(false)),
+            ("http_server_enabled", Boolean(false)),
+            ("transcoder_cache_count", Integer(7)),
+            ("password", Text("rust server fixture".into())),
+        ];
+        plugins.write_settings(SERVER_ID, &values).unwrap();
+        let settings = plugins.settings(SERVER_ID).unwrap();
+        for (key, value) in &values {
+            assert_eq!(&settings.iter().find(|setting| setting.key == *key).unwrap().value, value);
+        }
+        let invalid =
+            [("websocket_server_port", Integer(0)), ("transcoder_cache_count", Integer(11))];
+        assert!(plugins.write_settings(SERVER_ID, &invalid).is_err());
+        assert_eq!(plugins.settings(SERVER_ID).unwrap(), settings);
+
+        let metadata = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let audio = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let metadata_port = metadata.local_addr().unwrap().port();
+        let audio_port = audio.local_addr().unwrap().port();
+        drop((metadata, audio));
+        plugins
+            .write_settings(
+                SERVER_ID,
+                &[
+                    ("websocket_server_port", Integer(i32::from(metadata_port))),
+                    ("http_server_port", Integer(i32::from(audio_port))),
+                    ("websocket_server_enabled", Boolean(true)),
+                    ("http_server_enabled", Boolean(true)),
+                ],
+            )
+            .unwrap();
+        plugins.apply_settings(SERVER_ID).unwrap();
+        std::net::TcpStream::connect(("127.0.0.1", metadata_port)).unwrap();
+        std::net::TcpStream::connect(("127.0.0.1", audio_port)).unwrap();
+        plugins
+            .write_settings(
+                SERVER_ID,
+                &[
+                    ("websocket_server_enabled", Boolean(false)),
+                    ("http_server_enabled", Boolean(false)),
+                ],
+            )
+            .unwrap();
+        plugins.apply_settings(SERVER_ID).unwrap();
+        drop(plugins);
+        context.shutdown().unwrap();
+        return;
+    }
+
+    let profile = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../build/binding-runtime")
+        .join(format!("server-{}", std::process::id()));
+    let config = profile.join("musikcube");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("plugin_musikcubeserver(wss,http).json"),
+        r#"{"websocket_server_enabled":false,"http_server_enabled":false}"#,
+    )
+    .unwrap();
+    let result = support::child_output(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "server_settings_round_trip", "--nocapture"])
+            .env("MUSIKCORE_RUST_SERVER_TEST_CHILD", "1")
+            .env("XDG_CONFIG_HOME", &profile)
+            .env("APPDATA", &profile)
+            .env("MUSIKCUBE_GUI_CONFIG", &profile),
+    );
+    std::fs::remove_dir_all(&profile).unwrap();
+    assert!(
+        result.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn runtime_contracts() {
     /* the parent creates a fresh profile and disables server listeners before
     plugin discovery. the child may only touch files inside this directory. */
