@@ -46,7 +46,7 @@ pub struct SettingsEditor {
 enum Background {
     Loaded(Result<Option<Server>>),
     Saved(Result<()>),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Folder(Result<Option<String>>),
 }
 pub struct Dialogs {
@@ -158,7 +158,7 @@ impl Dialogs {
                         self.saved = true;
                     }
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 Background::Folder(result) => {
                     self.picking_folder = false;
                     match result {
@@ -911,6 +911,20 @@ impl Dialogs {
         }
     }
     fn pick_folder(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        {
+            self.picking_folder = true;
+            let tx = self.tx.clone();
+            let ui = ctx.clone();
+            std::thread::spawn(move || {
+                let result = rfd::FileDialog::new()
+                    .set_title("Choose a music folder")
+                    .pick_folder()
+                    .map(|path| path.to_string_lossy().into_owned());
+                let _ = tx.send(Background::Folder(Ok(result)));
+                ui.request_repaint();
+            });
+        }
         #[cfg(target_os = "macos")]
         {
             self.picking_folder = true;
@@ -937,7 +951,7 @@ impl Dialogs {
                 ui.request_repaint();
             });
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = ctx;
             self.status = Some("Enter a folder path below.".into());
