@@ -1,5 +1,6 @@
 use eframe::egui::{
-    self, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2,
+    self, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
+    emath::GuiRounding, pos2, vec2,
 };
 
 pub const BASE: Color32 = Color32::from_rgb(40, 40, 40);
@@ -380,6 +381,7 @@ pub fn clipped_text(
 ) {
     clipped_text_font(painter, rect, text, color, FontId::proportional(size), right);
 }
+/* returns whether the displayed text was truncated, for tooltip callers. */
 pub fn clipped_text_font(
     painter: &Painter,
     rect: Rect,
@@ -387,7 +389,7 @@ pub fn clipped_text_font(
     color: Color32,
     font: FontId,
     right: bool,
-) {
+) -> bool {
     let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
     job.wrap.max_width = rect.width().max(0.0);
     job.wrap.max_rows = 1;
@@ -398,11 +400,18 @@ pub fn clipped_text_font(
     } else {
         rect.left()
     };
-    painter.with_clip_rect(rect.intersect(painter.clip_rect())).galley(
-        pos2(x, rect.center().y - galley.size().y / 2.0),
-        galley,
-        color,
-    );
+    let pos = pos2(x, rect.center().y - galley.size().y / 2.0);
+    let elided = galley.elided;
+    /* contained glyphs need no per-cell scissor. retaining the parent clip lets
+    adjacent labels share a draw batch. allow for tessellation's pixel snapping. */
+    let bounds = galley.mesh_bounds.translate(pos.to_vec2())
+        | galley.mesh_bounds.translate(pos.round_to_pixels(galley.pixels_per_point).to_vec2());
+    if rect.contains_rect(bounds) {
+        painter.galley(pos, galley, color);
+    } else {
+        painter.with_clip_rect(rect.intersect(painter.clip_rect())).galley(pos, galley, color);
+    }
+    elided
 }
 pub fn row_surface(
     ui: &Ui,

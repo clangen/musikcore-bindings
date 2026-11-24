@@ -3,7 +3,7 @@ Catalog owns SDK handles and Dialogs owns modal drafts and platform operations. 
 use crate::{
     catalog::Catalog,
     dialogs::{Dialogs, Editor},
-    model::{self, Choice, Column, Page, ROW_HEIGHT, SEARCH_DELAY, Spectrum},
+    model::{self, Choice, Column, Page, ROW_HEIGHT, SEARCH_DELAY, SPECTRUM_INTERVAL, Spectrum},
     musikcore::Result,
     widgets::{self, *},
 };
@@ -12,6 +12,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use std::{
+    borrow::Cow,
     path::Path,
     time::{Duration, Instant},
 };
@@ -726,7 +727,7 @@ impl Browser {
         let now = Instant::now();
         let elapsed = now.duration_since(self.spectrum_at);
         let playing = self.catalog.snapshot.state == ::musikcore::PlaybackState::Playing;
-        if elapsed >= Duration::from_millis(45) || self.spectrum.levels.is_empty() {
+        if elapsed >= SPECTRUM_INTERVAL || self.spectrum.levels.is_empty() {
             let frame = if playing {
                 self.catalog.core().visualizers().spectrum().ok()
             } else {
@@ -770,7 +771,7 @@ impl Browser {
             }
         }
         if playing || self.spectrum.levels.iter().any(|v| *v > 0.0) {
-            ui.ctx().request_repaint_after(Duration::from_millis(45));
+            ui.ctx().request_repaint_after(SPECTRUM_INTERVAL);
         }
     }
     fn cell_rects(&self, rect: Rect) -> Vec<(Column, Rect)> {
@@ -937,7 +938,7 @@ impl Browser {
                         )),
                         Sense::CLICK | Sense::DRAG,
                     );
-                    let row = self.catalog.row(index).cloned();
+                    let row = self.catalog.row(index);
                     let id = self.catalog.ids()[index];
                     let selected =
                         self.selected.is_some_and(|(i, track)| i == index && track == id);
@@ -975,16 +976,16 @@ impl Browser {
                             let value = match column {
                                 Column::Title => {
                                     if row.title.is_empty() {
-                                        "Untitled track".into()
+                                        Cow::Borrowed("Untitled track")
                                     } else {
-                                        row.title.clone()
+                                        Cow::Borrowed(row.title.as_str())
                                     }
                                 }
-                                Column::Artist => row.artist.clone(),
-                                Column::Album => row.album.clone(),
-                                Column::Time => model::time(row.duration),
+                                Column::Artist => Cow::Borrowed(row.artist.as_str()),
+                                Column::Album => Cow::Borrowed(row.album.as_str()),
+                                Column::Time => Cow::Owned(model::time(row.duration)),
                             };
-                            clipped_text_font(
+                            let elided = clipped_text_font(
                                 ui.painter(),
                                 cell,
                                 &value,
@@ -1000,19 +1001,13 @@ impl Browser {
                                 },
                                 column == Column::Time,
                             );
-                            if ui
-                                .painter()
-                                .layout_no_wrap(value.clone(), FontId::proportional(13.0), color)
-                                .size()
-                                .x
-                                > cell.width()
-                            {
+                            if elided {
                                 ui.interact(
                                     cell,
                                     ui.scope_id().with(("cell-tooltip", column.label())),
                                     Sense::hover(),
                                 )
-                                .on_hover_text(value);
+                                .on_hover_text(value.as_ref());
                             }
                         } else if self.catalog.failed(index) {
                             if column == Column::Title {
@@ -1060,14 +1055,16 @@ impl Browser {
                         }
                     }
                     if let Some(row) = &row {
-                        response.dnd_set_drag_payload(DraggedTrack {
-                            source: self.catalog.source_revision(),
-                            revision: self.catalog.revision,
-                            page: self.catalog.page,
-                            row: index,
-                            id,
-                            title: row.title.clone(),
-                        });
+                        if response.drag_started() {
+                            response.dnd_set_drag_payload(DraggedTrack {
+                                source: self.catalog.source_revision(),
+                                revision: self.catalog.revision,
+                                page: self.catalog.page,
+                                row: index,
+                                id,
+                                title: row.title.clone(),
+                            });
+                        }
                         response.context_menu(|ui| {
                             if ui.button("Play").clicked() {
                                 play = Some((index, id));

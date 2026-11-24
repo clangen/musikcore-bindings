@@ -6,6 +6,7 @@ use std::{
 };
 
 pub const ROW_HEIGHT: f32 = 30.0;
+pub const SPECTRUM_INTERVAL: Duration = Duration::from_millis(67);
 pub const SEARCH_DELAY: Duration = Duration::from_millis(180);
 pub const REMOTE_SETTLE: Duration = Duration::from_millis(350);
 
@@ -150,24 +151,31 @@ only after the meter is dark. decay is elapsed-time based across display rates. 
 #[derive(Default)]
 pub struct Spectrum {
     pub levels: Vec<f32>,
+    edges: Vec<usize>,
+    sample_rate: u32,
 }
 impl Spectrum {
     pub fn update(&mut self, width: f32, bins: Option<(&[f32; 256], u32)>, seconds: f32) -> bool {
         let count = ((width / 12.0) as usize).clamp(8, 64);
         self.levels.resize(count, 0.0);
-        let mut edges = vec![1; count + 1];
-        if let Some((_, rate)) = bins.filter(|(_, rate)| *rate != 0) {
+        /* logarithmic boundaries depend on geometry and format, not FFT values. */
+        if let Some((_, rate)) = bins.filter(|(_, rate)| *rate != 0)
+            && (self.edges.len() != count + 1 || self.sample_rate != rate)
+        {
+            self.sample_rate = rate;
+            self.edges.resize(count + 1, 1);
+            self.edges[0] = 1;
             let upper = ((11050.0 * 512.0 / rate as f32) as usize).clamp(count + 1, 256);
             for band in 1..count {
                 let ideal = (65.0 * 170.0_f32.powf(band as f32 / count as f32) * 512.0
                     / rate as f32) as usize;
-                edges[band] = ideal.clamp(edges[band - 1] + 1, upper - (count - band));
+                self.edges[band] = ideal.clamp(self.edges[band - 1] + 1, upper - (count - band));
             }
-            edges[count] = upper;
+            self.edges[count] = upper;
         }
         for band in 0..count {
             let target = bins.filter(|(_, rate)| *rate != 0).map_or(0.0, |(bins, _)| {
-                bins[edges[band]..edges[band + 1]]
+                bins[self.edges[band]..self.edges[band + 1]]
                     .iter()
                     .filter(|bin| bin.is_finite())
                     .map(|bin| ((bin - 80.0 + 54.0) / 59.0).clamp(0.0, 1.0))

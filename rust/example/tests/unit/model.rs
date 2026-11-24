@@ -205,3 +205,45 @@ fn header_search_and_clear_share_the_vertical_center() {
         }
     }
 }
+
+#[test]
+fn spectrum_boundaries_follow_geometry_and_sample_rate_changes() {
+    /* sparse energy exposes stale frequency boundaries after resize or format
+    changes, including geometry changes while the meter is paused. */
+    let mut spectrum = Spectrum::default();
+    let mut bins = [0.0; 256];
+    for bin in [2, 9, 31, 74, 157] {
+        bins[bin] = 80.0;
+    }
+    for (width, rate) in
+        [(768.0, 48000), (360.0, 48000), (360.0, 44100), (768.0, 44100), (768.0, 44100)]
+    {
+        spectrum.update(width, Some((&bins, rate)), 2.0);
+        let mut fresh = Spectrum::default();
+        fresh.update(width, Some((&bins, rate)), 2.0);
+        assert_eq!(spectrum.levels, fresh.levels);
+        spectrum.update(120.0, None, 2.0);
+    }
+}
+
+#[test]
+fn spectrum_decay_preserves_elapsed_time_at_the_lower_refresh_rate() {
+    /* lowering repaint frequency must not lengthen the meter's release tail. */
+    let decay = |interval: Duration| {
+        let mut spectrum = Spectrum::default();
+        spectrum.update(768.0, Some((&[80.0; 256], 48000)), 0.0);
+        let mut remaining = Duration::from_millis(900);
+        while !remaining.is_zero() {
+            let step = interval.min(remaining);
+            spectrum.update(768.0, None, step.as_secs_f32());
+            remaining -= step;
+        }
+        spectrum.levels
+    };
+    let original = decay(Duration::from_millis(45));
+    let reduced = decay(SPECTRUM_INTERVAL);
+    for (original, reduced) in original.iter().zip(reduced) {
+        assert!((original - reduced).abs() < 0.00001);
+        assert!(reduced > 0.0 && reduced < 0.2);
+    }
+}

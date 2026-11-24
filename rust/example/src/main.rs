@@ -293,3 +293,7 @@ fn ui_wake(context: &egui::Context) -> Wake {
     let context = context.clone();
     Wake::Callback(Box::new(move || context.request_repaint()))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/widgets.rs"]
+mod widget_tests;
