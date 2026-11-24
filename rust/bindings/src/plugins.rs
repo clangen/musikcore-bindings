@@ -141,4 +141,31 @@ impl Plugins<'_> {
         };
         check("write plugin setting", unsafe { ffi::mc_plugin_write_setting(id, &entry) })
     }
+
+    /// Validate and save several settings together. No values are saved if validation fails.
+    pub fn write_settings(&mut self, id: &str, settings: &[(&str, PreferenceValue)]) -> Result<()> {
+        self.context.ensure_running()?;
+
+        let id = text(id)?;
+        let entries = settings
+            .iter()
+            .map(|(key, value)| {
+                Ok(ffi::mc_preference_entry {
+                    key: text(key)?,
+                    value: value.raw()?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        check("write plugin settings", unsafe {
+            ffi::mc_plugin_write_settings(id, entries.as_ptr(), entries.len())
+        })
+    }
+
+    /// Restart a running plugin integration to apply its saved settings.
+    pub fn apply_settings(&mut self, id: &str) -> Result<()> {
+        self.context.ensure_running()?;
+
+        let id = text(id)?;
+        check("apply plugin settings", unsafe { ffi::mc_plugin_apply_settings(id) })
+    }
 }

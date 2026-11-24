@@ -357,20 +357,36 @@ fn exercise(profile: &Path) {
     including invalidation of an opened library after disconnect. */
     let metadata = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let audio = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let mut server = context.server().configuration().unwrap();
-    server.metadata_port = metadata.local_addr().unwrap().port();
-    server.audio_port = audio.local_addr().unwrap().port();
-    server.password = "rust test password".into();
-    server.metadata_enabled = true;
-    server.audio_enabled = true;
+    let metadata_port = metadata.local_addr().unwrap().port();
+    let audio_port = audio.local_addr().unwrap().port();
+    let password = "rust test password";
     drop(metadata);
     drop(audio);
-    context.server().configure(&server).unwrap();
+    const SERVER_ID: &str = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
+    {
+        use musikcore::PreferenceValue::{Boolean, Integer, Text};
+        let mut plugins = context.plugins();
+        /* an invalid later setting must not save an earlier change. */
+        let before = plugins.settings(SERVER_ID).unwrap();
+        let invalid = [("http_server_enabled", Boolean(true)), ("http_server_port", Integer(0))];
+        assert!(plugins.write_settings(SERVER_ID, &invalid).is_err());
+        assert_eq!(plugins.settings(SERVER_ID).unwrap(), before);
+        for (key, value) in [
+            ("websocket_server_port", Integer(i32::from(metadata_port))),
+            ("http_server_port", Integer(i32::from(audio_port))),
+            ("password", Text(password.into())),
+            ("websocket_server_enabled", Boolean(true)),
+            ("http_server_enabled", Boolean(true)),
+        ] {
+            plugins.write_setting(SERVER_ID, key, value).unwrap();
+        }
+        plugins.apply_settings(SERVER_ID).unwrap();
+    }
     let mut remote = RemoteSession::new(RemoteOptions {
         host: "127.0.0.1",
-        password: &server.password,
-        websocket_port: server.metadata_port,
-        http_port: server.audio_port,
+        password,
+        websocket_port: metadata_port,
+        http_port: audio_port,
         ..Default::default()
     })
     .unwrap();
@@ -399,9 +415,24 @@ fn exercise(profile: &Path) {
     assert!(
         receive(&context, |done| remote_library.search(&context, Search::default(), done)).is_err()
     );
-    server.metadata_enabled = false;
-    server.audio_enabled = false;
-    context.server().configure(&server).unwrap();
+    {
+        let mut plugins = context.plugins();
+        plugins
+            .write_setting(
+                SERVER_ID,
+                "websocket_server_enabled",
+                musikcore::PreferenceValue::Boolean(false),
+            )
+            .unwrap();
+        plugins
+            .write_setting(
+                SERVER_ID,
+                "http_server_enabled",
+                musikcore::PreferenceValue::Boolean(false),
+            )
+            .unwrap();
+        plugins.apply_settings(SERVER_ID).unwrap();
+    }
 
     /* retained transport handles become inert on shutdown, while independently
     owned pages remain readable and all handles stay safely droppable. */

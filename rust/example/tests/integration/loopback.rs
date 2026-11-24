@@ -43,18 +43,25 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     let audio_port = audio.local_addr().map_err(|e| e.to_string())?.port();
     drop((metadata, audio));
     let password = format!("fixture-{}-{}", std::process::id(), metadata_port);
-    let mut config = ::musikcore::ServerConfiguration {
-        metadata_enabled: true,
-        audio_enabled: true,
-        ipv6: false,
-        synchronous_transcoding: false,
-        metadata_port,
-        audio_port,
-        cache_count: 0,
-        active_transcode_limit: 4,
-        password: password.clone(),
-    };
-    c.core().server().configure(&config).map_err(|e| e.to_string())?;
+    const SERVER_ID: &str = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
+    use ::musikcore::PreferenceValue::{Boolean, Integer, Text};
+    {
+        let mut plugins = c.core().plugins();
+        for (key, value) in [
+            ("websocket_server_enabled", Boolean(true)),
+            ("http_server_enabled", Boolean(true)),
+            ("use_ipv6", Boolean(false)),
+            ("transcoder_synchronous", Boolean(false)),
+            ("websocket_server_port", Integer(i32::from(metadata_port))),
+            ("http_server_port", Integer(i32::from(audio_port))),
+            ("transcoder_cache_count", Integer(0)),
+            ("transcoder_max_active_count", Integer(4)),
+            ("password", Text(password.clone())),
+        ] {
+            plugins.write_setting(SERVER_ID, key, value).map_err(|e| e.to_string())?;
+        }
+        plugins.apply_settings(SERVER_ID).map_err(|e| e.to_string())?;
+    }
     let result = (|| {
         c.filter.clear();
         c.facets = Default::default();
@@ -96,19 +103,29 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         until(c, ui, "restore fixture remote genre", |c| {
             !c.searching && c.count() == 24 && !c.facets_loading()
         })?;
-        until(c, ui, "fixture remote page", |c| c.row(0).is_some())?;
-        c.play(0, c.ids()[0])?;
+        until(c, ui, "fixture remote page", |c| {
+            (0..c.count()).any(|i| c.row(i).is_some_and(|row| row.album.ends_with("Album 01")))
+                && (0..c.count())
+                    .any(|i| c.row(i).is_some_and(|row| row.album.ends_with("Album 02")))
+        })?;
+        let first_album = (0..c.count())
+            .find(|&i| c.row(i).is_some_and(|row| row.album.ends_with("Album 01")))
+            .ok_or("Fixture album 01 missing")?;
+        let next_album = (0..c.count())
+            .find(|&i| c.row(i).is_some_and(|row| row.album.ends_with("Album 02")))
+            .ok_or("Fixture album 02 missing")?;
+        c.play(first_album, c.ids()[first_album])?;
         until(c, ui, "fixture streamed playback", |c| {
             c.snapshot.state == ::musikcore::PlaybackState::Playing
         })?;
         /* exercise remote artwork through the real thumbnail service, then leave
         the album and return to prove the source-scoped disk entry is reused. */
         until(c, ui, "fixture remote artwork", |c| c.artwork.is_some())?;
-        c.play(8, c.ids()[8])?;
+        c.play(next_album, c.ids()[next_album])?;
         until(c, ui, "fixture next album artwork", |c| {
             c.playing.album.ends_with("Album 02") && c.artwork.is_some()
         })?;
-        c.play(0, c.ids()[0])?;
+        c.play(first_album, c.ids()[first_album])?;
         until(c, ui, "fixture cached remote artwork", |c| {
             c.playing.album.ends_with("Album 01")
                 && c.artwork.is_some()
@@ -127,8 +144,13 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         );
         Ok(())
     })();
-    config.metadata_enabled = false;
-    config.audio_enabled = false;
-    let stopped = c.core().server().configure(&config).map_err(|e| e.to_string());
+    let mut plugins = c.core().plugins();
+    plugins
+        .write_setting(SERVER_ID, "websocket_server_enabled", Boolean(false))
+        .map_err(|e| e.to_string())?;
+    plugins
+        .write_setting(SERVER_ID, "http_server_enabled", Boolean(false))
+        .map_err(|e| e.to_string())?;
+    let stopped = plugins.apply_settings(SERVER_ID).map_err(|e| e.to_string());
     result.and(stopped)
 }

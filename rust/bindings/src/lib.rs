@@ -26,7 +26,6 @@ mod plugins;
 mod preferences;
 mod remote;
 mod resources;
-mod server;
 mod status;
 
 pub use context::{Context, ContextBuilder, QueryLimits, Request, Services};
@@ -50,7 +49,6 @@ pub use plugins::{PluginInfo, PluginSetting, Plugins};
 pub use preferences::{PreferenceKey, PreferenceScope, PreferenceValue, Preferences};
 pub use remote::{RemoteOptions, RemoteSession, RemoteState};
 pub use resources::{Locale, PathKind, SPECTRUM_BINS, Spectrum, Visualizers};
-pub use server::{Server, ServerConfiguration};
 pub use status::{LibraryConnection, LibraryConnectionError, LibraryStatus, SelectedLibrary};
 
 /// C ABI version used to generate this binding. Context creation requests it
