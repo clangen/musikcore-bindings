@@ -45,14 +45,13 @@ run('cmake', ['-S', source, '-B', build, ...config.cmake,
   `-DMUSIKCUBE_RUNTIME_OUTPUT_DIRECTORY=${runtime}`]);
 run('cmake', ['--build', build, '--parallel', '8', '--target', 'musikcube', 'musikcubed']);
 
-/* the macOS SDK uses CoreAudio and null output. omit the optional Homebrew
-PortAudio driver rather than making it a dependency of this POC. */
-rmSync(join(runtime, 'plugins/libportaudioout.dylib'), { force: true });
 const dependencies = join(runtime, 'lib');
 rmSync(dependencies, { recursive: true, force: true });
 mkdirSync(dependencies, { recursive: true });
 const binaries = [join(runtime, 'musikcube'), join(runtime, 'musikcubed'),
   join(runtime, 'libmusikcore.dylib'), ...libraries(join(runtime, 'plugins'))];
+const cache = readFileSync(join(build, 'CMakeCache.txt'), 'utf8');
+const portaudio = cache.match(/^LIBPORTAUDIO:FILEPATH=(.+)$/m)?.[1];
 
 /* stage the actual dependency closure, avoiding unused vendor libraries and
 symlink aliases that are not needed by this runtime. */
@@ -71,8 +70,11 @@ for (let index = 0; index < binaries.length; ++index) {
     if (binaries.some(binary => basename(binary) === basename(library))) {
       continue;
     }
-    const original = isAbsolute(library) ? library
+    let original = isAbsolute(library) ? library
       : join(source, 'vendor/bin/lib', basename(library));
+    if (!existsSync(original) && portaudio && basename(library).startsWith('libportaudio.')) {
+      original = portaudio;
+    }
     if (!existsSync(original)) {
       throw new Error(`Cannot stage dependency ${library} of ${file}`);
     }
@@ -84,6 +86,9 @@ for (let index = 0; index < binaries.length; ++index) {
 
 /* remove build-machine search paths before signing and auditing the runtime. */
 for (const file of binaries) {
+  if (dirname(file) === dependencies) {
+    run('install_name_tool', ['-id', `@rpath/${basename(file)}`, file]);
+  }
   const commands = run('otool', ['-l', file]);
   const rpaths = [...commands.matchAll(/cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset \d+\)/g)].map(match => match[1]);
   const desired = dirname(file) === dependencies ? ['@loader_path']
@@ -107,7 +112,6 @@ run(process.execPath, [join(source, 'script/scan-standalone.js'), runtime]);
 for (const component of ['musikcoreSDK', 'musikcorePlugins']) {
   run('cmake', ['--install', build, '--prefix', sdk, '--component', component]);
 }
-rmSync(join(sdk, 'share/musikcube/plugins/libportaudioout.dylib'), { force: true });
 /* retain provenance with the ignored artifact so consumers can identify the
 runtime version without inferring it from an ABI number or old build logs. */
 const version = readFileSync(join(source, 'src/musikcore/sdk/version.h'), 'utf8')

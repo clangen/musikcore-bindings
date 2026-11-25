@@ -16,8 +16,8 @@ cargo run --locked
 Close the app before restaging the SDK. The staging helper builds a Release
 runtime under the core checkout's `build/egui-sdk-release`, audits its runtime
 dependencies, and installs headers, shared libraries, and plugins into the
-ignored workspace `../sdk/` directory. It includes CoreAudio and Null output; the optional
-Homebrew PortAudio driver is omitted. Diagnostics are in `../build/sdk-stage.log`.
+ignored workspace `../sdk/` directory. It includes CoreAudio, Null output, and
+PortAudio when available. Diagnostics are in `../build/sdk-stage.log`.
 Set `MUSIKCUBE_SOURCE` to use a different core checkout, or `MUSIKCORE_SDK` to
 build against another installed SDK. Rebuild after moving that SDK.
 
