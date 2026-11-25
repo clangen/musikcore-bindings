@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $milkdropSourcePath = (Resolve-Path -LiteralPath $MilkdropSource).Path
 $bin = Join-Path (Resolve-Path -LiteralPath $SdkPrefix).Path 'bin'
-$include = Join-Path (Resolve-Path -LiteralPath $CoreSource).Path 'src'
+$include = Join-Path (Resolve-Path -LiteralPath $SdkPrefix).Path 'include'
 $patch = Join-Path $PSScriptRoot '../dotnet/example/Milkdrop-relative-resources.patch'
 
 function Invoke-Checked {
@@ -46,7 +46,7 @@ $solution = Join-Path $milkdropBuildSource 'milkdrop2-musikcube.sln'
 $previousCompilerOptions = $env:CL
 try {
     $env:CL = '/I"{0}" {1}' -f $include, $previousCompilerOptions
-    Invoke-Checked $msbuild $solution /restore /p:RestorePackagesConfig=true /m /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 "/p:MusikcubeOutput=$bin/"
+    Invoke-Checked $msbuild $solution /restore /p:RestorePackagesConfig=true /m /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 "/p:MusikcubeOutput=$bin/" "/p:MusikcoreSdk=$((Resolve-Path -LiteralPath $SdkPrefix).Path)"
 } finally {
     $env:CL = $previousCompilerOptions
 }
