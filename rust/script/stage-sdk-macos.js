@@ -50,6 +50,8 @@ rmSync(dependencies, { recursive: true, force: true });
 mkdirSync(dependencies, { recursive: true });
 const binaries = [join(runtime, 'musikcube'), join(runtime, 'musikcubed'),
   join(runtime, 'libmusikcore.dylib'), ...libraries(join(runtime, 'plugins'))];
+const projectmHelper = join(runtime, 'plugins/musikcube-projectm');
+if (existsSync(projectmHelper)) binaries.push(projectmHelper);
 const cache = readFileSync(join(build, 'CMakeCache.txt'), 'utf8');
 const portaudio = cache.match(/^LIBPORTAUDIO:FILEPATH=(.+)$/m)?.[1];
 
