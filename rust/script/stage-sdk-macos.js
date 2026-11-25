@@ -114,7 +114,7 @@ for (const component of ['musikcoreSDK', 'musikcorePlugins']) {
 }
 /* retain provenance with the ignored artifact so consumers can identify the
 runtime version without inferring it from an ABI number or old build logs. */
-const version = readFileSync(join(source, 'src/musikcore/sdk/version.h'), 'utf8')
+const version = readFileSync(join(source, 'src/common/version.h'), 'utf8')
   .match(/^#define MUSIKCUBE_VERSION "([^"]+)"/m);
 if (!version) {
   throw new Error('Could not read the built musikcore version');
