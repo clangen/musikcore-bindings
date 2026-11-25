@@ -1144,8 +1144,10 @@ impl Browser {
             }
         });
         if count == 0 {
-            ui.label(
-                RichText::new(if self.catalog.searching {
+            ui.painter().with_clip_rect(table_focus.rect).text(
+                table_focus.rect.center(),
+                egui::Align2::CENTER_CENTER,
+                if self.catalog.searching {
                     "Loading…"
                 } else if self.catalog.page == Page::Queue {
                     "The play queue is empty."
@@ -1155,8 +1157,9 @@ impl Browser {
                     "No tracks. Add a music folder to get started."
                 } else {
                     "No matching tracks."
-                })
-                .color(MUTED),
+                },
+                egui::TextStyle::Body.resolve(ui.style()),
+                MUTED,
             );
         }
         if let Some(index) = focus_row {

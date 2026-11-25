@@ -322,13 +322,7 @@ impl Dialogs {
                                 if !draft.tls {
                                     draft.allow_untrusted = false;
                                 }
-                                if draft.identity() != *identity {
-                                    if draft.password == self.server.password {
-                                        draft.password.clear();
-                                    }
-                                    draft.allow_untrusted = false;
-                                    *identity = draft.identity();
-                                }
+                                draft.reset_trust_if_identity_changed(identity);
                             }
                             Editor::NewPlaylist(name) | Editor::Rename(_, name) => {
                                 ui.label("Name");

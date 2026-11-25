@@ -23,6 +23,13 @@ impl Default for Server {
     }
 }
 impl Server {
+    pub fn reset_trust_if_identity_changed(&mut self, identity: &mut String) {
+        if self.identity() != *identity {
+            self.allow_untrusted = false;
+            *identity = self.identity();
+        }
+    }
+
     pub fn identity(&self) -> String {
         format!(
             "{}:{}:{}:{}",
@@ -138,6 +145,31 @@ impl Server {
 #[cfg(test)]
 mod persistence_tests {
     use super::*;
+
+    #[test]
+    fn editing_connection_details_preserves_password_and_resets_certificate_trust() {
+        let saved = Server {
+            host: "music.example".into(),
+            password: "fixture-secret".into(),
+            tls: true,
+            allow_untrusted: true,
+            ..Default::default()
+        };
+        for change in 0..4 {
+            let mut draft = saved.clone();
+            let mut identity = saved.identity();
+            match change {
+                0 => draft.host.push_str(".org"),
+                1 => draft.metadata_port += 1,
+                2 => draft.audio_port += 1,
+                _ => draft.tls = false,
+            }
+            draft.reset_trust_if_identity_changed(&mut identity);
+            assert_eq!(draft.password, saved.password);
+            assert!(!draft.allow_untrusted);
+            assert_eq!(identity, draft.identity());
+        }
+    }
 
     #[test]
     fn save_replaces_previous_connection_with_plaintext_password() {
