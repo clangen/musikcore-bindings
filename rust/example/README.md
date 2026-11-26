@@ -5,6 +5,8 @@ prototype's compact Gruvbox layout and interaction model.
 
 ## Build and run on macOS
 
+From `rust/`, `node script/build.js` stages the SDK and builds the release app.
+
 Install Rust with `brew install rust` and the Xcode Command Line Tools. The
 sibling `../../../musikcube` checkout needs its native vendor libraries built.
 
@@ -36,8 +38,17 @@ startup with no configured folders, Music folders opens automatically.
 
 ## Build and run on Linux
 
-Install Rust, libclang, and the native build tools. From `rust/`, install
-the SDK from a configured Linux standalone core build, then build the frontend:
+Install Rust, libclang, and the native build tools. On Linux x86-64, build the
+Zig vendor libraries in the sibling musikcube checkout first. Then, from `rust/`,
+rebuild and stage the SDK and build the release frontend with:
+
+```sh
+node script/build.js
+```
+
+The executable is `build/cargo/release/musikcube`. The sibling checkout's
+`vendor` symlink must point to its `vendor-x86_64-zig-glibc2.28` directory.
+Close the app before restaging its SDK. To stage an existing core build manually:
 
 ```sh
 core="$(realpath ../../musikcube)"
@@ -51,6 +62,8 @@ For an out-of-tree core build, pass its build directory to both
 `cmake --install` commands. Set `MUSIKCORE_SDK` to use another installed SDK.
 
 ## Build and run on Windows
+
+From `rust/`, run `node script/build.js` in a VS 2026 Developer PowerShell to stage the SDK (including MilkDrop) and build the release app.
 
 Follow the [Windows x64 SDK setup](../../README.md#native-windows-x64-setup).
 The Windows loader resolves `musikcore.dll` before startup. For development,
