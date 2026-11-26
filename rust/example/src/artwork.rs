@@ -18,6 +18,11 @@ pub struct Cache {
     tx: mpsc::Sender<Ready>,
     rx: mpsc::Receiver<Ready>,
 }
+impl Default for Cache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Cache {
     pub fn new() -> Self {
         let root = if let Some(path) = std::env::var_os("MUSIKCUBE_GUI_CONFIG") {

@@ -68,6 +68,13 @@ default.
 
 - Local and Remote select the collection. Search is retained across sources;
   source-scoped facet selections are reset.
+- The selector below Local and Remote filters the collection by source. All sources
+  is the default. Each collection keeps its own selection during the session.
+  Changing it resets category selections and refreshes tracks and playlists;
+  playback and the play queue are preserved. New playlists belong to the selected
+  source; All sources creates global playlists.
+  Dragging a track over an incompatible source playlist shows a blocked cursor
+  and does not accept the drop.
 - Library filters categories progressively in the order you select them.
   Earlier category lists stay fixed; changing an earlier choice clears later ones.
   Green, yellow, and red panel borders mark the first, second, and third choice.

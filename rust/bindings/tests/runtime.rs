@@ -92,14 +92,27 @@ fn server_settings_round_trip() {
                 &[
                     ("websocket_server_port", Integer(i32::from(metadata_port))),
                     ("http_server_port", Integer(i32::from(audio_port))),
+                    ("use_ipv6", Boolean(false)),
                     ("websocket_server_enabled", Boolean(true)),
                     ("http_server_enabled", Boolean(true)),
                 ],
             )
             .unwrap();
         plugins.apply_settings(SERVER_ID).unwrap();
-        std::net::TcpStream::connect(("127.0.0.1", metadata_port)).unwrap();
-        std::net::TcpStream::connect(("127.0.0.1", audio_port)).unwrap();
+        /* applying settings starts listener workers; wait for their sockets,
+        rather than racing the first connection against thread startup. */
+        for port in [metadata_port, audio_port] {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                    Ok(_) => break,
+                    Err(error) => {
+                        assert!(Instant::now() < deadline, "listener {port}: {error}");
+                        std::thread::park_timeout(Duration::from_millis(2));
+                    }
+                }
+            }
+        }
         plugins
             .write_settings(
                 SERVER_ID,
@@ -308,6 +321,7 @@ fn exercise(profile: &Path) {
     }
     drop(context.indexer().unwrap());
     let library = context.library().unwrap();
+    source_scopes(&context, &library);
     let tracks =
         receive(&context, |done| library.search(&context, Search::default(), done)).unwrap();
     assert_eq!(tracks.len(), 1);
@@ -544,4 +558,141 @@ fn exercise(profile: &Path) {
     drop(playback);
     drop(retired_indexer);
     drop(retired_events);
+}
+
+/* use the managed catalog, which supports source discovery, in the child's
+isolated profile. an empty source-owned playlist represents an available source
+with no tracks, without installing a synthetic provider in the user's SDK. */
+fn source_scopes(context: &Context, library: &Library) {
+    let directory = context.path(PathKind::Data).unwrap();
+    let catalogs: Vec<_> = std::fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("musik.db").is_file())
+        .collect();
+    assert_eq!(catalogs.len(), 1);
+    let directory = &catalogs[0];
+    let database = directory.join("musik.db");
+    let sql = |statement: &str| {
+        let output = Command::new("sqlite3")
+            .arg("-cmd")
+            .arg(".timeout 5000")
+            .arg(&database)
+            .arg(statement)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+    sql("INSERT INTO playlists(name,source_id) VALUES('Rust scope fixture',7);");
+    let sources = receive(context, |done| library.sources(context, done)).unwrap();
+    let files = sources.iter().find(|source| source.id.as_raw() == 0).unwrap();
+    let empty = sources.iter().find(|source| source.id.as_raw() == 7).unwrap();
+    assert_eq!(files.label, "Music files");
+    assert_eq!(library.scope().unwrap(), LibraryScope::default());
+
+    let stale = Rc::new(RefCell::new(None));
+    let result = stale.clone();
+    let pending = library
+        .search(context, Search::default(), move |reply| {
+            *result.borrow_mut() = Some(reply.err().unwrap().kind);
+        })
+        .unwrap();
+    let selected = LibraryScope {
+        sources: Some(vec![empty.id.clone()]),
+    };
+    library.set_scope(&selected).unwrap();
+    until(context, || pending.is_finished());
+    assert_eq!(*stale.borrow(), Some(ErrorKind::Cancelled));
+    let captured = library.scope().unwrap();
+    assert_eq!(captured, selected);
+    assert!(
+        receive(context, |done| library.search(context, Search::default(), done))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        receive(context, |done| library.sources(context, done))
+            .unwrap()
+            .iter()
+            .any(|source| source.id == files.id)
+    );
+
+    let foreign = Library::local(&directory).unwrap();
+    assert_eq!(foreign.set_scope(&selected).unwrap_err().kind, ErrorKind::InvalidArgument);
+    assert_eq!(foreign.scope().unwrap(), LibraryScope::default());
+    assert_eq!(
+        foreign
+            .create_source_playlist(context, &empty.id, "Foreign source", &[], |_| {
+                panic!("rejected source must not reach a callback");
+            })
+            .err()
+            .unwrap()
+            .kind,
+        ErrorKind::InvalidArgument
+    );
+    library
+        .set_scope(&LibraryScope {
+            sources: Some(vec![files.id.clone()]),
+        })
+        .unwrap();
+    let retained =
+        receive(context, |done| library.search(context, Search::default(), done)).unwrap();
+    assert_eq!(retained.len(), 1);
+    let track = retained.track_id(0).unwrap();
+    assert_eq!(
+        receive(context, |done| library.create_source_playlist(
+            context,
+            &empty.id,
+            "Wrong source",
+            &[track.clone()],
+            done
+        ))
+        .unwrap_err()
+        .kind,
+        ErrorKind::InvalidArgument
+    );
+    let owned = receive(context, |done| {
+        library.create_source_playlist(
+            context,
+            &files.id,
+            "Files owned",
+            &[track.clone(), track.clone()],
+            done,
+        )
+    })
+    .unwrap()
+    .unwrap();
+    let global =
+        receive(context, |done| library.create_playlist(context, "Global ownership", &[], done))
+            .unwrap()
+            .unwrap();
+    assert!(
+        !receive(context, |done| library.playlists(context, done))
+            .unwrap()
+            .iter()
+            .any(|playlist| playlist.name == "Wrong source")
+    );
+    library
+        .set_scope(&LibraryScope {
+            sources: Some(Vec::new()),
+        })
+        .unwrap();
+    assert!(
+        receive(context, |done| library.search(context, Search::default(), done))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(retained.len(), 1);
+    library.set_scope(&LibraryScope::default()).unwrap();
+    assert_eq!(captured, selected);
+    let playlists = receive(context, |done| library.playlists(context, done)).unwrap();
+    assert_eq!(playlists.iter().find(|p| p.id == owned).unwrap().source.as_ref(), Some(&files.id));
+    assert_eq!(
+        playlists.iter().find(|p| p.name == "Rust scope fixture").unwrap().source.as_ref(),
+        Some(&empty.id)
+    );
+    assert!(playlists.iter().find(|p| p.id == global).unwrap().source.is_none());
+    receive(context, |done| library.delete_playlist(context, &global, done)).unwrap();
+    receive(context, |done| library.delete_playlist(context, &owned, done)).unwrap();
+    sql("DELETE FROM playlists WHERE name='Rust scope fixture' AND source_id=7;");
 }

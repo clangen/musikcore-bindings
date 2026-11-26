@@ -63,8 +63,8 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         plugins.apply_settings(SERVER_ID).map_err(|e| e.to_string())?;
     }
     let result = (|| {
-        c.filter.clear();
-        c.facets = Default::default();
+        c.browse.filter.clear();
+        c.browse.facets = Default::default();
         c.connect(&Server {
             host: "127.0.0.1".into(),
             password: password.clone(),
@@ -73,10 +73,23 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
             ..Default::default()
         })?;
         until(c, ui, "fixture remote catalog", |c| {
-            c.using_remote && !c.searching && c.count() == 72 && !c.facets_loading()
+            c.using_remote && !c.browse.searching && c.count() == 72 && !c.facets_loading()
         })?;
-        c.facets[0].selected = Some(
-            c.facets[0]
+        until(c, ui, "remote sources", |c| !c.browse.sources_loading)?;
+        let files = c
+            .browse
+            .sources
+            .iter()
+            .find(|source| source.id.as_raw() == 0)
+            .ok_or("Remote Files source missing")?
+            .id
+            .clone();
+        c.select_library_source(Some(files))?;
+        until(c, ui, "remote source filter", |c| {
+            !c.browse.searching && c.count() == 72 && !c.facets_loading()
+        })?;
+        c.browse.facets[0].selected = Some(
+            c.browse.facets[0]
                 .choices
                 .iter()
                 .find(|v| v.name == "Electronic")
@@ -85,23 +98,25 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         );
         c.refresh()?;
         until(c, ui, "fixture remote genre", |c| {
-            !c.searching && c.count() == 24 && !c.facets_loading()
+            !c.browse.searching && c.count() == 24 && !c.facets_loading()
         })?;
-        if c.facets[1].choices.len() != 1 || c.facets[1].choices[0].name != "Artist 002" {
+        if c.browse.facets[1].choices.len() != 1
+            || c.browse.facets[1].choices[0].name != "Artist 002"
+        {
             return Err("Remote contextual categories did not narrow with genre.".into());
         }
-        c.filter = "Track 01".into();
+        c.browse.filter = "Track 01".into();
         c.refresh()?;
         until(c, ui, "fixture remote text and genre facets", |c| {
-            !c.searching && c.count() == 3 && !c.facets_loading()
+            !c.browse.searching && c.count() == 3 && !c.facets_loading()
         })?;
-        if c.facets[1].choices.len() != 1 || c.facets[2].choices.len() != 3 {
+        if c.browse.facets[1].choices.len() != 1 || c.browse.facets[2].choices.len() != 3 {
             return Err("Remote contextual categories lost their IDs during text filtering.".into());
         }
-        c.filter.clear();
+        c.browse.filter.clear();
         c.refresh()?;
         until(c, ui, "restore fixture remote genre", |c| {
-            !c.searching && c.count() == 24 && !c.facets_loading()
+            !c.browse.searching && c.count() == 24 && !c.facets_loading()
         })?;
         until(c, ui, "fixture remote page", |c| {
             (0..c.count()).any(|i| c.row(i).is_some_and(|row| row.album.ends_with("Album 01")))
@@ -120,15 +135,15 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         })?;
         /* exercise remote artwork through the real thumbnail service, then leave
         the album and return to prove the source-scoped disk entry is reused. */
-        until(c, ui, "fixture remote artwork", |c| c.artwork.is_some())?;
+        until(c, ui, "fixture remote artwork", |c| c.artwork.texture.is_some())?;
         c.play(next_album, c.ids()[next_album])?;
         until(c, ui, "fixture next album artwork", |c| {
-            c.playing.album.ends_with("Album 02") && c.artwork.is_some()
+            c.playing.album.ends_with("Album 02") && c.artwork.texture.is_some()
         })?;
         c.play(first_album, c.ids()[first_album])?;
         until(c, ui, "fixture cached remote artwork", |c| {
             c.playing.album.ends_with("Album 01")
-                && c.artwork.is_some()
+                && c.artwork.texture.is_some()
                 && c.artwork_check_state().2
         })?;
         c.control(::musikcore::PlaybackCommand::Stop)?;
@@ -137,8 +152,10 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         })?;
         c.disconnect()?;
         until(c, ui, "restore fixture local", |c| {
-            !c.using_remote && !c.searching && c.count() == 72
+            !c.using_remote && !c.browse.searching && c.count() == 72
         })?;
+        assert!(c.browse.source.is_none());
+        println!("ok: remote source selection is independent of local scope");
         println!(
             "ok: authenticated loopback metadata, contextual facets, HTTP audio, disk artwork cache and disconnect"
         );

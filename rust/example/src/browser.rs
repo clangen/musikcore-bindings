@@ -27,6 +27,7 @@ pub enum Screen {
 #[derive(Clone)]
 struct DraggedTrack {
     source: u64,
+    source_id: Option<i32>,
     revision: u64,
     page: Page,
     row: usize,
@@ -80,7 +81,7 @@ impl Browser {
         }
         let mut catalog = Catalog::new(plugins, crate::ui_wake(ctx))?;
         if let Some(search) = search {
-            catalog.filter = search.into();
+            catalog.browse.filter = search.into();
             catalog.refresh()?;
         }
         #[cfg(feature = "ui-tests")]
@@ -235,14 +236,49 @@ impl Browser {
             ui.ctx().request_repaint();
         }
         let loading = self.catalog.remote_loading();
-        if widgets::nav(ui, Icon::Albums, "Library", loading || self.catalog.page == Page::Library)
-            .clicked()
+        let mut source = self.catalog.browse.source.clone();
+        let source_label = source
+            .as_ref()
+            .and_then(|id| self.catalog.browse.sources.iter().find(|entry| &entry.id == id))
+            .map_or("All sources", |entry| entry.label.as_str());
+        ui.add_enabled_ui(!loading && !self.catalog.browse.sources_loading, |ui| {
+            egui::ComboBox::from_id_salt("library-source")
+                .width(ui.available_width())
+                .selected_text(source_label)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut source, None, "All sources");
+                    for entry in &self.catalog.browse.sources {
+                        ui.selectable_value(&mut source, Some(entry.id.clone()), &entry.label);
+                    }
+                });
+        });
+        if source != self.catalog.browse.source {
+            let result = self.catalog.select_library_source(source);
+            self.catalog.action(result);
+            if self.catalog.browse.source_changed {
+                self.selected = None;
+                self.scroll_to = Some(0);
+            }
+        }
+        ui.add_space(4.0);
+        if widgets::nav(
+            ui,
+            Icon::Albums,
+            "Library",
+            loading || self.catalog.browse.page == Page::Library,
+        )
+        .clicked()
             && !loading
         {
             self.navigate(Page::Library);
         }
-        if widgets::nav(ui, Icon::List, "Play queue", !loading && self.catalog.page == Page::Queue)
-            .clicked()
+        if widgets::nav(
+            ui,
+            Icon::List,
+            "Play queue",
+            !loading && self.catalog.browse.page == Page::Queue,
+        )
+        .clicked()
             && !loading
         {
             self.navigate(Page::Queue);
@@ -279,13 +315,13 @@ impl Browser {
         let playlists = if loading {
             Vec::new()
         } else {
-            self.catalog.playlists.clone()
+            self.catalog.browse.playlists.clone()
         };
         egui::ScrollArea::vertical().id_salt("sidebar-playlists").max_height(playlist_height).show(
             ui,
             |ui| {
                 for playlist in playlists {
-                    let selected = self.catalog.page == Page::Playlist(playlist.id.as_raw());
+                    let selected = self.catalog.browse.page == Page::Playlist(playlist.id.as_raw());
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
                     response.widget_info(|| {
@@ -296,9 +332,19 @@ impl Browser {
                             &playlist.name,
                         )
                     });
-                    let drag = response
-                        .dnd_hover_payload::<DraggedTrack>()
-                        .filter(|drag| drag.source == self.catalog.source_revision());
+                    let library_revision = self.catalog.source_revision();
+                    let writable = !self.catalog.writing();
+                    let owner = playlist.source.as_ref().map(|source| source.as_raw());
+                    let allowed = |drag: &DraggedTrack| {
+                        drag.source == library_revision
+                            && writable
+                            && owner.is_none_or(|id| drag.source_id == Some(id))
+                    };
+                    let hovering = response.dnd_hover_payload::<DraggedTrack>();
+                    if hovering.as_ref().is_some_and(|drag| !allowed(drag)) {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+                    }
+                    let drag = hovering.filter(|drag| allowed(drag));
                     ui.painter().rect_filled(
                         rect,
                         0,
@@ -338,7 +384,7 @@ impl Browser {
                         }
                     });
                     if let Some(drag) = response.dnd_release_payload::<DraggedTrack>()
-                        && drag.source == self.catalog.source_revision()
+                        && allowed(&drag)
                     {
                         self.catalog.notice = None;
                         let result = self.catalog.append_from_drop(playlist.id.as_raw(), drag.id);
@@ -409,7 +455,7 @@ impl Browser {
         let title = match if library {
             Page::Library
         } else {
-            self.catalog.page
+            self.catalog.browse.page
         } {
             Page::Library => "Library".into(),
             Page::Queue => "Play queue".into(),
@@ -421,7 +467,8 @@ impl Browser {
         } else {
             226.0
         };
-        let geometry = crate::geometry::Header::new(rect, width, !self.catalog.filter.is_empty());
+        let geometry =
+            crate::geometry::Header::new(rect, width, !self.catalog.browse.filter.is_empty());
         let title_rect = if library {
             geometry.title
         } else {
@@ -435,7 +482,7 @@ impl Browser {
                 4,
                 Stroke::new(
                     1.0,
-                    if loading || self.catalog.filter.is_empty() {
+                    if loading || self.catalog.browse.filter.is_empty() {
                         LINE
                     } else {
                         ACCENT
@@ -469,7 +516,7 @@ impl Browser {
             }
             let response = ui.put(
                 geometry.input,
-                egui::TextEdit::singleline(&mut self.catalog.filter)
+                egui::TextEdit::singleline(&mut self.catalog.browse.filter)
                     .hint_text("Search your library")
                     .frame(Frame::NONE)
                     .margin(egui::Margin::ZERO)
@@ -479,13 +526,13 @@ impl Browser {
                 response.request_focus();
             }
             let mut changed = response.changed();
-            if !self.catalog.filter.is_empty()
+            if !self.catalog.browse.filter.is_empty()
                 && ui
                     .put(geometry.clear, egui::Button::new("×").frame(false))
                     .on_hover_text("Clear search")
                     .clicked()
             {
-                self.catalog.filter.clear();
+                self.catalog.browse.filter.clear();
                 changed = true;
                 response.request_focus();
                 self.restore_facets = true;
@@ -607,13 +654,15 @@ impl Browser {
                                         }
                                         return;
                                     }
-                                    let selected =
-                                        self.catalog.facets[i].selected.as_ref().map(|c| c.id);
+                                    let selected = self.catalog.browse.facets[i]
+                                        .selected
+                                        .as_ref()
+                                        .map(|c| c.id);
                                     let mut choices = vec![Choice {
                                         id: i64::MIN,
                                         name: ["All genres", "All artists", "All albums"][i].into(),
                                     }];
-                                    choices.extend(self.catalog.facets[i].choices.clone());
+                                    choices.extend(self.catalog.browse.facets[i].choices.clone());
                                     let mut scroll = egui::ScrollArea::vertical()
                                         .id_salt(("facet", i, self.catalog.source_revision()))
                                         .auto_shrink([false, false])
@@ -830,7 +879,8 @@ impl Browser {
                 ],
                 Stroke::new(1.0, LINE),
             );
-            let sorted = self.catalog.page == Page::Library && self.catalog.order == column.order();
+            let sorted = self.catalog.browse.page == Page::Library
+                && self.catalog.browse.order == column.order();
             let label = column.label();
             clipped_text(ui.painter(), rect, label, MUTED, 12.0, false);
             if sorted {
@@ -841,7 +891,7 @@ impl Browser {
                         .x
                     + 7.0;
                 let y = rect.center().y;
-                let sign = if self.catalog.descending {
+                let sign = if self.catalog.browse.descending {
                     1.0
                 } else {
                     -1.0
@@ -856,12 +906,12 @@ impl Browser {
                     Stroke::NONE,
                 ));
             }
-            if response.clicked() && self.catalog.page == Page::Library {
+            if response.clicked() && self.catalog.browse.page == Page::Library {
                 if sorted {
-                    self.catalog.descending = !self.catalog.descending;
+                    self.catalog.browse.descending = !self.catalog.browse.descending;
                 } else {
-                    self.catalog.order = column.order();
-                    self.catalog.descending = false;
+                    self.catalog.browse.order = column.order();
+                    self.catalog.browse.descending = false;
                 }
                 let result = self.catalog.refresh();
                 self.catalog.action(result);
@@ -893,7 +943,7 @@ impl Browser {
         let mut reorder = None;
         let mut remove = None;
         let mut scroll = egui::ScrollArea::vertical()
-            .id_salt(("tracks", self.catalog.source_revision(), self.catalog.page))
+            .id_salt(("tracks", self.catalog.source_revision(), self.catalog.browse.page))
             .auto_shrink([false, false]);
         if let Some(row) = self.scroll_to.take()
             && (row < self.viewport.start || row >= self.viewport.end || row == 0)
@@ -901,7 +951,7 @@ impl Browser {
             scroll = scroll.vertical_scroll_offset(row as f32 * ROW_HEIGHT);
         }
         let table_id =
-            Id::unique(("track-list", self.catalog.source_revision(), self.catalog.page));
+            Id::unique(("track-list", self.catalog.source_revision(), self.catalog.browse.page));
         let table_focus = ui.interact(
             ui.available_rect_before_wrap(),
             table_id,
@@ -933,7 +983,7 @@ impl Browser {
                         Id::unique((
                             "track-row",
                             self.catalog.source_revision(),
-                            self.catalog.page,
+                            self.catalog.browse.page,
                             index,
                         )),
                         Sense::CLICK | Sense::DRAG,
@@ -1058,8 +1108,9 @@ impl Browser {
                         if response.drag_started() {
                             response.dnd_set_drag_payload(DraggedTrack {
                                 source: self.catalog.source_revision(),
-                                revision: self.catalog.revision,
-                                page: self.catalog.page,
+                                source_id: row.source_id,
+                                revision: self.catalog.browse.revision,
+                                page: self.catalog.browse.page,
                                 row: index,
                                 id,
                                 title: row.title.clone(),
@@ -1082,9 +1133,9 @@ impl Browser {
                                 });
                                 ui.close();
                             }
-                            if self.catalog.page != Page::Library {
+                            if self.catalog.browse.page != Page::Library {
                                 if ui
-                                    .button(if self.catalog.page == Page::Queue {
+                                    .button(if self.catalog.browse.page == Page::Queue {
                                         "Remove from queue"
                                     } else {
                                         "Remove from playlist"
@@ -1107,8 +1158,8 @@ impl Browser {
                     }
                     let allowed = |drag: &DraggedTrack| {
                         drag.source == self.catalog.source_revision()
-                            && drag.revision == self.catalog.revision
-                            && drag.page == self.catalog.page
+                            && drag.revision == self.catalog.browse.revision
+                            && drag.page == self.catalog.browse.page
                             && drag.page != Page::Library
                             && !self.catalog.writing()
                     };
@@ -1147,13 +1198,13 @@ impl Browser {
             ui.painter().with_clip_rect(table_focus.rect).text(
                 table_focus.rect.center(),
                 egui::Align2::CENTER_CENTER,
-                if self.catalog.searching {
+                if self.catalog.browse.searching {
                     "Loading…"
-                } else if self.catalog.page == Page::Queue {
+                } else if self.catalog.browse.page == Page::Queue {
                     "The play queue is empty."
-                } else if matches!(self.catalog.page, Page::Playlist(_)) {
+                } else if matches!(self.catalog.browse.page, Page::Playlist(_)) {
                     "Drag a track onto this playlist to add it."
-                } else if self.catalog.filter.is_empty() {
+                } else if self.catalog.browse.filter.is_empty() {
                     "No tracks. Add a music folder to get started."
                 } else {
                     "No matching tracks."
@@ -1215,7 +1266,7 @@ impl Browser {
         let snapshot = self.catalog.snapshot;
         let now = self.catalog.playing.clone();
         let geometry = crate::geometry::Transport::new(ui.available_rect_before_wrap(), now.id > 0);
-        let texture = self.catalog.artwork.as_ref().map(|image| image.id());
+        let texture = self.catalog.artwork.texture.as_ref().map(|image| image.id());
         if texture != self.artwork_texture {
             self.artwork_texture = texture;
             self.artwork_appeared = Instant::now();
@@ -1229,7 +1280,7 @@ impl Browser {
                 MUTED.gamma_multiply(0.5),
                 1.3,
             );
-            if let Some(artwork) = &self.catalog.artwork {
+            if let Some(artwork) = &self.catalog.artwork.texture {
                 let fade = if self.reduced_motion {
                     1.0
                 } else {
@@ -1371,8 +1422,10 @@ impl Browser {
                             && snapshot.state == ::musikcore::PlaybackState::Stopped
                             && self.catalog.count() > 0
                         {
-                            self.pending_play =
-                                Some((self.catalog.revision, self.selected.map_or(0, |s| s.0)));
+                            self.pending_play = Some((
+                                self.catalog.browse.revision,
+                                self.selected.map_or(0, |s| s.0),
+                            ));
                         } else {
                             let result = self.catalog.control(command);
                             self.catalog.action(result);
@@ -1492,8 +1545,8 @@ impl Browser {
         self.catalog.action(result);
         self.dialogs.poll(&mut self.catalog, ui.ctx());
         self.choosing_remote &= matches!(self.dialogs.open, Some(Editor::Remote { .. }));
-        if self.catalog.source_changed {
-            self.catalog.source_changed = false;
+        if self.catalog.browse.source_changed {
+            self.catalog.browse.source_changed = false;
             self.selected = None;
             self.scroll_to = Some(0);
         }
@@ -1519,7 +1572,7 @@ impl Browser {
             ui.ctx().request_repaint_after(Duration::from_millis(400));
         }
         if let Some((revision, row)) = self.pending_play.take()
-            && revision == self.catalog.revision
+            && revision == self.catalog.browse.revision
             && row < self.catalog.count()
         {
             let result = self.catalog.play(row, self.catalog.ids()[row]);
@@ -1569,7 +1622,7 @@ impl Browser {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let loading = self.catalog.remote_loading();
-                let library = loading || self.catalog.page == Page::Library;
+                let library = loading || self.catalog.browse.page == Page::Library;
                 self.header(ui, library, loading);
                 if library {
                     ui.add_space(if !loading && self.catalog.notice.is_some() {

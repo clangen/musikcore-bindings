@@ -19,6 +19,7 @@ pub struct Choice {
 #[derive(Clone, Debug, Default)]
 pub struct Row {
     pub id: i64,
+    pub source_id: Option<i32>,
     pub title: String,
     pub artist: String,
     pub album: String,

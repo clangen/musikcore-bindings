@@ -278,6 +278,68 @@ macro_rules! catalog_id {
 catalog_id!(PlaylistId, "A saved playlist ID scoped to its originating library.");
 catalog_id!(TrackId, "A track ID scoped to its originating library.");
 
+/// A source ID scoped to the library handle that supplied it. Zero represents files.
+#[derive(Clone, Debug)]
+pub struct SourceId {
+    value: i32,
+    library: Rc<()>,
+}
+impl SourceId {
+    fn new(value: i32, library: &Rc<()>) -> Result<Self> {
+        if value < 0 {
+            return Err(Error::binding(
+                ErrorKind::InvalidArgument,
+                "source ID",
+                "source ID must be nonnegative",
+            ));
+        }
+        Ok(Self {
+            value,
+            library: Rc::clone(library),
+        })
+    }
+
+    fn in_scope(&self, library: &Rc<()>) -> Result<i32> {
+        if !Rc::ptr_eq(&self.library, library) {
+            return Err(Error::binding(
+                ErrorKind::InvalidArgument,
+                "source ID",
+                "source ID belongs to another library handle or connection",
+            ));
+        }
+        Ok(self.value)
+    }
+
+    /// Numeric ID for diagnostics or explicitly scoped native calls.
+    pub fn as_raw(&self) -> i32 {
+        self.value
+    }
+}
+impl PartialEq for SourceId {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value && Rc::ptr_eq(&self.library, &other.library)
+    }
+}
+impl Eq for SourceId {}
+
+/// An available catalog source, including sources that contain no tracks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LibrarySource {
+    /// Identifier belonging to the queried library handle.
+    pub id: SourceId,
+    /// Owned display label supplied by the library.
+    pub label: String,
+}
+
+/// Browsing filters copied by `Library::set_scope()`. Playback queues and
+/// already delivered track results keep their original membership.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LibraryScope {
+    /// None includes all sources, including newly added ones. Some(empty)
+    /// matches no sources. IDs must come from this library's source list.
+    pub sources: Option<Vec<SourceId>>,
+}
+
 /// A saved playlist in the queried catalog.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Playlist {
@@ -285,6 +347,9 @@ pub struct Playlist {
     pub id: PlaylistId,
     /// Human-readable display name.
     pub name: String,
+    /// Owning source, or None for a global playlist that accepts every source.
+    /// Source zero represents music files and remains distinct from global.
+    pub source: Option<SourceId>,
 }
 
 /// An album and its catalog-scoped cover ID. Zero means no cover.
@@ -397,6 +462,27 @@ unsafe extern "C" fn categories_done(
     }
 }
 
+type SourceEntries = Vec<(i32, String)>;
+
+unsafe extern "C" fn sources_done(
+    code: i32,
+    entries: *const ffi::mc_library_source,
+    count: usize,
+    error: *const ffi::mc_error,
+    data: *mut c_void,
+) {
+    unsafe {
+        Pending::<SourceEntries>::finish(data, || {
+            status(code, error, "list sources", || {
+                slice(entries, count)?
+                    .iter()
+                    .map(|entry| Ok((entry.id, owned(entry.label)?)))
+                    .collect()
+            })
+        });
+    }
+}
+
 unsafe extern "C" fn fields_done(
     code: i32,
     entries: *const ffi::mc_string_view,
@@ -413,7 +499,7 @@ unsafe extern "C" fn fields_done(
     }
 }
 
-type PlaylistEntries = Vec<(i64, String)>;
+type PlaylistEntries = Vec<(i64, String, Option<i32>)>;
 
 unsafe extern "C" fn playlists_done(
     code: i32,
@@ -425,7 +511,23 @@ unsafe extern "C" fn playlists_done(
     unsafe {
         Pending::<PlaylistEntries>::finish(data, || {
             status(code, error, "list playlists", || {
-                slice(entries, count)?.iter().map(|e| Ok((e.id, owned(e.name)?))).collect()
+                slice(entries, count)?
+                    .iter()
+                    .map(|entry| {
+                        let source = match entry.ownership {
+                            ffi::MC_PLAYLIST_GLOBAL => None,
+                            ffi::MC_PLAYLIST_SOURCE => Some(entry.source_id),
+                            _ => {
+                                return Err(Error::binding(
+                                    ErrorKind::InvalidResponse,
+                                    "list playlists",
+                                    "invalid playlist ownership",
+                                ));
+                            }
+                        };
+                        Ok((entry.id, owned(entry.name)?, source))
+                    })
+                    .collect()
             })
         });
     }
@@ -523,6 +625,106 @@ impl Context {
 }
 
 impl Library {
+    /// Enumerate all available sources independently of the active browsing scope.
+    /// Requires a managed library; standalone read-only catalogs return Unsupported.
+    /// Labels are copied before native callback storage expires. Delivery runs
+    /// once during context dispatch or shutdown, including on cancellation.
+    pub fn sources(
+        &self,
+        context: &Context,
+        done: impl FnOnce(Result<Vec<LibrarySource>>) + 'static,
+    ) -> Result<Request> {
+        let library = Rc::clone(&self.scope);
+        context.submit(
+            "list sources",
+            move |result: Result<SourceEntries>| {
+                done(result.and_then(|entries| {
+                    entries
+                        .into_iter()
+                        .map(|(id, label)| {
+                            Ok(LibrarySource {
+                                id: SourceId::new(id, &library)?,
+                                label,
+                            })
+                        })
+                        .collect()
+                }));
+            },
+            |data, request| unsafe {
+                ffi::mc_library_list_sources_async(
+                    context.as_raw(),
+                    self.raw,
+                    Some(sources_done),
+                    data,
+                    request,
+                )
+            },
+        )
+    }
+
+    /// Copy the current browsing selection. The returned value owns its IDs
+    /// and stays readable after another scope update or library destruction.
+    pub fn scope(&self) -> Result<LibraryScope> {
+        let mut snapshot = ptr::null_mut();
+        check("get library scope", unsafe { ffi::mc_library_get_scope(self.raw, &mut snapshot) })?;
+        let result = (|| unsafe {
+            let scope = ffi::mc_library_scope_read(snapshot).as_ref().ok_or_else(|| {
+                Error::binding(
+                    ErrorKind::InvalidResponse,
+                    "get library scope",
+                    "missing scope snapshot",
+                )
+            })?;
+            let sources = if let Some(filter) = scope.sources.as_ref() {
+                Some(
+                    slice(filter.ids, filter.count)?
+                        .iter()
+                        .map(|id| SourceId::new(*id, &self.scope))
+                        .collect::<Result<_>>()?,
+                )
+            } else {
+                None
+            };
+            Ok(LibraryScope {
+                sources,
+            })
+        })();
+        unsafe {
+            ffi::mc_library_scope_destroy(&mut snapshot);
+        }
+        result
+    }
+
+    /// Replace browsing filters, cancelling pending scoped queries. Native code
+    /// copies all inputs before returning. Foreign-library IDs are rejected
+    /// before calling the C API. Default restores all sources.
+    pub fn set_scope(&self, scope: &LibraryScope) -> Result<()> {
+        let ids = scope
+            .sources
+            .as_ref()
+            .map(|sources| {
+                sources
+                    .iter()
+                    .map(|source| source.in_scope(&self.scope))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?;
+        let filter = ffi::mc_library_source_filter {
+            struct_size: size_of::<ffi::mc_library_source_filter>() as u32,
+            ids: ids.as_ref().map_or(ptr::null(), |ids| ids.as_ptr()),
+            count: ids.as_ref().map_or(0, Vec::len),
+        };
+        let native = ffi::mc_library_scope {
+            struct_size: size_of::<ffi::mc_library_scope>() as u32,
+            sources: if ids.is_some() {
+                &filter
+            } else {
+                ptr::null()
+            },
+        };
+        check("set library scope", unsafe { ffi::mc_library_set_scope(self.raw, &native) })
+    }
+
     /// Bind a numeric track ID known to belong to this library.
     /// Prefer `TrackResult::track_id` or `TrackRef::track_id` for IDs obtained from a result.
     pub fn track_id_from_raw(&self, id: i64) -> Result<TrackId> {
@@ -829,10 +1031,11 @@ impl Library {
                 done(result.and_then(|entries| {
                     entries
                         .into_iter()
-                        .map(|(id, name)| {
+                        .map(|(id, name, source)| {
                             Ok(Playlist {
                                 id: PlaylistId::new(id, &scope)?,
                                 name,
+                                source: source.map(|id| SourceId::new(id, &scope)).transpose()?,
                             })
                         })
                         .collect()
@@ -849,13 +1052,41 @@ impl Library {
             },
         )
     }
-    /// Create a named playlist, retaining track order and duplicates.
+    /// Create a global playlist, retaining track order and duplicates.
+    /// Use `create_source_playlist()` to restrict it to one source.
     /// Older servers return no ID on success. Refresh before retrying OutcomeUnknown.
     pub fn create_playlist(
         &self,
         context: &Context,
         name: &str,
         tracks: &[TrackId],
+        done: impl FnOnce(Result<Option<PlaylistId>>) + 'static,
+    ) -> Result<Request> {
+        self.create_playlist_owned(context, name, tracks, None, done)
+    }
+
+    /// Create a playlist owned by one source from this library's source list.
+    /// Every supplied track must belong to that source; the native library rejects
+    /// a mixed batch before creating the playlist. Foreign source IDs are rejected
+    /// before submission. Delivery runs once during context dispatch or shutdown.
+    pub fn create_source_playlist(
+        &self,
+        context: &Context,
+        source: &SourceId,
+        name: &str,
+        tracks: &[TrackId],
+        done: impl FnOnce(Result<Option<PlaylistId>>) + 'static,
+    ) -> Result<Request> {
+        let source = source.in_scope(&self.scope)?;
+        self.create_playlist_owned(context, name, tracks, Some(source), done)
+    }
+
+    fn create_playlist_owned(
+        &self,
+        context: &Context,
+        name: &str,
+        tracks: &[TrackId],
+        source: Option<i32>,
         done: impl FnOnce(Result<Option<PlaylistId>>) + 'static,
     ) -> Result<Request> {
         if name.trim().is_empty() {
@@ -866,15 +1097,41 @@ impl Library {
             ));
         }
         let scope = Rc::clone(&self.scope);
-        self.save_playlist(context, 0, name, tracks, move |result| {
-            done(result.and_then(|id| {
-                if id == 0 {
-                    Ok(None)
-                } else {
-                    PlaylistId::new(id, &scope).map(Some)
-                }
-            }));
-        })
+        let tracks = self.raw_playlist_tracks(tracks)?;
+        let options = ffi::mc_playlist_create_options {
+            struct_size: size_of::<ffi::mc_playlist_create_options>() as u32,
+            name: text(name)?,
+            ownership: if source.is_some() {
+                ffi::MC_PLAYLIST_SOURCE
+            } else {
+                ffi::MC_PLAYLIST_GLOBAL
+            },
+            source_id: source.unwrap_or(0),
+        };
+        context.submit(
+            "create playlist",
+            move |result: Result<i64>| {
+                done(result.and_then(|id| {
+                    if id == 0 {
+                        Ok(None)
+                    } else {
+                        PlaylistId::new(id, &scope).map(Some)
+                    }
+                }));
+            },
+            |data, request| unsafe {
+                ffi::mc_library_create_playlist_async(
+                    context.as_raw(),
+                    self.raw,
+                    &options,
+                    tracks.as_ptr(),
+                    tracks.len(),
+                    Some(write_done),
+                    data,
+                    request,
+                )
+            },
+        )
     }
 
     /// Replace the tracks of an existing playlist without renaming it.

@@ -46,22 +46,22 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     }
     let ui = egui::Context::default();
     let mut c = Catalog::new(plugins, Wake::Thread(std::thread::current()))?;
-    until(&mut c, &ui, "initial query", |c| !c.searching)?;
+    until(&mut c, &ui, "initial query", |c| !c.browse.searching)?;
     c.index_path(fixture.to_str().ok_or("Invalid fixture path")?, true)?;
     until(&mut c, &ui, "index fixture", |c| {
-        c.index_state == ::musikcore::IndexerState::Idle && c.count() == 72 && !c.searching
+        c.index_state == ::musikcore::IndexerState::Idle && c.count() == 72 && !c.browse.searching
     })?;
     println!("ok: indexer publishes 72 tagged tracks");
 
     /* replacing queries rapidly must never accept a superseded callback. */
     for text in ["Artist 001", "does not exist", "Artist 002"] {
-        c.filter = text.into();
+        c.browse.filter = text.into();
         c.refresh()?;
     }
     until(&mut c, &ui, "latest search", |c| {
-        !c.searching && c.count() == 24 && c.facets[1].choices.len() == 1
+        !c.browse.searching && c.count() == 24 && c.browse.facets[1].choices.len() == 1
     })?;
-    assert_eq!(c.facets[1].choices[0].name, "Artist 002");
+    assert_eq!(c.browse.facets[1].choices[0].name, "Artist 002");
     c.viewport(0..20, &ui);
     until(&mut c, &ui, "page metadata", |c| c.row(0).is_some())?;
     assert!(c.row(0).unwrap().title.contains("Artist 002"));
@@ -75,38 +75,41 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     assert_eq!(c.row(0).unwrap().title, title);
     println!("ok: metadata remains visible across viewport resizing");
 
-    c.filter.clear();
+    c.browse.filter.clear();
     c.refresh()?;
-    until(&mut c, &ui, "all genres", |c| !c.searching && c.facets[0].choices.len() == 3)?;
-    let electronic = c.facets[0].choices.iter().find(|v| v.name == "Electronic").unwrap().clone();
-    c.facets[0].selected = Some(electronic);
+    until(&mut c, &ui, "all genres", |c| {
+        !c.browse.searching && c.browse.facets[0].choices.len() == 3
+    })?;
+    let electronic =
+        c.browse.facets[0].choices.iter().find(|v| v.name == "Electronic").unwrap().clone();
+    c.browse.facets[0].selected = Some(electronic);
     c.refresh()?;
     until(&mut c, &ui, "contextual facets", |c| {
-        !c.searching && c.count() == 24 && c.facets[1].choices.len() == 1
+        !c.browse.searching && c.count() == 24 && c.browse.facets[1].choices.len() == 1
     })?;
-    assert_eq!(c.facets[1].choices[0].name, "Artist 002");
-    let selected: Choice = c.facets[1].choices[0].clone();
-    c.facets[1].selected = Some(selected.clone());
-    c.filter = "no matches".into();
+    assert_eq!(c.browse.facets[1].choices[0].name, "Artist 002");
+    let selected: Choice = c.browse.facets[1].choices[0].clone();
+    c.browse.facets[1].selected = Some(selected.clone());
+    c.browse.filter = "no matches".into();
     c.refresh()?;
-    until(&mut c, &ui, "empty facet query", |c| !c.searching && c.count() == 0)?;
-    assert!(c.facets[1].choices.contains(&selected));
+    until(&mut c, &ui, "empty facet query", |c| !c.browse.searching && c.count() == 0)?;
+    assert!(c.browse.facets[1].choices.contains(&selected));
     println!("ok: contextual facets preserve selections across empty searches");
 
-    c.filter.clear();
-    c.facets = Default::default();
+    c.browse.filter.clear();
+    c.browse.facets = Default::default();
     c.refresh()?;
-    until(&mut c, &ui, "restore library", |c| !c.searching && c.count() == 72)?;
+    until(&mut c, &ui, "restore library", |c| !c.browse.searching && c.count() == 72)?;
     crate::catalog::adapter_checks::run(&mut c, &ui)?;
     let ids = c.ids()[..3].to_vec();
     c.create_playlist("Integration playlist", &[ids[0], ids[1], ids[0], ids[2]], "Created.")?;
     until(&mut c, &ui, "create playlist", |c| {
-        !c.writing() && c.playlists.iter().any(|p| p.name == "Integration playlist")
+        !c.writing() && c.browse.playlists.iter().any(|p| p.name == "Integration playlist")
     })?;
     let playlist =
-        c.playlists.iter().find(|p| p.name == "Integration playlist").unwrap().id.as_raw();
+        c.browse.playlists.iter().find(|p| p.name == "Integration playlist").unwrap().id.as_raw();
     c.navigate(Page::Playlist(playlist))?;
-    until(&mut c, &ui, "open playlist", |c| !c.searching && c.count() == 4)?;
+    until(&mut c, &ui, "open playlist", |c| !c.browse.searching && c.count() == 4)?;
     assert_eq!(c.ids(), [ids[0], ids[1], ids[0], ids[2]]);
     c.reorder(2, 3)?;
     if c.rename(playlist, "Must not overwrite pending edit").is_ok() {
@@ -114,15 +117,19 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     }
 
     until(&mut c, &ui, "reorder duplicate", |c| {
-        !c.writing() && !c.searching && c.ids() == [ids[0], ids[1], ids[2], ids[0]]
+        !c.writing() && !c.browse.searching && c.ids() == [ids[0], ids[1], ids[2], ids[0]]
     })?;
     assert!(!c.notice.as_ref().is_some_and(|n| n.text == "Playlist updated."));
     c.rename(playlist, "Renamed playlist")?;
     until(&mut c, &ui, "rename playlist", |c| c.playlist_name(playlist) == "Renamed playlist")?;
     c.append(playlist, ids[1])?;
-    until(&mut c, &ui, "append playlist", |c| !c.writing() && !c.searching && c.count() == 5)?;
+    until(&mut c, &ui, "append playlist", |c| {
+        !c.writing() && !c.browse.searching && c.count() == 5
+    })?;
     c.remove(1)?;
-    until(&mut c, &ui, "remove playlist row", |c| !c.writing() && !c.searching && c.count() == 4)?;
+    until(&mut c, &ui, "remove playlist row", |c| {
+        !c.writing() && !c.browse.searching && c.count() == 4
+    })?;
     println!("ok: playlist create/rename/append/remove and duplicate-aware reorder");
 
     let output = Output::read(c.core())?;
@@ -150,10 +157,11 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     until(&mut c, &ui, "play exact queue row", |c| {
         c.snapshot.state == ::musikcore::PlaybackState::Playing
     })?;
+    crate::catalog::adapter_checks::source_scopes(&mut c, &ui)?;
     c.control(::musikcore::PlaybackCommand::Stop)?;
     c.delete(playlist)?;
     until(&mut c, &ui, "delete playlist", |c| {
-        !c.writing() && !c.playlists.iter().any(|p| p.id.as_raw() == playlist)
+        !c.writing() && !c.browse.playlists.iter().any(|p| p.id.as_raw() == playlist)
     })?;
     println!("ok: real decoder playback, queue reorder, pause, exact-row playback and stop");
 
@@ -161,7 +169,7 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
 
     /* shutdown with live requests must cancel safely while callback storage lives. */
     c.navigate(Page::Library)?;
-    c.filter = "Artist 003".into();
+    c.browse.filter = "Artist 003".into();
     c.refresh()?;
     drop(c);
     println!("ok: shutdown while queries are pending");

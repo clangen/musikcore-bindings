@@ -8,7 +8,7 @@ use crate::{
 use ::musikcore::track_fields;
 use eframe::egui;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     path::Path,
@@ -26,10 +26,11 @@ enum Kind {
     Search(usize),
     Facet(usize),
     Playlists,
+    Sources,
     Page(usize),
     Write(String),
     Connect,
-    Albums(u64),
+    CoverId(u64),
     Thumbnail(i64, u64),
     VerifyEdit {
         playlist: i64,
@@ -42,10 +43,11 @@ enum Payload {
     Tracks(Tracks),
     Choices(Vec<Choice>),
     Playlists(Vec<::musikcore::Playlist>),
+    Sources(Vec<::musikcore::LibrarySource>),
     Rows(TrackPage),
     Written,
     Connected,
-    Albums(Vec<Album>),
+    CoverId(i64),
     Image(Vec<u8>),
 }
 struct Completion {
@@ -86,36 +88,27 @@ impl Delivery {
     }
 }
 
-#[derive(Clone)]
-struct Album {
-    name: String,
-    artist: String,
-    cover: i64,
-}
-
 pub struct Notice {
     pub text: String,
     pub error: bool,
     pub expires: Option<Instant>,
 }
 
-/* owns one managed runtime. raw handles never leave the adapter, and callbacks
-only run during dispatch on the thread that created it. */
-pub struct Catalog {
-    musikcore: Runtime,
+/* tracks pending work and rejects completions from replaced sources or queries. */
+#[derive(Default)]
+struct Requests {
     inbox: Inbox,
-    local: ::musikcore::Library,
-    remote: Option<::musikcore::RemoteSession>,
-    remote_library: Option<::musikcore::Library>,
-    playback: RefCell<::musikcore::Playback>,
-    events: ::musikcore::ContextEvents,
-    indexer: ::musikcore::Indexer,
     source_revision: u64,
     generation: u64,
-    ticket: Cell<u64>,
-    requests: BTreeMap<u64, (::musikcore::Request, Kind)>,
-    query_parts: BTreeMap<usize, Option<Vec<i64>>>,
-    facet_order: Vec<usize>,
+    ticket: u64,
+    active: BTreeMap<u64, (::musikcore::Request, Kind)>,
+    parts: BTreeMap<usize, Option<Vec<i64>>>,
+    playlist_ticket: u64,
+}
+
+/* retains loaded track rows while missing metadata arrives asynchronously. */
+#[derive(Default)]
+struct TrackWindow {
     tracks: Option<Tracks>,
     ids: Vec<i64>,
     rows: BTreeMap<usize, Row>,
@@ -123,30 +116,63 @@ pub struct Catalog {
     pending_pages: BTreeMap<usize, u64>,
     failed_pages: HashSet<usize>,
     viewport: Viewport,
-    albums: Vec<Album>,
-    cover_id: i64,
-    art_revision: u64,
-    art_track: (Option<String>, String, String),
-    art_library: Option<::musikcore::Library>,
-    playlist_ticket: u64,
-    saw_index_progress: bool,
-    cover_pending: bool,
-    pub artwork: Option<egui::TextureHandle>,
+}
+
+/* keeps the playing track's cover and its pending cache reads together. */
+#[derive(Default)]
+pub struct Artwork {
+    id: i64,
+    revision: u64,
+    track: (Option<String>, String, String),
+    library: Option<::musikcore::Library>,
+    pending: bool,
+    pub texture: Option<egui::TextureHandle>,
     #[cfg(feature = "checks")]
-    artwork_cached: bool,
+    cached: bool,
     cache: crate::artwork::Cache,
-    artwork_key: Option<String>,
-    remote_key: String,
-    playback_key: Option<String>,
+    key: Option<String>,
+}
+
+/* holds the controls and lists shown for the selected library scope. */
+#[derive(Default)]
+pub struct Browsing {
+    facet_order: Vec<usize>,
     pub page: View,
     pub facets: [Facet; 3],
     pub playlists: Vec<::musikcore::Playlist>,
+    pub sources: Vec<::musikcore::LibrarySource>,
+    pub source: Option<::musikcore::SourceId>,
+    pub sources_loading: bool,
     pub filter: String,
     pub order: ::musikcore::Sort,
     pub descending: bool,
+    pub searching: bool,
+    pub revision: u64,
+    pub source_changed: bool,
+}
+
+impl Requests {
+    fn next_ticket(&mut self) -> u64 {
+        self.ticket += 1;
+        self.ticket
+    }
+}
+
+/* coordinates runtime services with browsing, request, row and artwork state.
+callbacks run only during dispatch on the thread that created the catalog. */
+pub struct Catalog {
+    musikcore: Runtime,
+    local: ::musikcore::Library,
+    remote: Option<::musikcore::RemoteSession>,
+    remote_library: Option<::musikcore::Library>,
+    playback: RefCell<::musikcore::Playback>,
+    events: ::musikcore::ContextEvents,
+    indexer: ::musikcore::Indexer,
+    saw_index_progress: bool,
+    remote_key: String,
+    playback_key: Option<String>,
     pub using_remote: bool,
     pub connecting: bool,
-    pub searching: bool,
     pub notice: Option<Notice>,
     pub paths: Vec<String>,
     pub index_state: ::musikcore::IndexerState,
@@ -155,9 +181,11 @@ pub struct Catalog {
     next_index_refresh: Instant,
     pub playing: Row,
     pub snapshot: ::musikcore::PlaybackSnapshot,
-    pub revision: u64,
-    pub source_changed: bool,
     pub connected_successfully: bool,
+    requests: Requests,
+    window: TrackWindow,
+    pub artwork: Artwork,
+    pub browse: Browsing,
 }
 impl Catalog {
     pub fn new(plugins: &Path, wake: Wake) -> Result<Self> {
@@ -170,50 +198,17 @@ impl Catalog {
         let snapshot = playback.borrow().snapshot().map_err(|e| e.to_string())?;
         let mut c = Self {
             musikcore,
-            inbox: Rc::default(),
             local,
             remote: None,
             remote_library: None,
             playback,
             events,
             indexer,
-            source_revision: 0,
-            generation: 0,
-            ticket: Cell::new(0),
-            requests: BTreeMap::new(),
-            query_parts: BTreeMap::new(),
-            facet_order: Vec::new(),
-            tracks: None,
-            ids: Vec::new(),
-            rows: BTreeMap::new(),
-            dirty_rows: HashSet::new(),
-            pending_pages: BTreeMap::new(),
-            failed_pages: HashSet::new(),
-            viewport: Viewport::default(),
-            albums: Vec::new(),
-            cover_id: 0,
-            art_revision: 0,
-            art_track: (None, String::new(), String::new()),
-            art_library: None,
-            playlist_ticket: 0,
             saw_index_progress: false,
-            cover_pending: false,
-            artwork: None,
-            #[cfg(feature = "checks")]
-            artwork_cached: false,
-            cache: crate::artwork::Cache::new(),
-            artwork_key: None,
             remote_key: String::new(),
             playback_key: None,
-            page: View::Library,
-            facets: Default::default(),
-            playlists: Vec::new(),
-            filter: String::new(),
-            order: ::musikcore::Sort::Album,
-            descending: false,
             using_remote: false,
             connecting: false,
-            searching: false,
             notice: None,
             paths: Vec::new(),
             index_state: ::musikcore::IndexerState::Idle,
@@ -222,9 +217,11 @@ impl Catalog {
             next_index_refresh: Instant::now(),
             playing: Row::default(),
             snapshot,
-            revision: 0,
-            source_changed: false,
             connected_successfully: false,
+            requests: Requests::default(),
+            window: TrackWindow::default(),
+            artwork: Artwork::default(),
+            browse: Browsing::default(),
         };
         c.refresh_index()?;
         c.update_player();
@@ -264,12 +261,11 @@ impl Catalog {
         submit: impl FnOnce(&Self, Done<T>) -> ::musikcore::Result<::musikcore::Request>,
         convert: impl FnOnce(T) -> Payload + 'static,
     ) -> Result<u64> {
-        let ticket = self.ticket.get() + 1;
-        self.ticket.set(ticket);
+        let ticket = self.requests.next_ticket();
         let completion = Delivery {
-            inbox: self.inbox.clone(),
-            source: self.source_revision,
-            query: self.generation,
+            inbox: self.requests.inbox.clone(),
+            source: self.requests.source_revision,
+            query: self.requests.generation,
             ticket,
             kind: kind.clone(),
         };
@@ -280,14 +276,15 @@ impl Catalog {
             }),
         )
         .map_err(|error| error.to_string())?;
-        self.requests.insert(ticket, (request, kind));
+        self.requests.active.insert(ticket, (request, kind));
         Ok(ticket)
     }
 
     fn cancel_query(&mut self) {
-        self.generation += 1;
+        self.requests.generation += 1;
         let obsolete: Vec<_> = self
             .requests
+            .active
             .iter()
             .filter(|(_, (_, kind))| {
                 matches!(kind, Kind::Search(_) | Kind::Facet(_) | Kind::Page(_))
@@ -295,22 +292,22 @@ impl Catalog {
             .map(|(ticket, _)| *ticket)
             .collect();
         for ticket in obsolete {
-            if let Some((id, _)) = self.requests.remove(&ticket) {
+            if let Some((id, _)) = self.requests.active.remove(&ticket) {
                 let _ = id.cancel();
             }
         }
-        self.query_parts.clear();
-        self.pending_pages.clear();
-        self.failed_pages.clear();
+        self.requests.parts.clear();
+        self.window.pending_pages.clear();
+        self.window.failed_pages.clear();
     }
     pub fn navigate(&mut self, page: View) -> Result<()> {
-        if self.page != page {
-            self.page = page;
-            self.tracks = None;
-            self.ids.clear();
-            self.rows.clear();
-            self.revision += 1;
-            self.viewport = Viewport::default();
+        if self.browse.page != page {
+            self.browse.page = page;
+            self.window.tracks = None;
+            self.window.ids.clear();
+            self.window.rows.clear();
+            self.browse.revision += 1;
+            self.window.viewport = Viewport::default();
         }
         self.refresh()
     }
@@ -318,49 +315,53 @@ impl Catalog {
     while choosing any All entry starts over, including the text search. */
     pub fn select_facet(&mut self, field: usize, choice: Option<Choice>) {
         let Some(choice) = choice else {
-            self.facet_order.clear();
-            for facet in &mut self.facets {
+            self.browse.facet_order.clear();
+            for facet in &mut self.browse.facets {
                 facet.selected = None;
             }
-            self.filter.clear();
+            self.browse.filter.clear();
             return;
         };
-        if self.facets[field].selected.as_ref() == Some(&choice) {
+        if self.browse.facets[field].selected.as_ref() == Some(&choice) {
             return;
         }
-        let position =
-            self.facet_order.iter().position(|i| *i == field).unwrap_or(self.facet_order.len());
-        for descendant in self.facet_order.drain(position..) {
-            self.facets[descendant].selected = None;
+        let position = self
+            .browse
+            .facet_order
+            .iter()
+            .position(|i| *i == field)
+            .unwrap_or(self.browse.facet_order.len());
+        for descendant in self.browse.facet_order.drain(position..) {
+            self.browse.facets[descendant].selected = None;
         }
-        self.facets[field].selected = Some(choice);
-        self.facet_order.push(field);
+        self.browse.facets[field].selected = Some(choice);
+        self.browse.facet_order.push(field);
     }
     pub fn facet_rank(&self, field: usize) -> Option<usize> {
-        self.facet_order.iter().position(|i| *i == field)
+        self.browse.facet_order.iter().position(|i| *i == field)
     }
     /* a selected list depends only on earlier choices. an unselected list sees
     the whole chain, allowing any category to become the next filtering step. */
     fn facet_predecessors(&self, field: usize) -> &[usize] {
-        &self.facet_order[..self.facet_rank(field).unwrap_or(self.facet_order.len())]
+        &self.browse.facet_order[..self.facet_rank(field).unwrap_or(self.browse.facet_order.len())]
     }
     pub fn refresh(&mut self) -> Result<()> {
-        self.facet_order.retain(|i| self.facets[*i].selected.is_some());
-        for i in 0..self.facets.len() {
-            if self.facets[i].selected.is_some() && !self.facet_order.contains(&i) {
-                self.facet_order.push(i);
+        self.browse.facet_order.retain(|i| self.browse.facets[*i].selected.is_some());
+        for i in 0..self.browse.facets.len() {
+            if self.browse.facets[i].selected.is_some() && !self.browse.facet_order.contains(&i) {
+                self.browse.facet_order.push(i);
             }
         }
         self.cancel_query();
-        match self.page {
+        match self.browse.page {
             View::Queue => {
-                self.searching = false;
+                self.browse.searching = false;
                 self.refresh_queue()?;
             }
             View::Playlist(id) => {
                 let playlist = self.playlist_id(id)?;
-                self.searching = true;
-                self.query_parts.insert(0, None);
+                self.browse.searching = true;
+                self.requests.parts.insert(0, None);
                 self.request(
                     Kind::Search(0),
                     |c, done| c.library().playlist(c.core(), &playlist, done),
@@ -368,9 +369,9 @@ impl Catalog {
                 )?;
             }
             View::Library => {
-                self.searching = true;
-                let text = self.filter.trim().to_owned();
-                self.query_parts.insert(0, None);
+                self.browse.searching = true;
+                let text = self.browse.filter.trim().to_owned();
+                self.requests.parts.insert(0, None);
                 self.request(
                     Kind::Search(0),
                     |c, done| {
@@ -378,7 +379,7 @@ impl Catalog {
                             c.core(),
                             ::musikcore::Search {
                                 text: &text,
-                                sort: c.order,
+                                sort: c.browse.order,
                                 ..Default::default()
                             },
                             done,
@@ -387,14 +388,16 @@ impl Catalog {
                     Payload::Tracks,
                 )?;
                 for i in 0..3 {
-                    if let Some(choice) = &self.facets[i].selected {
+                    if let Some(choice) = &self.browse.facets[i].selected {
                         let id = choice.id;
                         let field =
                             [track_fields::GENRE, track_fields::ARTIST, track_fields::ALBUM][i];
-                        self.query_parts.insert(i + 1, None);
+                        self.requests.parts.insert(i + 1, None);
                         self.request(
                             Kind::Search(i + 1),
-                            |c, done| c.library().category(c.core(), field, id, c.order, done),
+                            |c, done| {
+                                c.library().category(c.core(), field, id, c.browse.order, done)
+                            },
                             Payload::Tracks,
                         )?;
                     }
@@ -407,7 +410,10 @@ impl Catalog {
                         .facet_predecessors(i)
                         .iter()
                         .filter_map(|j| {
-                            self.facets[*j].selected.as_ref().map(|choice| (fields[*j], choice.id))
+                            self.browse.facets[*j]
+                                .selected
+                                .as_ref()
+                                .map(|choice| (fields[*j], choice.id))
                         })
                         .collect();
                     self.request(
@@ -432,10 +438,10 @@ impl Catalog {
     }
 
     fn finish_search(&mut self) -> Result<()> {
-        if self.query_parts.is_empty() || self.query_parts.values().any(Option::is_none) {
+        if self.requests.parts.is_empty() || self.requests.parts.values().any(Option::is_none) {
             return Ok(());
         }
-        let mut parts = std::mem::take(&mut self.query_parts);
+        let mut parts = std::mem::take(&mut self.requests.parts);
         let ids = parts.remove(&0).flatten().unwrap_or_default();
         let categories: [Option<Vec<i64>>; 3] =
             std::array::from_fn(|i| parts.remove(&(i + 1)).flatten());
@@ -443,11 +449,11 @@ impl Catalog {
         let visible = model::intersect(
             ids.clone(),
             &constraints,
-            self.page == View::Library && self.descending,
+            self.browse.page == View::Library && self.browse.descending,
         );
         let tracks = self.make_result(&visible)?;
         self.adopt(tracks);
-        self.searching = false;
+        self.browse.searching = false;
         Ok(())
     }
     fn make_result(&self, ids: &[i64]) -> Result<Tracks> {
@@ -456,31 +462,66 @@ impl Catalog {
 
     fn adopt(&mut self, tracks: Tracks) {
         let ids = tracks.ids().collect::<Vec<_>>();
-        for (_, ticket) in std::mem::take(&mut self.pending_pages) {
-            if let Some((id, _)) = self.requests.remove(&ticket) {
+        for (_, ticket) in std::mem::take(&mut self.window.pending_pages) {
+            if let Some((id, _)) = self.requests.active.remove(&ticket) {
                 let _ = id.cancel();
             }
         }
-        if ids != self.ids {
+        if ids != self.window.ids {
             /* carry metadata by identity across a reorder; positional caches cannot
             be reused directly because duplicates and moved rows have new indices. */
             let cache: HashMap<_, _> =
-                self.rows.values().map(|row| (row.id, row.clone())).collect();
-            self.rows = ids
+                self.window.rows.values().map(|row| (row.id, row.clone())).collect();
+            self.window.rows = ids
                 .iter()
                 .enumerate()
                 .filter_map(|(i, id)| cache.get(id).map(|row| (i, row.clone())))
                 .collect();
-            self.ids = ids;
-            self.revision += 1;
+            self.window.ids = ids;
+            self.browse.revision += 1;
         }
-        self.tracks = Some(tracks);
+        self.window.tracks = Some(tracks);
     }
     pub fn refresh_lists(&mut self) -> Result<()> {
+        self.browse.sources_loading = true;
+        self.request(
+            Kind::Sources,
+            |c, done| c.library().sources(c.core(), done),
+            Payload::Sources,
+        )?;
         self.refresh_playlists()
     }
+
+    pub fn select_library_source(&mut self, source: Option<::musikcore::SourceId>) -> Result<()> {
+        if self.browse.source == source {
+            return Ok(());
+        }
+        self.library()
+            .set_scope(&::musikcore::LibraryScope {
+                sources: source.clone().map(|id| vec![id]),
+            })
+            .map_err(|error| error.to_string())?;
+        self.browse.source = source;
+        /* the catalog identity stays the same. retire browsing requests through
+        their query generation, preserving queue and artwork deliveries. */
+        self.browse.facets = Default::default();
+        self.browse.facet_order.clear();
+        self.browse.playlists.clear();
+        if self.browse.page != View::Queue {
+            self.browse.source_changed = true;
+            self.window.viewport = Viewport::default();
+            self.browse.page = View::Library;
+            self.window.tracks = None;
+            self.window.ids.clear();
+            self.window.rows.clear();
+            self.refresh()?;
+        } else {
+            self.cancel_query();
+        }
+        self.refresh_lists()
+    }
     fn refresh_playlists(&mut self) -> Result<()> {
-        self.playlist_ticket = self.request(
+        self.requests.playlist_ticket = self.request(
             Kind::Playlists,
             |c, done| c.library().playlists(c.core(), done),
             Payload::Playlists,
@@ -497,9 +538,9 @@ impl Catalog {
         match queue.tracks() {
             Ok(tracks) => self.adopt(tracks),
             Err(error) if error.kind == ::musikcore::ErrorKind::NotFound => {
-                self.ids.clear();
-                self.rows.clear();
-                self.tracks = None;
+                self.window.ids.clear();
+                self.window.rows.clear();
+                self.window.tracks = None;
             }
             Err(error) => return Err(error.to_string()),
         }
@@ -516,24 +557,34 @@ impl Catalog {
             &self.local
         };
         self.core().set_library(Some(library)).map_err(|e| e.to_string())?;
-        self.source_revision += 1;
+        self.requests.source_revision += 1;
         self.using_remote = remote;
+        self.browse.sources.clear();
+        self.browse.source =
+            self.library().scope().map_err(|error| error.to_string())?.sources.and_then(
+                |mut ids| {
+                    if ids.len() == 1 {
+                        ids.pop()
+                    } else {
+                        None
+                    }
+                },
+            );
         self.playback_key = None;
         self.update_player();
-        self.page = View::Library;
-        self.facets = Default::default();
-        self.facet_order.clear();
-        self.playlists.clear();
-        self.albums.clear();
-        self.artwork = None;
-        self.cover_id = 0;
-        self.cover_pending = false;
-        self.art_track = (None, String::new(), String::new());
-        self.tracks = None;
-        self.ids.clear();
-        self.rows.clear();
-        self.source_changed = true;
-        self.viewport = Viewport::default();
+        self.browse.page = View::Library;
+        self.browse.facets = Default::default();
+        self.browse.facet_order.clear();
+        self.browse.playlists.clear();
+        self.artwork.texture = None;
+        self.artwork.id = 0;
+        self.artwork.pending = false;
+        self.artwork.track = (None, String::new(), String::new());
+        self.window.tracks = None;
+        self.window.ids.clear();
+        self.window.rows.clear();
+        self.browse.source_changed = true;
+        self.window.viewport = Viewport::default();
         self.notice = None;
         self.refresh()?;
         self.update_cover()?;
@@ -547,7 +598,8 @@ impl Catalog {
                 .is_some_and(|remote| remote.state() == ::musikcore::RemoteState::Connected)
     }
     pub fn remote_loading(&self) -> bool {
-        self.connecting || (self.using_remote && self.searching && self.tracks.is_none())
+        self.connecting
+            || (self.using_remote && self.browse.searching && self.window.tracks.is_none())
     }
     pub fn connect(&mut self, settings: &crate::settings::Server) -> Result<()> {
         self.disconnect()?;
@@ -564,7 +616,7 @@ impl Catalog {
         })
         .map_err(|error| error.to_string())?;
 
-        let inbox = self.inbox.clone();
+        let inbox = self.requests.inbox.clone();
         remote
             .set_observer(self.musikcore.core(), move |_| {
                 inbox.borrow_mut().push(Event::Remote);
@@ -573,12 +625,11 @@ impl Catalog {
 
         /* the binding owns callback storage; this adapter only keeps the UI
         generation and ticket used to reject obsolete connection results. */
-        let ticket = self.ticket.get() + 1;
-        self.ticket.set(ticket);
+        let ticket = self.requests.next_ticket();
         let completion = Delivery {
-            inbox: self.inbox.clone(),
-            source: self.source_revision,
-            query: self.generation,
+            inbox: self.requests.inbox.clone(),
+            source: self.requests.source_revision,
+            query: self.requests.generation,
             ticket,
             kind: Kind::Connect,
         };
@@ -588,7 +639,7 @@ impl Catalog {
                     .finish(result.map(|_| Payload::Connected).map_err(|error| error.to_string()));
             })
             .map_err(|error| error.to_string())?;
-        self.requests.insert(ticket, (request, Kind::Connect));
+        self.requests.active.insert(ticket, (request, Kind::Connect));
         self.remote = Some(remote);
         self.connecting = true;
         self.report(format!("Connecting to {}…", settings.host), false, false);
@@ -599,9 +650,9 @@ impl Catalog {
         if was_remote {
             self.select(false)?;
         }
-        self.source_revision += 1;
+        self.requests.source_revision += 1;
         self.connecting = false;
-        for (_, (id, _)) in std::mem::take(&mut self.requests) {
+        for (_, (id, _)) in std::mem::take(&mut self.requests.active) {
             let _ = id.cancel();
         }
         self.remote_library = None;
@@ -609,7 +660,7 @@ impl Catalog {
         /* a failed connection must still leave a usable local browser. */
         self.refresh()?;
         self.refresh_lists()?;
-        self.art_track = (None, String::new(), String::new());
+        self.artwork.track = (None, String::new(), String::new());
         self.update_cover()
     }
     pub fn dispatch(&mut self, ui: &egui::Context) -> Result<()> {
@@ -633,19 +684,19 @@ impl Catalog {
             notifications.push(Event::Queue);
         }
         notifications.extend(self.indexer.take_events().into_iter().map(Event::Index));
-        self.inbox.borrow_mut().extend(notifications);
+        self.requests.inbox.borrow_mut().extend(notifications);
 
-        while let Some(ready) = self.cache.poll() {
-            if ready.epoch != self.art_revision || ready.cover != self.cover_id {
+        while let Some(ready) = self.artwork.cache.poll() {
+            if ready.epoch != self.artwork.revision || ready.cover != self.artwork.id {
                 continue;
             }
             if let Some(image) = ready.image {
                 #[cfg(feature = "checks")]
                 {
-                    self.artwork_cached = ready.cached;
+                    self.artwork.cached = ready.cached;
                 }
-                self.cover_pending = false;
-                self.artwork = Some(ui.load_texture(
+                self.artwork.pending = false;
+                self.artwork.texture = Some(ui.load_texture(
                     format!("cover-{}-{}", ready.epoch, ready.cover),
                     image,
                     egui::TextureOptions::LINEAR,
@@ -653,10 +704,10 @@ impl Catalog {
             } else if ready.cached {
                 self.fetch_cover(ready.cover, ready.epoch)?;
             } else {
-                self.cover_pending = false;
+                self.artwork.pending = false;
             }
         }
-        let events = std::mem::take(&mut *self.inbox.borrow_mut());
+        let events = std::mem::take(&mut *self.requests.inbox.borrow_mut());
         let mut playback = false;
         let mut queue = false;
         let mut playlists = false;
@@ -680,7 +731,7 @@ impl Catalog {
                     if matches!(event, ::musikcore::IndexerEvent::Started(_)) {
                         self.saw_index_progress = false;
                     } else {
-                        self.dirty_rows.extend(self.rows.values().map(|row| row.id));
+                        self.window.dirty_rows.extend(self.window.rows.values().map(|row| row.id));
                         self.index_dirty = true;
                         if !self.saw_index_progress
                             || matches!(event, ::musikcore::IndexerEvent::Finished(_))
@@ -692,14 +743,19 @@ impl Catalog {
                     }
                 }
                 Event::Completion(c) => {
-                    if self.requests.remove(&c.ticket).is_none() {
+                    if self.requests.active.remove(&c.ticket).is_none() {
                         continue;
                     }
-                    if c.source != self.source_revision {
+                    if c.source != self.requests.source_revision {
                         continue;
                     }
                     if matches!(c.kind, Kind::Search(_) | Kind::Facet(_) | Kind::Page(_))
-                        && c.query != self.generation
+                        && c.query != self.requests.generation
+                    {
+                        continue;
+                    }
+                    if matches!(c.kind, Kind::Playlists)
+                        && c.ticket != self.requests.playlist_ticket
                     {
                         continue;
                     }
@@ -708,20 +764,21 @@ impl Catalog {
                         Err(error) => {
                             match c.kind {
                                 Kind::Page(offset) => {
-                                    self.pending_pages.remove(&offset);
-                                    self.failed_pages.insert(offset);
+                                    self.window.pending_pages.remove(&offset);
+                                    self.window.failed_pages.insert(offset);
                                 }
                                 Kind::Search(_) => {
                                     self.cancel_query();
-                                    self.searching = false;
+                                    self.browse.searching = false;
                                 }
                                 Kind::Connect => self.connecting = false,
-                                Kind::Thumbnail(_, epoch) if epoch == self.art_revision => {
-                                    self.cover_pending = false
+                                Kind::Sources => self.browse.sources_loading = false,
+                                Kind::Thumbnail(_, epoch) if epoch == self.artwork.revision => {
+                                    self.artwork.pending = false
                                 }
                                 _ => {}
                             }
-                            if !matches!(c.kind, Kind::Thumbnail(..) | Kind::Albums(_)) {
+                            if !matches!(c.kind, Kind::Thumbnail(..) | Kind::CoverId(_)) {
                                 /* native completion errors identify the action;
                                 adding another prefix hides the useful failure detail. */
                                 self.report(error, true, false);
@@ -730,28 +787,29 @@ impl Catalog {
                         }
                     };
                     match (c.kind, payload) {
+                        (Kind::Sources, Payload::Sources(sources)) => {
+                            self.browse.sources = sources;
+                            self.browse.sources_loading = false;
+                        }
                         (Kind::Search(part), Payload::Tracks(tracks)) => {
-                            if let Some(slot) = self.query_parts.get_mut(&part) {
+                            if let Some(slot) = self.requests.parts.get_mut(&part) {
                                 *slot = Some(tracks.ids().collect());
                                 self.finish_search()?;
                             }
                         }
                         (Kind::Facet(i), Payload::Choices(choices)) => {
-                            self.facets[i].replace(choices)
+                            self.browse.facets[i].replace(choices)
                         }
                         (Kind::Playlists, Payload::Playlists(choices)) => {
-                            if c.ticket != self.playlist_ticket {
-                                continue;
-                            }
-                            self.playlists = choices;
-                            if let View::Playlist(id) = self.page
-                                && !self.playlists.iter().any(|p| p.id.as_raw() == id)
+                            self.browse.playlists = choices;
+                            if let View::Playlist(id) = self.browse.page
+                                && !self.browse.playlists.iter().any(|p| p.id.as_raw() == id)
                             {
                                 self.navigate(View::Library)?;
                             }
                         }
                         (Kind::Page(offset), Payload::Rows(page)) => {
-                            if self.pending_pages.remove(&offset) != Some(c.ticket) {
+                            if self.window.pending_pages.remove(&offset) != Some(c.ticket) {
                                 continue;
                             }
                             for (i, row) in page.rows().enumerate() {
@@ -762,14 +820,15 @@ impl Catalog {
                                 };
                                 let value = Row {
                                     id: row.id(),
+                                    source_id: text(4)?.parse::<i32>().ok().filter(|id| *id >= 0),
                                     title: text(0)?,
                                     artist: text(1)?,
                                     album: text(2)?,
                                     duration: text(3)?.parse().unwrap_or(0.0),
                                     genre: String::new(),
                                 };
-                                self.dirty_rows.remove(&value.id);
-                                self.rows.insert(offset + i, value);
+                                self.window.dirty_rows.remove(&value.id);
+                                self.window.rows.insert(offset + i, value);
                             }
                         }
                         (Kind::Write(message), Payload::Written) => {
@@ -790,21 +849,20 @@ impl Catalog {
                             self.select(true)?;
                             self.connected_successfully = true;
                         }
-                        (Kind::Albums(epoch), Payload::Albums(albums)) => {
-                            if epoch != self.art_revision {
+                        (Kind::CoverId(epoch), Payload::CoverId(id)) => {
+                            if epoch != self.artwork.revision {
                                 continue;
                             }
-                            self.albums = albums;
-                            self.request_cover(ui)?;
+                            self.request_cover(ui, id)?;
                         }
                         (Kind::Thumbnail(id, epoch), Payload::Image(bytes)) => {
-                            if id != self.cover_id || epoch != self.art_revision {
+                            if id != self.artwork.id || epoch != self.artwork.revision {
                                 continue;
                             }
-                            if let Some(key) = &self.artwork_key {
-                                self.cache.store(key, epoch, id, bytes, ui);
+                            if let Some(key) = &self.artwork.key {
+                                self.artwork.cache.store(key, epoch, id, bytes, ui);
                             } else {
-                                self.cache.store(
+                                self.artwork.cache.store(
                                     &format!("uncached:{epoch}:{id}"),
                                     epoch,
                                     id,
@@ -842,13 +900,13 @@ impl Catalog {
             self.update_player();
             self.update_cover()?;
         }
-        if queue && self.page == View::Queue {
+        if queue && self.browse.page == View::Queue {
             self.cancel_query();
             self.refresh_queue()?;
         }
         if playlists {
             self.refresh_playlists()?;
-            if matches!(self.page, View::Playlist(_)) {
+            if matches!(self.browse.page, View::Playlist(_)) {
                 self.refresh()?;
             }
         }
@@ -861,7 +919,7 @@ impl Catalog {
             self.index_dirty = false;
             self.next_index_refresh = now + Duration::from_secs(3);
             self.refresh_lists()?;
-            if self.page == View::Library {
+            if self.browse.page == View::Library {
                 self.refresh()?;
             }
         }
@@ -878,16 +936,16 @@ impl Catalog {
     }
     #[cfg(feature = "checks")]
     pub fn artwork_check_state(&self) -> (i64, bool, bool) {
-        (self.cover_id, self.cover_pending, self.artwork_cached)
+        (self.artwork.id, self.artwork.pending, self.artwork.cached)
     }
     pub fn facets_loading(&self) -> bool {
-        self.requests.values().any(|(_, kind)| matches!(kind, Kind::Facet(_)))
+        self.requests.active.values().any(|(_, kind)| matches!(kind, Kind::Facet(_)))
     }
     pub fn count(&self) -> usize {
-        self.ids.len()
+        self.window.ids.len()
     }
     pub fn ids(&self) -> &[i64] {
-        &self.ids
+        &self.window.ids
     }
     fn selected_key(&self) -> String {
         if self.using_remote {
@@ -900,17 +958,17 @@ impl Catalog {
         }
     }
     pub fn playing_in_view(&self) -> bool {
-        self.page == View::Queue
+        self.browse.page == View::Queue
             || self.playback_key.as_ref().is_some_and(|key| *key == self.selected_key())
     }
     pub fn source_revision(&self) -> u64 {
-        self.source_revision
+        self.requests.source_revision
     }
     pub fn row(&self, index: usize) -> Option<&Row> {
-        self.rows.get(&index)
+        self.window.rows.get(&index)
     }
     pub fn failed(&self, index: usize) -> bool {
-        self.failed_pages.contains(&(index / self.page_size() * self.page_size()))
+        self.window.failed_pages.contains(&(index / self.page_size() * self.page_size()))
     }
     fn page_size(&self) -> usize {
         if self.using_remote {
@@ -921,7 +979,7 @@ impl Catalog {
     }
     pub fn viewport(&mut self, rows: Range<usize>, ui: &egui::Context) {
         let now = Instant::now();
-        self.viewport.update(rows.clone(), now);
+        self.window.viewport.update(rows.clone(), now);
         if rows.is_empty() {
             return;
         }
@@ -930,40 +988,43 @@ impl Catalog {
         let end = (rows.end - 1) / size;
         /* seven pages bound metadata without throwing away overlap on resize. */
         let keep = start.saturating_sub(3) * size..(end + 4) * size;
-        self.rows.retain(|row, _| keep.contains(row));
-        let delay = self.viewport.remaining(self.using_remote, now);
+        self.window.rows.retain(|row, _| keep.contains(row));
+        let delay = self.window.viewport.remaining(self.using_remote, now);
         if !delay.is_zero() {
             ui.request_repaint_after(delay);
             return;
         }
         for page in start..=end {
-            if self.pending_pages.len() >= 2 {
+            if self.window.pending_pages.len() >= 2 {
                 break;
             }
             let offset = page * size;
             let limit = size.min(self.count().saturating_sub(offset));
-            if self.failed_pages.contains(&offset)
-                || self.pending_pages.contains_key(&offset)
+            if self.window.failed_pages.contains(&offset)
+                || self.window.pending_pages.contains_key(&offset)
                 || (offset..offset + limit).all(|row| {
-                    self.rows.get(&row).is_some_and(|r| !self.dirty_rows.contains(&r.id))
+                    self.window
+                        .rows
+                        .get(&row)
+                        .is_some_and(|r| !self.window.dirty_rows.contains(&r.id))
                 })
             {
                 continue;
             }
             if let Err(error) = self.read_page(offset) {
-                self.failed_pages.insert(offset);
+                self.window.failed_pages.insert(offset);
                 self.report(error, true, false);
             }
         }
     }
     fn read_page(&mut self, offset: usize) -> Result<()> {
-        if self.tracks.is_none() {
+        if self.window.tracks.is_none() {
             return Ok(());
         }
         let ticket = self.request(
             Kind::Page(offset),
             |c, done| {
-                c.tracks.as_ref().expect("track selection").read(
+                c.window.tracks.as_ref().expect("track selection").read(
                     c.core(),
                     ::musikcore::TrackRange {
                         offset,
@@ -973,6 +1034,7 @@ impl Catalog {
                             track_fields::ARTIST,
                             track_fields::ALBUM,
                             track_fields::DURATION,
+                            track_fields::SOURCE_ID,
                         ],
                     },
                     done,
@@ -980,22 +1042,22 @@ impl Catalog {
             },
             Payload::Rows,
         )?;
-        self.pending_pages.insert(offset, ticket);
+        self.window.pending_pages.insert(offset, ticket);
         Ok(())
     }
 
     pub fn play(&mut self, row: usize, expected: i64) -> Result<()> {
-        if self.ids.get(row).copied() != Some(expected) {
+        if self.window.ids.get(row).copied() != Some(expected) {
             return Err("The track list changed. Select the track again.".into());
         }
-        if self.page == View::Queue {
+        if self.browse.page == View::Queue {
             let queue = self.queue()?;
             self.validate_queue(&queue)?;
             self.playback.borrow_mut().play_row(&queue, row).map_err(|e| e.to_string())?;
         } else {
             self.playback
                 .borrow_mut()
-                .play(self.tracks.as_ref().ok_or("No track result")?, row)
+                .play(self.window.tracks.as_ref().ok_or("No track result")?, row)
                 .map_err(|e| e.to_string())?;
         }
         self.playback_key = Some(self.selected_key());
@@ -1003,15 +1065,20 @@ impl Catalog {
     }
 
     fn validate_queue(&self, queue: &Queue) -> Result<()> {
-        if queue.ids() != self.ids {
+        if queue.ids() != self.window.ids {
             return Err("The queue changed. Try the action again.".into());
         }
         Ok(())
     }
 
     pub fn play_next(&mut self, row: usize) -> Result<()> {
-        let track =
-            self.tracks.as_ref().ok_or("No track result")?.track(row).map_err(|e| e.to_string())?;
+        let track = self
+            .window
+            .tracks
+            .as_ref()
+            .ok_or("No track result")?
+            .track(row)
+            .map_err(|e| e.to_string())?;
         self.playback
             .borrow_mut()
             .use_track(&track, ::musikcore::TrackAction::PlayNext)
@@ -1024,7 +1091,7 @@ impl Catalog {
         if from >= self.count() || to >= self.count() || from == to {
             return Ok(());
         }
-        match self.page {
+        match self.browse.page {
             View::Queue => {
                 let queue = self.queue()?;
                 self.validate_queue(&queue)?;
@@ -1033,7 +1100,7 @@ impl Catalog {
                 self.refresh_queue()
             }
             View::Playlist(id) => {
-                let mut ids = self.ids.clone();
+                let mut ids = self.window.ids.clone();
                 model::move_row(&mut ids, from, to);
                 self.edit_playlist(id, ids, "")
             }
@@ -1042,17 +1109,20 @@ impl Catalog {
     }
     pub fn writing(&self) -> bool {
         self.requests
+            .active
             .values()
             .any(|(_, kind)| matches!(kind, Kind::Write(_) | Kind::VerifyEdit { .. }))
     }
     pub fn playlist_name(&self, id: i64) -> String {
-        self.playlists
+        self.browse
+            .playlists
             .iter()
             .find(|p| p.id.as_raw() == id)
             .map_or_else(|| "Playlist".into(), |p| p.name.clone())
     }
     fn playlist_id(&self, id: i64) -> Result<::musikcore::PlaylistId> {
-        self.playlists
+        self.browse
+            .playlists
             .iter()
             .find(|playlist| playlist.id.as_raw() == id)
             .map(|playlist| playlist.id.clone())
@@ -1071,7 +1141,7 @@ impl Catalog {
         }
         let kind = Kind::VerifyEdit {
             playlist,
-            expected: self.ids.clone(),
+            expected: self.window.ids.clone(),
             updated,
             message: message.into(),
         };
@@ -1090,7 +1160,13 @@ impl Catalog {
         let tracks = self.track_ids_for_edit(ids)?;
         self.request(
             Kind::Write(message.into()),
-            |c, done| c.library().create_playlist(c.core(), name, &tracks, done),
+            |c, done| {
+                if let Some(source) = &c.browse.source {
+                    c.library().create_source_playlist(c.core(), source, name, &tracks, done)
+                } else {
+                    c.library().create_playlist(c.core(), name, &tracks, done)
+                }
+            },
             |_| Payload::Written,
         )?;
         Ok(())
@@ -1160,14 +1236,14 @@ impl Catalog {
         Ok(())
     }
     pub fn remove(&mut self, row: usize) -> Result<()> {
-        match self.page {
+        match self.browse.page {
             View::Queue => {
                 let queue = self.queue()?;
                 self.validate_queue(&queue)?;
                 self.playback.borrow_mut().remove_row(&queue, row).map_err(|e| e.to_string())
             }
             View::Playlist(id) => {
-                let mut ids = self.ids.clone();
+                let mut ids = self.window.ids.clone();
                 if row < ids.len() {
                     ids.remove(row);
                 }
@@ -1194,6 +1270,7 @@ impl Catalog {
                 let text = |key| row.get_named(key).ok().flatten().unwrap_or_default().to_owned();
                 Some(Row {
                     id: row.id(),
+                    source_id: text(track_fields::SOURCE_ID).parse().ok(),
                     title: text(track_fields::TITLE),
                     artist: text(track_fields::ARTIST),
                     album: text(track_fields::ALBUM),
@@ -1207,67 +1284,44 @@ impl Catalog {
     fn update_cover(&mut self) -> Result<()> {
         let identity =
             (self.playback_key.clone(), self.playing.album.clone(), self.playing.artist.clone());
-        if identity == self.art_track {
+        if identity == self.artwork.track {
             return Ok(());
         }
-        self.art_track = identity;
-        self.art_revision += 1;
-        self.cover_id = 0;
-        self.cover_pending = false;
-        self.artwork = None;
-        self.albums.clear();
-        self.art_library = None;
+        self.artwork.track = identity;
+        self.artwork.revision += 1;
+        self.artwork.id = 0;
+        self.artwork.pending = false;
+        self.artwork.texture = None;
+        self.artwork.library = None;
         if self.playing.id == 0 {
             return Ok(());
         }
         /* artwork follows the playing track's catalog, even while browsing
         another source. IDs must never cross catalog generations. */
-        let Some(library) =
-            self.playback.borrow().current_track().ok().and_then(|track| track.library().ok())
-        else {
+        let Ok(track) = self.playback.borrow().current_track() else {
             return Ok(());
         };
-        self.art_library = Some(library);
-        let epoch = self.art_revision;
+        self.artwork.library = Some(track.library().map_err(|error| error.to_string())?);
+        let epoch = self.artwork.revision;
         self.request(
-            Kind::Albums(epoch),
-            |c, done| c.art_library.as_ref().expect("artwork catalog").albums(c.core(), "", done),
-            |albums| {
-                Payload::Albums(
-                    albums
-                        .into_iter()
-                        .map(|a| Album {
-                            name: a.title,
-                            artist: a.artist,
-                            cover: a.thumbnail_id,
-                        })
-                        .collect(),
+            Kind::CoverId(epoch),
+            move |c, done| track.read(c.core(), &[track_fields::THUMBNAIL_ID], done),
+            |page| {
+                Payload::CoverId(
+                    page.row(0)
+                        .and_then(|row| row.get(0).ok().flatten())
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0),
                 )
             },
         )?;
         Ok(())
     }
-    fn request_cover(&mut self, ui: &egui::Context) -> Result<()> {
-        let exact = self.albums.iter().find(|a| {
-            a.cover > 0 && a.name == self.playing.album && a.artist == self.playing.artist
-        });
-        let album_matches: Vec<_> = self
-            .albums
-            .iter()
-            .filter(|a| a.cover > 0 && a.name == self.playing.album)
-            .take(2)
-            .collect();
-        let chosen = exact.or_else(|| {
-            if album_matches.len() == 1 {
-                Some(album_matches[0])
-            } else {
-                None
-            }
-        });
-        let Some(id) = chosen.map(|a| a.cover) else {
+    fn request_cover(&mut self, ui: &egui::Context, id: i64) -> Result<()> {
+        if id <= 0 {
             return Ok(());
-        };
-        self.cover_id = id;
+        }
+        self.artwork.id = id;
         let source = self.playback_key.as_deref();
         let key = source.map(|source| {
             format!(
@@ -1281,20 +1335,20 @@ impl Catalog {
                 self.playing.artist
             )
         });
-        self.artwork_key = key;
-        if let Some(key) = &self.artwork_key {
-            self.cache.read(key, self.art_revision, id, ui);
+        self.artwork.key = key;
+        if let Some(key) = &self.artwork.key {
+            self.artwork.cache.read(key, self.artwork.revision, id, ui);
         } else {
-            self.fetch_cover(id, self.art_revision)?;
+            self.fetch_cover(id, self.artwork.revision)?;
         }
-        self.cover_pending = true;
+        self.artwork.pending = true;
         Ok(())
     }
     fn fetch_cover(&mut self, id: i64, epoch: u64) -> Result<()> {
         self.request(
             Kind::Thumbnail(id, epoch),
             |c, done| {
-                c.art_library.as_ref().expect("artwork catalog").thumbnail(c.core(), id, done)
+                c.artwork.library.as_ref().expect("artwork catalog").thumbnail(c.core(), id, done)
             },
             Payload::Image,
         )?;

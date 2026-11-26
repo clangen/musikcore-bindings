@@ -343,18 +343,18 @@ impl Dialogs {
                                 ..
                             } => {
                                 ui.label("Playlist");
-                                if catalog.playlists.is_empty() {
+                                if catalog.browse.playlists.is_empty() {
                                     ui.label("Create a playlist first.");
                                 } else {
                                     if selected.is_none() {
-                                        *selected = Some(catalog.playlists[0].id.as_raw());
+                                        *selected = Some(catalog.browse.playlists[0].id.as_raw());
                                     }
                                     egui::ComboBox::from_id_salt("playlist-target")
                                         .selected_text(selected.map_or_else(String::new, |id| {
                                             catalog.playlist_name(id)
                                         }))
                                         .show_ui(ui, |ui| {
-                                            for playlist in &catalog.playlists {
+                                            for playlist in &catalog.browse.playlists {
                                                 ui.selectable_value(
                                                     selected,
                                                     Some(playlist.id.as_raw()),

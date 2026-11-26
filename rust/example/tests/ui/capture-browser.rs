@@ -12,16 +12,16 @@ impl Browser {
             let server = crate::settings::Server::load()?.ok_or("No saved remote for capture")?;
             self.catalog.connect(&server)?;
             self.capture_wait(ctx, |c| {
-                c.using_remote && !c.searching && !c.facets_loading() && c.row(0).is_some()
+                c.using_remote && !c.browse.searching && !c.facets_loading() && c.row(0).is_some()
             })?;
             self.dialogs.open = None;
         }
         match view.as_str() {
             "search" => {
-                self.catalog.filter = "Artist 002".into();
+                self.catalog.browse.filter = "Artist 002".into();
                 self.catalog.refresh()?;
                 self.capture_wait(ctx, |c| {
-                    !c.searching && !c.facets_loading() && c.row(0).is_some()
+                    !c.browse.searching && !c.facets_loading() && c.row(0).is_some()
                 })?;
             }
             "playing" | "selected-playing" | "queue" | "remote-playing" => {
@@ -39,16 +39,16 @@ impl Browser {
                 }
             }
             "facets" => {
-                self.capture_wait(ctx, |c| !c.searching && !c.facets_loading())?;
+                self.capture_wait(ctx, |c| !c.browse.searching && !c.facets_loading())?;
                 for field in [0, 1, 2] {
-                    let choice = self.catalog.facets[field]
+                    let choice = self.catalog.browse.facets[field]
                         .choices
                         .first()
                         .ok_or("Missing fixture category")?
                         .clone();
                     self.catalog.select_facet(field, Some(choice));
                     self.catalog.refresh()?;
-                    self.capture_wait(ctx, |c| !c.searching && !c.facets_loading())?;
+                    self.capture_wait(ctx, |c| !c.browse.searching && !c.facets_loading())?;
                 }
             }
             "folders" => self.dialogs.folders(),
