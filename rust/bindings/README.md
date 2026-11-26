@@ -154,7 +154,7 @@ caches, credentials, and artwork textures stay in the example.
 
 ## Build, docs, and checks
 
-By default build.rs reads `../sdk`, staged by `../script/stage-sdk-macos.js`.
+By default build.rs reads `../sdk`, staged by `../script/build.js` or musikcube?s `build-and-stage-sdk.js`.
 Set `MUSIKCORE_SDK` to choose another prefix. Generated declarations and native
 artifacts stay outside version control. On macOS an executable reads
 `DEP_MUSIKCORE_RUNTIME_DIR` in its build.rs to add a development rpath; see the

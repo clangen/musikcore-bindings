@@ -84,14 +84,15 @@ function parseOptions(args) {
     };
     for (let index = 0; index < args.length; ++index) {
         const option = args[index];
-        if (option === '--zig' || option === '--stage-only') {
+        if (option === '--zig' || option === '--stage-only' || option === '--stage-bin') {
             if (option === '--zig') options.zig = true;
-            else options.stageOnly = true;
+            else if (option === '--stage-only') options.stageOnly = true;
+            else options.stageBin = true;
             continue;
         }
         const value = args[++index];
         if (!['--sdk', '--output', '--max-glibc'].includes(option) || !value || value.startsWith('--')) {
-            throw new Error('Usage: node script/archive-release.js [--sdk PREFIX] [--output DIRECTORY] [--stage-only] [--zig] [--max-glibc VERSION]');
+            throw new Error('Usage: node script/archive-release.js [--sdk PREFIX] [--output DIRECTORY] [--stage-only [--stage-bin]] [--zig] [--max-glibc VERSION]');
         }
         if (option === '--max-glibc') {
             if (!versionPattern.test(value)) throw new Error('--max-glibc expects a version such as 2.34');
@@ -99,6 +100,9 @@ function parseOptions(args) {
         } else {
             options[option.slice(2)] = path.resolve(value);
         }
+    }
+    if (options.stageBin && !options.stageOnly) {
+        throw new Error('--stage-bin requires --stage-only');
     }
     return options;
 }
@@ -142,8 +146,8 @@ async function main(args) {
     const version = metadata.packages.find(package_ => package_.name === 'musikcube').version;
     const name = `musikcube-${version}-${plan.name}-${process.arch}`;
     const stageRoot = path.join(workspace, 'build', 'package-stage');
-    const stage = path.resolve(stageRoot, name);
-    if (path.dirname(stage) !== stageRoot) {
+    const stage = options.stageBin ? path.join(workspace, 'bin') : path.resolve(stageRoot, name);
+    if (!options.stageBin && path.dirname(stage) !== stageRoot) {
         throw new Error(`Invalid package directory: ${stage}`);
     }
     const cargoEnv = {};

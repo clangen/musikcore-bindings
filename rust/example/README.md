@@ -5,21 +5,21 @@ prototype's compact Gruvbox layout and interaction model.
 
 ## Build and run on macOS
 
-From `rust/`, `node script/build.js` stages the SDK and builds the release app.
+From `rust/`, `node script/build.js` stages the SDK and builds the release app. Add `--clean` to rebuild the native SDK from clean objects.
 
 Install Rust with `brew install rust` and the Xcode Command Line Tools. The
-sibling `../../../musikcube` checkout needs its native vendor libraries built.
+sibling `../../musikcube` checkout needs its native vendor libraries built.
 
 ```sh
-node ../script/stage-sdk-macos.js
+node script/stage-musikcore-sdk.js
 cargo run --locked
 ```
 
 Close the app before restaging the SDK. The staging helper builds a Release
-runtime under the core checkout's `build/egui-sdk-release`, audits its runtime
+runtime under the core checkout's `build/sdk-macos`, audits its runtime
 dependencies, and installs headers, shared libraries, and plugins into the
-ignored workspace `../sdk/` directory. It includes CoreAudio, Null output, and
-PortAudio when available. Diagnostics are in `../build/sdk-stage.log`.
+ignored workspace `sdk/` directory. It includes CoreAudio, Null output, and
+PortAudio when available. Diagnostics are in the core checkout under `build/sdk-macos/sdk-stage.log`.
 Set `MUSIKCUBE_SOURCE` to use a different core checkout, or `MUSIKCORE_SDK` to
 build against another installed SDK. Rebuild after moving that SDK.
 
@@ -46,7 +46,7 @@ rebuild and stage the SDK and build the release frontend with:
 node script/build.js
 ```
 
-The executable is `build/cargo/release/musikcube`. The sibling checkout's
+The staged executable is `bin/musikcube`. The sibling checkout's
 `vendor` symlink must point to its `vendor-x86_64-zig-glibc2.28` directory.
 Close the app before restaging its SDK. To stage an existing core build manually:
 
@@ -63,7 +63,7 @@ For an out-of-tree core build, pass its build directory to both
 
 ## Build and run on Windows
 
-From `rust/`, run `node script/build.js` in a VS 2026 Developer PowerShell to stage the SDK (including MilkDrop) and build the release app.
+From `rust/`, run `node script/build.js` in a VS 2026 Developer PowerShell to stage the SDK and build the release app at `bin/musikcube.exe`.
 
 Follow the [Windows x64 SDK setup](../../README.md#native-windows-x64-setup).
 The Windows loader resolves `musikcore.dll` before startup. For development,

@@ -13,6 +13,7 @@ use std::{
 };
 
 /* drive completions without an executor, with a bound for broken callbacks. */
+#[track_caller]
 fn until(context: &Context, ready: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !ready() {
@@ -314,7 +315,8 @@ fn exercise(profile: &Path) {
             if indexer.take_events().iter().any(|e| matches!(e, IndexerEvent::Finished(_))) {
                 *finished.borrow_mut() = true;
             }
-            *finished.borrow()
+            /* another queued scan may already be running when a finished event arrives. */
+            *finished.borrow() && indexer.state().unwrap() == IndexerState::Idle
         });
         assert_eq!(indexer.state().unwrap(), IndexerState::Idle);
         indexer.cancel().unwrap();
@@ -322,6 +324,10 @@ fn exercise(profile: &Path) {
     drop(context.indexer().unwrap());
     let library = context.library().unwrap();
     source_scopes(&context, &library);
+    /* removable media may add tracks independently of this test's file fixture. */
+    let sources = receive(&context, |done| library.sources(&context, done)).unwrap();
+    let files = sources.iter().find(|source| source.id.as_raw() == 0).unwrap();
+    library.set_scope(&LibraryScope { sources: Some(vec![files.id.clone()]) }).unwrap();
     let tracks =
         receive(&context, |done| library.search(&context, Search::default(), done)).unwrap();
     assert_eq!(tracks.len(), 1);
@@ -497,6 +503,9 @@ fn exercise(profile: &Path) {
         RemoteState::Connected
     );
     let remote_library = remote.library().unwrap();
+    let remote_sources = receive(&context, |done| remote_library.sources(&context, done)).unwrap();
+    let remote_files = remote_sources.iter().find(|source| source.id.as_raw() == 0).unwrap();
+    remote_library.set_scope(&LibraryScope { sources: Some(vec![remote_files.id.clone()]) }).unwrap();
     let remote_tracks =
         receive(&context, |done| remote_library.search(&context, Search::default(), done)).unwrap();
     assert_eq!(remote_tracks.len(), 1);

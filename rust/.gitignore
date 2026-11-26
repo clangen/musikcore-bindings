@@ -1,5 +1,6 @@
 # native SDK, Cargo output, logs, fixtures, caches, and local profiles
 /sdk/
 /build/
+/bin/
 /example/build/
 /bindings/build/

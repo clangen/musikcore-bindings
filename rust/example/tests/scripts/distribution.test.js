@@ -85,6 +85,8 @@ test('invalid options fail instead of silently selecting another SDK', () => {
     assert.equal(parseOptions(['--max-glibc', '2.28']).maxGlibc, '2.28');
     assert.equal(parseOptions(['--zig', '--max-glibc', '2.28']).zig, true);
     assert.equal(parseOptions(['--stage-only']).stageOnly, true);
+    assert.equal(parseOptions(['--stage-only', '--stage-bin']).stageBin, true);
+    assert.throws(() => parseOptions(['--stage-bin']), /requires --stage-only/);
     assert.throws(() => parseOptions(['--max-glibc', 'latest']), /expects a version/);
 });
 

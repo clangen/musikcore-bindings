@@ -23,7 +23,7 @@ with vendor libraries built are required. Test audio generation also uses ffmpeg
 
 ```sh
 cd rust
-node script/stage-sdk-macos.js
+node script/stage-musikcore-sdk.js
 cargo run --locked --release -p musikcube
 ```
 
@@ -38,21 +38,19 @@ Use the x64 MSVC Rust toolchain, Visual Studio C++ build tools, and x64
 libclang for bindgen. In a Visual Studio Developer PowerShell, point
 `LIBCLANG_PATH` at the folder containing `libclang.dll` if bindgen cannot find it.
 
-From `rust/`, use sibling `musikcube` and `milkdrop2-musikcube` checkouts.
-The core checkout needs its Windows vendor libraries. The SDK build includes
-MilkDrop, its presets, and its DirectX runtime DLLs.
+From `rust/`, use a sibling `musikcube` checkout with its Windows vendor
+libraries built. The SDK build includes projectM and its presets.
 
 ```powershell
-.\script\Build-WindowsSdk.ps1
-node script/archive-release.js --sdk sdk --stage-only
-.\build\package-stage\musikcube-0.1.0-windows-x64\musikcube.exe
+node script/build.js
+.\bin\musikcube.exe
 ```
 
 You can also set `MUSIKCORE_SDK` to an existing installed Windows SDK,
 such as `../dotnet/sdk`, containing `include/`, `lib/musikcore.lib`, and
 `bin/musikcore.dll` with the vendor DLLs and plugins. Pass its location to
-`--sdk` when staging. Open the staged executable directly in Explorer. The
-Cargo output folder contains the executable without its runtime DLLs.
+`--sdk` when using `archive-release.js`. Open the staged executable directly
+in Explorer; `script/build.js` places its runtime DLLs beside it in `bin/`.
 Set `APPDATA` to an isolated directory to test without using your normal
 library.
 
