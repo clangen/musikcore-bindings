@@ -45,7 +45,11 @@ impl Driver {
                 events,
                 ..Default::default()
             },
-            |ui| self.app.render(ui),
+            |ui| {
+                let mut frame = eframe::Frame::_new_kittest();
+                eframe::App::logic(&mut self.app, ui.ctx(), &mut frame);
+                eframe::App::ui(&mut self.app, ui, &mut frame);
+            },
         );
     }
     /* inspect the actual panel outline rather than a separately computed color. */
@@ -331,6 +335,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     })?;
     assert!(d.text("Genres").is_none());
     println!("ok: context menu actions and queue layout");
+    hidden_playback_checks(&mut d)?;
     let before = d.app.catalog.ids().to_vec();
     let first_title = d.app.catalog.row(0).unwrap().title.clone();
     let third_title = d.app.catalog.row(2).unwrap().title.clone();
@@ -700,6 +705,54 @@ fn playlist_drop_checks(d: &mut Driver) -> Result<()> {
     })?;
     println!(
         "ok: incompatible source drops are rejected during hover; matching and global drops succeed"
+    );
+    Ok(())
+}
+
+/* a minimized viewport runs App::logic without App::ui. a real SDK completion
+must be able to deliver an owner-thread playback command in that path. */
+fn hidden_playback_checks(d: &mut Driver) -> Result<()> {
+    let expected = d.app.catalog.ids()[0];
+    d.app.catalog.control(::musikcore::PlaybackCommand::SeekTo(Duration::ZERO))?;
+    let library = d.app.catalog.core().library().map_err(|e| e.to_string())?;
+    let mut playback = d.app.catalog.core().playback().map_err(|e| e.to_string())?;
+    let completed = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let reply = completed.clone();
+    let request = library
+        .sources(d.app.catalog.core(), move |result| {
+            *reply.borrow_mut() =
+                Some(result.and_then(|_| playback.control(::musikcore::PlaybackCommand::Previous)));
+        })
+        .map_err(|e| e.to_string())?;
+    let mut input = egui::RawInput {
+        focused: false,
+        ..Default::default()
+    };
+    let root = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+    root.minimized = Some(true);
+    root.occluded = Some(true);
+    let passes = d.ctx.cumulative_pass_nr();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut frame = eframe::Frame::_new_kittest();
+    loop {
+        let _ = d.ctx.run_logic(&input, |ctx| eframe::App::logic(&mut d.app, ctx, &mut frame));
+        if request.is_finished() && d.app.catalog.playing.id == expected {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("Minimized App::logic did not dispatch the queued playback command.".into());
+        }
+        std::thread::park_timeout(Duration::from_millis(2));
+    }
+    completed
+        .borrow_mut()
+        .take()
+        .ok_or("Hidden callback was not delivered")?
+        .map_err(|e| e.to_string())?;
+    assert_eq!(d.ctx.cumulative_pass_nr(), passes, "hidden playback must not draw a frame");
+    d.frame(vec![]);
+    println!(
+        "ok: minimized application logic dispatches SDK callbacks and previous-track control without drawing"
     );
     Ok(())
 }

@@ -69,14 +69,16 @@ impl PlayerWindow {
 }
 
 impl eframe::App for PlayerWindow {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Err(error) = self.musikcore.dispatch() {
             self.error = Some(error);
         }
         if let Some(snapshot) = self.musikcore.notification() {
             self.snapshot = snapshot;
         }
+    }
 
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_space(12.0);
             ui.heading(RichText::new("musikcube").size(36.0));

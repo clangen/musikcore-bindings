@@ -1534,6 +1534,14 @@ impl Browser {
     }
 }
 impl eframe::App for Browser {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        /* minimized windows do not draw. dispatch native commands here so
+        media keys and completions are handled on the owner thread. */
+        let result = self.catalog.dispatch(ctx);
+        self.catalog.action(result);
+        self.dialogs.poll(&mut self.catalog, ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.render(ui);
     }
@@ -1541,9 +1549,6 @@ impl eframe::App for Browser {
 impl Browser {
     pub(crate) fn render(&mut self, ui: &mut Ui) {
         ui.set_style(ui.ctx().style_of(egui::Theme::Dark));
-        let result = self.catalog.dispatch(ui.ctx());
-        self.catalog.action(result);
-        self.dialogs.poll(&mut self.catalog, ui.ctx());
         self.choosing_remote &= matches!(self.dialogs.open, Some(Editor::Remote { .. }));
         if self.catalog.browse.source_changed {
             self.catalog.browse.source_changed = false;

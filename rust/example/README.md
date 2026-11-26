@@ -82,6 +82,7 @@ default.
   Clearing search by itself keeps the selected categories.
 - Click selects a track. Double click or Enter plays it. Arrow keys navigate
   the focused track list. Command/Ctrl+F focuses search.
+  Global media controls continue to work while the window is minimized or hidden.
 - Command/Ctrl+Plus (or Equals) and Minus scale the whole interface;
   Command/Ctrl+0 restores its original size.
 - Olive marks selection. Yellow marks the playing track and its categories.
