@@ -2,6 +2,7 @@
 all staging and archives stay under build/ unless --output selects another
 archive directory. this packages files locally; it never publishes a release. */
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { auditLinuxRuntime, versionPattern } = require('./audit-linux-runtime');
@@ -127,11 +128,38 @@ async function main(args) {
     fs.mkdirSync(path.dirname(log), { recursive: true });
     fs.writeFileSync(log, '');
 
+    /* a shell may not include rustup's bin directory, and a locally staged
+    toolchain needs its own homes to find the matching compiler. */
+    const toolchainEnv = {};
+    const cargoName = process.platform === 'win32' ? 'cargo.exe' : 'cargo';
+    const localCargo = path.join(workspace, 'build', 'tooling', 'cargo');
+    const localRustup = path.join(workspace, 'build', 'tooling', 'rustup');
+    const localBin = path.join(localCargo, 'bin');
+    const userBin = path.join(process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'), 'bin');
+    let cargo = 'cargo';
+    const available = spawnSync(cargo, ['--version'], { encoding: 'utf8' });
+    if (available.error?.code === 'ENOENT') {
+        if (fs.existsSync(path.join(userBin, cargoName))) {
+            cargo = path.join(userBin, cargoName);
+        } else if (fs.existsSync(path.join(localBin, cargoName)) && fs.existsSync(localRustup)) {
+            cargo = path.join(localBin, cargoName);
+            toolchainEnv.CARGO_HOME = localCargo;
+            toolchainEnv.RUSTUP_HOME = localRustup;
+            toolchainEnv.PATH = `${localBin}${path.delimiter}${process.env.PATH || ''}`;
+        } else {
+            throw new Error('Cargo was not found. Install Rust with rustup, then restart the terminal.');
+        }
+    }
+    const localClang = path.join(workspace, 'build', 'tooling', 'libclang', 'runtimes', 'win-x64', 'native');
+    if (process.platform === 'win32' && !process.env.LIBCLANG_PATH && fs.existsSync(path.join(localClang, 'libclang.dll'))) {
+        toolchainEnv.LIBCLANG_PATH = localClang;
+    }
+
     /* retain compiler/loader diagnostics without flooding successful builds. */
     function run(command, arguments_, extraEnv = {}) {
         const result = spawnSync(command, arguments_, {
             cwd: workspace,
-            env: { ...process.env, MUSIKCORE_SDK: options.sdk, ...extraEnv },
+            env: { ...process.env, ...toolchainEnv, MUSIKCORE_SDK: options.sdk, ...extraEnv },
             encoding: 'utf8',
             maxBuffer: 64 * 1024 * 1024,
         });
@@ -142,7 +170,7 @@ async function main(args) {
         return result.stdout;
     }
 
-    const metadata = JSON.parse(run('cargo', ['metadata', '--locked', '--no-deps', '--format-version=1']));
+    const metadata = JSON.parse(run(cargo, ['metadata', '--locked', '--no-deps', '--format-version=1']));
     const version = metadata.packages.find(package_ => package_.name === 'musikcube').version;
     const name = `musikcube-${version}-${plan.name}-${process.arch}`;
     const stageRoot = path.join(workspace, 'build', 'package-stage');
@@ -160,7 +188,7 @@ async function main(args) {
     }
 
     console.log('Building stripped release frontend...');
-    const messages = run('cargo', ['build', '--locked', '--release', '-p', 'musikcube',
+    const messages = run(cargo, ['build', '--locked', '--release', '-p', 'musikcube',
         '--config', 'profile.release.strip="symbols"', '--message-format=json-render-diagnostics'], cargoEnv);
     const artifact = messages.split('\n').filter(Boolean).map(line => JSON.parse(line))
         .find(message => message.reason === 'compiler-artifact' && message.target.name === 'musikcube' && message.executable);
