@@ -3,6 +3,21 @@
 Language bindings and runnable examples for musikcore's public C API. The Rust
 API is experimental, with safe wrappers, raw interoperability, and native tests.
 
+## Build all bindings and examples
+
+From the repository root, run `node build.js`. This builds and stages the sibling
+`musikcube` SDK once, then builds the Rust, .NET, and C++ examples against it.
+The WinUI and WTL examples require Windows. The Windows build also requires the
+Visual Studio C++ tools with ATL, the .NET SDK, the x64 MSVC Rust toolchain,
+libclang, and a WTL checkout at `cpp/wtl/build-deps/wtl` (or `WTL_ROOT`).
+
+To use an existing installed SDK, run `node build.js --sdk C:/path/to/sdk` or
+set `MUSIKCORE_SDK`. Each language can also be built separately with
+`node rust/script/build.js`, `node dotnet/script/build.js`, or
+`node cpp/script/build.js`. The .NET and C++ scripts use `rust/sdk` by default;
+pass `--sdk <path>` or set `MUSIKCORE_SDK` to choose another SDK. The Rust
+script builds the sibling core when no SDK is specified.
+
 ```text
 rust/
   bindings/    musikcore library crate: generated C declarations and idiomatic safe APIs

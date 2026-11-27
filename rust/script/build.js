@@ -4,10 +4,19 @@ const { join, resolve } = require('node:path');
 
 const workspace = resolve(__dirname, '..');
 const source = resolve(process.env.MUSIKCUBE_SOURCE || join(workspace, '../../musikcube'));
-const sdk = join(workspace, 'sdk');
 const args = process.argv.slice(2);
-if (args.length > 1 || (args.length === 1 && args[0] !== '--clean')) {
-  console.error('Usage: node script/build.js [--clean]');
+let sdk = process.env.MUSIKCORE_SDK ? resolve(process.env.MUSIKCORE_SDK) : null;
+let clean = false;
+for (let i = 0; i < args.length; ++i) {
+  if (args[i] === '--clean') clean = true;
+  else if (args[i] === '--sdk' && args[i + 1] && !args[i + 1].startsWith('--')) sdk = resolve(args[++i]);
+  else {
+    console.error('Usage: node script/build.js [--clean] [--sdk <path>]');
+    process.exit(1);
+  }
+}
+if (clean && sdk) {
+  console.error('--clean cannot be used with an existing SDK');
   process.exit(1);
 }
 
@@ -19,7 +28,10 @@ function run(program, args, env = process.env) {
 }
 
 try {
-  run(process.execPath, [join(source, 'script/build-and-stage-sdk.js'), `--output=${sdk}`, ...args]);
+  if (!sdk) {
+    sdk = join(workspace, 'sdk');
+    run(process.execPath, [join(source, 'script/build-and-stage-sdk.js'), `--output=${sdk}`, ...(clean ? ['--clean'] : [])]);
+  }
   run(process.execPath, [join(__dirname, 'archive-release.js'), '--sdk', sdk, '--stage-only', '--stage-bin']);
   const executable = process.platform === 'win32' ? 'musikcube.exe' : 'musikcube';
   console.log(`SDK: ${sdk}\nApp: ${join(workspace, 'bin', executable)}`);
