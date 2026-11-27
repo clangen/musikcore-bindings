@@ -44,7 +44,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     drop((metadata, audio));
     let password = format!("fixture-{}-{}", std::process::id(), metadata_port);
     const SERVER_ID: &str = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
-    use ::musikcore::PreferenceValue::{Boolean, Integer, Text};
+    use ::musikcore::SettingValue::{Boolean, Integer, Text};
     {
         let mut plugins = c.core().plugins();
         for (key, value) in [

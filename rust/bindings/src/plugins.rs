@@ -1,5 +1,5 @@
 use crate::{
-    Context, PreferenceValue, Result,
+    Context, Result, SettingValue,
     error::{check, owned, text},
     ffi,
     library::slice,
@@ -23,10 +23,10 @@ pub struct PluginInfo {
 /// One plugin setting, with its current value and editing constraints.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginSetting {
-    /// Metadata or preference key.
+    /// Metadata or setting key.
     pub key: String,
     /// Current value, using the declared type.
-    pub value: PreferenceValue,
+    pub value: SettingValue,
     /// Inclusive lower numeric limit.
     pub minimum: f64,
     /// Inclusive upper numeric limit.
@@ -66,7 +66,7 @@ unsafe extern "C" fn setting(data: *mut c_void, value: *const ffi::mc_plugin_set
         let row = (|| unsafe {
             Ok(PluginSetting {
                 key: owned(value.key)?,
-                value: PreferenceValue::from_raw(&value.value)?,
+                value: SettingValue::from_raw(&value.value)?,
                 minimum: value.minimum,
                 maximum: value.maximum,
                 precision: value.precision,
@@ -130,12 +130,12 @@ impl Plugins<'_> {
         out
     }
     /// Validate and persist one setting using the plugin's declared schema.
-    pub fn write_setting(&mut self, id: &str, key: &str, value: PreferenceValue) -> Result<()> {
+    pub fn write_setting(&mut self, id: &str, key: &str, value: SettingValue) -> Result<()> {
         self.context.ensure_running()?;
 
         let id = text(id)?;
 
-        let entry = ffi::mc_preference_entry {
+        let entry = ffi::mc_setting_entry {
             key: text(key)?,
             value: value.raw()?,
         };
@@ -143,14 +143,14 @@ impl Plugins<'_> {
     }
 
     /// Validate and save several settings together. No values are saved if validation fails.
-    pub fn write_settings(&mut self, id: &str, settings: &[(&str, PreferenceValue)]) -> Result<()> {
+    pub fn write_settings(&mut self, id: &str, settings: &[(&str, SettingValue)]) -> Result<()> {
         self.context.ensure_running()?;
 
         let id = text(id)?;
         let entries = settings
             .iter()
             .map(|(key, value)| {
-                Ok(ffi::mc_preference_entry {
+                Ok(ffi::mc_setting_entry {
                     key: text(key)?,
                     value: value.raw()?,
                 })

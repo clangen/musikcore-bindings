@@ -9,7 +9,7 @@ pub mod ffi {
 
 mod context;
 mod keys;
-pub use keys::{TrackField, preference_keys, track_fields};
+pub use keys::{TrackField, setting_keys, track_fields};
 mod subscriptions;
 pub use subscriptions::{EventSource, Subscription};
 mod equalizer;
@@ -23,9 +23,9 @@ mod output;
 mod playback;
 mod player;
 mod plugins;
-mod preferences;
 mod remote;
 mod resources;
+mod settings;
 mod status;
 
 pub use context::{Context, ContextBuilder, QueryLimits, Request, Services};
@@ -47,9 +47,9 @@ pub use playback::{
 };
 pub use player::{Player, PlayerSnapshot, PlayerState};
 pub use plugins::{PluginInfo, PluginSetting, Plugins};
-pub use preferences::{PreferenceKey, PreferenceScope, PreferenceValue, Preferences};
 pub use remote::{RemoteOptions, RemoteSession, RemoteState};
 pub use resources::{Locale, PathKind, SPECTRUM_BINS, Spectrum, Visualizers};
+pub use settings::{SettingKey, SettingScope, SettingValue, Settings};
 pub use status::{LibraryConnection, LibraryConnectionError, LibraryStatus, SelectedLibrary};
 
 /// C ABI version used to generate this binding. Context creation requests it

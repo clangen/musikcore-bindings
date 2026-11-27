@@ -340,7 +340,7 @@ internal sealed class Core : IDisposable
         }
     }
 
-    internal void WriteSetting(string pluginId, string key, PreferenceValue value) =>
+    internal void WriteSetting(string pluginId, string key, SettingValue value) =>
         musikcore.SetPluginSetting(pluginId, key, value);
 
     public void Dispose()

@@ -63,7 +63,7 @@ fn server_settings_round_trip() {
             .start_local(true)
             .build()
             .unwrap();
-        use musikcore::PreferenceValue::{Boolean, Integer, Text};
+        use musikcore::SettingValue::{Boolean, Integer, Text};
         const SERVER_ID: &str = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
         let mut plugins = context.plugins();
         let values = [
@@ -245,40 +245,40 @@ fn exercise(profile: &Path) {
     );
 
     /* union variants round-trip and invalid batches leave prior values intact. */
-    let mut preferences = context.preferences(PreferenceScope::Session);
+    let mut settings = context.settings(SettingScope::Session);
     let entries = [
-        ("rust_bool", PreferenceValue::Boolean(true)),
-        ("rust_int", PreferenceValue::Integer(-42)),
-        ("rust_number", PreferenceValue::Number(1.25)),
-        ("rust_text", PreferenceValue::Text("音楽 🎵".into())),
+        ("rust_bool", SettingValue::Boolean(true)),
+        ("rust_int", SettingValue::Integer(-42)),
+        ("rust_number", SettingValue::Number(1.25)),
+        ("rust_text", SettingValue::Text("音楽 🎵".into())),
     ];
-    preferences.write_custom(&entries).unwrap();
+    settings.write_custom(&entries).unwrap();
     for (key, value) in &entries {
-        assert_eq!(preferences.read_custom(key, value.clone()).unwrap(), *value);
+        assert_eq!(settings.read_custom(key, value.clone()).unwrap(), *value);
     }
-    assert!(preferences.keys().unwrap().contains(&"rust_text".to_owned()));
+    assert!(settings.keys().unwrap().contains(&"rust_text".to_owned()));
     assert!(
-        preferences
+        settings
             .write_custom(&[
-                ("rust_int", PreferenceValue::Integer(99)),
-                ("rust_number", PreferenceValue::Number(f64::NAN))
+                ("rust_int", SettingValue::Integer(99)),
+                ("rust_number", SettingValue::Number(f64::NAN))
             ])
             .is_err()
     );
     assert_eq!(
-        preferences.read_custom("rust_int", PreferenceValue::Integer(0)).unwrap(),
-        PreferenceValue::Integer(-42)
+        settings.read_custom("rust_int", SettingValue::Integer(0)).unwrap(),
+        SettingValue::Integer(-42)
     );
-    preferences.save().unwrap();
-    let threads = musikcore::preference_keys::INDEXER_THREAD_COUNT;
-    context.write_preference(threads, 3).unwrap();
-    assert_eq!(context.read_preference(threads, 1).unwrap(), 3);
+    settings.save().unwrap();
+    let threads = musikcore::setting_keys::INDEXER_THREAD_COUNT;
+    context.write_setting(threads, 3).unwrap();
+    assert_eq!(context.read_setting(threads, 1).unwrap(), 3);
     assert_eq!(
         context
-            .preferences(threads.scope())
-            .read_custom(threads.as_str(), PreferenceValue::Integer(1))
+            .settings(threads.scope())
+            .read_custom(threads.as_str(), SettingValue::Integer(1))
             .unwrap(),
-        PreferenceValue::Integer(3)
+        SettingValue::Integer(3)
     );
 
     /* plugin schemas copy callback-scoped data, and EQ rejects nonfinite gains. */
@@ -327,7 +327,11 @@ fn exercise(profile: &Path) {
     /* removable media may add tracks independently of this test's file fixture. */
     let sources = receive(&context, |done| library.sources(&context, done)).unwrap();
     let files = sources.iter().find(|source| source.id.as_raw() == 0).unwrap();
-    library.set_scope(&LibraryScope { sources: Some(vec![files.id.clone()]) }).unwrap();
+    library
+        .set_scope(&LibraryScope {
+            sources: Some(vec![files.id.clone()]),
+        })
+        .unwrap();
     let tracks =
         receive(&context, |done| library.search(&context, Search::default(), done)).unwrap();
     assert_eq!(tracks.len(), 1);
@@ -472,7 +476,7 @@ fn exercise(profile: &Path) {
     drop(audio);
     const SERVER_ID: &str = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
     {
-        use musikcore::PreferenceValue::{Boolean, Integer, Text};
+        use musikcore::SettingValue::{Boolean, Integer, Text};
         let mut plugins = context.plugins();
         /* an invalid later setting must not save an earlier change. */
         let before = plugins.settings(SERVER_ID).unwrap();
@@ -505,7 +509,11 @@ fn exercise(profile: &Path) {
     let remote_library = remote.library().unwrap();
     let remote_sources = receive(&context, |done| remote_library.sources(&context, done)).unwrap();
     let remote_files = remote_sources.iter().find(|source| source.id.as_raw() == 0).unwrap();
-    remote_library.set_scope(&LibraryScope { sources: Some(vec![remote_files.id.clone()]) }).unwrap();
+    remote_library
+        .set_scope(&LibraryScope {
+            sources: Some(vec![remote_files.id.clone()]),
+        })
+        .unwrap();
     let remote_tracks =
         receive(&context, |done| remote_library.search(&context, Search::default(), done)).unwrap();
     assert_eq!(remote_tracks.len(), 1);
@@ -532,14 +540,14 @@ fn exercise(profile: &Path) {
             .write_setting(
                 SERVER_ID,
                 "websocket_server_enabled",
-                musikcore::PreferenceValue::Boolean(false),
+                musikcore::SettingValue::Boolean(false),
             )
             .unwrap();
         plugins
             .write_setting(
                 SERVER_ID,
                 "http_server_enabled",
-                musikcore::PreferenceValue::Boolean(false),
+                musikcore::SettingValue::Boolean(false),
             )
             .unwrap();
         plugins.apply_settings(SERVER_ID).unwrap();

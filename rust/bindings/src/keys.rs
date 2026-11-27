@@ -33,102 +33,102 @@ const fn key(bytes: &[u8]) -> &str {
     }
 }
 
-/// Keys understood by the native preference stores.
-pub mod preference_keys {
+/// Keys understood by the native setting stores.
+pub mod setting_keys {
     use super::{ffi, key};
-    use crate::PreferenceKey;
+    use crate::SettingKey;
 
     /// Key for async track list queries.
-    pub const ASYNC_TRACK_LIST_QUERIES: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_ASYNC_TRACK_LIST_QUERIES));
+    pub const ASYNC_TRACK_LIST_QUERIES: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_ASYNC_TRACK_LIST_QUERIES));
 
     /// Key for auddio api token.
-    pub const AUDDIO_API_TOKEN: PreferenceKey<String> =
-        PreferenceKey::text(key(ffi::MC_PREFERENCE_KEY_AUDDIO_API_TOKEN));
+    pub const AUDDIO_API_TOKEN: SettingKey<String> =
+        SettingKey::text(key(ffi::MC_SETTING_KEY_AUDDIO_API_TOKEN));
 
     /// Key for indexer log enabled.
-    pub const INDEXER_LOG_ENABLED: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_INDEXER_LOG_ENABLED));
+    pub const INDEXER_LOG_ENABLED: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_INDEXER_LOG_ENABLED));
 
     /// Key for indexer thread count.
-    pub const INDEXER_THREAD_COUNT: PreferenceKey<i32> =
-        PreferenceKey::integer(key(ffi::MC_PREFERENCE_KEY_INDEXER_THREAD_COUNT));
+    pub const INDEXER_THREAD_COUNT: SettingKey<i32> =
+        SettingKey::integer(key(ffi::MC_SETTING_KEY_INDEXER_THREAD_COUNT));
 
     /// Key for indexer transaction interval.
-    pub const INDEXER_TRANSACTION_INTERVAL: PreferenceKey<i32> =
-        PreferenceKey::integer(key(ffi::MC_PREFERENCE_KEY_INDEXER_TRANSACTION_INTERVAL));
+    pub const INDEXER_TRANSACTION_INTERVAL: SettingKey<i32> =
+        SettingKey::integer(key(ffi::MC_SETTING_KEY_INDEXER_TRANSACTION_INTERVAL));
 
     /// Key for playback track query timeout ms.
-    pub const PLAYBACK_TRACK_QUERY_TIMEOUT_MS: PreferenceKey<i32> =
-        PreferenceKey::integer(key(ffi::MC_PREFERENCE_KEY_PLAYBACK_TRACK_QUERY_TIMEOUT_MS));
+    pub const PLAYBACK_TRACK_QUERY_TIMEOUT_MS: SettingKey<i32> =
+        SettingKey::integer(key(ffi::MC_SETTING_KEY_PLAYBACK_TRACK_QUERY_TIMEOUT_MS));
 
     /// Key for remote library hostname.
-    pub const REMOTE_LIBRARY_HOSTNAME: PreferenceKey<String> =
-        PreferenceKey::text(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_HOSTNAME));
+    pub const REMOTE_LIBRARY_HOSTNAME: SettingKey<String> =
+        SettingKey::text(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_HOSTNAME));
 
     /// Key for remote library http port.
-    pub const REMOTE_LIBRARY_HTTP_PORT: PreferenceKey<i32> =
-        PreferenceKey::integer(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_HTTP_PORT));
+    pub const REMOTE_LIBRARY_HTTP_PORT: SettingKey<i32> =
+        SettingKey::integer(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_HTTP_PORT));
 
     /// Key for remote library http tls.
-    pub const REMOTE_LIBRARY_HTTP_TLS: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_HTTP_TLS));
+    pub const REMOTE_LIBRARY_HTTP_TLS: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_HTTP_TLS));
 
     /// Key for remote library ignore version mismatch.
-    pub const REMOTE_LIBRARY_IGNORE_VERSION_MISMATCH: PreferenceKey<i32> =
-        PreferenceKey::integer(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_IGNORE_VERSION_MISMATCH));
+    pub const REMOTE_LIBRARY_IGNORE_VERSION_MISMATCH: SettingKey<i32> =
+        SettingKey::integer(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_IGNORE_VERSION_MISMATCH));
 
     /// Key for remote library latency timeout ms.
-    pub const REMOTE_LIBRARY_LATENCY_TIMEOUT_MS: PreferenceKey<i32> =
-        PreferenceKey::integer(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_LATENCY_TIMEOUT_MS));
+    pub const REMOTE_LIBRARY_LATENCY_TIMEOUT_MS: SettingKey<i32> =
+        SettingKey::integer(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_LATENCY_TIMEOUT_MS));
 
     /// Key for remote library password.
-    pub const REMOTE_LIBRARY_PASSWORD: PreferenceKey<String> =
-        PreferenceKey::text(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_PASSWORD));
+    pub const REMOTE_LIBRARY_PASSWORD: SettingKey<String> =
+        SettingKey::text(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_PASSWORD));
 
     /// Key for remote library tls warning suppressed.
-    pub const REMOTE_LIBRARY_TLS_WARNING_SUPPRESSED: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_TLS_WARNING_SUPPRESSED));
+    pub const REMOTE_LIBRARY_TLS_WARNING_SUPPRESSED: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_TLS_WARNING_SUPPRESSED));
 
     /// Key for remote library transcoder bitrate.
-    pub const REMOTE_LIBRARY_TRANSCODER_BITRATE: PreferenceKey<i32> =
-        PreferenceKey::integer(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_TRANSCODER_BITRATE));
+    pub const REMOTE_LIBRARY_TRANSCODER_BITRATE: SettingKey<i32> =
+        SettingKey::integer(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_TRANSCODER_BITRATE));
 
     /// Key for remote library transcoder enabled.
-    pub const REMOTE_LIBRARY_TRANSCODER_ENABLED: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_TRANSCODER_ENABLED));
+    pub const REMOTE_LIBRARY_TRANSCODER_ENABLED: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_TRANSCODER_ENABLED));
 
     /// Key for remote library transcoder format.
-    pub const REMOTE_LIBRARY_TRANSCODER_FORMAT: PreferenceKey<String> =
-        PreferenceKey::text(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_TRANSCODER_FORMAT));
+    pub const REMOTE_LIBRARY_TRANSCODER_FORMAT: SettingKey<String> =
+        SettingKey::text(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_TRANSCODER_FORMAT));
 
     /// Key for remote library viewed.
-    pub const REMOTE_LIBRARY_VIEWED: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_VIEWED));
+    pub const REMOTE_LIBRARY_VIEWED: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_VIEWED));
 
     /// Key for remote library wss port.
-    pub const REMOTE_LIBRARY_WSS_PORT: PreferenceKey<i32> =
-        PreferenceKey::integer(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_WSS_PORT));
+    pub const REMOTE_LIBRARY_WSS_PORT: SettingKey<i32> =
+        SettingKey::integer(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_WSS_PORT));
 
     /// Key for remote library wss tls.
-    pub const REMOTE_LIBRARY_WSS_TLS: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_REMOTE_LIBRARY_WSS_TLS));
+    pub const REMOTE_LIBRARY_WSS_TLS: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_WSS_TLS));
 
     /// Key for remove missing files.
-    pub const REMOVE_MISSING_FILES: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_REMOVE_MISSING_FILES));
+    pub const REMOVE_MISSING_FILES: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_REMOVE_MISSING_FILES));
 
     /// Key for resume playback on startup.
-    pub const RESUME_PLAYBACK_ON_STARTUP: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_RESUME_PLAYBACK_ON_STARTUP));
+    pub const RESUME_PLAYBACK_ON_STARTUP: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_RESUME_PLAYBACK_ON_STARTUP));
 
     /// Key for save session on exit.
-    pub const SAVE_SESSION_ON_EXIT: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_SAVE_SESSION_ON_EXIT));
+    pub const SAVE_SESSION_ON_EXIT: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_SAVE_SESSION_ON_EXIT));
 
     /// Key for sync on startup.
-    pub const SYNC_ON_STARTUP: PreferenceKey<bool> =
-        PreferenceKey::boolean(key(ffi::MC_PREFERENCE_KEY_SYNC_ON_STARTUP));
+    pub const SYNC_ON_STARTUP: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_SYNC_ON_STARTUP));
 }
 
 /// Built-in metadata keys. Catalogs can also expose additional tag keys.

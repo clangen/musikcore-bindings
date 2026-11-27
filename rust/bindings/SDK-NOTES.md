@@ -15,7 +15,7 @@
   context shutdown retire queued callbacks. The Rust adapter uses this surface.
 - **Local-only startup.** `MC_CONTEXT_START_LOCAL` now defers the managed default
   remote connection until selection or explicit reconnect, preserving saved
-  preferences. No client suppression of the default endpoint is required.
+  settings. No client suppression of the default endpoint is required.
 - **Reusable scan cancellation.** `mc_indexer_cancel` stops an active scan
   cooperatively, discards already queued scans, and permits later scheduling.
   `MC_INDEXER_CANCELLED` is distinct from successful completion. Processed changes
@@ -64,7 +64,7 @@ values, while page metadata and queue IDs retain zero-copy access. User callback
 and wakeup panics are contained until native code returns.
 
 The example uses the safe surface throughout. No musikcore C handles, callback
-trampolines, preference unions, or manual result destruction remain in the UI.
+trampolines, setting unions, or manual result destruction remain in the UI.
 Event and indexer handles keep weak runtime identities, allowing callers to store
 them beside their Context without self-references. Shutdown retires native
 registrations before their Rust storage can be released; retired handles cannot

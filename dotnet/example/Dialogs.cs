@@ -509,24 +509,24 @@ public sealed partial class MainWindow
         var panel = new StackPanel { Spacing = 9 };
         var enabled = new ToggleSwitch { Header = "Enabled", IsOn = plugin.Enabled };
         panel.Children.Add(enabled);
-        var entries = new List<(PluginSetting Setting, Func<PreferenceValue> Read)>();
+        var entries = new List<(PluginSetting Setting, Func<SettingValue> Read)>();
         foreach (var setting in core!.Settings(plugin.Id))
         {
             var label = setting.Key.Replace('_', ' ');
             switch (setting.Value)
             {
-                case PreferenceValue.Boolean flag:
+                case SettingValue.Boolean flag:
                 {
                     var toggle = new ToggleSwitch { Header = label, IsOn = flag.Value };
                     panel.Children.Add(toggle);
-                    entries.Add((setting, () => new PreferenceValue.Boolean(toggle.IsOn)));
+                    entries.Add((setting, () => new SettingValue.Boolean(toggle.IsOn)));
                     break;
                 }
-                case PreferenceValue.Integer:
-                case PreferenceValue.Number:
+                case SettingValue.Integer:
+                case SettingValue.Number:
                 {
-                    var initial = setting.Value is PreferenceValue.Integer integer
-                        ? integer.Value : ((PreferenceValue.Number)setting.Value).Value;
+                    var initial = setting.Value is SettingValue.Integer integer
+                        ? integer.Value : ((SettingValue.Number)setting.Value).Value;
                     var number = new NumberBox
                     {
                         Header = label, Minimum = setting.Minimum, Maximum = setting.Maximum,
@@ -534,24 +534,24 @@ public sealed partial class MainWindow
                         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
                     };
                     panel.Children.Add(number);
-                    entries.Add((setting, () => setting.Value is PreferenceValue.Integer
-                        ? new PreferenceValue.Integer(Convert.ToInt32(number.Value))
-                        : new PreferenceValue.Number(number.Value)));
+                    entries.Add((setting, () => setting.Value is SettingValue.Integer
+                        ? new SettingValue.Integer(Convert.ToInt32(number.Value))
+                        : new SettingValue.Number(number.Value)));
                     break;
                 }
-                case PreferenceValue.Text textValue:
+                case SettingValue.Text textValue:
                 {
                     if (setting.Choices.Count != 0)
                     {
                         var choice = new ComboBox { Header = label, ItemsSource = setting.Choices, SelectedItem = textValue.Value };
                         panel.Children.Add(choice);
-                        entries.Add((setting, () => new PreferenceValue.Text(choice.SelectedItem as string ?? textValue.Value)));
+                        entries.Add((setting, () => new SettingValue.Text(choice.SelectedItem as string ?? textValue.Value)));
                     }
                     else
                     {
                         var text = new TextBox { Header = label, Text = textValue.Value };
                         panel.Children.Add(text);
-                        entries.Add((setting, () => new PreferenceValue.Text(text.Text)));
+                        entries.Add((setting, () => new SettingValue.Text(text.Text)));
                     }
                     break;
                 }
@@ -572,7 +572,7 @@ public sealed partial class MainWindow
                 foreach (var entry in entries)
                 {
                     var value = entry.Read();
-                    if (!entry.Setting.AllowEmpty && value is PreferenceValue.Text { Value.Length: 0 })
+                    if (!entry.Setting.AllowEmpty && value is SettingValue.Text { Value.Length: 0 })
                     {
                         throw new InvalidOperationException($"{entry.Setting.Key} requires a value.");
                     }

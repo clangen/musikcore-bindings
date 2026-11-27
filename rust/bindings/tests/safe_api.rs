@@ -437,7 +437,7 @@ fn retired_event_view_does_not_unsubscribe_a_replacement_context() {
 fn builtin_keys_map_to_c_values_without_terminating_nul() {
     /* normal Rust string keys must not leak C's trailing NUL into requests. */
     assert_eq!(musikcore::track_fields::TITLE.as_str(), "title");
-    assert_eq!(musikcore::preference_keys::INDEXER_THREAD_COUNT.as_str(), "IndexerThreadCount");
+    assert_eq!(musikcore::setting_keys::INDEXER_THREAD_COUNT.as_str(), "IndexerThreadCount");
     assert_eq!(musikcore::runtime_abi_version(), musikcore::ABI_VERSION);
 }
 

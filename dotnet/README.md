@@ -9,7 +9,7 @@ The managed API covers the same subsystems as the Rust bindings:
 - Contexts, service selection, request cancellation, diagnostics, and dispatcher observers.
 - Local and remote catalog identities, retained search results, metadata pages, tracks and ratings, facets, artwork, and playlists.
 - Catalog playback, queue snapshots and edits, independent URI players, output configuration, and equalizer and replay gain settings.
-- Local indexing, preferences, plugins, server settings, paths, locales, visualizers, and spectrum.
+- Local indexing, settings, plugins, server settings, paths, locales, visualizers, and spectrum.
 - Lyrics and Last.fm requests, and typed synchronous event sources.
 
 The .NET API uses tasks with cancellation tokens, disposable handles, and managed
@@ -29,8 +29,8 @@ empty text.
 Use `Seek(TimeSpan)` for a playback position and `SetVolume(double)` for a
 fraction from zero to one. `CreatePlaylistAsync` and
 `ReplacePlaylistTracksAsync` name the two playlist operations. Built-in
-`PreferenceKeys` carry their value types. Use `GetCustomPreference` and
-`SetCustomPreferences` for application-defined keys.
+`SettingKeys` carry their value types. Use `GetCustomSetting` and
+`SetCustomSettings` for application-defined keys.
 
 ## Stage a fresh Windows SDK
 
@@ -87,6 +87,6 @@ The integration executable uses a fresh profile and generates its own WAV
 fixture. It exercises context rejection and affinity, Unicode indexing, retained
 results, playlist changes, authenticated loopback remote paging and disconnect,
 queue revisions, URI playback, spectrum, output and equalizer settings,
-preferences, diagnostics, and subscription lifetime. Windows x64 is the
+settings, diagnostics, and subscription lifetime. Windows x64 is the
 validated SDK configuration. Live lyrics and Last.fm accounts require external
 services and are outside the automated run.

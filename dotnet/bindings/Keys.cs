@@ -59,39 +59,39 @@ public static class TrackFields
     public static TrackField Directory { get; } = new("directory");
 }
 
-/// <summary>Built-in preference keys.</summary>
-public static class PreferenceKeys
+/// <summary>Built-in setting keys.</summary>
+public static class SettingKeys
 {
-    public static PreferenceKey<bool> AsyncTrackListQueries { get; } = Boolean("AsyncTrackListQueries");
-    public static PreferenceKey<string> AuddioApiToken { get; } = Text("AuddioApiToken");
-    public static PreferenceKey<bool> IndexerLogEnabled { get; } = Boolean("IndexerLogEnabled");
-    public static PreferenceKey<int> IndexerThreadCount { get; } = Integer("IndexerThreadCount");
-    public static PreferenceKey<int> IndexerTransactionInterval { get; } = Integer("IndexerTransactionInterval");
-    public static PreferenceKey<int> PlaybackTrackQueryTimeoutMs { get; } = Integer("PlaybackTrackQueryTimeoutMs");
-    public static PreferenceKey<string> RemoteLibraryHostname { get; } = Text("RemoteLibraryHostname");
-    public static PreferenceKey<int> RemoteLibraryHttpPort { get; } = Integer("RemoteLibraryHttpPort");
-    public static PreferenceKey<bool> RemoteLibraryHttpTls { get; } = Boolean("RemoteLibraryHttpTls");
-    public static PreferenceKey<int> RemoteLibraryIgnoreVersionMismatch { get; } = Integer("RemoteLibraryIgnoreVersionMismatch");
-    public static PreferenceKey<int> RemoteLibraryLatencyTimeoutMs { get; } = Integer("RemoteLibraryLatencyTimeoutMs");
-    public static PreferenceKey<string> RemoteLibraryPassword { get; } = Text("RemoteLibraryPassword");
-    public static PreferenceKey<bool> RemoteLibraryTlsWarningSuppressed { get; } = Boolean("RemoteLibraryTlsWarningSuppressed");
-    public static PreferenceKey<int> RemoteLibraryTranscoderBitrate { get; } = Integer("RemoteLibraryTranscoderBitrate");
-    public static PreferenceKey<bool> RemoteLibraryTranscoderEnabled { get; } = Boolean("RemoteLibraryTranscoderEnabled");
-    public static PreferenceKey<string> RemoteLibraryTranscoderFormat { get; } = Text("RemoteLibraryTranscoderFormat");
-    public static PreferenceKey<bool> RemoteLibraryViewed { get; } = Boolean("RemoteLibraryViewed");
-    public static PreferenceKey<int> RemoteLibraryWssPort { get; } = Integer("RemoteLibraryWssPort");
-    public static PreferenceKey<bool> RemoteLibraryWssTls { get; } = Boolean("RemoteLibraryWssTls");
-    public static PreferenceKey<bool> RemoveMissingFiles { get; } = Boolean("RemoveMissingFiles");
-    public static PreferenceKey<bool> ResumePlaybackOnStartup { get; } = Boolean("ResumePlaybackOnStartup");
-    public static PreferenceKey<bool> SaveSessionOnExit { get; } = Boolean("SaveSessionOnExit");
-    public static PreferenceKey<bool> SyncOnStartup { get; } = Boolean("SyncOnStartup");
+    public static SettingKey<bool> AsyncTrackListQueries { get; } = Boolean("AsyncTrackListQueries");
+    public static SettingKey<string> AuddioApiToken { get; } = Text("AuddioApiToken");
+    public static SettingKey<bool> IndexerLogEnabled { get; } = Boolean("IndexerLogEnabled");
+    public static SettingKey<int> IndexerThreadCount { get; } = Integer("IndexerThreadCount");
+    public static SettingKey<int> IndexerTransactionInterval { get; } = Integer("IndexerTransactionInterval");
+    public static SettingKey<int> PlaybackTrackQueryTimeoutMs { get; } = Integer("PlaybackTrackQueryTimeoutMs");
+    public static SettingKey<string> RemoteLibraryHostname { get; } = Text("RemoteLibraryHostname");
+    public static SettingKey<int> RemoteLibraryHttpPort { get; } = Integer("RemoteLibraryHttpPort");
+    public static SettingKey<bool> RemoteLibraryHttpTls { get; } = Boolean("RemoteLibraryHttpTls");
+    public static SettingKey<int> RemoteLibraryIgnoreVersionMismatch { get; } = Integer("RemoteLibraryIgnoreVersionMismatch");
+    public static SettingKey<int> RemoteLibraryLatencyTimeoutMs { get; } = Integer("RemoteLibraryLatencyTimeoutMs");
+    public static SettingKey<string> RemoteLibraryPassword { get; } = Text("RemoteLibraryPassword");
+    public static SettingKey<bool> RemoteLibraryTlsWarningSuppressed { get; } = Boolean("RemoteLibraryTlsWarningSuppressed");
+    public static SettingKey<int> RemoteLibraryTranscoderBitrate { get; } = Integer("RemoteLibraryTranscoderBitrate");
+    public static SettingKey<bool> RemoteLibraryTranscoderEnabled { get; } = Boolean("RemoteLibraryTranscoderEnabled");
+    public static SettingKey<string> RemoteLibraryTranscoderFormat { get; } = Text("RemoteLibraryTranscoderFormat");
+    public static SettingKey<bool> RemoteLibraryViewed { get; } = Boolean("RemoteLibraryViewed");
+    public static SettingKey<int> RemoteLibraryWssPort { get; } = Integer("RemoteLibraryWssPort");
+    public static SettingKey<bool> RemoteLibraryWssTls { get; } = Boolean("RemoteLibraryWssTls");
+    public static SettingKey<bool> RemoveMissingFiles { get; } = Boolean("RemoveMissingFiles");
+    public static SettingKey<bool> ResumePlaybackOnStartup { get; } = Boolean("ResumePlaybackOnStartup");
+    public static SettingKey<bool> SaveSessionOnExit { get; } = Boolean("SaveSessionOnExit");
+    public static SettingKey<bool> SyncOnStartup { get; } = Boolean("SyncOnStartup");
 
-    private static PreferenceKey<bool> Boolean(string name) =>
-        new(name, value => new PreferenceValue.Boolean(value), value => ((PreferenceValue.Boolean)value).Value);
+    private static SettingKey<bool> Boolean(string name) =>
+        new(name, value => new SettingValue.Boolean(value), value => ((SettingValue.Boolean)value).Value);
 
-    private static PreferenceKey<int> Integer(string name) =>
-        new(name, value => new PreferenceValue.Integer(value), value => ((PreferenceValue.Integer)value).Value);
+    private static SettingKey<int> Integer(string name) =>
+        new(name, value => new SettingValue.Integer(value), value => ((SettingValue.Integer)value).Value);
 
-    private static PreferenceKey<string> Text(string name) =>
-        new(name, value => new PreferenceValue.Text(value), value => ((PreferenceValue.Text)value).Value);
+    private static SettingKey<string> Text(string name) =>
+        new(name, value => new SettingValue.Text(value), value => ((SettingValue.Text)value).Value);
 }

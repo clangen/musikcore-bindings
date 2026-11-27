@@ -5,11 +5,11 @@ using static Musikcore.MusikcoreException;
 
 namespace Musikcore;
 
-/// <summary>Information about an installed plugin, including whether it is enabled in preferences.</summary>
+/// <summary>Information about an installed plugin, including whether it is enabled in settings.</summary>
 public sealed record PluginInfo(string Id, string Name, string Version, string Filename, bool Enabled);
 
 /// <summary>A plugin setting and the editing constraints declared by its schema.</summary>
-public sealed record PluginSetting(string Key, PreferenceValue Value, double Minimum, double Maximum,
+public sealed record PluginSetting(string Key, SettingValue Value, double Minimum, double Maximum,
     int Precision, IReadOnlyList<string> Choices, bool AllowEmpty);
 
 public sealed unsafe partial class Context
@@ -72,7 +72,7 @@ public sealed unsafe partial class Context
                         choices[i] = native->Choices[i].Decode() ?? "";
                     }
 
-                    settings.Add(new PluginSetting(native->Key.Decode() ?? "", DecodePreference(native->Value),
+                    settings.Add(new PluginSetting(native->Key.Decode() ?? "", DecodeSetting(native->Value),
                         native->Minimum, native->Maximum, native->Precision, Array.AsReadOnly(choices),
                         native->AllowEmpty != 0));
                 }
@@ -91,22 +91,22 @@ public sealed unsafe partial class Context
     }
 
     /// <summary>Validates and persists a setting declared by the plugin.</summary>
-    public void SetPluginSetting(string pluginId, string key, PreferenceValue value)
+    public void SetPluginSetting(string pluginId, string key, SettingValue value)
     {
         _ = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(pluginId);
         ArgumentException.ThrowIfNullOrEmpty(key);
         var id = AllocateUtf8(pluginId);
-        NativePreferenceEntry entry = default;
+        NativeSettingEntry entry = default;
         try
         {
             entry.Key = AllocateUtf8(key);
-            entry.Value = EncodePreference(value);
+            entry.Value = EncodeSetting(value);
             ThrowIfFailed(mc_plugin_write_setting(id, in entry));
         }
         finally
         {
-            FreePreference(entry.Value);
+            FreeSetting(entry.Value);
             Marshal.FreeCoTaskMem(entry.Key.Data);
             Marshal.FreeCoTaskMem(id.Data);
         }
@@ -129,7 +129,7 @@ internal static unsafe partial class Interop
     internal struct NativePluginSetting
     {
         internal StringView Key;
-        internal NativePreference Value;
+        internal NativeSetting Value;
         internal double Minimum;
         internal double Maximum;
         internal int Precision;
@@ -154,5 +154,5 @@ internal static unsafe partial class Interop
     internal static extern Status mc_plugin_read_settings(StringView id, ReadPluginSetting read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_write_setting(StringView id, in NativePreferenceEntry entry);
+    internal static extern Status mc_plugin_write_setting(StringView id, in NativeSettingEntry entry);
 }

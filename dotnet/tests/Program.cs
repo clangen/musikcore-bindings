@@ -108,34 +108,34 @@ static void Run(string[] args)
         }
 
         Require(schemas > 0, "The installed runtime must provide at least one plugin settings schema.");
-        var marker = new PreferenceValue.Text("Écouter");
-        var preferences = new Dictionary<string, PreferenceValue>
+        var marker = new SettingValue.Text("Écouter");
+        var settings = new Dictionary<string, SettingValue>
         {
             ["DotnetSmoke"] = marker,
-            ["DotnetFlag"] = new PreferenceValue.Boolean(true),
-            ["DotnetInteger"] = new PreferenceValue.Integer(-42),
-            ["DotnetNumber"] = new PreferenceValue.Number(3.5)
+            ["DotnetFlag"] = new SettingValue.Boolean(true),
+            ["DotnetInteger"] = new SettingValue.Integer(-42),
+            ["DotnetNumber"] = new SettingValue.Number(3.5)
         };
-        musikcore.SetCustomPreferences(PreferenceScope.Session, preferences);
-        Require(preferences.All(pair => musikcore.GetCustomPreference(PreferenceScope.Session, pair.Key, pair.Value) == pair.Value),
-            "Every preference type must round-trip through the native tagged union.");
-        RequireStatus(Status.InvalidArgument, () => musikcore.SetCustomPreferences(PreferenceScope.Session,
-            new Dictionary<string, PreferenceValue>
+        musikcore.SetCustomSettings(SettingScope.Session, settings);
+        Require(settings.All(pair => musikcore.GetCustomSetting(SettingScope.Session, pair.Key, pair.Value) == pair.Value),
+            "Every setting type must round-trip through the native tagged union.");
+        RequireStatus(Status.InvalidArgument, () => musikcore.SetCustomSettings(SettingScope.Session,
+            new Dictionary<string, SettingValue>
             {
-                ["DotnetInteger"] = new PreferenceValue.Integer(10),
-                ["DotnetNumber"] = new PreferenceValue.Number(double.NaN)
+                ["DotnetInteger"] = new SettingValue.Integer(10),
+                ["DotnetNumber"] = new SettingValue.Number(double.NaN)
             }));
-        Require(musikcore.GetCustomPreference(PreferenceScope.Session, "DotnetInteger", new PreferenceValue.Integer(0)) ==
-            preferences["DotnetInteger"], "An invalid preference batch must leave earlier values intact.");
-        Require(musikcore.GetPreferenceKeys(PreferenceScope.Session).Contains("DotnetSmoke"),
-            "Preference keys must be copied from the store.");
-        musikcore.SetPreference(PreferenceScope.Settings, PreferenceKeys.IndexerLogEnabled, false);
-        Require(!musikcore.GetPreference(PreferenceScope.Settings, PreferenceKeys.IndexerLogEnabled, true),
-            "The built-in preference key must select the native Boolean type.");
-        musikcore.SetPreference(PreferenceScope.Settings, PreferenceKeys.RemoteLibraryHttpPort, 12345);
-        Require(musikcore.GetPreference(PreferenceScope.Settings, PreferenceKeys.RemoteLibraryHttpPort, 0) == 12345,
-            "The built-in preference key must select the native integer type.");
-        musikcore.SavePreferences(PreferenceScope.Session);
+        Require(musikcore.GetCustomSetting(SettingScope.Session, "DotnetInteger", new SettingValue.Integer(0)) ==
+            settings["DotnetInteger"], "An invalid setting batch must leave earlier values intact.");
+        Require(musikcore.GetSettingKeys(SettingScope.Session).Contains("DotnetSmoke"),
+            "Setting keys must be copied from the store.");
+        musikcore.SetSetting(SettingScope.Settings, SettingKeys.IndexerLogEnabled, false);
+        Require(!musikcore.GetSetting(SettingScope.Settings, SettingKeys.IndexerLogEnabled, true),
+            "The built-in setting key must select the native Boolean type.");
+        musikcore.SetSetting(SettingScope.Settings, SettingKeys.RemoteLibraryHttpPort, 12345);
+        Require(musikcore.GetSetting(SettingScope.Settings, SettingKeys.RemoteLibraryHttpPort, 0) == 12345,
+            "The built-in setting key must select the native integer type.");
+        musikcore.SaveSettings(SettingScope.Session);
         Require(Directory.Exists(musikcore.GetPath(PathKind.Data)), "Native data path must resolve in the test profile.");
         Require(musikcore.Translate("dotnet_missing_translation") == "dotnet_missing_translation",
             "Missing translations should fall back to their key.");

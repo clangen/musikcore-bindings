@@ -244,7 +244,7 @@ impl Output {
         })
     }
 }
-pub use ::musikcore::{PluginInfo as Plugin, PreferenceValue as Value};
+pub use ::musikcore::{PluginInfo as Plugin, SettingValue as Value};
 
 pub fn plugins(musikcore: &::musikcore::Context) -> Result<Vec<Plugin>> {
     musikcore.plugins().list().map_err(|e| e.to_string())

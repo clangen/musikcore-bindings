@@ -76,7 +76,7 @@ unsafe extern "C" fn configuration(data: *mut c_void, value: *const ffi::mc_outp
 
 /// Configure process-wide audio output on the runtime thread. Not Clone or Copy.
 /// Settings apply when the player next reloads output, rather than interrupting
-/// playback here. URI players and the catalog player share these preferences.
+/// playback here. URI players and the catalog player share these settings.
 pub struct Output<'a> {
     context: &'a Context,
 }

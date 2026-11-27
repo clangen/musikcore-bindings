@@ -27,7 +27,7 @@ The executable is named `musikcube`. The SDK/library remains `musikcore`.
 The macOS development build embeds its SDK search path; it needs no
 `DYLD_LIBRARY_PATH`. This does not create a distributable `.app` bundle.
 
-For an isolated catalog and preferences:
+For an isolated catalog and settings:
 
 ```sh
 XDG_CONFIG_HOME="$PWD/../build/my-profile" cargo run --locked
@@ -117,7 +117,7 @@ Server settings configure the hostname, metadata/audio ports, TLS, and an
 optional audio/artwork certificate exception. The exception retains hostname
 verification. Successful connections save their settings and plaintext password
 in `server.conf`. Changes to the endpoint clear saved authentication from the
-edit. `MUSIKCUBE_GUI_CONFIG` can isolate frontend preferences from the engine
+edit. `MUSIKCUBE_GUI_CONFIG` can isolate frontend settings from the engine
 profile. For an existing settings file from an older version, enter the
 password once and connect to save it in the new format.
 
@@ -130,7 +130,7 @@ profile, cache files stay under it; otherwise macOS uses
 The segmented spectrum is separate from EQ. It has fast attack and gradual
 decay, and its repaint timer stops after playback and the remaining tail end.
 Set `MUSIKCUBE_REDUCED_MOTION=1` to disable UI transitions; macOS's Reduce
-Motion preference is also read at startup.
+Motion setting is also read at startup.
 
 ## Entry points
 

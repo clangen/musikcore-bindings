@@ -66,6 +66,10 @@ pub struct Browser {
     #[cfg(feature = "ui-tests")]
     capture: crate::capture::Capture,
 }
+fn source_name(label: &str) -> &str {
+    label.strip_suffix(')').and_then(|name| name.rsplit_once(" (")).map_or(label, |(name, _)| name)
+}
+
 impl Browser {
     pub fn new(
         ctx: &egui::Context,
@@ -240,7 +244,7 @@ impl Browser {
         let source_label = source
             .as_ref()
             .and_then(|id| self.catalog.browse.sources.iter().find(|entry| &entry.id == id))
-            .map_or("All sources", |entry| entry.label.as_str());
+            .map_or("All sources", |entry| source_name(&entry.label));
         ui.add_enabled_ui(!loading && !self.catalog.browse.sources_loading, |ui| {
             egui::ComboBox::from_id_salt("library-source")
                 .width(ui.available_width())
@@ -248,7 +252,11 @@ impl Browser {
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut source, None, "All sources");
                     for entry in &self.catalog.browse.sources {
-                        ui.selectable_value(&mut source, Some(entry.id.clone()), &entry.label);
+                        ui.selectable_value(
+                            &mut source,
+                            Some(entry.id.clone()),
+                            source_name(&entry.label),
+                        );
                     }
                 });
         });
@@ -1678,7 +1686,7 @@ fn reduce_motion() -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        /* one startup preference read, never a subprocess in the paint path. */
+        /* one startup setting read, never a subprocess in the paint path. */
         std::process::Command::new("/usr/bin/defaults")
             .args(["read", "com.apple.universalaccess", "reduceMotion"])
             .output()

@@ -109,7 +109,7 @@ public sealed unsafe partial class Context
     public void SelectLibrary(LibraryKind kind) =>
         ThrowIfFailed(mc_context_select_library(DangerousGetHandle(), (uint)kind));
 
-    /// <summary>Reconnects the saved remote catalog using the runtime's current preferences.</summary>
+    /// <summary>Reconnects the saved remote catalog using the runtime's current settings.</summary>
     public void ReconnectRemoteLibrary() =>
         ThrowIfFailed(mc_context_reconnect_remote_library(DangerousGetHandle()));
 

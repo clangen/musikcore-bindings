@@ -5,7 +5,7 @@ use std::{mem::size_of, ptr};
 
 #[test]
 fn raw_context_works_without_the_example_or_runtime_services() {
-    /* no plugins, catalog, or preferences are started, so this test cannot
+    /* no plugins, catalog, or settings are started, so this test cannot
     read or modify the user's music/profile even when run directly with Cargo. */
     assert_eq!(unsafe { mc_abi_version() }, musikcore::ABI_VERSION);
 

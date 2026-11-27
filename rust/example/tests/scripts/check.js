@@ -1,5 +1,5 @@
 /* all test data stays under build/. each integration run gets a fresh profile
-so indexer state, playlists and output preferences cannot touch the real library. */
+so indexer state, playlists and output settings cannot touch the real library. */
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');

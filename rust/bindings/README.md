@@ -128,9 +128,9 @@ which catalog it belongs to before using the library's explicit conversion
 method. Use `create_playlist` to name a new list and `replace_playlist_tracks`
 to replace the contents of an existing list while retaining its name.
 
-`Context::read_preference` and `Context::write_preference` use built-in
-`PreferenceKey<T>` values from `preference_keys`. Each key determines its value
-type and store. Use `Preferences::read_custom` or `write_custom` for custom
+`Context::read_setting` and `Context::write_setting` use built-in
+`SettingKey<T>` values from `setting_keys`. Each key determines its value
+type and store. Use `Settings::read_custom` or `write_custom` for custom
 keys. Writes update memory until the store is saved.
 
 ## Available surfaces
@@ -138,7 +138,7 @@ keys. Writes update memory until the store is saved.
 The safe layer covers contexts and service selection; requests and cancellation;
 local and remote libraries; searches, categories, facets, albums, artwork and
 playlists; track references and metadata pages; catalog playback and queue edits;
-URI players; indexing; preferences; output; equalizer; plugin configuration;
+URI players; indexing; settings; output; equalizer; plugin configuration;
 server configuration; runtime paths; locale lookup; spectrum/native visualizer
 controls; logging; and lyrics/Last.fm requests.
 
