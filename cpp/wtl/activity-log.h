@@ -9,9 +9,9 @@ class ActivityLog : public CWindowImpl<ActivityLog> {
 public:
     DECLARE_WND_CLASS(L"MusikcubeActivityLog")
     BEGIN_MSG_MAP(ActivityLog)
-        MESSAGE_HANDLER(WM_CREATE, OnCreate)
-        MESSAGE_HANDLER(WM_SIZE, OnSize)
-        MESSAGE_HANDLER(WM_CLOSE, OnClose)
+    MESSAGE_HANDLER(WM_CREATE, OnCreate)
+    MESSAGE_HANDLER(WM_SIZE, OnSize)
+    MESSAGE_HANDLER(WM_CLOSE, OnClose)
     END_MSG_MAP()
 
     void Append(const std::wstring& message);

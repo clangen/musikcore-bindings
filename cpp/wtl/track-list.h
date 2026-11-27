@@ -1,0 +1,37 @@
+#pragma once
+#include "wtl-controls.h"
+#include "track-sort.h"
+#include <array>
+#include <musikcore/track-result-window.hpp>
+
+class TrackList {
+public:
+    using SortedResult = std::function<void(std::vector<int64_t>)>;
+    using ReportError = std::function<void(mc_result)>;
+    void ApplySort(musik::core::api::Context&, bool manual, SortedResult, ReportError);
+    size_t generation = 0;
+    bool SelectSort(int column, bool manual);
+    void ResetLibrarySort();
+    void InsertColumns();
+    void FitColumns(int available);
+    void Install(musik::core::api::Context&, musik::core::api::TrackResult, std::function<void(mc_result)>);
+    mc_result LoadVisible();
+    std::wstring CellText(int index, int column) const;
+    size_t SourceRow(size_t row) const;
+    std::optional<musik::core::api::TrackView> DisplayRow(size_t row) const;
+    void UpdateSortHeader(int column, bool descending);
+    CListViewCtrl control;
+    std::unique_ptr<musik::core::api::TrackResultWindow> window;
+    mc_track_search_order order = MC_TRACK_SEARCH_ALBUM;
+    bool reverseOrder = false;
+    int sortColumn = -1;
+    int manualColumn = -1;
+    bool manualDescending = false;
+    TrackSortRows sortedRows;
+
+private:
+    void ReadSortPage(musik::core::api::Context&, bool manual, size_t version, int column, bool descending,
+        TrackSortRows rows, SortedResult, ReportError);
+    int previousWidth = 0;
+    std::array<int, 7> proportions {}, appliedWidths {};
+};

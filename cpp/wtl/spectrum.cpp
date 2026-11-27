@@ -9,7 +9,7 @@ bool Spectrum::Update(int logicalWidth, bool playing) {
     last = now;
     int count = std::clamp(logicalWidth / 12, 8, 64);
     levels.resize(count);
-    float bins[MC_VISUALIZER_SPECTRUM_BINS]{};
+    float bins[MC_VISUALIZER_SPECTRUM_BINS] {};
     uint32_t rate = 0;
     bool frame = playing && mc_visualizer_read_spectrum(bins, MC_VISUALIZER_SPECTRUM_BINS, &rate) == MC_OK && rate;
     if (frame && (edges.size() != count + 1 || rate != sampleRate)) {
@@ -27,8 +27,13 @@ bool Spectrum::Update(int logicalWidth, bool playing) {
     constexpr float fullScaleFallSeconds = 2.4f;
     for (int band = 0; band < count; ++band) {
         float level = 0.f;
-        if (frame) for (int i = edges[band]; i < edges[band + 1]; ++i)
-            if (std::isfinite(bins[i])) level = std::max(level, std::clamp((bins[i] - 26.f) / 59.f, 0.f, 1.f));
+        if (frame) {
+            for (int i = edges[band]; i < edges[band + 1]; ++i) {
+                if (std::isfinite(bins[i])) {
+                    level = std::max(level, std::clamp((bins[i] - 26.f) / 59.f, 0.f, 1.f));
+                }
+            }
+        }
         levels[band] = std::max(level, levels[band] - elapsed / fullScaleFallSeconds);
         active |= levels[band] > 0.f;
     }
@@ -36,18 +41,26 @@ bool Spectrum::Update(int logicalWidth, bool playing) {
 }
 
 void Spectrum::Draw(HDC dc, RECT rect) const {
-    if (std::none_of(levels.begin(),levels.end(),[](float level){ return level > 0.f; })) return;
+    if (std::none_of(levels.begin(), levels.end(),
+            [](float level) {
+                return level > 0.f;
+            }))
+    {
+        return;
+    }
     const int bands = int(levels.size());
     const int width = rect.right - rect.left, height = rect.bottom - rect.top - 2;
     for (int row = 0; row < 8; ++row) {
-        COLORREF lit = row >= 5 ? RGB(218,100,76) : row >= 3 ? RGB(215,168,60) : RGB(149,163,73);
+        COLORREF lit = row >= 5 ? RGB(218, 100, 76) : row >= 3 ? RGB(215, 168, 60) : RGB(149, 163, 73);
         SetDCBrushColor(dc, lit);
         for (int band = 0; band < bands; ++band) {
-            if (levels[band] * 8 <= row) continue;
-            RECT led{rect.left + band * width / bands, rect.bottom - 1 - (row + 1) * height / 8,
-                rect.left + (band + 1) * width / bands - 2, rect.bottom - 2 - row * height / 8};
+            if (levels[band] * 8 <= row) {
+                continue;
+            }
+            RECT led { rect.left + band * width / bands, rect.bottom - 1 - (row + 1) * height / 8,
+                rect.left + (band + 1) * width / bands - 2, rect.bottom - 2 - row * height / 8 };
 
-            FillRect(dc, &led, (HBRUSH)GetStockObject(DC_BRUSH));
+            FillRect(dc, &led, (HBRUSH) GetStockObject(DC_BRUSH));
         }
     }
 }

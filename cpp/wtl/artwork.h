@@ -15,6 +15,7 @@ public:
     bool Available() const { return bool(image); }
     void Clear();
     static constexpr UINT Ready = WM_APP + 10;
+
 private:
     using Bytes = std::vector<uint8_t>;
     using Picture = std::unique_ptr<CImage>;

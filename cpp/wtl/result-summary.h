@@ -10,6 +10,7 @@ public:
     void Read(musik::core::api::Context& context, const musik::core::api::TrackResult& result,
         std::function<void(bool complete)> ready);
     std::wstring Caption(size_t count) const;
+
 private:
     mc_request_id pending = 0;
     size_t revision = 0, offset = 0;

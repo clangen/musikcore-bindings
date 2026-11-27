@@ -1,0 +1,26 @@
+#pragma once
+#include "wtl-controls.h"
+#include "button-icons.h"
+#include "spectrum.h"
+#include <musikcore/musikcore.hpp>
+
+class PlaybackPanel {
+public:
+    static constexpr UINT SpectrumTimer = 2, ClockTimer = 3;
+    void TickSpectrum(CWindow frame, CWindow status);
+    void StopTimers(CWindow frame);
+    Spectrum spectrum;
+    void Update(musik::core::api::Playback& playback, CWindow frame, CWindow status);
+    void DisplayTime(const mc_playback_snapshot& snapshot);
+    static std::wstring Time(double seconds);
+    CStatic elapsed, durationLabel, credits, nowPlaying;
+    CButton previous, playPause, stop, next, shuffle, repeat, mute;
+    CTrackBarCtrl position, volume;
+    ButtonIcons toolIcons;
+    int64_t playingId = 0;
+    std::string playingArtist, playingAlbum, playingGenre;
+    bool isPlaying = false, spectrumActive = false;
+
+private:
+    std::wstring playbackLabel, songLabel, creditLabel;
+};

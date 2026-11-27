@@ -8,11 +8,12 @@ class SidebarIcons {
 public:
     ~SidebarIcons();
     HICON Get(SHSTOCKICONID id, int size);
+
 private:
     void Clear();
     int pixelSize = 0;
     std::map<SHSTOCKICONID, HICON> icons;
 };
 
-bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold,
-    HICON icon, int iconSize, bool dropTarget, bool hovered);
+bool DrawSidebarItem(
+    const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize, bool dropTarget, bool hovered);

@@ -1,16 +1,20 @@
 #include "activity-log.h"
 
 void ActivityLog::Append(const std::wstring& message) {
-    SYSTEMTIME now{};
+    SYSTEMTIME now {};
     GetLocalTime(&now);
-    wchar_t time[32]{};
+    wchar_t time[32] {};
     swprintf_s(time, L"[%02u:%02u:%02u] ", now.wHour, now.wMinute, now.wSecond);
     std::wstring entry = time + message.substr(0, 4096) + L"\r\n";
     bool trimmed = history.size() + entry.size() > 65536;
-    if (trimmed) history.erase(0, history.find(L"\r\n", 8192) + 2);
+    if (trimmed) {
+        history.erase(0, history.find(L"\r\n", 8192) + 2);
+    }
     history += entry;
     if (m_hWnd && IsWindowVisible()) {
-        if (trimmed) view.SetWindowText(history.c_str());
+        if (trimmed) {
+            view.SetWindowText(history.c_str());
+        }
         else {
             view.SetSel(-1, -1);
             view.ReplaceSel(entry.c_str());
@@ -22,14 +26,16 @@ void ActivityLog::Append(const std::wstring& message) {
 
 void ActivityLog::Open(HWND owner) {
     if (!m_hWnd) {
-        RECT bounds{};
+        RECT bounds {};
         ::GetWindowRect(owner, &bounds);
         int dpi = GetDpiForWindow(owner);
         bounds.left += MulDiv(32, dpi, 96);
         bounds.top += MulDiv(32, dpi, 96);
         bounds.right = bounds.left + MulDiv(600, dpi, 96);
         bounds.bottom = bounds.top + MulDiv(280, dpi, 96);
-        if (!Create(owner, bounds, L"Activity log", WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW)) return;
+        if (!Create(owner, bounds, L"Activity log", WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW)) {
+            return;
+        }
     }
     view.SetWindowText(history.c_str());
     view.SetSel(-1, -1);
@@ -39,9 +45,9 @@ void ActivityLog::Open(HWND owner) {
 }
 
 LRESULT ActivityLog::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
-    view.Create(m_hWnd, rcDefault, nullptr, WS_CHILD | WS_VISIBLE | WS_VSCROLL |
-        ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL);
-    view.SetFont((HFONT)GetStockObject(DEFAULT_GUI_FONT));
+    view.Create(m_hWnd, rcDefault, nullptr,
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL);
+    view.SetFont((HFONT) GetStockObject(DEFAULT_GUI_FONT));
     view.SetLimitText(65536);
     return 0;
 }
@@ -55,4 +61,3 @@ LRESULT ActivityLog::OnClose(UINT, WPARAM, LPARAM, BOOL&) {
     ShowWindow(SW_HIDE);
     return 0;
 }
-

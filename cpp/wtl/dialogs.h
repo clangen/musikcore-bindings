@@ -10,4 +10,4 @@ void EqualizerSettings(HWND parent);
 void ConfigurePlugins(HWND parent);
 
 #include <musikcore/indexer.hpp>
-void ManageFolders(HWND parent,musik::core::api::Indexer& indexer);
+void ManageFolders(HWND parent, musik::core::api::Indexer& indexer);
