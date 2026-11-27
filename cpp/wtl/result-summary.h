@@ -1,0 +1,18 @@
+#pragma once
+#include <musikcore/musikcore.hpp>
+#include <functional>
+#include <string>
+
+// Read just the two summary fields in bounded pages, independently of the list viewport.
+class ResultSummary {
+public:
+    void Reset(musik::core::api::Context& context);
+    void Read(musik::core::api::Context& context, const musik::core::api::TrackResult& result,
+        std::function<void(bool complete)> ready);
+    std::wstring Caption(size_t count) const;
+private:
+    mc_request_id pending = 0;
+    size_t revision = 0, offset = 0;
+    uint64_t seconds = 0, bytes = 0;
+    bool haveDuration = false, haveSize = false;
+};

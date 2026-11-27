@@ -1,0 +1,64 @@
+#include "result-summary.h"
+#include <algorithm>
+#include <charconv>
+#include <cwchar>
+#include <utility>
+
+namespace api = musik::core::api;
+
+void ResultSummary::Reset(api::Context& context) {
+    ++revision;
+    if (pending) context.Cancel(std::exchange(pending, 0));
+    offset = seconds = bytes = 0;
+    haveSize = haveDuration = false;
+}
+
+void ResultSummary::Read(api::Context& context, const api::TrackResult& result,
+    std::function<void(bool)> ready) {
+    const auto count = result.Size();
+    if (pending || offset >= count) return;
+    api::TrackRange range{offset, std::min<size_t>(512, count - offset),
+        {MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_FILESIZE}};
+    pending = api::ReadTracks(context, result, range,
+        [this, version = revision, count, ready = std::move(ready)]
+        (mc_result status, api::TrackPage page, std::string_view) {
+            if (version != revision) return;
+            pending = 0;
+            if (status != MC_OK || !page.Size()) return;
+            for (size_t i = 0; i < page.Size(); ++i) {
+                auto track = page.Track(i);
+                if (auto duration = track.Duration()) {
+                    haveDuration = true;
+                    seconds += duration->count();
+                }
+                auto value = track.Value(MC_TRACK_FIELD_FILESIZE);
+                uint64_t size = 0;
+                if (!value.empty() && std::from_chars(value.data(), value.data() + value.size(), size).ec == std::errc{}) {
+                    haveSize = true;
+                    bytes += size;
+                }
+            }
+            offset += page.Size();
+            ready(offset >= count);
+        });
+}
+
+std::wstring ResultSummary::Caption(size_t count) const {
+    std::wstring text = L"number of songs: " + std::to_wstring(count);
+    if (haveDuration) {
+        const auto days = seconds / 86400;
+        text += L"    running time: ";
+        if (days >= 7) text += std::to_wstring(days / 7) + L"w ";
+        if (days % 7) text += std::to_wstring(days % 7) + L"d ";
+        wchar_t time[32]{};
+        swprintf_s(time, L"%02llu:%02llu:%02llu",
+            seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
+        text += time;
+    }
+    if (haveSize) {
+        wchar_t size[80]{};
+        swprintf_s(size, L"    size: %.2f MB", bytes / (1024.0 * 1024.0));
+        text += size;
+    }
+    return text;
+}
