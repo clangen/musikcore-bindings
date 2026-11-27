@@ -2,7 +2,7 @@
 binding layer owns native callbacks and handles; rendering never waits for
 catalog or network I/O. */
 use crate::{
-    model::{self, Choice, Facet, Page as View, Row, Viewport},
+    model::{self, Category, Choice, Page as View, Row, Viewport},
     musikcore::{Result, Runtime, Wake},
 };
 use ::musikcore::track_fields;
@@ -24,7 +24,7 @@ type Done<T> = Box<dyn FnOnce(::musikcore::Result<T>)>;
 #[derive(Clone)]
 enum Kind {
     Search(usize),
-    Facet(usize),
+    Category(usize, usize),
     Playlists,
     Sources,
     Page(usize),
@@ -41,7 +41,7 @@ enum Kind {
 }
 enum Payload {
     Tracks(Tracks),
-    Choices(Vec<Choice>),
+    Choices(::musikcore::CategoryPage),
     Playlists(Vec<::musikcore::Playlist>),
     Sources(Vec<::musikcore::LibrarySource>),
     Rows(TrackPage),
@@ -136,9 +136,9 @@ pub struct Artwork {
 /* holds the controls and lists shown for the selected library scope. */
 #[derive(Default)]
 pub struct Browsing {
-    facet_order: Vec<usize>,
+    category_order: Vec<usize>,
     pub page: View,
-    pub facets: [Facet; 3],
+    pub categories: [Category; 3],
     pub playlists: Vec<::musikcore::Playlist>,
     pub sources: Vec<::musikcore::LibrarySource>,
     pub source: Option<::musikcore::SourceId>,
@@ -287,7 +287,7 @@ impl Catalog {
             .active
             .iter()
             .filter(|(_, (_, kind))| {
-                matches!(kind, Kind::Search(_) | Kind::Facet(_) | Kind::Page(_))
+                matches!(kind, Kind::Search(_) | Kind::Category(..) | Kind::Page(_))
             })
             .map(|(ticket, _)| *ticket)
             .collect();
@@ -313,43 +313,46 @@ impl Catalog {
     }
     /* choices form a chain: replacing an earlier choice retires its descendants,
     while choosing any All entry starts over, including the text search. */
-    pub fn select_facet(&mut self, field: usize, choice: Option<Choice>) {
+    pub fn select_category(&mut self, field: usize, choice: Option<Choice>) {
         let Some(choice) = choice else {
-            self.browse.facet_order.clear();
-            for facet in &mut self.browse.facets {
-                facet.selected = None;
+            self.browse.category_order.clear();
+            for category in &mut self.browse.categories {
+                category.selected = None;
             }
             self.browse.filter.clear();
             return;
         };
-        if self.browse.facets[field].selected.as_ref() == Some(&choice) {
+        if self.browse.categories[field].selected.as_ref() == Some(&choice) {
             return;
         }
         let position = self
             .browse
-            .facet_order
+            .category_order
             .iter()
             .position(|i| *i == field)
-            .unwrap_or(self.browse.facet_order.len());
-        for descendant in self.browse.facet_order.drain(position..) {
-            self.browse.facets[descendant].selected = None;
+            .unwrap_or(self.browse.category_order.len());
+        for descendant in self.browse.category_order.drain(position..) {
+            self.browse.categories[descendant].selected = None;
         }
-        self.browse.facets[field].selected = Some(choice);
-        self.browse.facet_order.push(field);
+        self.browse.categories[field].selected = Some(choice);
+        self.browse.category_order.push(field);
     }
-    pub fn facet_rank(&self, field: usize) -> Option<usize> {
-        self.browse.facet_order.iter().position(|i| *i == field)
+    pub fn category_rank(&self, field: usize) -> Option<usize> {
+        self.browse.category_order.iter().position(|i| *i == field)
     }
     /* a selected list depends only on earlier choices. an unselected list sees
     the whole chain, allowing any category to become the next filtering step. */
-    fn facet_predecessors(&self, field: usize) -> &[usize] {
-        &self.browse.facet_order[..self.facet_rank(field).unwrap_or(self.browse.facet_order.len())]
+    fn category_predecessors(&self, field: usize) -> &[usize] {
+        &self.browse.category_order
+            [..self.category_rank(field).unwrap_or(self.browse.category_order.len())]
     }
     pub fn refresh(&mut self) -> Result<()> {
-        self.browse.facet_order.retain(|i| self.browse.facets[*i].selected.is_some());
-        for i in 0..self.browse.facets.len() {
-            if self.browse.facets[i].selected.is_some() && !self.browse.facet_order.contains(&i) {
-                self.browse.facet_order.push(i);
+        self.browse.category_order.retain(|i| self.browse.categories[*i].selected.is_some());
+        for i in 0..self.browse.categories.len() {
+            if self.browse.categories[i].selected.is_some()
+                && !self.browse.category_order.contains(&i)
+            {
+                self.browse.category_order.push(i);
             }
         }
         self.cancel_query();
@@ -371,6 +374,17 @@ impl Catalog {
             View::Library => {
                 self.browse.searching = true;
                 let text = self.browse.filter.trim().to_owned();
+                let fields = [track_fields::GENRE, track_fields::ARTIST, track_fields::ALBUM];
+                let selections = self
+                    .browse
+                    .categories
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, category)| {
+                        category.selected.as_ref().map(|choice| (fields[index], choice.id))
+                    })
+                    .map(|(field, id)| ::musikcore::CategorySelection::new(field, id))
+                    .collect::<Vec<_>>();
                 self.requests.parts.insert(0, None);
                 self.request(
                     Kind::Search(0),
@@ -378,9 +392,12 @@ impl Catalog {
                         c.library().search(
                             c.core(),
                             ::musikcore::Search {
-                                text: &text,
+                                filter: ::musikcore::LibraryFilter {
+                                    track_filter: &text,
+                                    selections: &selections,
+                                    ..Default::default()
+                                },
                                 sort: c.browse.order,
-                                ..Default::default()
                             },
                             done,
                         )
@@ -388,51 +405,83 @@ impl Catalog {
                     Payload::Tracks,
                 )?;
                 for i in 0..3 {
-                    if let Some(choice) = &self.browse.facets[i].selected {
-                        let id = choice.id;
-                        let field =
-                            [track_fields::GENRE, track_fields::ARTIST, track_fields::ALBUM][i];
-                        self.requests.parts.insert(i + 1, None);
-                        self.request(
-                            Kind::Search(i + 1),
-                            |c, done| {
-                                c.library().category(c.core(), field, id, c.browse.order, done)
-                            },
-                            Payload::Tracks,
-                        )?;
-                    }
-                    let fields = [
-                        ::musikcore::Facet::Genre,
-                        ::musikcore::Facet::Artist,
-                        ::musikcore::Facet::Album,
-                    ];
-                    let selections: Vec<_> = self
-                        .facet_predecessors(i)
-                        .iter()
-                        .filter_map(|j| {
-                            self.browse.facets[*j]
-                                .selected
-                                .as_ref()
-                                .map(|choice| (fields[*j], choice.id))
-                        })
-                        .collect();
-                    self.request(
-                        Kind::Facet(i),
-                        |c, done| c.library().facets(c.core(), fields[i], &text, &selections, done),
-                        |values| {
-                            Payload::Choices(
-                                values
-                                    .into_iter()
-                                    .map(|value| Choice {
-                                        id: value.id,
-                                        name: value.value,
-                                    })
-                                    .collect(),
-                            )
-                        },
-                    )?;
+                    self.request_category_page(i, 0)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn request_category_page(&mut self, field: usize, offset: usize) -> Result<()> {
+        let fields = [track_fields::GENRE, track_fields::ARTIST, track_fields::ALBUM];
+        let text = self.browse.filter.trim().to_owned();
+        let selections = self
+            .category_predecessors(field)
+            .iter()
+            .filter_map(|index| {
+                self.browse.categories[*index]
+                    .selected
+                    .as_ref()
+                    .map(|choice| (fields[*index], choice.id))
+            })
+            .map(|(field, id)| ::musikcore::CategorySelection::new(field, id))
+            .collect::<Vec<_>>();
+        let anchor = self.browse.categories[field].selected.as_ref().map(|choice| choice.id);
+        self.request(
+            Kind::Category(field, offset),
+            |catalog, done| {
+                let mut query = ::musikcore::RelatedCategoriesQuery::new(fields[field]);
+                query.filter = ::musikcore::LibraryFilter {
+                    track_filter: &text,
+                    selections: &selections,
+                    ..Default::default()
+                };
+                query.anchor_key = anchor;
+                query.offset = offset;
+                catalog.library().get_related_categories(catalog.core(), &query, done)
+            },
+            Payload::Choices,
+        )?;
+        Ok(())
+    }
+
+    /// Request the next bounded page only when its list is scrolled to the end.
+    pub fn load_next_category_page(&mut self, field: usize) -> Result<()> {
+        if self.browse.page != View::Library || field >= self.browse.categories.len() {
+            return Ok(());
+        }
+        let category = &self.browse.categories[field];
+        if category.page_failed
+            || category.next_offset >= category.total
+            || self
+                .requests
+                .active
+                .values()
+                .any(|(_, kind)| matches!(kind, Kind::Category(index, _) if *index == field))
+        {
+            return Ok(());
+        }
+        let offset = category.next_offset;
+        if let Err(error) = self.request_category_page(field, offset) {
+            self.browse.categories[field].page_failed = true;
+            self.browse.categories[field].failed_offset = offset;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn retry_category_page(&mut self, field: usize) -> Result<()> {
+        let Some(category) = self.browse.categories.get_mut(field) else {
+            return Ok(());
+        };
+        if !category.page_failed {
+            return Ok(());
+        }
+        let offset = category.failed_offset;
+        category.page_failed = false;
+        if let Err(error) = self.request_category_page(field, offset) {
+            self.browse.categories[field].page_failed = true;
+            return Err(error);
         }
         Ok(())
     }
@@ -504,8 +553,8 @@ impl Catalog {
         self.browse.source = source;
         /* the catalog identity stays the same. retire browsing requests through
         their query generation, preserving queue and artwork deliveries. */
-        self.browse.facets = Default::default();
-        self.browse.facet_order.clear();
+        self.browse.categories = Default::default();
+        self.browse.category_order.clear();
         self.browse.playlists.clear();
         if self.browse.page != View::Queue {
             self.browse.source_changed = true;
@@ -573,8 +622,8 @@ impl Catalog {
         self.playback_key = None;
         self.update_player();
         self.browse.page = View::Library;
-        self.browse.facets = Default::default();
-        self.browse.facet_order.clear();
+        self.browse.categories = Default::default();
+        self.browse.category_order.clear();
         self.browse.playlists.clear();
         self.artwork.texture = None;
         self.artwork.id = 0;
@@ -749,7 +798,7 @@ impl Catalog {
                     if c.source != self.requests.source_revision {
                         continue;
                     }
-                    if matches!(c.kind, Kind::Search(_) | Kind::Facet(_) | Kind::Page(_))
+                    if matches!(c.kind, Kind::Search(_) | Kind::Category(..) | Kind::Page(_))
                         && c.query != self.requests.generation
                     {
                         continue;
@@ -763,6 +812,10 @@ impl Catalog {
                         Ok(payload) => payload,
                         Err(error) => {
                             match c.kind {
+                                Kind::Category(index, offset) => {
+                                    self.browse.categories[index].page_failed = true;
+                                    self.browse.categories[index].failed_offset = offset;
+                                }
                                 Kind::Page(offset) => {
                                     self.window.pending_pages.remove(&offset);
                                     self.window.failed_pages.insert(offset);
@@ -797,8 +850,27 @@ impl Catalog {
                                 self.finish_search()?;
                             }
                         }
-                        (Kind::Facet(i), Payload::Choices(choices)) => {
-                            self.browse.facets[i].replace(choices)
+                        (Kind::Category(index, offset), Payload::Choices(page)) => {
+                            let choices = page
+                                .entries
+                                .into_iter()
+                                .map(|value| Choice {
+                                    id: value.key,
+                                    name: value.value,
+                                })
+                                .collect();
+                            match self.browse.categories[index]
+                                .apply_page(offset, page.total, choices)
+                            {
+                                model::CategoryPageUpdate::Applied => {}
+                                model::CategoryPageUpdate::Changed => {
+                                    // Each page observes a fresh snapshot. Restart on detected shifts.
+                                    self.refresh()?;
+                                }
+                                model::CategoryPageUpdate::Empty => {
+                                    self.report("Category page returned no results before its advertised end.", true, false);
+                                }
+                            }
                         }
                         (Kind::Playlists, Payload::Playlists(choices)) => {
                             self.browse.playlists = choices;
@@ -938,8 +1010,8 @@ impl Catalog {
     pub fn artwork_check_state(&self) -> (i64, bool, bool) {
         (self.artwork.id, self.artwork.pending, self.artwork.cached)
     }
-    pub fn facets_loading(&self) -> bool {
-        self.requests.active.values().any(|(_, kind)| matches!(kind, Kind::Facet(_)))
+    pub fn categories_loading(&self) -> bool {
+        self.requests.active.values().any(|(_, kind)| matches!(kind, Kind::Category(..)))
     }
     pub fn count(&self) -> usize {
         self.window.ids.len()

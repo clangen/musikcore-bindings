@@ -15,7 +15,7 @@ pub fn prepare(c: &mut Catalog, ctx: &egui::Context) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         c.dispatch(ctx)?;
-        if !c.browse.searching && !c.facets_loading() {
+        if !c.browse.searching && !c.categories_loading() {
             c.viewport(0..c.count().min(40), ctx);
             if c.count() == 0 || c.row(0).is_some() {
                 return Ok(());

@@ -119,7 +119,7 @@ fn pages_preserve_unicode_empty_missing_multivalue_and_outlive_context() {
     let request = library
         .query(
             &context,
-            "",
+            musikcore::LibraryFilter::default(),
             TrackRange {
                 fields: &[
                     track_fields::TITLE,
@@ -137,6 +137,7 @@ fn pages_preserve_unicode_empty_missing_multivalue_and_outlive_context() {
     drop(context);
     let page = page.borrow_mut().take().unwrap();
     assert_eq!(page.len(), 2);
+    assert_eq!(page.total(), 2);
     assert_eq!(page.field_count(), 4);
     assert_eq!(page.field_name(3).unwrap(), Some("multi"));
     assert_eq!(page.field_name(999).unwrap(), None);
@@ -318,7 +319,10 @@ fn embedded_nul_is_rejected_before_native_submission() {
         .search(
             &context,
             Search {
-                text: "bad\0query",
+                filter: musikcore::LibraryFilter {
+                    track_filter: "bad\0query",
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             |_| panic!("invalid text callback"),
@@ -545,18 +549,20 @@ fn query_limits_control_page_defaults_and_projection_budgets() {
     let page = Rc::new(RefCell::new(None));
     let out = page.clone();
     let request = library
-        .query(&context, "", TrackRange::default(), move |value| {
+        .query(&context, musikcore::LibraryFilter::default(), TrackRange::default(), move |value| {
             *out.borrow_mut() = Some(value.unwrap())
         })
         .unwrap();
     until(&context, || request.is_finished());
-    assert_eq!(page.borrow_mut().take().unwrap().len(), 1);
+    let first = page.borrow_mut().take().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first.total(), 2);
     let keys = vec![track_fields::TITLE; 65];
     let out = page.clone();
     let request = library
         .query(
             &context,
-            "",
+            musikcore::LibraryFilter::default(),
             TrackRange {
                 limit: 2048,
                 fields: &keys,
@@ -573,7 +579,7 @@ fn query_limits_control_page_defaults_and_projection_budgets() {
         library
             .query(
                 &context,
-                "",
+                musikcore::LibraryFilter::default(),
                 TrackRange {
                     limit: 2049,
                     ..Default::default()

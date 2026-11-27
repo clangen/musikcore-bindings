@@ -152,13 +152,22 @@ impl Sort {
     }
 }
 
-/// Search text, matching style, and sort order. Empty text matches all tracks.
+/// A shared set of constraints for category and track queries.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LibraryFilter<'a> {
+    /// Search visible tracks by title, artist, album or genre.
+    pub track_filter: &'a str,
+    /// How track text is matched.
+    pub track_match_mode: SearchMode,
+    /// Category values that matching tracks must belong to.
+    pub selections: &'a [CategorySelection<'a>],
+}
+
+/// Stable track search with shared browse constraints and ordering.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Search<'a> {
-    /// Search text. Empty matches all visible tracks.
-    pub text: &'a str,
-    /// How text is matched; substring by default.
-    pub mode: SearchMode,
+    /// Constraints shared with category and paged track queries.
+    pub filter: LibraryFilter<'a>,
     /// Track ordering; album order by default.
     pub sort: Sort,
 }
@@ -193,32 +202,121 @@ impl LibraryKind {
     }
 }
 
-/// A browse column. Constraints intersect when listing other columns.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Facet {
-    /// Browse genre choices.
-    Genre,
-    /// Browse artist choices.
-    Artist,
-    /// Browse album choices.
-    Album,
+/// A category constraint. Keys are opaque and scoped to their library and field.
+#[derive(Clone, Copy, Debug)]
+pub struct CategorySelection<'a> {
+    /// Metadata field owning the category key.
+    pub field: TrackField<'a>,
+    /// Opaque key returned by a category query; zero is valid.
+    pub key: i64,
 }
-
-impl Facet {
-    fn raw(self) -> u32 {
-        match self {
-            Self::Genre => ffi::MC_FACET_GENRE,
-            Self::Artist => ffi::MC_FACET_ARTIST,
-            Self::Album => ffi::MC_FACET_ALBUM,
+impl<'a> CategorySelection<'a> {
+    /// Select a previously returned category key.
+    pub fn new(field: TrackField<'a>, key: i64) -> Self {
+        Self {
+            field,
+            key,
         }
     }
+}
+fn native_selections(
+    selections: &[CategorySelection<'_>],
+) -> Result<Vec<ffi::mc_category_selection>> {
+    selections
+        .iter()
+        .map(|selection| {
+            Ok(ffi::mc_category_selection {
+                field: text(selection.field.as_str())?,
+                key: selection.key,
+            })
+        })
+        .collect()
+}
+
+fn native_filter(
+    filter: LibraryFilter<'_>,
+    selections: &[ffi::mc_category_selection],
+) -> Result<ffi::mc_library_filter> {
+    Ok(ffi::mc_library_filter {
+        track_filter: text(filter.track_filter)?,
+        track_match_mode: filter.track_match_mode.raw(),
+        selections: selections.as_ptr(),
+        selection_count: selections.len(),
+    })
+}
+
+/// Browse category values present on tracks matching shared constraints.
+#[derive(Clone, Debug)]
+pub struct RelatedCategoriesQuery<'a> {
+    /// Built-in category field to browse.
+    pub field: TrackField<'a>,
+    /// Shared track membership constraints.
+    pub filter: LibraryFilter<'a>,
+    /// Optional category key whose index is returned.
+    pub anchor_key: Option<i64>,
+    /// Zero-based page offset.
+    pub offset: usize,
+    /// Maximum entries; zero uses the native default.
+    pub limit: usize,
+}
+impl<'a> RelatedCategoriesQuery<'a> {
+    /// Request the first page of a built-in category field.
+    pub fn new(field: TrackField<'a>) -> Self {
+        Self {
+            field,
+            filter: LibraryFilter::default(),
+            anchor_key: None,
+            offset: 0,
+            limit: ffi::MC_CATEGORY_QUERY_DEFAULT_LIMIT as usize,
+        }
+    }
+}
+/// Look up category names for any supported metadata field.
+#[derive(Clone, Debug)]
+pub struct CategoryNameQuery<'a> {
+    /// Metadata field whose names are listed.
+    pub field: TrackField<'a>,
+    /// Name text; empty matches all values.
+    pub name_filter: &'a str,
+    /// How the name filter is matched.
+    pub name_match_mode: SearchMode,
+    /// Optional category key whose index is returned.
+    pub anchor_key: Option<i64>,
+    /// Zero-based page offset.
+    pub offset: usize,
+    /// Maximum entries; zero uses the native default.
+    pub limit: usize,
+}
+impl<'a> CategoryNameQuery<'a> {
+    /// Request the first page of names for a metadata field.
+    pub fn new(field: TrackField<'a>) -> Self {
+        Self {
+            field,
+            name_filter: "",
+            name_match_mode: SearchMode::Substring,
+            anchor_key: None,
+            offset: 0,
+            limit: ffi::MC_CATEGORY_QUERY_DEFAULT_LIMIT as usize,
+        }
+    }
+}
+
+/// Owned category values, their total count and an optional anchor position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CategoryPage {
+    /// Values in the requested page.
+    pub entries: Vec<Category>,
+    /// Number of values matching the query, even if the page is empty.
+    pub total: usize,
+    /// Zero-based position of the requested anchor, when found.
+    pub anchor_index: Option<usize>,
 }
 
 /// One category value; its ID belongs to the queried catalog and field.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Category {
-    /// Identifier scoped to the originating catalog, driver, or plugin.
-    pub id: i64,
+    /// Opaque key scoped to the originating catalog and field. Zero is valid.
+    pub key: i64,
     /// Current value, using the declared type.
     pub value: String,
 }
@@ -440,23 +538,43 @@ unsafe extern "C" fn page_done(
 
 unsafe extern "C" fn categories_done(
     code: i32,
-    entries: *const ffi::mc_category_entry,
-    count: usize,
+    page: *const ffi::mc_category_page,
     error: *const ffi::mc_error,
     data: *mut c_void,
 ) {
     unsafe {
-        Pending::<Vec<Category>>::finish(data, || {
-            status(code, error, "list categories", || {
-                slice(entries, count)?
+        Pending::<CategoryPage>::finish(data, || {
+            status(code, error, "query categories", || {
+                let page = page.as_ref().ok_or_else(|| {
+                    Error::binding(
+                        ErrorKind::InvalidResponse,
+                        "query categories",
+                        "missing category page",
+                    )
+                })?;
+                let (entries, count, total, anchor_index) =
+                    (page.entries, page.count, page.total, page.anchor_index);
+                if count > total || (anchor_index != usize::MAX && anchor_index >= total) {
+                    return Err(Error::binding(
+                        ErrorKind::InvalidResponse,
+                        "query categories",
+                        "category page has an invalid total or anchor index",
+                    ));
+                }
+                let entries = slice(entries, count)?
                     .iter()
-                    .map(|e| {
+                    .map(|entry| {
                         Ok(Category {
-                            id: e.id,
-                            value: owned(e.value)?,
+                            key: entry.key,
+                            value: owned(entry.value)?,
                         })
                     })
-                    .collect()
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(CategoryPage {
+                    entries,
+                    total,
+                    anchor_index: (anchor_index != usize::MAX).then_some(anchor_index),
+                })
             })
         });
     }
@@ -790,10 +908,11 @@ impl Library {
         search: Search<'_>,
         done: impl FnOnce(Result<TrackResult>) + 'static,
     ) -> Result<Request> {
+        let selections = native_selections(search.filter.selections)?;
+        let filter = native_filter(search.filter, &selections)?;
         let options = ffi::mc_track_search {
             struct_size: size_of::<ffi::mc_track_search>() as u32,
-            text: text(search.text)?,
-            mode: search.mode.raw(),
+            filter,
             order: search.sort.raw(),
         };
         self.submit_tracks(context, "search tracks", done, |data, id| unsafe {
@@ -812,15 +931,17 @@ impl Library {
     pub fn query(
         &self,
         context: &Context,
-        search: &str,
+        filter: LibraryFilter<'_>,
         range: TrackRange<'_>,
         done: impl FnOnce(Result<TrackPage>) + 'static,
     ) -> Result<Request> {
         let keys = fields(range.fields)?;
+        let selections = native_selections(filter.selections)?;
+        let filter = native_filter(filter, &selections)?;
 
         let query = ffi::mc_track_query {
             struct_size: size_of::<ffi::mc_track_query>() as u32,
-            search: text(search)?,
+            filter,
             fields: keys.as_ptr(),
             field_count: keys.len(),
             offset: range.offset,
@@ -919,65 +1040,62 @@ impl Library {
             )
         })
     }
-    /// List values of a metadata key matching the supplied text.
-    /// Accepted callbacks run once during context dispatch or shutdown.
-    pub fn categories(
+    /// Browse a page of category values present on matching tracks.
+    pub fn get_related_categories(
         &self,
         context: &Context,
-        field: TrackField<'_>,
-        filter: &str,
-        mode: SearchMode,
-        done: impl FnOnce(Result<Vec<Category>>) + 'static,
+        query: &RelatedCategoriesQuery<'_>,
+        done: impl FnOnce(Result<CategoryPage>) + 'static,
     ) -> Result<Request> {
-        let field = text(field.as_str())?;
-
-        let filter = text(filter)?;
-        context.submit("categories", done, |data, id| unsafe {
-            ffi::mc_library_list_categories_async(
+        let selections = native_selections(query.filter.selections)?;
+        let filter = native_filter(query.filter, &selections)?;
+        let raw = ffi::mc_related_categories_query {
+            struct_size: size_of::<ffi::mc_related_categories_query>() as u32,
+            field: text(query.field.as_str())?,
+            filter,
+            anchor_key: query.anchor_key.as_ref().map_or(ptr::null(), |key| key as *const i64),
+            offset: query.offset,
+            limit: query.limit,
+        };
+        context.submit("browse categories", done, |data, id| unsafe {
+            ffi::mc_library_get_related_categories_async(
                 context.as_raw(),
                 self.raw,
-                field,
-                filter,
-                mode.raw(),
+                &raw,
                 Some(categories_done),
                 data,
                 id,
             )
         })
     }
-    /// List browse choices within the intersection of the supplied selections.
-    /// Accepted callbacks run once during context dispatch or shutdown.
-    pub fn facets(
+    /// Look up category names independently of track constraints.
+    pub fn filter_categories_by_name(
         &self,
         context: &Context,
-        field: Facet,
-        search: &str,
-        selections: &[(Facet, i64)],
-        done: impl FnOnce(Result<Vec<Category>>) + 'static,
+        query: &CategoryNameQuery<'_>,
+        done: impl FnOnce(Result<CategoryPage>) + 'static,
     ) -> Result<Request> {
-        let search = text(search)?;
-
-        let selections: Vec<_> = selections
-            .iter()
-            .map(|(field, id)| ffi::mc_facet_selection {
-                field: field.raw(),
-                id: *id,
-            })
-            .collect();
-        context.submit("facets", done, |data, id| unsafe {
-            ffi::mc_library_list_facets_async(
+        let raw = ffi::mc_category_name_query {
+            struct_size: size_of::<ffi::mc_category_name_query>() as u32,
+            field: text(query.field.as_str())?,
+            name_filter: text(query.name_filter)?,
+            name_match_mode: query.name_match_mode.raw(),
+            anchor_key: query.anchor_key.as_ref().map_or(ptr::null(), |key| key as *const i64),
+            offset: query.offset,
+            limit: query.limit,
+        };
+        context.submit("lookup categories", done, |data, id| unsafe {
+            ffi::mc_library_filter_categories_by_name_async(
                 context.as_raw(),
                 self.raw,
-                field.raw(),
-                search,
-                selections.as_ptr(),
-                selections.len(),
+                &raw,
                 Some(categories_done),
                 data,
                 id,
             )
         })
     }
+
     /// List albums matching a substring, including their cover IDs.
     /// Accepted callbacks run once during context dispatch or shutdown.
     pub fn albums(
@@ -1385,6 +1503,11 @@ impl TrackRef {
 }
 
 impl TrackPage {
+    /// Total matching tracks, including tracks outside this page.
+    pub fn total(&self) -> usize {
+        unsafe { ffi::mc_track_page_get_total(self.raw) }
+    }
+
     /// Number of metadata rows returned.
     pub fn len(&self) -> usize {
         unsafe { ffi::mc_track_page_get_count(self.raw) }

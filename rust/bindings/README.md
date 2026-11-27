@@ -55,7 +55,7 @@ let output = completed.clone();
 
 let request = library.query(
     &musikcore,
-    "Björk",
+    musikcore::LibraryFilter { track_filter: "Bj?rk", ..Default::default() },
     TrackRange { fields: &[track_fields::TITLE, track_fields::ARTIST], ..Default::default() },
     move |result| *output.borrow_mut() = Some(result),
 )?;
@@ -120,6 +120,15 @@ Use `TrackField::custom` for catalog-specific metadata. A named read returns an
 error if the field was omitted from the projection, and `None` if a projected
 field has no value. `values_named` reads every value for a projected field.
 
+Use `RelatedCategoriesQuery::new(track_fields::ARTIST)` with `Library::get_related_categories`
+to request a bounded page of artist values. Set `filter.track_filter` and
+`filter.selections` to narrow the tracks that supply the values. The owned
+`CategoryPage` includes the returned entries, the total count, and an
+optional anchor position. Use `CategoryNameQuery` and `Library::filter_categories_by_name`
+for name filtering independent of track membership. Dispatch the context to deliver the callback.
+Each page observes the catalog when that request runs, so refresh loaded
+pages when the catalog or search changes.
+
 Playlist reads and writes use `PlaylistId`, and playlist entries use `TrackId`.
 Keep the originating `Library` for subsequent operations. IDs obtained from its
 results retain that origin, including through `TrackRef::library`. A separately
@@ -136,7 +145,7 @@ keys. Writes update memory until the store is saved.
 ## Available surfaces
 
 The safe layer covers contexts and service selection; requests and cancellation;
-local and remote libraries; searches, categories, facets, albums, artwork and
+local and remote libraries; searches, categories, albums, artwork and
 playlists; track references and metadata pages; catalog playback and queue edits;
 URI players; indexing; settings; output; equalizer; plugin configuration;
 server configuration; runtime paths; locale lookup; spectrum/native visualizer

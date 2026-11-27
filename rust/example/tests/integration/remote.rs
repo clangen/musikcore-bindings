@@ -46,14 +46,14 @@ pub fn run(plugins: &Path) -> Result<()> {
         c.using_remote
             && !c.browse.searching
             && c.count() > 0
-            && c.browse.facets.iter().all(|f| !f.choices.is_empty())
+            && c.browse.categories.iter().all(|f| !f.choices.is_empty())
     })?;
     println!(
-        "remote collection: {} tracks; facets {}/{}/{}",
+        "remote collection: {} tracks; categories {}/{}/{}",
         c.count(),
-        c.browse.facets[0].choices.len(),
-        c.browse.facets[1].choices.len(),
-        c.browse.facets[2].choices.len()
+        c.browse.categories[0].choices.len(),
+        c.browse.categories[1].choices.len(),
+        c.browse.categories[2].choices.len()
     );
     until(&mut c, &ui, "visible remote metadata", |c| c.row(0).is_some())?;
     if std::env::var_os("MUSIKCUBE_TEST_REMOTE_PLAYBACK").is_some() {
@@ -102,39 +102,39 @@ pub fn run(plugins: &Path) -> Result<()> {
             );
         }
     }
-    let artist = c.browse.facets[1]
+    let artist = c.browse.categories[1]
         .choices
         .iter()
         .find(|choice| choice.id > 0)
         .cloned()
         .ok_or("No artist to test")?;
-    c.browse.facets[1].selected = Some(artist.clone());
+    c.browse.categories[1].selected = Some(artist.clone());
     c.refresh()?;
-    until(&mut c, &ui, "artist category and contextual facets", |c| {
+    until(&mut c, &ui, "artist category and contextual categories", |c| {
         !c.browse.searching
             && c.count() > 0
-            && !c.browse.facets[2].choices.is_empty()
-            && !c.facets_loading()
+            && !c.browse.categories[2].choices.is_empty()
+            && !c.categories_loading()
     })?;
     assert!(c.row(0).is_none_or(|row| row.artist.eq_ignore_ascii_case(&artist.name)));
-    let album = c.browse.facets[2]
+    let album = c.browse.categories[2]
         .choices
         .iter()
         .find(|choice| choice.id > 0)
         .cloned()
         .ok_or("No album to test")?;
-    c.browse.facets[2].selected = Some(album);
+    c.browse.categories[2].selected = Some(album);
     c.refresh()?;
     until(&mut c, &ui, "combined artist/album filter", |c| {
-        !c.browse.searching && c.count() > 0 && !c.facets_loading()
+        !c.browse.searching && c.count() > 0 && !c.categories_loading()
     })?;
     c.browse.filter = "musikcube-fixture-no-matches-9f83ab".into();
     c.refresh()?;
-    until(&mut c, &ui, "empty search retains selected facets", |c| {
-        !c.browse.searching && c.count() == 0 && !c.facets_loading()
+    until(&mut c, &ui, "empty search retains selected categories", |c| {
+        !c.browse.searching && c.count() == 0 && !c.categories_loading()
     })?;
-    assert_eq!(c.browse.facets[1].selected.as_ref().unwrap().id, artist.id);
-    assert!(c.browse.facets[1].choices.iter().any(|v| v.id == artist.id));
+    assert_eq!(c.browse.categories[1].selected.as_ref().unwrap().id, artist.id);
+    assert!(c.browse.categories[1].choices.iter().any(|v| v.id == artist.id));
     c.select(false)?;
     until(&mut c, &ui, "return to local while remote stays reusable", |c| {
         !c.using_remote && !c.browse.searching
@@ -142,7 +142,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     c.browse.filter = artist.name.clone();
     c.select(true)?;
     until(&mut c, &ui, "remote reselect with retained search", |c| {
-        c.using_remote && !c.browse.searching && c.count() > 0 && !c.facets_loading()
+        c.using_remote && !c.browse.searching && c.count() > 0 && !c.categories_loading()
     })?;
     c.disconnect()?;
     until(&mut c, &ui, "explicit disconnect leaves local usable", |c| {

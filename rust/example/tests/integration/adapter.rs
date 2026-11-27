@@ -128,7 +128,7 @@ pub(crate) fn source_scopes(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     c.navigate(View::Library)?;
     until(c, ui, |c| !c.browse.searching)?;
     assert_eq!(c.count(), 0);
-    assert!(c.browse.facets.iter().all(|f| f.choices.is_empty()));
+    assert!(c.browse.categories.iter().all(|f| f.choices.is_empty()));
     c.create_playlist("Scoped empty fixture", &[], "Created.")?;
     until(c, ui, |c| !c.writing() && c.requests.active.is_empty())?;
     let created =
@@ -154,7 +154,7 @@ pub(crate) fn source_scopes(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     c.refresh_lists()?;
     until(c, ui, |c| c.requests.active.is_empty())?;
     println!(
-        "ok: source filters refresh tracks, facets and playlists while preserving playback and queue"
+        "ok: source filters refresh tracks, categories and playlists while preserving playback and queue"
     );
     Ok(())
 }

@@ -1,5 +1,5 @@
 /* a disposable server runs against tagged silence. this covers remote
-facets and streamed playback without accessing the user's server or credentials. */
+categories and streamed playback without accessing the user's server or credentials. */
 use crate::{catalog::Catalog, musikcore::Result, settings::Server};
 use eframe::egui;
 use std::{
@@ -64,7 +64,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     }
     let result = (|| {
         c.browse.filter.clear();
-        c.browse.facets = Default::default();
+        c.browse.categories = Default::default();
         c.connect(&Server {
             host: "127.0.0.1".into(),
             password: password.clone(),
@@ -73,7 +73,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
             ..Default::default()
         })?;
         until(c, ui, "fixture remote catalog", |c| {
-            c.using_remote && !c.browse.searching && c.count() == 72 && !c.facets_loading()
+            c.using_remote && !c.browse.searching && c.count() == 72 && !c.categories_loading()
         })?;
         until(c, ui, "remote sources", |c| !c.browse.sources_loading)?;
         let files = c
@@ -86,10 +86,10 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
             .clone();
         c.select_library_source(Some(files))?;
         until(c, ui, "remote source filter", |c| {
-            !c.browse.searching && c.count() == 72 && !c.facets_loading()
+            !c.browse.searching && c.count() == 72 && !c.categories_loading()
         })?;
-        c.browse.facets[0].selected = Some(
-            c.browse.facets[0]
+        c.browse.categories[0].selected = Some(
+            c.browse.categories[0]
                 .choices
                 .iter()
                 .find(|v| v.name == "Electronic")
@@ -98,25 +98,25 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         );
         c.refresh()?;
         until(c, ui, "fixture remote genre", |c| {
-            !c.browse.searching && c.count() == 24 && !c.facets_loading()
+            !c.browse.searching && c.count() == 24 && !c.categories_loading()
         })?;
-        if c.browse.facets[1].choices.len() != 1
-            || c.browse.facets[1].choices[0].name != "Artist 002"
+        if c.browse.categories[1].choices.len() != 1
+            || c.browse.categories[1].choices[0].name != "Artist 002"
         {
             return Err("Remote contextual categories did not narrow with genre.".into());
         }
         c.browse.filter = "Track 01".into();
         c.refresh()?;
-        until(c, ui, "fixture remote text and genre facets", |c| {
-            !c.browse.searching && c.count() == 3 && !c.facets_loading()
+        until(c, ui, "fixture remote text and genre categories", |c| {
+            !c.browse.searching && c.count() == 3 && !c.categories_loading()
         })?;
-        if c.browse.facets[1].choices.len() != 1 || c.browse.facets[2].choices.len() != 3 {
+        if c.browse.categories[1].choices.len() != 1 || c.browse.categories[2].choices.len() != 3 {
             return Err("Remote contextual categories lost their IDs during text filtering.".into());
         }
         c.browse.filter.clear();
         c.refresh()?;
         until(c, ui, "restore fixture remote genre", |c| {
-            !c.browse.searching && c.count() == 24 && !c.facets_loading()
+            !c.browse.searching && c.count() == 24 && !c.categories_loading()
         })?;
         until(c, ui, "fixture remote page", |c| {
             (0..c.count()).any(|i| c.row(i).is_some_and(|row| row.album.ends_with("Album 01")))
@@ -157,7 +157,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         assert!(c.browse.source.is_none());
         println!("ok: remote source selection is independent of local scope");
         println!(
-            "ok: authenticated loopback metadata, contextual facets, HTTP audio, disk artwork cache and disconnect"
+            "ok: authenticated loopback metadata, contextual categories, HTTP audio, disk artwork cache and disconnect"
         );
         Ok(())
     })();

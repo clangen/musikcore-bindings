@@ -347,6 +347,81 @@ fn exercise(profile: &Path) {
     })
     .unwrap();
     assert_eq!(page.row(0).unwrap().get(1).unwrap(), Some("4"));
+    assert_eq!(page.total(), 1);
+    let rating_selection = [CategorySelection::new(track_fields::RATING, 4)];
+    let filter = LibraryFilter {
+        selections: &rating_selection,
+        ..Default::default()
+    };
+    let rated = receive(&context, |done| {
+        library.search(
+            &context,
+            Search {
+                filter,
+                ..Default::default()
+            },
+            done,
+        )
+    })
+    .unwrap();
+    assert_eq!(rated.len(), 1);
+    let mut ratings = RelatedCategoriesQuery::new(track_fields::RATING);
+    ratings.anchor_key = Some(4);
+    let rating_page =
+        receive(&context, |done| library.get_related_categories(&context, &ratings, done)).unwrap();
+    assert!(rating_page.entries.iter().any(|category| category.key == 4));
+    assert!(rating_page.anchor_index.is_some());
+    let zero_selection = [CategorySelection::new(track_fields::RATING, 0)];
+    let zero = receive(&context, |done| {
+        library.search(
+            &context,
+            Search {
+                filter: LibraryFilter {
+                    selections: &zero_selection,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            done,
+        )
+    })
+    .unwrap();
+    assert_eq!(zero.len(), 0);
+    let lookup = CategoryNameQuery::new(track_fields::ARTIST);
+    let names =
+        receive(&context, |done| library.filter_categories_by_name(&context, &lookup, done)).unwrap();
+    assert!(names.entries.len() <= names.total);
+    let mut query = RelatedCategoriesQuery::new(track_fields::ARTIST);
+    query.limit = 1;
+    let first =
+        receive(&context, |done| library.get_related_categories(&context, &query, done)).unwrap();
+    assert_eq!(first.entries.len(), 1);
+    assert_eq!(first.total, 1);
+    {
+        query.anchor_key = Some(first.entries[0].key);
+        query.offset = 20;
+        let beyond =
+            receive(&context, |done| library.get_related_categories(&context, &query, done))
+                .unwrap();
+        assert!(beyond.entries.is_empty());
+        assert_eq!(beyond.total, 1);
+        assert_eq!(beyond.anchor_index, Some(0));
+    }
+    let page = receive(&context, |done| {
+        library.query(
+            &context,
+            musikcore::LibraryFilter::default(),
+            TrackRange {
+                offset: 20,
+                limit: 1,
+                ..Default::default()
+            },
+            done,
+        )
+    })
+    .unwrap();
+    assert!(page.is_empty());
+    assert_eq!(page.total(), 1);
     assert!(!receive(&context, |done| library.category_fields(&context, done)).unwrap().is_empty());
     assert!(!receive(&context, |done| library.albums(&context, "", done)).unwrap().is_empty());
 

@@ -12,7 +12,10 @@ impl Browser {
             let server = crate::settings::Server::load()?.ok_or("No saved remote for capture")?;
             self.catalog.connect(&server)?;
             self.capture_wait(ctx, |c| {
-                c.using_remote && !c.browse.searching && !c.facets_loading() && c.row(0).is_some()
+                c.using_remote
+                    && !c.browse.searching
+                    && !c.categories_loading()
+                    && c.row(0).is_some()
             })?;
             self.dialogs.open = None;
         }
@@ -21,7 +24,7 @@ impl Browser {
                 self.catalog.browse.filter = "Artist 002".into();
                 self.catalog.refresh()?;
                 self.capture_wait(ctx, |c| {
-                    !c.browse.searching && !c.facets_loading() && c.row(0).is_some()
+                    !c.browse.searching && !c.categories_loading() && c.row(0).is_some()
                 })?;
             }
             "playing" | "selected-playing" | "queue" | "remote-playing" => {
@@ -38,17 +41,17 @@ impl Browser {
                     self.catalog.navigate(Page::Queue)?;
                 }
             }
-            "facets" => {
-                self.capture_wait(ctx, |c| !c.browse.searching && !c.facets_loading())?;
+            "categories" => {
+                self.capture_wait(ctx, |c| !c.browse.searching && !c.categories_loading())?;
                 for field in [0, 1, 2] {
-                    let choice = self.catalog.browse.facets[field]
+                    let choice = self.catalog.browse.categories[field]
                         .choices
                         .first()
                         .ok_or("Missing fixture category")?
                         .clone();
-                    self.catalog.select_facet(field, Some(choice));
+                    self.catalog.select_category(field, Some(choice));
                     self.catalog.refresh()?;
-                    self.capture_wait(ctx, |c| !c.browse.searching && !c.facets_loading())?;
+                    self.capture_wait(ctx, |c| !c.browse.searching && !c.categories_loading())?;
                 }
             }
             "folders" => self.dialogs.folders(),

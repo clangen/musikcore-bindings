@@ -16,6 +16,15 @@ pub struct Choice {
     pub name: String,
 }
 
+/// A readable label for a category while preserving its underlying value.
+pub fn category_label(value: &str) -> &str {
+    if value.trim().is_empty() {
+        "(Unknown)"
+    } else {
+        value
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Row {
     pub id: i64,
@@ -37,6 +46,7 @@ pub enum Page {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
+    Number,
     Title,
     Artist,
     Album,
@@ -45,36 +55,102 @@ pub enum Column {
 impl Column {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Number => "#",
             Self::Title => "Title",
             Self::Artist => "Artist",
             Self::Album => "Album",
             Self::Time => "Time",
         }
     }
-    pub fn order(self) -> ::musikcore::Sort {
-        match self {
+    pub fn order(self) -> Option<::musikcore::Sort> {
+        Some(match self {
+            Self::Number => return None,
             Self::Title => ::musikcore::Sort::Title,
             Self::Artist => ::musikcore::Sort::Artist,
             Self::Album => ::musikcore::Sort::Album,
             Self::Time => ::musikcore::Sort::Duration,
-        }
+        })
     }
 }
 
 #[derive(Default)]
-pub struct Facet {
+pub struct Category {
     pub choices: Vec<Choice>,
     pub selected: Option<Choice>,
+    pub total: usize,
+    pub next_offset: usize,
+    pub page_failed: bool,
+    pub failed_offset: usize,
+    pub(crate) pinned: bool,
 }
-impl Facet {
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CategoryPageUpdate {
+    Applied,
+    Changed,
+    Empty,
+}
+
+impl Category {
     pub fn replace(&mut self, mut values: Vec<Choice>) {
         /* keep the active filter understandable even when it has no matches. */
+        self.pinned = false;
         if let Some(selected) = &self.selected
             && !values.iter().any(|value| value.id == selected.id)
         {
             values.insert(0, selected.clone());
+            self.pinned = true;
         }
         self.choices = values;
+    }
+
+    pub fn apply_page(
+        &mut self,
+        offset: usize,
+        total: usize,
+        mut values: Vec<Choice>,
+    ) -> CategoryPageUpdate {
+        if offset > total || values.len() > total - offset {
+            return CategoryPageUpdate::Changed;
+        }
+        if offset > 0 && (offset != self.next_offset || total != self.total) {
+            return CategoryPageUpdate::Changed;
+        }
+        if values.is_empty() && offset < total {
+            self.page_failed = true;
+            self.failed_offset = offset;
+            return CategoryPageUpdate::Empty;
+        }
+        let received = values.len();
+        if offset == 0 {
+            self.replace(values);
+        } else {
+            let pinned = self.pinned
+                && self
+                    .choices
+                    .first()
+                    .zip(self.selected.as_ref())
+                    .is_some_and(|(first, selected)| first.id == selected.id);
+            let pin_is_in_page = pinned
+                && values.iter().any(|value| {
+                    self.selected.as_ref().is_some_and(|selected| selected.id == value.id)
+                });
+            let start = usize::from(pinned);
+            let existing: HashSet<_> =
+                self.choices[start..].iter().map(|choice| choice.id).collect();
+            if values.iter().any(|value| existing.contains(&value.id)) {
+                return CategoryPageUpdate::Changed;
+            }
+            if pin_is_in_page {
+                self.choices.remove(0);
+                self.pinned = false;
+            }
+            self.choices.append(&mut values);
+        }
+        self.total = total;
+        self.next_offset = offset + received;
+        self.page_failed = false;
+        CategoryPageUpdate::Applied
     }
 }
 

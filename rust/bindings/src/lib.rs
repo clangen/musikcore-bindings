@@ -34,9 +34,9 @@ pub use error::{Error, ErrorKind, Result};
 pub use events::{ContextEvent, ContextEvents, PlaylistEvent};
 pub use indexer::{Indexer, IndexerEvent, IndexerState, Scan};
 pub use library::{
-    Album, Category, Facet, Library, LibraryKind, LibraryScope, LibrarySource, Playlist,
-    PlaylistId, Search, SearchMode, Sort, SourceId, TrackId, TrackPage, TrackRange, TrackRef,
-    TrackResult, TrackRow,
+    Album, LibraryFilter, Category, CategoryNameQuery, CategoryPage, CategorySelection, Library,
+    LibraryKind, LibraryScope, LibrarySource, Playlist, PlaylistId, RelatedCategoriesQuery, Search,
+    SearchMode, Sort, SourceId, TrackId, TrackPage, TrackRange, TrackRef, TrackResult, TrackRow,
 };
 pub use logging::{LogEntry, LogLevel};
 pub use online::LastfmLink;

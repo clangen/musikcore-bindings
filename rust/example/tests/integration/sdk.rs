@@ -59,13 +59,13 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
         c.refresh()?;
     }
     until(&mut c, &ui, "latest search", |c| {
-        !c.browse.searching && c.count() == 24 && c.browse.facets[1].choices.len() == 1
+        !c.browse.searching && c.count() == 24 && c.browse.categories[1].choices.len() == 1
     })?;
-    assert_eq!(c.browse.facets[1].choices[0].name, "Artist 002");
+    assert_eq!(c.browse.categories[1].choices[0].name, "Artist 002");
     c.viewport(0..20, &ui);
     until(&mut c, &ui, "page metadata", |c| c.row(0).is_some())?;
     assert!(c.row(0).unwrap().title.contains("Artist 002"));
-    println!("ok: superseded search results and facets are discarded");
+    println!("ok: superseded search results and categories are discarded");
 
     /* a geometry-only viewport change must leave overlapping rows available. */
     let title = c.row(0).unwrap().title.clone();
@@ -78,26 +78,26 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     c.browse.filter.clear();
     c.refresh()?;
     until(&mut c, &ui, "all genres", |c| {
-        !c.browse.searching && c.browse.facets[0].choices.len() == 3
+        !c.browse.searching && c.browse.categories[0].choices.len() == 3
     })?;
     let electronic =
-        c.browse.facets[0].choices.iter().find(|v| v.name == "Electronic").unwrap().clone();
-    c.browse.facets[0].selected = Some(electronic);
+        c.browse.categories[0].choices.iter().find(|v| v.name == "Electronic").unwrap().clone();
+    c.browse.categories[0].selected = Some(electronic);
     c.refresh()?;
-    until(&mut c, &ui, "contextual facets", |c| {
-        !c.browse.searching && c.count() == 24 && c.browse.facets[1].choices.len() == 1
+    until(&mut c, &ui, "contextual categories", |c| {
+        !c.browse.searching && c.count() == 24 && c.browse.categories[1].choices.len() == 1
     })?;
-    assert_eq!(c.browse.facets[1].choices[0].name, "Artist 002");
-    let selected: Choice = c.browse.facets[1].choices[0].clone();
-    c.browse.facets[1].selected = Some(selected.clone());
+    assert_eq!(c.browse.categories[1].choices[0].name, "Artist 002");
+    let selected: Choice = c.browse.categories[1].choices[0].clone();
+    c.browse.categories[1].selected = Some(selected.clone());
     c.browse.filter = "no matches".into();
     c.refresh()?;
-    until(&mut c, &ui, "empty facet query", |c| !c.browse.searching && c.count() == 0)?;
-    assert!(c.browse.facets[1].choices.contains(&selected));
-    println!("ok: contextual facets preserve selections across empty searches");
+    until(&mut c, &ui, "empty category query", |c| !c.browse.searching && c.count() == 0)?;
+    assert!(c.browse.categories[1].choices.contains(&selected));
+    println!("ok: contextual categories preserve selections across empty searches");
 
     c.browse.filter.clear();
-    c.browse.facets = Default::default();
+    c.browse.categories = Default::default();
     c.refresh()?;
     until(&mut c, &ui, "restore library", |c| !c.browse.searching && c.count() == 72)?;
     crate::catalog::adapter_checks::run(&mut c, &ui)?;

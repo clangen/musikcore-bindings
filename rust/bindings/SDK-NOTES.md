@@ -30,20 +30,11 @@
   Deterministic native regressions cover stable and transitioning startup and
   explicit Stop. Cancelled scans also invalidate cached queue metadata, including
   after library switches. The plugin SDK ABI is unchanged.
-- **Contextual facets on existing servers.** The remote core backend keeps
-  `mc_library_list_facets_async` on one native query when the authenticated server
-  advertises the optional `contextual_facets` capability. Unadvertised servers
-  use established typed category and track queries. Text filtering reads metadata
-  in batches of at most 500 IDs and uses visual category IDs, preserving distinct
-  categories with identical names. Empty text needs one category query; composed
-  filtered results need that query, one matching-track query, and the metadata
-  batches. One command remains in flight per composed request, with cancellation
-  and connection-generation checks at each handoff. Capabilities reset on
-  reconnect, and query failures never trigger a retry through another path.
-  The frontend uses the same public facet call for every backend, with no
-  capability flag or fallback. The public ABI is unchanged; older clients ignore
-  the optional authenticated environment field. Compatibility composition is
-  temporary until the maintainer's Pi server upgrade is ready.
+- **Category queries on existing servers.** The core adapts category requests
+  to the capabilities of the connected server. Clients use the same paged
+  category API for local and remote libraries; each page includes the total.
+  Remote compatibility queries can require additional requests and may read
+  the full category result before returning a page.
 - **Playback from an explicit remote catalog.** The demo passes its remote
   library to `mc_context_set_library`. The managed playback service follows
   the selected library and rejects handles from retired connection generations.

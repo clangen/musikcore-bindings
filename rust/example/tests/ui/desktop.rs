@@ -53,7 +53,7 @@ impl Driver {
         );
     }
     /* inspect the actual panel outline rather than a separately computed color. */
-    fn facet_border(&self, color: Color32) -> bool {
+    fn category_border(&self, color: Color32) -> bool {
         self.output.shapes.iter().any(|shape| {
             matches!(&shape.shape, Shape::Rect(rect) if rect.stroke.color == color
                 && rect.stroke.width == 2.0 && rect.rect.width() > 100.0
@@ -248,7 +248,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(genres.x < artists.x && artists.x < albums.x);
     assert!((genres.y - artists.y).abs() < 2.0 && (artists.y - albums.y).abs() < 2.0);
     assert!(d.point("Library")?.x < genres.x + 80.0);
-    println!("ok: three vertical facets and left-aligned page heading");
+    println!("ok: three vertical categories and left-aligned page heading");
 
     /* header labels use the full control width. the hover background must
     cover those same bounds so the text cannot extend past an inset highlight,
@@ -326,6 +326,12 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.click_at(point, PointerButton::Secondary);
     d.frame(vec![]);
     assert!(d.text("Play next").is_some() && d.text("Add to playlist").is_some());
+    let menu_point = d.point("Add to playlist")?;
+    d.frame(vec![Event::PointerMoved(menu_point)]);
+    d.frame(vec![Event::PointerMoved(menu_point)]);
+    let (label, _) = d.text("Add to playlist").ok_or("Menu label missing")?;
+    let hover = fill_at(&d, menu_point, crate::widgets::LINE).ok_or("Menu hover missing")?;
+    assert!(label.left() - hover.left() >= 9.0 && hover.right() - label.right() >= 9.0);
     d.key(egui::Key::Escape);
     d.click("Play queue")?;
     d.until("queue view", |d| {
@@ -388,74 +394,79 @@ pub fn run(plugins: &Path) -> Result<()> {
         d.app.catalog.browse.page == Page::Library && !d.app.catalog.browse.searching
     })?;
     d.click("Electronic")?;
-    d.until("facet filters tracks", |d| {
+    d.until("category filters tracks", |d| {
         !d.app.catalog.browse.searching && d.app.catalog.count() == 24
     })?;
     assert!(d.app.catalog.ids().iter().all(|id| *id > 0));
-    println!("ok: pointer-driven facet selection refreshes the result");
+    println!("ok: pointer-driven category selection refreshes the result");
 
     /* later choices narrow downstream lists without rewriting earlier options. */
-    d.until("genre choices settle", |d| !d.app.catalog.facets_loading())?;
+    d.until("genre choices settle", |d| !d.app.catalog.categories_loading())?;
     d.click("Artist 002")?;
     d.until("genre then artist", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.facets_loading()
+        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
     })?;
-    assert_eq!(d.app.catalog.browse.facets[0].choices.len(), 3, "earlier genre list changed");
-    assert!(d.facet_border(crate::widgets::ACCENT));
-    assert!(d.facet_border(crate::widgets::PLAYING));
+    assert_eq!(d.app.catalog.browse.categories[0].choices.len(), 3, "earlier genre list changed");
+    assert!(d.category_border(crate::widgets::ACCENT));
+    assert!(d.category_border(crate::widgets::PLAYING));
     d.click("Artist 002 - Album 01")?;
     d.until("third category", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.facets_loading()
+        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
     })?;
     assert_eq!(d.app.catalog.count(), 8);
-    assert!(d.facet_border(crate::widgets::RED));
+    assert!(d.category_border(crate::widgets::RED));
     /* replacing the first choice discards dependent choices and their outlines. */
     d.click("Ambient")?;
     d.until("replace first category", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.facets_loading()
+        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
     })?;
     assert_eq!(d.app.catalog.count(), 24);
-    assert!(d.app.catalog.browse.facets[1].selected.is_none());
-    assert!(d.app.catalog.browse.facets[2].selected.is_none());
-    assert!(!d.facet_border(crate::widgets::PLAYING));
-    assert!(!d.facet_border(crate::widgets::RED));
+    assert!(d.app.catalog.browse.categories[1].selected.is_none());
+    assert!(d.app.catalog.browse.categories[2].selected.is_none());
+    assert!(!d.category_border(crate::widgets::PLAYING));
+    assert!(!d.category_border(crate::widgets::RED));
     d.click("All artists")?;
     d.until("All artists resets the chain", |d| {
         !d.app.catalog.browse.searching
             && d.app.catalog.count() == 72
-            && d.app.catalog.browse.facets.iter().all(|facet| facet.selected.is_none())
-            && !d.app.catalog.facets_loading()
+            && d.app.catalog.browse.categories.iter().all(|category| category.selected.is_none())
+            && !d.app.catalog.categories_loading()
     })?;
     for color in [crate::widgets::ACCENT, crate::widgets::PLAYING, crate::widgets::RED] {
-        assert!(!d.facet_border(color), "reset retained a category outline");
+        assert!(!d.category_border(color), "reset retained a category outline");
     }
     d.click("Artist 002")?;
     d.until("artist first", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.facets_loading()
+        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
     })?;
     d.click("Electronic")?;
     d.until("artist then genre", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.facets_loading()
+        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
     })?;
-    assert_eq!(d.app.catalog.browse.facets[1].choices.len(), 3, "earlier artist list changed");
+    assert_eq!(d.app.catalog.browse.categories[1].choices.len(), 3, "earlier artist list changed");
     for reset in ["All genres", "All albums"] {
         d.click(reset)?;
         d.until("All resets every category", |d| {
             !d.app.catalog.browse.searching
                 && d.app.catalog.count() == 72
-                && d.app.catalog.browse.facets.iter().all(|facet| facet.selected.is_none())
-                && !d.app.catalog.facets_loading()
+                && d.app
+                    .catalog
+                    .browse
+                    .categories
+                    .iter()
+                    .all(|category| category.selected.is_none())
+                && !d.app.catalog.categories_loading()
         })?;
         d.click("Electronic")?;
         d.until("select after reset", |d| {
-            !d.app.catalog.browse.searching && !d.app.catalog.facets_loading()
+            !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
         })?;
     }
-    println!("ok: progressive facets preserve selection order and every All entry resets");
+    println!("ok: progressive categories preserve selection order and every All entry resets");
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("no matches for fixture".into())]);
     d.until("typed search", |d| !d.app.catalog.browse.searching && d.app.catalog.count() == 0)?;
-    assert!(d.app.catalog.browse.facets[0].selected.is_some());
+    assert!(d.app.catalog.browse.categories[0].selected.is_some());
     let search = d
         .output
         .shapes
@@ -481,7 +492,7 @@ pub fn run(plugins: &Path) -> Result<()> {
             && !d.app.catalog.browse.searching
             && d.app.catalog.count() == 24
     })?;
-    println!("ok: Command/Ctrl+F, text input and clear preserve active facets");
+    println!("ok: Command/Ctrl+F, text input and clear preserve active categories");
     /* All is a full reset even when text search currently hides every track. */
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("another absent title".into())]);
@@ -491,50 +502,84 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.click("All genres")?;
     d.until("All clears text search too", |d| {
         !d.app.catalog.browse.searching
-            && !d.app.catalog.facets_loading()
+            && !d.app.catalog.categories_loading()
             && d.app.catalog.count() == 72
             && d.app.catalog.browse.filter.is_empty()
     })?;
     d.click("Electronic")?;
     d.until("restore selected genre", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.facets_loading()
+        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
     })?;
 
-    let from = d.point("Title")?;
-    let to = d.point("Album")?;
-    d.drag(from, to);
+    let divider = d
+        .ctx
+        .read_response(egui::Id::unique(("column-divider", "#")))
+        .ok_or("# resize handle missing")?
+        .rect
+        .center();
+    let before = d.app.cell_rects(egui::Rect::from_min_size(egui::Pos2::ZERO, d.size));
+    let order = (d.app.catalog.browse.order, d.app.catalog.browse.descending);
+    d.drag(divider, divider + egui::vec2(50.0, 0.0));
+    let resized = d.app.cell_rects(egui::Rect::from_min_size(egui::Pos2::ZERO, d.size));
+    assert!(resized[0].1.width() > before[0].1.width() + 20.0);
+    assert!(resized[1].1.width() < before[1].1.width());
+    assert_eq!(order, (d.app.catalog.browse.order, d.app.catalog.browse.descending));
+    let from = d.point("#")?;
+    let album = d.ctx.read_response(egui::Id::unique(("column", "Album"))).unwrap().rect;
+    let to = egui::pos2(album.right() - 8.0, album.center().y);
+    d.begin_drag(from, to);
+    let preview_point = to + egui::vec2(16.0, 19.0);
+    let preview = fill_at(&d, preview_point, crate::widgets::TILE)
+        .ok_or("Dragged heading preview missing beside the pointer")?;
+    assert!(preview.left() > to.x && preview.top() > to.y);
+    let marker = d.output.shapes.iter().any(|shape| match &shape.shape {
+        Shape::LineSegment {
+            points,
+            stroke,
+        } => {
+            stroke.color == crate::widgets::DROP_TARGET
+                && points[0].x == points[1].x
+                && (points[0].x - album.right()).abs() < 12.0
+        }
+        _ => false,
+    });
+    assert!(marker, "expected an orange insertion marker after Album");
+    d.release_drag(to);
     assert_eq!(
         d.app.columns,
         vec![
+            crate::model::Column::Title,
             crate::model::Column::Artist,
             crate::model::Column::Album,
-            crate::model::Column::Title,
+            crate::model::Column::Number,
             crate::model::Column::Time
         ]
     );
     assert!(d.app.catalog.row(0).is_some());
+    let moved = d.app.cell_rects(egui::Rect::from_min_size(egui::Pos2::ZERO, d.size));
+    assert!((moved[3].1.width() - resized[0].1.width()).abs() < 0.01);
     println!("ok: dragging headers reorders columns without discarding metadata");
 
-    /* a far-away selected facet must be scrolled into view before virtualization,
+    /* a far-away selected category must be scrolled into view before virtualization,
     since an unrealized row cannot request ScrollIntoView for itself. */
-    d.until("settle facet lists", |d| !d.app.catalog.facets_loading())?;
-    let actual = std::mem::take(&mut d.app.catalog.browse.facets[1].choices);
-    let actual_selection = d.app.catalog.browse.facets[1].selected.clone();
-    d.app.catalog.browse.facets[1].choices = (0..100)
+    d.until("settle category lists", |d| !d.app.catalog.categories_loading())?;
+    let actual = std::mem::take(&mut d.app.catalog.browse.categories[1].choices);
+    let actual_selection = d.app.catalog.browse.categories[1].selected.clone();
+    d.app.catalog.browse.categories[1].choices = (0..100)
         .map(|i| crate::model::Choice {
             id: i + 1,
             name: format!("Fixture artist {i:03}"),
         })
         .collect();
-    d.app.catalog.browse.facets[1].selected =
-        Some(d.app.catalog.browse.facets[1].choices[94].clone());
-    d.app.restore_facets = true;
+    d.app.catalog.browse.categories[1].selected =
+        Some(d.app.catalog.browse.categories[1].choices[94].clone());
+    d.app.restore_categories = true;
     d.frame(vec![]);
     d.frame(vec![]);
     assert!(d.text("Fixture artist 094").is_some());
-    d.app.catalog.browse.facets[1].choices = actual;
-    d.app.catalog.browse.facets[1].selected = actual_selection;
-    println!("ok: clearing search can reveal an unrealized selected facet");
+    d.app.catalog.browse.categories[1].choices = actual;
+    d.app.catalog.browse.categories[1].selected = actual_selection;
+    println!("ok: clearing search can reveal an unrealized selected category");
 
     d.app.catalog.control(::musikcore::PlaybackCommand::Stop)?;
     d.until("stop before layout checks", |d| {
@@ -585,7 +630,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(d.app.dialogs.open.is_none());
     println!("ok: source changes invalidate source-scoped editors");
     d.until("settle source reset", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.facets_loading()
+        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
     })?;
 
     /* long and unbroken metadata remains within its own clipped transport region

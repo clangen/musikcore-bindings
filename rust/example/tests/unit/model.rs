@@ -3,20 +3,88 @@ use crate::{model::*, settings::Server};
 use std::time::{Duration, Instant};
 
 #[test]
-fn facet_retains_the_active_filter_when_search_has_no_matches() {
+fn category_label_displays_blank_without_changing_its_value() {
+    let blank = Choice {
+        id: 0,
+        name: "  ".into(),
+    };
+    assert_eq!(category_label(&blank.name), "(Unknown)");
+    assert_eq!(blank.name, "  ");
+    assert_eq!(category_label(""), "(Unknown)");
+    assert_eq!(category_label("  Artist  "), "  Artist  ");
+}
+
+#[test]
+fn category_retains_the_active_filter_when_search_has_no_matches() {
     /* an empty query result must not silently clear the user's filter. */
     let selected = Choice {
         id: 7,
         name: "Ambient".into(),
     };
-    let mut facet = Facet {
+    let mut category = Category {
         choices: vec![],
         selected: Some(selected.clone()),
+        ..Default::default()
     };
-    facet.replace(vec![]);
-    assert_eq!(facet.choices, vec![selected.clone()]);
-    facet.replace(vec![selected]);
-    assert_eq!(facet.choices.len(), 1);
+    category.replace(vec![]);
+    assert_eq!(category.choices, vec![selected.clone()]);
+    category.replace(vec![selected]);
+    assert_eq!(category.choices.len(), 1);
+}
+
+#[test]
+fn category_pages_preserve_selection_and_detect_shifted_results() {
+    let selected = Choice {
+        id: 3,
+        name: "Third".into(),
+    };
+    let first = Choice {
+        id: 1,
+        name: "First".into(),
+    };
+    let second = Choice {
+        id: 2,
+        name: "Second".into(),
+    };
+    let mut category = Category {
+        selected: Some(selected.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        category.apply_page(0, 3, vec![first.clone(), second.clone()]),
+        CategoryPageUpdate::Applied
+    );
+    assert_eq!(category.choices, vec![selected.clone(), first.clone(), second.clone()]);
+    assert_eq!(category.next_offset, 2);
+    assert_eq!(category.apply_page(2, 3, vec![selected.clone()]), CategoryPageUpdate::Applied);
+    assert_eq!(category.choices, vec![first.clone(), second.clone(), selected]);
+    assert_eq!(category.next_offset, 3);
+    assert_eq!(category.apply_page(3, 4, vec![first]), CategoryPageUpdate::Changed);
+    assert_eq!(category.apply_page(0, 1, vec![]), CategoryPageUpdate::Empty);
+    assert!(category.page_failed);
+}
+#[test]
+fn category_pages_load_large_results_and_unpin_late_selection() {
+    let choices: Vec<_> = (0..251)
+        .map(|id| Choice {
+            id,
+            name: format!("Category {id}"),
+        })
+        .collect();
+    let mut category = Category {
+        selected: Some(choices[220].clone()),
+        ..Default::default()
+    };
+    assert_eq!(category.apply_page(0, 251, choices[..100].to_vec()), CategoryPageUpdate::Applied);
+    assert_eq!(category.choices[0], choices[220]);
+    assert_eq!(
+        category.apply_page(100, 251, choices[100..200].to_vec()),
+        CategoryPageUpdate::Applied
+    );
+    assert_eq!(category.apply_page(200, 251, choices[200..].to_vec()), CategoryPageUpdate::Applied);
+    assert_eq!(category.choices, choices);
+    assert_eq!(category.next_offset, 251);
+    assert_eq!(category.selected, Some(choices[220].clone()));
 }
 #[test]
 fn category_intersections_preserve_search_order_and_duplicate_positions() {

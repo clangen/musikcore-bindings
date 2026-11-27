@@ -80,7 +80,7 @@ default.
 ## Using the app
 
 - Local and Remote select the collection. Search is retained across sources;
-  source-scoped facet selections are reset.
+  source-scoped category selections are reset.
 - The selector below Local and Remote filters the collection by source. All sources
   is the default. Each collection keeps its own selection during the session.
   Changing it resets category selections and refreshes tracks and playlists;
@@ -100,8 +100,8 @@ default.
   Command/Ctrl+0 restores its original size.
 - Olive marks selection. Yellow marks the playing track and its categories.
   A selected playing row retains an olive outline.
-- Click a table heading to sort or reverse; drag headings to reorder columns.
-  Drag the sidebar or facet divider to resize its pane.
+- Click a metadata heading to sort or reverse. Drag any heading, including **#**, to move it to the orange insertion line. Drag the divider between headings to resize them.
+  Drag the sidebar or category divider to resize its pane.
 - Track menus provide Play, Play next, and Add to playlist. Queue and playlist
   rows can be reordered by dragging. Playlist menus provide Rename and Delete.
   Accepted drag-and-drop changes are quiet; errors stay visible.
@@ -155,7 +155,7 @@ node tests/scripts/check.js
 This runs formatting, unit tests, adapter/integration checks, real decoder
 playback through Null output, authenticated loopback HTTP playback/artwork,
 and pointer/keyboard UI checks. Tests cover
-stale completions, row continuity, contextual facets, playlist duplicates and
+stale completions, row continuity, contextual categories, playlist duplicates and
 mutation serialization, source-bound dialogs, selection/playing visuals,
 minimum-size dialogs, transport wrapping, artwork caching, and idle repaint
 behavior. Sources are grouped under `tests/unit`, `tests/integration`, and
