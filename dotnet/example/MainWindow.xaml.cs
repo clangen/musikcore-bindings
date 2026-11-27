@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -28,9 +29,9 @@ public sealed partial class MainWindow : Window
     private Core? core;
     private TrackResult? shown;
     private NowPlaying? nowPlaying;
-    private Choice[] genres = [], artists = [], albums = [];
-    private readonly List<ListView> facetSelectionOrder = [];
-    private static readonly string[] FacetRankBrushes = ["Accent", "SecondFacet", "ThirdFacet"];
+    private readonly Dictionary<ListView, CategoryPages> categoryPages = [];
+    private readonly List<ListView> categorySelectionOrder = [];
+    private static readonly string[] CategoryRankBrushes = ["Accent", "SecondCategory", "ThirdCategory"];
     private Album[] covers = [];
     private Choice? playlist;
     private Page page;
@@ -102,7 +103,7 @@ public sealed partial class MainWindow : Window
             : narrow ? 154 : 214);
         if (categoryHeight is { } height)
         {
-            Facets.Height = Math.Clamp(height, MinimumCategoryHeight, CategoryLimit(args.NewSize.Height));
+            Categories.Height = Math.Clamp(height, MinimumCategoryHeight, CategoryLimit(args.NewSize.Height));
         }
         StatusColumn.Width = new GridLength(narrow ? 180 : 350);
         VolumeColumn.Width = new GridLength(narrow ? 145 : 200);
@@ -266,14 +267,11 @@ public sealed partial class MainWindow : Window
         {
             requestRevision++;
         }
-        var genreTask = Optional(runtime.Categories(TrackFields.Genre));
-        var artistTask = Optional(runtime.Categories(TrackFields.Artist));
-        var albumTask = Optional(runtime.Categories(TrackFields.Album));
         var coverTask = Optional(runtime.Albums());
         var listTask = Optional(runtime.Playlists());
         try
         {
-            await Task.WhenAll(genreTask, artistTask, albumTask, coverTask, listTask);
+            await Task.WhenAll(coverTask, listTask);
         }
         catch when (revision != catalogRevision)
         {
@@ -284,20 +282,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        genres = await genreTask;
-        artists = await artistTask;
-        albums = await albumTask;
         covers = await coverTask;
         applying = true;
         try
         {
-            if (refreshTracks || string.IsNullOrWhiteSpace(SearchBox.Text))
-            {
-                SetFacet(Genres, "All genres", genres, Selected(Genres)?.Id);
-                SetFacet(Artists, "All artists", artists, Selected(Artists)?.Id);
-                SetFacet(Albums, "All albums", albums, Selected(Albums)?.Id);
-                UpdateFacetRanks();
-            }
             SetPlaylists(await listTask);
         }
         finally
@@ -364,11 +352,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private sealed class FacetItem(Choice choice) : INotifyPropertyChanged
+    private sealed class CategoryItem(Choice choice) : INotifyPropertyChanged
     {
         private bool playing;
         internal Choice Choice { get; } = choice;
-        public string Name => Choice.Name;
+        public string Name => string.IsNullOrWhiteSpace(Choice.Name) ? "(Unknown)" : Choice.Name;
         public Microsoft.UI.Xaml.Media.Brush? PlayingBrush => playing ? PlayingRowBrush : null;
         public Microsoft.UI.Xaml.Media.Brush Foreground => playing ? PlayingTextBrush : RowTextBrush;
         public string PlaybackStatus => playing ? "Now playing" : "";
@@ -388,61 +376,160 @@ public sealed partial class MainWindow : Window
     }
 
     private static Choice? Selected(ListView list) =>
-        list.SelectedItem is FacetItem { Choice.Id: not All } item ? item.Choice : null;
+        list.SelectedItem is CategoryItem { Choice.Id: not All } item ? item.Choice : null;
 
-    private string PlayingFacet(ListView list) =>
+    private string PlayingCategory(ListView list) =>
         (list == Genres ? nowPlaying?.Genre : list == Artists ? nowPlaying?.Artist : nowPlaying?.Album) ?? "";
 
-    private void UpdateFacetRanks()
+    private void UpdateCategoryRanks()
     {
-        facetSelectionOrder.RemoveAll(list => Selected(list) is null);
+        categorySelectionOrder.RemoveAll(list => Selected(list) is null);
         foreach (var (list, outline) in new[]
         {
-            (Genres, GenreFacetOutline), (Artists, ArtistFacetOutline), (Albums, AlbumFacetOutline)
+            (Genres, GenreCategoryOutline), (Artists, ArtistCategoryOutline), (Albums, AlbumCategoryOutline)
         })
         {
-            int rank = facetSelectionOrder.IndexOf(list);
+            int rank = categorySelectionOrder.IndexOf(list);
             if (rank < 0 && Selected(list) is not null)
             {
-                rank = facetSelectionOrder.Count;
-                facetSelectionOrder.Add(list);
+                rank = categorySelectionOrder.Count;
+                categorySelectionOrder.Add(list);
             }
 
-            outline.BorderBrush = rank < 0 ? null : (Microsoft.UI.Xaml.Media.Brush)Shell.Resources[FacetRankBrushes[rank]];
+            outline.BorderBrush = rank < 0 ? null : (Microsoft.UI.Xaml.Media.Brush)Shell.Resources[CategoryRankBrushes[rank]];
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(list,
                 rank < 0 ? "" : $"Filter {rank + 1} in selection order");
         }
     }
 
-    private void SetFacet(ListView list, string label, IEnumerable<Choice> values, long? selected)
+    private sealed class CategoryPages(RelatedCategoriesQuery query, Choice? selection)
     {
-        Choice[] choices = [new(All, label), ..values];
-        var options = list.ItemsSource as FacetItem[];
-        bool replaced = options is null || !options.Select(item => item.Choice).SequenceEqual(choices);
-        if (replaced)
+        internal readonly ObservableCollection<CategoryItem> Items = [];
+        internal readonly CancellationTokenSource Cancellation = new();
+        internal readonly RelatedCategoriesQuery Query = query;
+        internal readonly Choice? Selection = selection;
+        internal int Offset;
+        internal long Total = long.MaxValue;
+        internal bool Loading;
+    }
+
+    private void ResetCategoryPages()
+    {
+        foreach (var state in categoryPages.Values)
         {
-            options = choices.Select(choice => new FacetItem(choice)).ToArray();
-            var name = PlayingFacet(list);
-            foreach (var option in options)
+            state.Cancellation.Cancel();
+        }
+        categoryPages.Clear();
+        applying = true;
+        try
+        {
+            foreach (var (list, label) in new[] { (Genres, "All genres"), (Artists, "All artists"), (Albums, "All albums") })
             {
-                option.SetPlaying(name);
+                var all = new CategoryItem(new Choice(All, label));
+                list.ItemsSource = new ObservableCollection<CategoryItem> { all };
+                list.SelectedItem = all;
             }
-            list.ItemsSource = options;
+            UpdateCategoryRanks();
         }
-        var next = options!.FirstOrDefault(item => item.Choice.Id == selected) ?? options![0];
-        if (!ReferenceEquals(list.SelectedItem, next))
+        finally
         {
-            list.SelectedItem = next;
+            applying = false;
         }
-        if (replaced && next.Choice.Id != All)
+    }
+
+    private void RefreshCategoryPages(Core runtime, string search, Choice?[] selected)
+    {
+        TrackField[] fields = [TrackFields.Genre, TrackFields.Artist, TrackFields.Album];
+        ListView[] lists = [Genres, Artists, Albums];
+        string[] labels = ["All genres", "All artists", "All albums"];
+        for (int i = 0; i < lists.Length; i++)
         {
-            list.DispatcherQueue.TryEnqueue(() =>
+            var list = lists[i];
+            if (categoryPages.Remove(list, out var old))
             {
-                if (ReferenceEquals(list.SelectedItem, next))
+                old.Cancellation.Cancel();
+            }
+            var selections = selected.Select((choice, index) => (choice, index))
+                .Where(item => item.index != i && item.choice is not null)
+                .Select(item => new CategorySelection(fields[item.index], item.choice!.Id)).ToArray();
+            var state = new CategoryPages(new RelatedCategoriesQuery(fields[i])
+            {
+                Filter = new LibraryFilter { TrackFilter = search, Selections = selections },
+                Limit = 100
+            }, selected[i]);
+            state.Items.Add(new CategoryItem(new Choice(All, labels[i])));
+            if (state.Selection is not null)
+            {
+                var selectedItem = new CategoryItem(state.Selection);
+                selectedItem.SetPlaying(PlayingCategory(list));
+                state.Items.Add(selectedItem);
+            }
+            categoryPages[list] = state;
+            applying = true;
+            try
+            {
+                list.ItemsSource = state.Items;
+                list.SelectedItem = state.Items[state.Selection is null ? 0 : 1];
+            }
+            finally
+            {
+                applying = false;
+            }
+            _ = LoadCategoryPage(runtime, list, state);
+        }
+        UpdateCategoryRanks();
+    }
+
+    private async Task LoadCategoryPage(Core runtime, ListView list, CategoryPages state)
+    {
+        if (state.Loading || state.Offset >= state.Total || state.Cancellation.IsCancellationRequested)
+        {
+            return;
+        }
+        state.Loading = true;
+        try
+        {
+            var result = await runtime.Categories(state.Query with { Offset = state.Offset }, state.Cancellation.Token);
+            if (state.Cancellation.IsCancellationRequested || !categoryPages.TryGetValue(list, out var current) || current != state)
+            {
+                return;
+            }
+            state.Offset += result.Entries.Count;
+            state.Total = result.Entries.Count == 0 ? state.Offset : result.TotalCount;
+            foreach (var entry in result.Entries)
+            {
+                if (state.Selection?.Id == entry.Key)
                 {
-                    list.ScrollIntoView(next);
+                    continue;
                 }
-            });
+                var item = new CategoryItem(new Choice(entry.Key, entry.Name));
+                item.SetPlaying(PlayingCategory(list));
+                state.Items.Add(item);
+            }
+        }
+        catch (OperationCanceledException) when (state.Cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            if (!state.Cancellation.IsCancellationRequested)
+            {
+                state.Total = state.Offset;
+                Report(exception.Message, InfoBarSeverity.Error);
+            }
+        }
+        finally
+        {
+            state.Loading = false;
+        }
+    }
+
+    private void CategoryContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (!args.InRecycleQueue && core is not null && sender is ListView list &&
+            categoryPages.TryGetValue(list, out var state) && args.ItemIndex >= state.Items.Count - 12)
+        {
+            _ = LoadCategoryPage(core, list, state);
         }
     }
 
@@ -459,9 +546,9 @@ public sealed partial class MainWindow : Window
         }
         foreach (var list in new[] { Genres, Artists, Albums })
         {
-            if (list.ItemsSource is FacetItem[] options)
+            if (list.ItemsSource is IEnumerable<CategoryItem> options)
             {
-                var name = PlayingFacet(list);
+                var name = PlayingCategory(list);
                 foreach (var option in options)
                 {
                     option.SetPlaying(name);
@@ -567,141 +654,32 @@ public sealed partial class MainWindow : Window
 
     private async Task<TrackResult> OpenBrowse(Core runtime, int revision)
     {
-        var genre = Selected(Genres);
-        var artist = Selected(Artists);
-        var album = Selected(Albums);
-        var order = sortOrder;
-        string query = SearchBox.Text.Trim();
-        var selections = new[] { (TrackFields.Genre, genre), (TrackFields.Artist, artist), (TrackFields.Album, album) };
-        var matches = new HashSet<long>?[selections.Length];
-        var search = await runtime.Search(query, order);
-        var keepSearch = false;
+        var selected = new[] { Selected(Genres), Selected(Artists), Selected(Albums) };
+        TrackField[] fields = [TrackFields.Genre, TrackFields.Artist, TrackFields.Album];
+        var selections = selected.Select((choice, index) => (choice, index))
+            .Where(item => item.choice is not null)
+            .Select(item => new CategorySelection(fields[item.index], item.choice!.Id)).ToArray();
+        string text = SearchBox.Text.Trim();
+        var result = await runtime.Search(text, sortOrder, selections);
+        if (revision != requestRevision)
+        {
+            result.Dispose();
+            return runtime.MakeResult([]);
+        }
+        RefreshCategoryPages(runtime, text, selected);
+        if (!descending)
+        {
+            return result;
+        }
         try
         {
-            for (int i = 0; i < selections.Length && revision == requestRevision; i++)
-            {
-                var (field, selected) = selections[i];
-                if (selected is not null)
-                {
-                    using var category = await runtime.OpenCategory(field, selected.Id, order);
-                    matches[i] = category.GetIds().ToHashSet();
-                }
-            }
-
-            long[]? ids = null;
-            long[] ReadIds() => ids ??= search.GetIds();
-            long[] FilterExcept(int omitted) => ReadIds().Where(id =>
-                (omitted == 0 || matches[0]?.Contains(id) != false) &&
-                (omitted == 1 || matches[1]?.Contains(id) != false) &&
-                (omitted == 2 || matches[2]?.Contains(id) != false)).ToArray();
-
-            async Task<Choice[]> FilterNames(int facet, Choice[] choices, Func<Track, string> readName)
-            {
-                var candidates = FilterExcept(facet);
-                if (query.Length == 0 && candidates.Length == ReadIds().Length)
-                {
-                    return choices;
-                }
-
-                using var result = runtime.MakeResult(candidates);
-                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                for (int offset = 0; offset < candidates.Length && revision == requestRevision; offset += 500)
-                {
-                    foreach (var row in await runtime.Read(result, offset, 500))
-                    {
-                        names.Add(readName(row));
-                    }
-                }
-                return choices.Where(choice => names.Contains(choice.Name)).ToArray();
-            }
-
-            if (revision != requestRevision)
-            {
-                return runtime.MakeResult([]);
-            }
-            bool unfiltered = selections.All(selection => selection.Item2 is null);
-            if (query.Length == 0 && unfiltered)
-            {
-                ApplyFacets(genres, artists, albums);
-                return descending ? MakeBrowseResult(runtime, ReadIds()) : KeepSearch();
-            }
-
-            void ApplyFacets(Choice[] genreChoices, Choice[] artistChoices, Choice[] albumChoices)
-            {
-                applying = true;
-                try
-                {
-                    // Keep the current choices visible even when a search returns no tracks.
-                    SetFacet(Genres, "All genres", KeepSelection(genreChoices, genre), genre?.Id);
-                    SetFacet(Artists, "All artists", KeepSelection(artistChoices, artist), artist?.Id);
-                    SetFacet(Albums, "All albums", KeepSelection(albumChoices, album), album?.Id);
-                    UpdateFacetRanks();
-                }
-                finally
-                {
-                    applying = false;
-                }
-            }
-
-            var facets = await runtime.Facets(query, [genre, artist, album], () => revision == requestRevision);
-            if (revision != requestRevision)
-            {
-                return runtime.MakeResult([]);
-            }
-            if (facets is not null)
-            {
-                ApplyFacets(facets[0], facets[1], facets[2]);
-                return unfiltered && !descending ? KeepSearch() : MakeBrowseResult(runtime, FilterExcept(-1));
-            }
-
-            var availableGenres = genres;
-            var genreCandidates = FilterExcept(0);
-            if (query.Length != 0 || genreCandidates.Length != ReadIds().Length)
-            {
-                var candidateIds = genreCandidates.ToHashSet();
-                var available = new List<Choice>();
-                foreach (var choice in genres)
-                {
-                    if (revision != requestRevision || candidateIds.Count == 0)
-                    {
-                        break;
-                    }
-                    using var category = await runtime.OpenCategory(TrackFields.Genre, choice.Id, order);
-                    if (category.GetIds().Any(candidateIds.Contains))
-                    {
-                        available.Add(choice);
-                    }
-                }
-                availableGenres = available.ToArray();
-            }
-            var availableArtists = await FilterNames(1, artists, row => row.Artist);
-            var availableAlbums = await FilterNames(2, albums, row => row.Album);
-            if (revision != requestRevision)
-            {
-                return runtime.MakeResult([]);
-            }
-
-            ApplyFacets(availableGenres, availableArtists, availableAlbums);
-            return MakeBrowseResult(runtime, FilterExcept(-1));
+            return MakeBrowseResult(runtime, result.GetIds());
         }
         finally
         {
-            if (!keepSearch)
-            {
-                search.Dispose();
-            }
-        }
-
-        TrackResult KeepSearch()
-        {
-            keepSearch = true;
-            return search;
+            result.Dispose();
         }
     }
-
-    private static IEnumerable<Choice> KeepSelection(Choice[] choices, Choice? selected) =>
-        selected is not null && !choices.Any(choice => choice.Id == selected.Id) ? [selected, .. choices] : choices;
-
     private void SearchLoaded(object sender, RoutedEventArgs args)
     {
         var tree = SearchBox;
@@ -742,33 +720,33 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void FacetSelected(object sender, SelectionChangedEventArgs args)
+    private async void CategorySelected(object sender, SelectionChangedEventArgs args)
     {
         if (!applying && core is not null && page == Page.Library)
         {
-            if (args.AddedItems.FirstOrDefault() is FacetItem { Choice.Id: All })
+            if (args.AddedItems.FirstOrDefault() is CategoryItem { Choice.Id: All })
             {
-                await ResetFacetFilters();
+                await ResetCategoryFilters();
                 return;
             }
 
-            UpdateFacetRanks();
+            UpdateCategoryRanks();
             await Run(RefreshTracks);
         }
     }
 
-    private async void FacetClicked(object sender, ItemClickEventArgs args)
+    private async void CategoryClicked(object sender, ItemClickEventArgs args)
     {
         if (!applying && core is not null && page == Page.Library &&
-            args.ClickedItem is FacetItem { Choice.Id: All })
+            args.ClickedItem is CategoryItem { Choice.Id: All })
         {
-            await ResetFacetFilters();
+            await ResetCategoryFilters();
         }
     }
 
-    private Task ResetFacetFilters()
+    private Task ResetCategoryFilters()
     {
-        bool hadFilters = facetSelectionOrder.Count != 0 || SearchBox.Text.Length != 0;
+        bool hadFilters = categorySelectionOrder.Count != 0 || SearchBox.Text.Length != 0;
         applying = true;
         try
         {
@@ -782,7 +760,7 @@ public sealed partial class MainWindow : Window
                     list.ScrollIntoView(all, ScrollIntoViewAlignment.Leading);
                 }
             }
-            UpdateFacetRanks();
+            UpdateCategoryRanks();
         }
         finally
         {
@@ -814,7 +792,7 @@ public sealed partial class MainWindow : Window
         page = next;
         UpdateColumnHeaders();
         PageTitle.Text = next switch { Page.Queue => "Play queue", Page.Playlist => playlist?.Name ?? "Playlist", _ => "Library" };
-        CategorySplitter.Visibility = Facets.Visibility = SearchChrome.Visibility = next == Page.Library ? Visibility.Visible : Visibility.Collapsed;
+        CategorySplitter.Visibility = Categories.Visibility = SearchChrome.Visibility = next == Page.Library ? Visibility.Visible : Visibility.Collapsed;
         if (next != Page.Playlist)
         {
             playlist = null;

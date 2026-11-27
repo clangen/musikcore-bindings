@@ -7,7 +7,7 @@ in this checkout. `tests/` exercises the installed native SDK in an isolated pro
 The managed API covers the same subsystems as the Rust bindings:
 
 - Contexts, service selection, request cancellation, diagnostics, and dispatcher observers.
-- Local and remote catalog identities, retained search results, metadata pages, tracks and ratings, facets, artwork, and playlists.
+- Local and remote catalog identities, retained search results, metadata pages, tracks and ratings, categories, artwork, and playlists.
 - Catalog playback, queue snapshots and edits, independent URI players, output configuration, and equalizer and replay gain settings.
 - Local indexing, settings, plugins, server settings, paths, locales, visualizers, and spectrum.
 - Lyrics and Last.fm requests, and typed synchronous event sources.
@@ -25,6 +25,14 @@ empty projection defaults to the title. `TryGetValues` returns false when the
 field was outside the projection and returns an empty list when a projected
 field has no values for the row. `TryGetFirstValue` also preserves explicitly
 empty text.
+
+`FilterCategoriesByNameAsync(new CategoryNameQuery(TrackFields.Artist))` returns a page of
+category values matching a name filter, together with the total count. Use
+`GetRelatedCategoriesAsync` with a `LibraryFilter` to narrow values by track text
+and category selections. An optional anchor key returns the selected value's index;
+keys are opaque, scoped to their category field, and can be zero. Each page observes
+the catalog when it runs, so edits can shift later offsets.
+Track metadata pages likewise expose the originating result's `TotalCount`.
 
 Use `Seek(TimeSpan)` for a playback position and `SetVolume(double)` for a
 fraction from zero to one. `CreatePlaylistAsync` and

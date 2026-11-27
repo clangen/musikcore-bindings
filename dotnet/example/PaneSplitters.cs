@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         draggingSplitter = splitter;
         splitterPointer = args.Pointer.PointerId;
         splitterOrigin = point.Position;
-        splitterSize = splitter.Tag is "Sidebar" ? NavigationColumn.ActualWidth : Facets.ActualHeight;
+        splitterSize = splitter.Tag is "Sidebar" ? NavigationColumn.ActualWidth : Categories.ActualHeight;
         args.Handled = true;
     }
 
@@ -68,7 +68,7 @@ public sealed partial class MainWindow
         {
             categoryHeight = Math.Clamp(splitterSize + point.Y - splitterOrigin.Y,
                 MinimumCategoryHeight, CategoryLimit(Shell.ActualHeight));
-            Facets.Height = categoryHeight.Value;
+            Categories.Height = categoryHeight.Value;
         }
         args.Handled = true;
     }

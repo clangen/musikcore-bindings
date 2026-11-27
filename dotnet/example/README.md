@@ -30,7 +30,7 @@ The local catalog and settings default to musikcore’s normal Windows profile. 
 
 ## C API observations
 
-- The SDK now has a typed facet query that returns contextual genre, artist, and album values for a search and the other selected categories. The prototype falls back to client-side composition for older remote servers.
+- The SDK category query returns contextual genre, artist, and album values together with the total count. The WinUI browser loads category pages as the user scrolls.
 - Remote track pages expose artist and album but reject the genre and thumbnail ID projections. The prototype narrows forward from a selected genre and uses the public album listing for artwork lookup. Supporting both fields remotely would allow reverse filtering and exact artwork lookup across compilation albums.
 - The output configuration exposes devices for the effective driver. Selecting another driver takes effect immediately so its devices can be enumerated. A read-only device query for an arbitrary driver would allow previewing settings before applying them.
 - Playback position events are raised for seeks. During playback the frontend samples the snapshot to advance its scrubber. Documenting the position event as a seek notification would make the polling requirement clear for C API consumers.

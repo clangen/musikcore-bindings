@@ -27,7 +27,6 @@ internal sealed class Core : IDisposable
     private Playback? playbackSession;
     private int scheduled;
     private bool disposed;
-    private bool remoteFacetsAvailable = true;
     private string remoteCatalogKey = "";
     internal bool IsRemote { get; private set; }
     internal string RemoteHost { get; private set; } = "";
@@ -129,7 +128,6 @@ internal sealed class Core : IDisposable
             SelectRemote(candidate);
             remote?.Dispose();
             remote = candidate;
-            remoteFacetsAvailable = true;
             RemoteHost = host;
             remoteCatalogKey = $"remote:{host.ToLowerInvariant()}:{websocketPort}:{audioPort}:{tls}:{allowUntrustedCertificate}";
             CatalogKey = remoteCatalogKey;
@@ -164,53 +162,26 @@ internal sealed class Core : IDisposable
 
     internal void Scan() => musikcore.ScheduleScan();
 
-    internal Task<TrackResult> Search(string text, TrackSort order = TrackSort.Album) =>
-        musikcore.SearchTracksAsync(text, order);
+    internal Task<TrackResult> Search(string text, TrackSort order = TrackSort.Album,
+        IReadOnlyList<CategorySelection>? selections = null) =>
+        musikcore.SearchTracksAsync(text, order, filter: new LibraryFilter
+        {
+            TrackFilter = text,
+            Selections = selections ?? []
+        });
 
     internal Task<TrackResult> OpenCategory(TrackField field, long id, TrackSort order = TrackSort.Album) =>
         musikcore.OpenCategoryAsync(field, id, order);
 
     internal Task<TrackResult> OpenPlaylist(long id) => musikcore.OpenPlaylistAsync(id);
 
-    internal async Task<Choice[]> Categories(TrackField field) =>
-        (await musikcore.GetCategoriesAsync(field)).Select(entry => new Choice(entry.Id, entry.Name)).ToArray();
+    internal Task<CategoryPage> Categories(RelatedCategoriesQuery query, CancellationToken token) =>
+        musikcore.GetRelatedCategoriesAsync(query, cancellationToken: token);
 
     internal async Task<Album[]> Albums() =>
         (await musikcore.GetAlbumsAsync()).Select(album => new Album(album.Id, album.Title, album.Artist, album.ThumbnailId)).ToArray();
 
     internal Task<byte[]> Cover(long id) => musikcore.ReadArtworkAsync(id);
-
-    internal async Task<Choice[][]?> Facets(string query, Choice?[] selected, Func<bool> isCurrent)
-    {
-        if (IsRemote && !remoteFacetsAvailable)
-        {
-            return null;
-        }
-        var results = new Choice[3][];
-        try
-        {
-            for (int i = 0; i < results.Length; i++)
-            {
-                if (!isCurrent())
-                {
-                    return null;
-                }
-                var selections = selected.Select((choice, index) => (choice, index))
-                    .Where(item => item.index != i && item.choice is not null)
-                    .Select(item => new FacetSelection((FacetField)(item.index + 1), item.choice!.Id)).ToArray();
-                var values = await musikcore.GetFacetsAsync((FacetField)(i + 1), query, selections);
-                results[i] = values.Select(entry => new Choice(entry.Id, entry.Name)).ToArray();
-            }
-            return results;
-        }
-        catch (MusikcoreException exception) when (isCurrent() && IsRemote &&
-            exception.Status is Status.Unsupported or Status.Io)
-        {
-            // Old servers do not recognize the facet request.
-            remoteFacetsAvailable = false;
-            return null;
-        }
-    }
 
     internal async Task<Choice[]> Playlists() =>
         (await musikcore.GetPlaylistsAsync()).Select(entry => new Choice(entry.Id, entry.Name)).ToArray();

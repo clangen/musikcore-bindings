@@ -117,23 +117,19 @@ public sealed unsafe partial class Context
 {
     /// <summary>Opens a retained search on the selected catalog. Dispatch on the owner thread to complete it.</summary>
     public Task<TrackResult> SearchTracksAsync(string text = "", TrackSort sort = TrackSort.Album,
-        SearchMode mode = SearchMode.Substring, Library? library = null, CancellationToken cancellationToken = default)
+        SearchMode mode = SearchMode.Substring, Library? library = null, CancellationToken cancellationToken = default, LibraryFilter? filter = null)
     {
         var context = DangerousGetHandle();
         using var borrowed = new LibraryBorrow(library);
         ArgumentNullException.ThrowIfNull(text);
-        var view = AllocateUtf8(text);
-        try
+        filter ??= new LibraryFilter { TrackFilter = text, TrackMatchMode = mode };
+        return WithLibraryFilter(filter, browse =>
         {
-            var query = new Search { Size = (uint)sizeof(Search), Text = view, Sort = sort, Mode = mode };
+            var query = new Search { Size = (uint)sizeof(Search), Filter = browse, Sort = sort };
             return Submit<TrackResult>(cancellationToken, (nint callback, nint data, out ulong id) =>
                 mc_library_open_track_search_async(context, borrowed.Handle, in query, callback, data, out id),
                 TrackResult.DangerousAdopt, mc_track_result_destroy);
-        }
-        finally
-        {
-            Marshal.FreeCoTaskMem(view.Data);
-        }
+        });
     }
 
     /// <summary>Opens a retained result for a metadata category, including an uncategorized ID of zero.</summary>

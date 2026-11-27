@@ -8,10 +8,11 @@ namespace Musikcore;
 /// <summary>A projected track page copied into managed memory.</summary>
 public sealed class TrackPage
 {
-    internal TrackPage(IReadOnlyList<TrackField> fields, IReadOnlyList<TrackRow> rows)
+    internal TrackPage(IReadOnlyList<TrackField> fields, IReadOnlyList<TrackRow> rows, long totalCount)
     {
         Fields = fields;
         Rows = rows;
+        TotalCount = totalCount;
     }
 
     /// <summary>The projected fields in request order.</summary>
@@ -19,6 +20,9 @@ public sealed class TrackPage
 
     /// <summary>The matching tracks in catalog order.</summary>
     public IReadOnlyList<TrackRow> Rows { get; }
+
+    /// <summary>The total number of tracks in the originating result.</summary>
+    public long TotalCount { get; }
 
     /// <summary>Returns false for an unprojected field and true with an empty list for missing values.</summary>
     public bool TryGetValues(int row, TrackField field, [NotNullWhen(true)] out IReadOnlyList<string>? values)
@@ -74,7 +78,7 @@ public sealed unsafe partial class Context
     /// Call on the owner thread and keep dispatching there until the task completes.
     /// </summary>
     public Task<TrackPage> QueryTracksAsync(string search = "", IReadOnlyList<TrackField>? fields = null,
-        int offset = 0, int limit = 0, Library? library = null, CancellationToken cancellationToken = default)
+        int offset = 0, int limit = 0, Library? library = null, CancellationToken cancellationToken = default, LibraryFilter? filter = null)
     {
         var context = DangerousGetHandle();
         using var borrowed = new LibraryBorrow(library);
@@ -86,15 +90,15 @@ public sealed unsafe partial class Context
             return Task.FromCanceled<TrackPage>(cancellationToken);
         }
 
-        var text = AllocateUtf8(search);
-        try
+        filter ??= new LibraryFilter { TrackFilter = search };
+        return WithLibraryFilter(filter, browse =>
         {
             return SubmitPage(fields, cancellationToken, (nint address, nuint count, nint callback, nint data, out ulong id) =>
             {
                 var query = new Query
                 {
                     Size = (uint)sizeof(Query),
-                    Search = text,
+                    Filter = browse,
                     Fields = (StringView*)address,
                     FieldCount = count,
                     Offset = (nuint)offset,
@@ -102,9 +106,36 @@ public sealed unsafe partial class Context
                 };
                 return mc_library_query_tracks_async(context, borrowed.Handle, in query, callback, data, out id);
             });
+        });
+    }
+
+    private static T WithLibraryFilter<T>(LibraryFilter filter, Func<NativeLibraryFilter, T> action)
+    {
+        ArgumentNullException.ThrowIfNull(filter.TrackFilter);
+        ArgumentNullException.ThrowIfNull(filter.Selections);
+        var text = AllocateUtf8(filter.TrackFilter);
+        var selections = new NativeCategorySelection[filter.Selections.Count];
+        try
+        {
+            for (int i = 0; i < selections.Length; i++)
+            {
+                var selection = filter.Selections[i];
+                selections[i] = new NativeCategorySelection { Field = AllocateUtf8(selection.Field.Name), Key = selection.Key };
+            }
+            fixed (NativeCategorySelection* pointer = selections)
+            {
+                return action(new NativeLibraryFilter
+                {
+                    TrackFilter = text,
+                    TrackMatchMode = filter.TrackMatchMode,
+                    Selections = pointer,
+                    SelectionCount = (nuint)selections.Length
+                });
+            }
         }
         finally
         {
+            foreach (var selection in selections) Marshal.FreeCoTaskMem(selection.Field.Data);
             Marshal.FreeCoTaskMem(text.Data);
         }
     }
@@ -176,6 +207,7 @@ public sealed unsafe partial class Context
             rows[row] = new TrackRow(mc_track_page_get_id(page, (nuint)row), Array.AsReadOnly(columns));
         }
 
-        return new TrackPage(Array.AsReadOnly(fields), Array.AsReadOnly(rows));
+        var total = mc_track_page_get_total(page);
+        return new TrackPage(Array.AsReadOnly(fields), Array.AsReadOnly(rows), checked((long)total));
     }
 }

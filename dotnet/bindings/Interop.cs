@@ -34,10 +34,19 @@ internal static unsafe partial class Interop
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeLibraryFilter
+    {
+        internal StringView TrackFilter;
+        internal SearchMode TrackMatchMode;
+        internal NativeCategorySelection* Selections;
+        internal nuint SelectionCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct Query
     {
         internal uint Size;
-        internal StringView Search;
+        internal NativeLibraryFilter Filter;
         internal StringView* Fields;
         internal nuint FieldCount;
         internal nuint Offset;
@@ -124,8 +133,7 @@ internal static unsafe partial class Interop
     internal struct Search
     {
         internal uint Size;
-        internal StringView Text;
-        internal SearchMode Mode;
+        internal NativeLibraryFilter Filter;
         internal TrackSort Sort;
     }
 
@@ -168,6 +176,9 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern nuint mc_track_page_get_count(nint page);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern nuint mc_track_page_get_total(nint page);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern nuint mc_track_page_get_field_count(nint page);

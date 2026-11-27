@@ -76,19 +76,7 @@ public sealed partial class MainWindow
         RemoteSourceButton.IsEnabled = !core.IsRemote;
         DismissFeedback();
         SetPage(Page.Library);
-        applying = true;
-        try
-        {
-            genres = artists = albums = [];
-            SetFacet(Genres, "All genres", genres, null);
-            SetFacet(Artists, "All artists", artists, null);
-            SetFacet(Albums, "All albums", albums, null);
-            UpdateFacetRanks();
-        }
-        finally
-        {
-            applying = false;
-        }
+        ResetCategoryPages();
         if (!core.IsRemote && !string.IsNullOrWhiteSpace(SearchBox.Text))
         {
             // The retained search can use the local catalog before the sidebar finishes loading.

@@ -24,6 +24,9 @@ static void Run(string[] args)
     var profile = Path.GetFullPath(args[1]);
     Require(!Directory.Exists(profile), "Use a new directory for an isolated native profile.");
     Directory.CreateDirectory(profile);
+    // A mounted audio CD is outside the isolated test library.
+    Directory.CreateDirectory(Path.Combine(profile, "musikcube"));
+    File.WriteAllText(Path.Combine(profile, "musikcube", "plugins.json"), "{\"cddadecoder.dll\":false}");
     Environment.SetEnvironmentVariable("APPDATA", profile);
     Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", profile);
     Environment.SetEnvironmentVariable("HOME", profile);
@@ -91,15 +94,15 @@ static void Run(string[] args)
             wake.WaitOne(10);
         }
         var plugins = musikcore.GetPlugins();
-        Require(plugins.Any(plugin => plugin.Name == "Null IOutput"),
+        Require(plugins.Any(plugin => plugin.Name == "Null Output"),
             "Installed plugin metadata should be available.");
         var schemas = 0;
         foreach (var plugin in plugins)
         {
             try
             {
-                var settings = musikcore.GetPluginSettings(plugin.Id);
-                Require(settings.All(setting => setting.Key.Length > 0), "Copied schema keys must be present.");
+                var pluginSettings = musikcore.GetPluginSettings(plugin.Id);
+                Require(pluginSettings.All(setting => setting.Key.Length > 0), "Copied schema keys must be present.");
                 schemas++;
             }
             catch (MusikcoreException error) when (error.Status == Status.Unsupported)
@@ -144,9 +147,11 @@ static void Run(string[] args)
             musikcore.QueryTracksAsync(fields: [TrackFields.Title, TrackFields.Artist, TrackFields.Album, TrackFields.Genre, TrackFields.Duration]).GetAwaiter().GetResult());
         using var playback = musikcore.OpenPlayback();
         Require(playback.GetSnapshot().State == PlaybackState.Stopped, "Playback should start stopped.");
-        musikcore.SelectOutputDriver("Null");
+        var nullDriver = musikcore.GetOutputConfiguration().Drivers.Single(driver =>
+            driver.Contains("Null", StringComparison.OrdinalIgnoreCase));
+        musikcore.SelectOutputDriver(nullDriver);
         var output = musikcore.GetOutputConfiguration();
-        Require(output.Drivers.Contains("Null") && output.SelectedDriver == "Null",
+        Require(output.Drivers.Contains(nullDriver) && output.SelectedDriver == nullDriver,
             "Output settings must preserve the selected driver and copy the driver list.");
         playback.Control(PlaybackCommand.ReloadOutput);
         musikcore.SetPreamp(1.5);
@@ -189,6 +194,10 @@ static void Run(string[] args)
                 wake.WaitOne(20);
             }
         } while (page.Rows.Count == 0);
+        Require(page.TotalCount == 1, "A track page must contain the complete result count.");
+        var pastEnd = Pump(musikcore, musikcore.QueryTracksAsync(offset: 10, limit: 1), wake);
+        Require(pastEnd.Rows.Count == 0 && pastEnd.TotalCount == 1,
+            "An empty page beyond the result must retain its total.");
 
         retained = Pump(musikcore, musikcore.SearchTracksAsync(sort: TrackSort.Title), wake);
         Require(retained.Count == 1 && retained.GetId(0) == page.Rows[0].Id,
@@ -206,7 +215,8 @@ static void Run(string[] args)
         {
             var tail = musikcore.ReadTracksAsync(duplicates, [TrackFields.Filename], offset: 1, limit: 1);
             duplicates.Dispose();
-            Require(Pump(musikcore, tail, wake).Rows.Single().Id == retained.GetId(0),
+            var duplicatePage = Pump(musikcore, tail, wake);
+            Require(duplicatePage.Rows.Single().Id == retained.GetId(0) && duplicatePage.TotalCount == 2,
                 "An accepted range read must retain the original result until completion.");
         }
 
@@ -221,7 +231,11 @@ static void Run(string[] args)
                 "Playlist edits must preserve duplicates and retain the same track IDs.");
         }
 
+        var anotherPlaylist = Pump(musikcore, musikcore.CreatePlaylistAsync("Second playlist"), wake);
         var playlists = Pump(musikcore, musikcore.GetPlaylistsAsync(), wake);
+        Require(playlists.Any(entry => entry.Id == anotherPlaylist && entry.Name == "Second playlist" &&
+            entry.Ownership == PlaylistOwnership.Global && entry.SourceId is null),
+            "Multiple playlist entries must preserve their native stride and global ownership.");
         RequireThrows<ArgumentOutOfRangeException>(() => musikcore.ReplacePlaylistTracksAsync(0, []));
         _ = Pump(musikcore, musikcore.ReplacePlaylistTracksAsync(playlist, [retained.GetId(0)]), wake);
         using (var replaced = Pump(musikcore, musikcore.OpenPlaylistAsync(playlist), wake))
@@ -233,14 +247,63 @@ static void Run(string[] args)
         Require(Pump(musikcore, musikcore.GetPlaylistsAsync(), wake).Single(entry => entry.Id == playlist).Name ==
             "Écouter en boucle", "Replacing tracks must preserve the playlist name.");
         _ = Pump(musikcore, musikcore.DeletePlaylistAsync(playlist), wake);
+        _ = Pump(musikcore, musikcore.DeletePlaylistAsync(anotherPlaylist), wake);
         Require(Pump(musikcore, musikcore.GetPlaylistsAsync(), wake).All(entry => entry.Id != playlist),
             "Deleting a playlist must update subsequent snapshots.");
         Require(notices.Contains(PlaylistEvent.Created) && notices.Contains(PlaylistEvent.Deleted),
             "Playlist observers must receive creation and deletion on the dispatcher.");
         musikcore.SetPlaylistObserver(null);
         _ = Pump(musikcore, musikcore.GetCategoryFieldsAsync(), wake);
-        _ = Pump(musikcore, musikcore.GetCategoriesAsync(TrackFields.Genre), wake);
-        _ = Pump(musikcore, musikcore.GetFacetsAsync(FacetField.Album), wake);
+        RequireThrows<ArgumentOutOfRangeException>(() => musikcore.FilterCategoriesByNameAsync(
+            new CategoryNameQuery(TrackFields.Album) { Limit = 0 }));
+        RequireThrows<ArgumentOutOfRangeException>(() => musikcore.FilterCategoriesByNameAsync(
+            new CategoryNameQuery(TrackFields.Album) { Limit = CategoryNameQuery.MaximumPageSize + 1 }));
+        var category = Pump(musikcore, musikcore.FilterCategoriesByNameAsync(new CategoryNameQuery(TrackFields.Album)
+        {
+            Limit = 1
+        }), wake);
+        var categoryTail = Pump(musikcore, musikcore.FilterCategoriesByNameAsync(new CategoryNameQuery(TrackFields.Album)
+        {
+            Offset = 100,
+            Limit = 1
+        }), wake);
+        Require(category.TotalCount > 0 && category.Entries.Count == 1 &&
+            categoryTail.Entries.Count == 0 && categoryTail.TotalCount == category.TotalCount,
+            "A category page must return its full count even beyond the end.");
+        var selected = category.Entries[0];
+        Require(selected.Key > 0, "The category fixture must have a valid anchor ID.");
+        var anchored = Pump(musikcore, musikcore.FilterCategoriesByNameAsync(new CategoryNameQuery(TrackFields.Album)
+        {
+            Limit = 1,
+            AnchorKey = selected.Key
+        }), wake);
+        Require(anchored.AnchorIndex == 0 && anchored.Entries[0] == selected,
+            "An anchor must locate the selected category in the complete result.");
+        var noCategory = Pump(musikcore, musikcore.FilterCategoriesByNameAsync(new CategoryNameQuery(TrackFields.Album)
+        {
+            NameFilter = "no such category name",
+            NameMatchMode = SearchMode.Substring
+        }), wake);
+        var noTrack = Pump(musikcore, musikcore.GetRelatedCategoriesAsync(new RelatedCategoriesQuery(TrackFields.Album)
+        {
+            Filter = new LibraryFilter { TrackFilter = "no such track title" }
+        }), wake);
+        Require(noCategory.TotalCount == 0 && noTrack.TotalCount == 0,
+            "Category-name and track searches must each filter their own input.");
+        var browse = new LibraryFilter { Selections = [new CategorySelection(TrackFields.Album, selected.Key)] };
+        var filteredTracks = Pump(musikcore, musikcore.QueryTracksAsync(filter: browse), wake);
+        using var filteredResult = Pump(musikcore, musikcore.SearchTracksAsync(filter: browse), wake);
+        Require(filteredTracks.TotalCount > 0 && filteredTracks.TotalCount == filteredResult.Count,
+            "Paged and retained track searches must apply the same category constraints.");
+        var zeroRating = Pump(musikcore, musikcore.GetRelatedCategoriesAsync(new RelatedCategoriesQuery(TrackFields.Rating)
+        {
+            AnchorKey = 0
+        }), wake);
+        Require(zeroRating.Entries.Any(entry => entry.Key == 0) && zeroRating.AnchorIndex is not null,
+            "A zero-valued numeric category must be returned and anchorable.");
+        var unrated = new LibraryFilter { Selections = [new CategorySelection(TrackFields.Rating, 0)] };
+        Require(Pump(musikcore, musikcore.QueryTracksAsync(filter: unrated), wake).TotalCount > 0,
+            "A zero-valued numeric category must be selectable.");
         _ = Pump(musikcore, musikcore.GetAlbumsAsync(), wake);
 
         playback.Play(retained);
@@ -339,6 +402,7 @@ static void Run(string[] args)
     CheckWakeFailure(runtime);
     Console.WriteLine("Native .NET integration checks passed.");
 }
+
 
 static void CheckWakeFailure(string runtime)
 {

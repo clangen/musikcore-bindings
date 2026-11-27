@@ -13,8 +13,8 @@
             <SolidColorBrush x:Key="Line" Color="#504945" />
             <SolidColorBrush x:Key="Muted" Color="#BDAE93" />
             <SolidColorBrush x:Key="Accent" Color="#B8BB26" />
-            <SolidColorBrush x:Key="SecondFacet" Color="#FABD2F" />
-            <SolidColorBrush x:Key="ThirdFacet" Color="#FB4934" />
+            <SolidColorBrush x:Key="SecondCategory" Color="#FABD2F" />
+            <SolidColorBrush x:Key="ThirdCategory" Color="#FB4934" />
             <SolidColorBrush x:Key="PlaylistHover" Color="#508EC07C" />
             <Storyboard x:Key="IndexLogoAnimation">
                 <DoubleAnimation Storyboard.TargetName="LogoNote" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
@@ -35,7 +35,7 @@
                 <DoubleAnimation Storyboard.TargetName="LogoNote" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.18"/>
                 <DoubleAnimation Storyboard.TargetName="LogoSpinner" Storyboard.TargetProperty="Opacity" From="1" To="0" Duration="0:0:0.18"/>
             </Storyboard>
-            <DataTemplate x:Key="FacetItem">
+            <DataTemplate x:Key="CategoryItem">
                 <Grid Background="Transparent" Loaded="RowSurfaceLoaded">
                     <Grid Tag="RowSurface" Margin="-8,-3" IsHitTestVisible="False">
                         <Border Tag="SelectionFill" Background="#58B8BB26" CornerRadius="4" Visibility="Collapsed"/>
@@ -71,10 +71,10 @@
                     </Setter.Value>
                 </Setter>
             </Style>
-            <Style x:Key="FacetRow" TargetType="ListViewItem" BasedOn="{StaticResource LibraryRow}">
+            <Style x:Key="CategoryRow" TargetType="ListViewItem" BasedOn="{StaticResource LibraryRow}">
                 <Setter Property="FontSize" Value="13"/>
             </Style>
-            <Style x:Key="FacetLabel" TargetType="TextBlock">
+            <Style x:Key="CategoryLabel" TargetType="TextBlock">
                 <Setter Property="FontWeight" Value="SemiBold"/>
                 <Setter Property="Margin" Value="8,5,8,3"/>
                 <Setter Property="Foreground" Value="{StaticResource Accent}"/>
@@ -201,31 +201,31 @@
                         </Button>
                     </Grid>
                 </Border>
-                <Grid Grid.Row="2" x:Name="Facets" ColumnDefinitions="*,*,*" ColumnSpacing="8" Height="156">
+                <Grid Grid.Row="2" x:Name="Categories" ColumnDefinitions="*,*,*" ColumnSpacing="8" Height="156">
                     <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8">
                         <Grid RowDefinitions="Auto,*">
-                            <TextBlock Text="Genres" Style="{StaticResource FacetLabel}"/>
-                            <ListView x:Name="Genres" Grid.Row="1" SelectionChanged="FacetSelected" IsItemClickEnabled="True" ItemClick="FacetClicked" ItemTemplate="{StaticResource FacetItem}" ItemContainerStyle="{StaticResource FacetRow}"
+                            <TextBlock Text="Genres" Style="{StaticResource CategoryLabel}"/>
+                            <ListView x:Name="Genres" Grid.Row="1" SelectionChanged="CategorySelected" ContainerContentChanging="CategoryContainerChanging" IsItemClickEnabled="True" ItemClick="CategoryClicked" ItemTemplate="{StaticResource CategoryItem}" ItemContainerStyle="{StaticResource CategoryRow}"
                                       AutomationProperties.Name="Genres"/>
                         </Grid>
                     </Border>
                     <Border Grid.Column="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8">
                         <Grid RowDefinitions="Auto,*">
-                            <TextBlock Text="Artists" Style="{StaticResource FacetLabel}"/>
-                            <ListView x:Name="Artists" Grid.Row="1" SelectionChanged="FacetSelected" IsItemClickEnabled="True" ItemClick="FacetClicked" ItemTemplate="{StaticResource FacetItem}" ItemContainerStyle="{StaticResource FacetRow}"
+                            <TextBlock Text="Artists" Style="{StaticResource CategoryLabel}"/>
+                            <ListView x:Name="Artists" Grid.Row="1" SelectionChanged="CategorySelected" ContainerContentChanging="CategoryContainerChanging" IsItemClickEnabled="True" ItemClick="CategoryClicked" ItemTemplate="{StaticResource CategoryItem}" ItemContainerStyle="{StaticResource CategoryRow}"
                                       AutomationProperties.Name="Artists"/>
                         </Grid>
                     </Border>
                     <Border Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8">
                         <Grid RowDefinitions="Auto,*">
-                            <TextBlock Text="Albums" Style="{StaticResource FacetLabel}"/>
-                            <ListView x:Name="Albums" Grid.Row="1" SelectionChanged="FacetSelected" IsItemClickEnabled="True" ItemClick="FacetClicked" ItemTemplate="{StaticResource FacetItem}" ItemContainerStyle="{StaticResource FacetRow}"
+                            <TextBlock Text="Albums" Style="{StaticResource CategoryLabel}"/>
+                            <ListView x:Name="Albums" Grid.Row="1" SelectionChanged="CategorySelected" ContainerContentChanging="CategoryContainerChanging" IsItemClickEnabled="True" ItemClick="CategoryClicked" ItemTemplate="{StaticResource CategoryItem}" ItemContainerStyle="{StaticResource CategoryRow}"
                                       AutomationProperties.Name="Albums"/>
                         </Grid>
                     </Border>
-                    <Border x:Name="GenreFacetOutline" BorderThickness="2" CornerRadius="8" IsHitTestVisible="False"/>
-                    <Border x:Name="ArtistFacetOutline" Grid.Column="1" BorderThickness="2" CornerRadius="8" IsHitTestVisible="False"/>
-                    <Border x:Name="AlbumFacetOutline" Grid.Column="2" BorderThickness="2" CornerRadius="8" IsHitTestVisible="False"/>
+                    <Border x:Name="GenreCategoryOutline" BorderThickness="2" CornerRadius="8" IsHitTestVisible="False"/>
+                    <Border x:Name="ArtistCategoryOutline" Grid.Column="1" BorderThickness="2" CornerRadius="8" IsHitTestVisible="False"/>
+                    <Border x:Name="AlbumCategoryOutline" Grid.Column="2" BorderThickness="2" CornerRadius="8" IsHitTestVisible="False"/>
                 </Grid>
                 <local:SplitterGrip Grid.Row="3" x:Name="CategorySplitter" Tag="Categories" Height="6" AutomationProperties.Name="Resize categories" Background="Transparent"
                       ToolTipService.ToolTip="Drag to resize categories"
