@@ -1,4 +1,5 @@
 #include "result-summary.h"
+#include <shlwapi.h>
 #include <algorithm>
 #include <charconv>
 #include <cwchar>
@@ -44,21 +45,24 @@ void ResultSummary::Read(api::Context& context, const api::TrackResult& result,
 }
 
 std::wstring ResultSummary::Caption(size_t count) const {
-    std::wstring text = L"number of songs: " + std::to_wstring(count);
+    std::wstring text = L"song count: " + std::to_wstring(count);
     if (haveDuration) {
         const auto days = seconds / 86400;
         text += L"    running time: ";
         if (days >= 7) text += std::to_wstring(days / 7) + L"w ";
         if (days % 7) text += std::to_wstring(days % 7) + L"d ";
         wchar_t time[32]{};
-        swprintf_s(time, L"%02llu:%02llu:%02llu",
+        swprintf_s(time, days > 0 ? L"%lluh %02llum %02llus" : L"%llu:%02llu:%02llu",
             seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
         text += time;
     }
     if (haveSize) {
         wchar_t size[80]{};
-        swprintf_s(size, L"    size: %.2f MB", bytes / (1024.0 * 1024.0));
-        text += size;
+        if (SUCCEEDED(StrFormatByteSizeEx(bytes, SFBS_FLAGS_ROUND_TO_NEAREST_DISPLAYED_DIGIT,
+            size, _countof(size)))) {
+            text += L"    size: ";
+            text += size;
+        }
     }
     return text;
 }

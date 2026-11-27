@@ -24,11 +24,12 @@ bool Spectrum::Update(int logicalWidth, bool playing) {
         edges.back() = upper;
     }
     bool active = false;
+    constexpr float fullScaleFallSeconds = 2.4f;
     for (int band = 0; band < count; ++band) {
         float level = 0.f;
         if (frame) for (int i = edges[band]; i < edges[band + 1]; ++i)
             if (std::isfinite(bins[i])) level = std::max(level, std::clamp((bins[i] - 26.f) / 59.f, 0.f, 1.f));
-        levels[band] = std::max(level, levels[band] - elapsed * (0.044f / 0.045f));
+        levels[band] = std::max(level, levels[band] - elapsed / fullScaleFallSeconds);
         active |= levels[band] > 0.f;
     }
     return active;
@@ -39,7 +40,7 @@ void Spectrum::Draw(HDC dc, RECT rect) const {
     const int bands = int(levels.size());
     const int width = rect.right - rect.left, height = rect.bottom - rect.top - 2;
     for (int row = 0; row < 8; ++row) {
-        COLORREF lit = row == 7 ? RGB(218,100,76) : row >= 5 ? RGB(215,168,60) : RGB(149,163,73);
+        COLORREF lit = row >= 5 ? RGB(218,100,76) : row >= 3 ? RGB(215,168,60) : RGB(149,163,73);
         SetDCBrushColor(dc, lit);
         for (int band = 0; band < bands; ++band) {
             if (levels[band] * 8 <= row) continue;

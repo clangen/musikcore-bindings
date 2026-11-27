@@ -461,7 +461,7 @@ public:
     bool Compatible(size_t row,const api::PlaylistEntry& target) const {
         if(!target.sourceId) return true;
         if(!window) return false;
-        auto view=window->CachedRow(row);
+        auto view = DisplayRow(row);
         if(!view) return false;
         return view->Value(MC_TRACK_FIELD_SOURCE_ID)==std::to_string(*target.sourceId);
     }
@@ -481,6 +481,11 @@ public:
     void EditRow(int from,int to) {
         if (!window || writePending || from<0 || (size_t)from>=window->Result().Size() || from==to) return;
         if (to>=0 && (size_t)to>=window->Result().Size()) return;
+        from = static_cast<int>(SourceRow(from));
+        if (to >= 0) {
+            to = static_cast<int>(SourceRow(to));
+            manualColumn = -1;
+        }
         if (showQueue && visibleQueue) {
             Report(to<0 ? playback->Remove(*visibleQueue,from) : playback->Move(*visibleQueue,from,to));
         } else if (selectedPlaylist) {
@@ -496,7 +501,7 @@ public:
 
     void AppendRow(int row, const api::PlaylistEntry& playlist) {
         if (writePending || !window || !Compatible(row, playlist)) return;
-        api::AppendPlaylist(*musikcore, *catalog, playlist.id, {window->Result().Id(row)},
+        api::AppendPlaylist(*musikcore, *catalog, playlist.id, {window->Result().Id(SourceRow(row))},
             [this](mc_result status, int64_t, std::string_view) {
                 writePending = false;
                 PlaylistWritten(status);
@@ -570,12 +575,35 @@ public:
             if (spectrumActive && window && window->Result().Size()) spectrum.Draw(buffer, item->rcItem);
             auto font=SelectObject(buffer,boldFont);
             SetBkMode(buffer,TRANSPARENT);
-            SetTextColor(buffer,RGB(24,24,24));
             wchar_t caption[512]{};
             status.GetWindowText(caption,512);
-            SetBkColor(buffer,RGB(214,211,203));
-            SetBkMode(buffer,OPAQUE);
-            DrawTextW(buffer,caption,-1,&item->rcItem,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+            constexpr UINT format = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+            constexpr COLORREF ink = RGB(24,24,24);
+            SetTextColor(buffer, ink);
+            if (isPlaying) {
+                HDC shadow = CreateCompatibleDC(buffer);
+                HBITMAP layer = CreateCompatibleBitmap(buffer, width, height);
+                if (shadow && layer) {
+                    auto oldBitmap = SelectObject(shadow, layer);
+                    auto oldFont = SelectObject(shadow, boldFont);
+                    BitBlt(shadow, 0, 0, width, height, buffer, 0, 0, SRCCOPY);
+                    SetBkMode(shadow, TRANSPARENT);
+                    DrawShadowText(shadow, caption, -1, &item->rcItem, format,
+                        ink, RGB(185,183,177), 0, Scale(1));
+                    // Both layers contain the lettering, so only the shadow fades.
+                    DrawTextW(buffer, caption, -1, &item->rcItem, format);
+                    GdiAlphaBlend(buffer, 0, 0, width, height, shadow, 0, 0, width, height,
+                        {AC_SRC_OVER, 0, 128, 0});
+                    SelectObject(shadow, oldFont);
+                    SelectObject(shadow, oldBitmap);
+                } else {
+                    DrawTextW(buffer, caption, -1, &item->rcItem, format);
+                }
+                if (layer) DeleteObject(layer);
+                if (shadow) DeleteDC(shadow);
+            } else {
+                DrawTextW(buffer, caption, -1, &item->rcItem, format);
+            }
             BitBlt(item->hDC,0,0,width,height,buffer,0,0,SRCCOPY);
             SelectObject(buffer,font); SelectObject(buffer,previous);
             DeleteObject(bitmap); DeleteDC(buffer);
@@ -973,6 +1001,7 @@ public:
         }
         try {
             visibleQueue.reset();
+            manualColumn = -1;
             if(row==2) {
                 selectedPlaylist=0; showQueue=true; RefreshQueue();
             } else if(row>=PlaylistStart()) {
@@ -1081,9 +1110,9 @@ public:
             if (action >= 1000 && (size_t)(action - 1000) < targets.size()) {
                 AppendRow(row, targets[action - 1000]);
             }
-            if(action==1) { if(showQueue && visibleQueue) Report(playback->PlayQueueRow(*visibleQueue,row)); else Report(playback->Play(window->Result(),row)); }
+            if(action==1) { if(showQueue && visibleQueue) Report(playback->PlayQueueRow(*visibleQueue,SourceRow(row))); else Report(playback->Play(window->Result(),SourceRow(row))); }
             if (action == 2 || action == 3) {
-                auto track = window->Result().Track((size_t) row);
+                auto track = window->Result().Track(SourceRow(row));
                 Report(playback->UseTrack(track, action == 2 ? MC_PLAYBACK_TRACK_PLAY_NEXT : MC_PLAYBACK_TRACK_APPEND));
             }
             if(action==4) EditRow(row,-1);
@@ -1108,7 +1137,7 @@ public:
             list.GetClientRect(&client); line.left=0; line.right=client.right;
             bool selected=(list.GetItemState(row,LVIS_SELECTED)&LVIS_SELECTED)!=0;
             bool playing=false;
-            if(hdr->idFrom==Tracks) playing=playingId && window && (size_t)row<window->Result().Size() && window->Result().Id(row)==playingId;
+            if(hdr->idFrom==Tracks) playing=playingId && window && (size_t)row<window->Result().Size() && window->Result().Id(SourceRow(row))==playingId;
             else if(row>0) {
                 auto& values=hdr->idFrom==Artists?artistValues:hdr->idFrom==Albums?albumValues:genreValues;
                 auto& name=hdr->idFrom==Artists?playingArtist:hdr->idFrom==Albums?playingAlbum:playingGenre;
@@ -1145,7 +1174,7 @@ public:
     LRESULT OnDisplayInfo(int, LPNMHDR header, BOOL&) {
         auto* info = reinterpret_cast<NMLVDISPINFOW*>(header);
         if (!(info->item.mask & LVIF_TEXT) || !window) return 0;
-        auto row = window->CachedRow(info->item.iItem);
+        auto row = DisplayRow(info->item.iItem);
         std::wstring text;
         if (row) {
             switch (info->item.iSubItem) {
@@ -1183,7 +1212,7 @@ public:
     }
     LRESULT OnLoadVisible(UINT, WPARAM, LPARAM, BOOL&) {
         visibleQueued = false;
-        if (window && window->Result().Size()) {
+        if (window && sortedRows.empty() && window->Result().Size()) {
             auto first = (size_t) std::max(0, tracks.GetTopIndex());
             auto last = first + (size_t) std::max(1, tracks.GetCountPerPage());
             window->SetViewport(first, last, 128);
@@ -1200,14 +1229,25 @@ public:
     }
 
     LRESULT OnColumnClick(int, LPNMHDR header, BOOL&) {
-        if (showQueue || selectedPlaylist) return 0;
         int column = reinterpret_cast<NMLISTVIEW*>(header)->iSubItem;
         static const mc_track_search_order orders[] = {
             MC_TRACK_SEARCH_ALBUM, MC_TRACK_SEARCH_TITLE, MC_TRACK_SEARCH_ARTIST, MC_TRACK_SEARCH_ALBUM,
-            MC_TRACK_SEARCH_GENRE, MC_TRACK_SEARCH_DURATION, MC_TRACK_SEARCH_RATING_DESC
+            MC_TRACK_SEARCH_GENRE, MC_TRACK_SEARCH_DURATION, MC_TRACK_SEARCH_RATING_ASC
         };
         if (column >= 0 && column < 7) {
-            reverseOrder = orders[column] == order && !reverseOrder;
+            if (showQueue || selectedPlaylist) {
+                manualDescending = manualColumn == column && !manualDescending;
+                manualColumn = column;
+                if (showQueue) {
+                    visibleQueue.reset();
+                    RefreshQueue();
+                } else {
+                    OpenSelectedPlaylist();
+                }
+                return 0;
+            }
+            reverseOrder = sortColumn == column && !reverseOrder;
+            sortColumn = column;
             order = orders[column];
             Refresh();
         }
@@ -1230,6 +1270,10 @@ public:
             constraints.erase(prior,constraints.end());
             constraints.push_back({field,values[change->iItem - 1].id});
         }
+        sortColumn = -1;
+        reverseOrder = false;
+        order = MC_TRACK_SEARCH_ALBUM;
+        UpdateSortHeader(-1, false);
         RefreshCategories();
         Refresh();
         return 0;
@@ -1348,8 +1392,9 @@ private:
             auto labelText = snapshot->state==MC_PLAYBACK_PLAYING ? L"Pause" : L"Play";
             if (labelText != playbackLabel) { playbackLabel=labelText; playPause.SetWindowText(labelText); }
             bool playing = snapshot->state == MC_PLAYBACK_PLAYING;
-            if (playing != clockActive) {
-                clockActive=playing;
+            if (playing != isPlaying) {
+                isPlaying = playing;
+                status.Invalidate(FALSE);
                 if (playing) SetTimer(3,200); else KillTimer(3);
             }
             if (playing != spectrumActive && mc_visualizer_set_spectrum_enabled(playing) == MC_OK) {
@@ -1396,9 +1441,9 @@ private:
         int row = tracks.GetNextItem(-1, LVNI_SELECTED);
         if (row < 0 || !window) return;
         if (showQueue) {
-            if (visibleQueue) Report(playback->PlayQueueRow(*visibleQueue, (size_t)row));
+            if (visibleQueue) Report(playback->PlayQueueRow(*visibleQueue, SourceRow(row)));
         } else {
-            Report(playback->Play(window->Result(), (size_t) row));
+            Report(playback->Play(window->Result(), SourceRow(row)));
         }
     }
 
@@ -1417,11 +1462,12 @@ private:
             api::OpenTrackSearch(*musikcore, *catalog, query, [this, version](mc_result result, api::TrackResult found, std::string_view) {
                 if (version != generation) return;
                 if (result != MC_OK) { Report(result); return; }
-                if (constraints.empty() && !reverseOrder) { SetResult(std::move(found)); return; }
+                const bool reverseSearch = reverseOrder && sortColumn != 0;
+                if (constraints.empty() && !reverseSearch) { SetResult(std::move(found)); return; }
                 std::vector<int64_t> ids;
                 ids.reserve(found.Size());
                 for (size_t i = 0; i < found.Size(); ++i) ids.push_back(found.Id(i));
-                if (reverseOrder) std::reverse(ids.begin(),ids.end());
+                if (reverseSearch) std::reverse(ids.begin(),ids.end());
                 FilterTracks(version,0,std::move(ids));
             });
         } catch (const api::Error& error) { Report(error.Result()); }
@@ -1492,6 +1538,8 @@ private:
                 ++generation;
                 ResetSummary();
                 window.reset();
+                sortedRows.clear();
+                UpdateSortHeader(manualColumn, manualDescending);
                 tracks.SetItemCountEx(0, 0);
                 status.SetWindowText(L"Queue is empty");
             }
@@ -1502,7 +1550,100 @@ private:
         KillTimer(4);
         if (musikcore) summary.Reset(*musikcore);
     }
+    struct SortRow {
+        size_t source;
+        api::TrackView track;
+        std::wstring text;
+        int64_t number;
+    };
+
+    size_t SourceRow(size_t row) const {
+        return row < sortedRows.size() ? sortedRows[row].source : row;
+    }
+
+    std::optional<api::TrackView> DisplayRow(size_t row) const {
+        if (row < sortedRows.size()) return sortedRows[row].track;
+        return window->CachedRow(row);
+    }
+
+    void UpdateSortHeader(int column, bool descending) {
+        auto header = tracks.GetHeader();
+        for (int i = 0; i < header.GetItemCount(); ++i) {
+            HDITEM item{};
+            item.mask = HDI_FORMAT;
+            if (!header.GetItem(i, &item)) continue;
+            item.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+            if (i == column) item.fmt |= descending ? HDF_SORTDOWN : HDF_SORTUP;
+            header.SetItem(i, &item);
+        }
+    }
+
+    void ReadSortPage(size_t version, int column, bool descending, std::vector<SortRow> rows) {
+        if (rows.size() == window->Result().Size()) {
+            std::stable_sort(rows.begin(), rows.end(), [=](const SortRow& a, const SortRow& b) {
+                if (column >= 1 && column <= 4) {
+                    int cmp = StrCmpLogicalW(a.text.c_str(), b.text.c_str());
+                    return descending ? cmp > 0 : cmp < 0;
+                }
+                return descending ? a.number > b.number : a.number < b.number;
+            });
+            if (!showQueue && !selectedPlaylist) {
+                std::vector<int64_t> ids;
+                ids.reserve(rows.size());
+                for (const auto& row : rows) ids.push_back(row.track.Id());
+                InstallResult(api::MakeTrackResult(*catalog, ids.data(), ids.size()));
+            } else {
+                sortedRows = std::move(rows);
+            }
+            ++generation;
+            tracks.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+            tracks.Invalidate(FALSE);
+            UpdateSortHeader(column, descending);
+            return;
+        }
+        api::TrackRange range{rows.size(), std::min<size_t>(512, window->Result().Size() - rows.size()),
+            {MC_TRACK_FIELD_TRACK, MC_TRACK_FIELD_TITLE, MC_TRACK_FIELD_ARTIST, MC_TRACK_FIELD_ALBUM,
+             MC_TRACK_FIELD_GENRE, MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING, MC_TRACK_FIELD_SOURCE_ID}};
+        if (!showQueue && !selectedPlaylist) range.fields = {MC_TRACK_FIELD_TRACK};
+        api::ReadTracks(*musikcore, window->Result(), range,
+            [this, version, column, descending, rows = std::move(rows)]
+            (mc_result result, api::TrackPage page, std::string_view) mutable {
+                if (closing || version != generation) return;
+                if (result != MC_OK || !page.Size()) { Report(result); return; }
+                for (size_t i = 0; i < page.Size(); ++i) {
+                    auto track = page.Track(i);
+                    SortRow row{rows.size(), track, {}, -1};
+                    switch (column) {
+                        case 0: row.number = track.TrackNumber().value_or(-1); break;
+                        case 1: row.text = Wide(track.Title()); break;
+                        case 2: row.text = Wide(track.Artist()); break;
+                        case 3: row.text = Wide(track.Album()); break;
+                        case 4: row.text = Wide(track.Genre()); break;
+                        case 5: if (auto time = track.Duration()) row.number = time->count(); break;
+                        case 6: row.number = track.Rating().value_or(-1); break;
+                    }
+                    rows.push_back(std::move(row));
+                }
+                try { ReadSortPage(version, column, descending, std::move(rows)); }
+                catch (const api::Error& e) { Report(e.Result()); }
+            });
+    }
+
     void SetResult(api::TrackResult found) {
+        InstallResult(std::move(found));
+        const bool manual = showQueue || selectedPlaylist;
+        int column = manual ? manualColumn : sortColumn;
+        bool descending = manual ? manualDescending : reverseOrder;
+        if (column >= 0 && (manual || column == 0) && window->Result().Size()) {
+            UpdateSortHeader(-1, false);
+            ReadSortPage(generation, column, descending, {});
+        } else {
+            UpdateSortHeader(column, descending);
+        }
+    }
+
+    void InstallResult(api::TrackResult found) {
+        sortedRows.clear();
         ResetSummary();
         auto count = found.Size();
         window = std::make_unique<api::TrackResultWindow>(*musikcore, std::move(found),
@@ -1549,7 +1690,7 @@ private:
     int64_t playingId=0;
     std::string playingArtist,playingAlbum,playingGenre;
     Spectrum spectrum;
-    bool clockActive=false;
+    bool isPlaying = false;
     bool spectrumActive = false;
     bool closing = false;
     size_t playlistTicket = 0;
@@ -1585,6 +1726,10 @@ private:
     std::vector<api::CategoryEntry> genreValues;
     std::vector<mc_facet_selection> constraints;
     bool reverseOrder = false;
+    int sortColumn = -1;
+    int manualColumn = -1;
+    bool manualDescending = false;
+    std::vector<SortRow> sortedRows;
     bool updatingCategories = false;
 };
 
