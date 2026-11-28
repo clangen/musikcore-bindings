@@ -11,6 +11,12 @@ enum class CategoryField { Genre, Artist, Album };
 class CategoryBrowser {
 public:
     bool Select(CategoryField field, int row);
+    bool TypeFilter(CategoryField field, wchar_t character);
+    void ClearFilters();
+    void ResolveFilter(CategoryField field, std::function<void()> complete);
+    std::vector<musik::core::api::CategorySelection> EffectiveSelections(
+        const std::vector<musik::core::api::CategorySelection>& selections,
+        std::optional<CategoryField> excluded = std::nullopt) const;
     void Refresh(musik::core::api::Context& context, const musik::core::api::Library& catalog, std::string_view filter,
         std::function<void(mc_result)> report, std::function<void()> scheduleRetry,
         std::function<void(CategoryField)> selectionReady, bool selectionUpdate = false, bool retrying = false);
@@ -36,6 +42,9 @@ private:
         std::optional<musik::core::api::CategoryEntry> selectedEntry;
         std::vector<musik::core::api::CategorySelection> selections;
         std::string search;
+        std::wstring nameFilter;
+        std::vector<int64_t> matchingKeys;
+        size_t filterGeneration = 0;
         size_t total = 0;
         bool loading = false;
         bool initialized = false;

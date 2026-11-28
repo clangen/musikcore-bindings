@@ -2,6 +2,8 @@
 #include "text.h"
 #include <algorithm>
 #include <climits>
+#include <limits>
+#include <memory>
 
 namespace api = musik::core::api;
 
@@ -43,6 +45,110 @@ const api::CategoryEntry* CategoryBrowser::Entry(CategoryField field, int row) c
     }
     auto found = state.entries.find(index);
     return found == state.entries.end() ? nullptr : &found->second;
+}
+
+void CategoryBrowser::ClearFilters() {
+    for (auto& state : states) {
+        state.nameFilter.clear();
+        state.matchingKeys.clear();
+        ++state.filterGeneration;
+    }
+}
+
+bool CategoryBrowser::TypeFilter(CategoryField field, wchar_t character) {
+    auto& filter = State(field).nameFilter;
+    if (character == 27) {
+        if (filter.empty()) return false;
+        filter.clear();
+    }
+    else if (character == 8) {
+        if (filter.empty()) return true;
+        filter.pop_back();
+        if (!filter.empty() && filter.back() >= 0xd800 && filter.back() <= 0xdbff) filter.pop_back();
+    }
+    else if (character >= 32) {
+        filter.push_back(character);
+    }
+    else {
+        return false;
+    }
+    auto prior = std::find_if(constraints.begin(), constraints.end(), [field](const auto& item) {
+        return item.field == FieldKey(field);
+    });
+    constraints.erase(prior, constraints.end());
+    return true;
+}
+
+std::vector<api::CategorySelection> CategoryBrowser::EffectiveSelections(
+    const std::vector<api::CategorySelection>& selections, std::optional<CategoryField> excluded) const {
+    auto result = selections;
+    for (auto field : { CategoryField::Genre, CategoryField::Artist, CategoryField::Album }) {
+        const auto& state = State(field);
+        if (excluded == field || state.nameFilter.empty() ||
+            std::any_of(selections.begin(), selections.end(), [field](const auto& item) {
+                return item.field == FieldKey(field);
+            })) {
+            continue;
+        }
+        for (auto key : state.matchingKeys) {
+            result.push_back({ FieldKey(field), key });
+        }
+    }
+    return result;
+}
+
+void CategoryBrowser::ResolveFilter(CategoryField field, std::function<void()> complete) {
+    auto& state = State(field);
+    const auto version = ++state.filterGeneration;
+    state.matchingKeys.clear();
+    if (state.nameFilter.empty()) {
+        complete();
+        return;
+    }
+    auto keys = std::make_shared<std::vector<int64_t>>();
+    auto next = std::make_shared<std::function<void(size_t)>>();
+    const auto term = Utf8(state.nameFilter);
+    *next = [this, field, version, term, keys, complete, next](size_t offset) {
+        api::RelatedCategoriesQuery query;
+        query.field = FieldKey(field);
+        query.nameFilter = term;
+        query.offset = offset;
+        query.limit = 512;
+        try {
+            api::GetRelatedCategories(*context, *catalog, query,
+                [this, field, version, keys, complete, next, offset](mc_result result, api::CategoryPage page,
+                    std::string_view) {
+                    if (version != State(field).filterGeneration) {
+                        *next = {};
+                        return;
+                    }
+                    if (result != MC_OK || page.total > MC_LIBRARY_FILTER_MAX_SELECTIONS ||
+                        (page.entries.empty() && offset < page.total)) {
+                        *next = {};
+                        report(result != MC_OK ? result : MC_ERROR_INVALID_ARGUMENT);
+                        return;
+                    }
+                    for (const auto& entry : page.entries) {
+                        keys->push_back(entry.key);
+                    }
+                    if (keys->size() < page.total) {
+                        (*next)(keys->size());
+                        return;
+                    }
+                    if (keys->empty()) {
+                        keys->push_back(std::numeric_limits<int64_t>::max());
+                    }
+                    State(field).matchingKeys = std::move(*keys);
+                    *next = {};
+                    complete();
+                });
+        }
+        catch (const api::Error& error) {
+            *next = {};
+            report(error.Result());
+        }
+    };
+    (*next)(0);
 }
 
 bool CategoryBrowser::Select(CategoryField field, int row) {
@@ -236,8 +342,10 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
         state.selectionPending = false;
         api::RelatedCategoriesQuery query;
         query.field = FieldKey(field);
+        auto nameFilter = Utf8(state.nameFilter);
+        query.nameFilter = nameFilter;
         query.filter.trackFilter = state.search;
-        query.filter.selections = state.selections;
+        query.filter.selections = EffectiveSelections(state.selections, field);
         query.anchorKey = selected;
         query.limit = PageSize;
         try {
@@ -310,6 +418,7 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
                         : field == CategoryField::Artist                 ? L"Artists"
                                                                          : L"Albums";
                     auto heading = L" " + std::wstring(title) + L" (" + std::to_wstring(page.total) + L" visible)";
+                    if (!current.nameFilter.empty()) heading += L" (filter: '" + current.nameFilter + L"')";
                     Heading(field).SetWindowText(heading.c_str());
                     list.Invalidate(FALSE);
                     ValidateSelectionPages(field);
@@ -365,8 +474,10 @@ void CategoryBrowser::LoadPage(CategoryField field, size_t offset) {
     }
     api::RelatedCategoriesQuery query;
     query.field = FieldKey(field);
+    auto nameFilter = Utf8(state.nameFilter);
+    query.nameFilter = nameFilter;
     query.filter.trackFilter = state.search;
-    query.filter.selections = state.selections;
+    query.filter.selections = EffectiveSelections(state.selections, field);
     query.offset = offset;
     query.limit = PageSize;
     const auto version = categoryGeneration;

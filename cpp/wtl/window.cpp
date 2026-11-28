@@ -210,6 +210,9 @@ public:
         }
         categories.genres.Create(m_hWnd, CWindow::rcDefault, nullptr, categories.artists.GetStyle(), 0, Genres);
         categories.genres.SetExtendedListViewStyle(categories.artists.GetExtendedListViewStyle());
+        for (HWND list : { categories.genres.m_hWnd, categories.artists.m_hWnd, categories.albums.m_hWnd }) {
+            SetWindowSubclass(list, CategoryTyping, 1, reinterpret_cast<DWORD_PTR>(this));
+        }
         categories.genres.InsertColumn(0, L"Genre", LVCFMT_LEFT, 150);
         categories.artists.InsertColumn(0, L"Artist", LVCFMT_LEFT, 300);
         categories.albums.InsertColumn(0, L"Album", LVCFMT_LEFT, 300);
@@ -1458,6 +1461,7 @@ public:
             throw std::runtime_error("Library unavailable");
         }
         categories.constraints.clear();
+        categories.ClearFilters();
         categorySelectionChanges = {};
         ++categories.categoryGeneration;
         auto desired = selectedSources[remote ? 1 : 0];
@@ -2637,6 +2641,7 @@ public:
                 selectedPlaylist = 0;
                 showQueue = false;
                 categories.constraints.clear();
+                categories.ClearFilters();
                 categorySelectionChanges = {};
                 KillTimer(1);
                 ++categories.categoryGeneration;
@@ -3110,6 +3115,21 @@ public:
         }
     }
 
+    static LRESULT CALLBACK CategoryTyping(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto& self = *reinterpret_cast<MainWindow*>(data);
+        if (message == WM_CHAR && !(GetKeyState(VK_CONTROL) & 0x8000) &&
+            self.categories.TypeFilter(CategoryFor(::GetDlgCtrlID(window)), static_cast<wchar_t>(w))) {
+            self.trackList.ResetLibrarySort();
+            auto field = CategoryFor(::GetDlgCtrlID(window));
+            self.categories.ResolveFilter(field, [&self] {
+                self.RefreshCategories();
+                self.Refresh();
+            });
+            return 0;
+        }
+        return DefSubclassProc(window, message, w, l);
+    }
+
     LRESULT OnCategoryClick(int, LPNMHDR header, BOOL&) {
         auto* click = reinterpret_cast<NMITEMACTIVATE*>(header);
         if (click->iItem == 0 && !showQueue && !selectedPlaylist) {
@@ -3151,6 +3171,7 @@ public:
         if (*row == 0) {
             categorySelectionChanges = {};
             categories.constraints.clear();
+            categories.ClearFilters();
             categories.updatingCategories = true;
             for (HWND window : { categories.genres.m_hWnd, categories.artists.m_hWnd, categories.albums.m_hWnd }) {
                 CListViewCtrl list(window);
@@ -3288,7 +3309,7 @@ private:
             api::TrackSearch query;
             query.filter.trackFilter = text;
             query.order = trackList.order;
-            query.filter.selections = categories.constraints;
+            query.filter.selections = categories.EffectiveSelections(categories.constraints);
 
             api::OpenTrackSearch(*musikcore, *catalog, query,
                 [this, version](mc_result result, api::TrackResult found, std::string_view) {
