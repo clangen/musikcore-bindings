@@ -15,5 +15,5 @@ private:
     std::map<SHSTOCKICONID, HICON> icons;
 };
 
-bool DrawSidebarItem(
-    const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize, bool dropTarget, bool hovered);
+bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize, bool dropTarget,
+    bool hovered, bool addPlaylist, int addState, bool buffered);

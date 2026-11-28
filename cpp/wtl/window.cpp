@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 extern CAppModule _Module;
 namespace api = musik::core::api;
@@ -18,6 +19,8 @@ namespace api = musik::core::api;
 #include "sidebar.h"
 #include "button-icons.h"
 #include "activity-log.h"
+#include "caption-theme.h"
+#include "buffered-paint.h"
 #include "result-summary.h"
 #include "summary-bar.h"
 #include "spectrum.h"
@@ -25,6 +28,7 @@ namespace api = musik::core::api;
 #include "playback-panel.h"
 #include "track-list.h"
 #include "frame-layout.h"
+#include "source-pane.h"
 #include "track-sort.h"
 #include "transport-bar.h"
 #include "dialogs.h"
@@ -60,12 +64,16 @@ public:
         Genres,
         Wake = WM_APP + 1,
         LoadVisible,
-        LoadCategoryPages
+        LoadCategoryPages,
+        ApplyCategorySelection
     };
 
     // clang-format off
     BEGIN_MSG_MAP(MainWindow)
         MESSAGE_HANDLER(WM_CREATE, OnCreate)
+        MESSAGE_HANDLER(ApplyCategorySelection, OnApplyCategorySelection)
+        MESSAGE_HANDLER(WM_APP + 60, OnFloatingMove)
+        MESSAGE_HANDLER(WM_APP + 61, OnFloatingMoveEnd)
         COMMAND_ID_HANDLER(2422, OnLog)
         MESSAGE_HANDLER(WM_GETMINMAXINFO, OnMinimum)
         MESSAGE_HANDLER(WM_DPICHANGED, OnDpi)
@@ -94,14 +102,16 @@ public:
         MESSAGE_HANDLER(Wake, OnWake)
         MESSAGE_HANDLER(LoadVisible, OnLoadVisible)
         MESSAGE_HANDLER(LoadCategoryPages, OnLoadCategoryPages)
-        COMMAND_RANGE_HANDLER(2600,2601, OnLibraryChoice)
+        NOTIFY_HANDLER(2600, TCN_SELCHANGE, OnLibraryChoice)
         COMMAND_HANDLER(Search, EN_CHANGE, OnSearchChanged)
         COMMAND_HANDLER(Sidebar, LBN_SELCHANGE, OnSidebar)
         COMMAND_RANGE_HANDLER(2250,2251, OnCollection)
         COMMAND_RANGE_HANDLER(2620,2622, OnTools)
         COMMAND_ID_HANDLER(2500, OnSettings)
         COMMAND_RANGE_HANDLER(2420,2421, OnView)
+        COMMAND_RANGE_HANDLER(2700,2702, OnPaneView)
         COMMAND_RANGE_HANDLER(IDM_DOCK_SOURCES, IDM_DOCK_PLAYBACK, OnDockCommand)
+        COMMAND_ID_HANDLER(IDM_RESET_LAYOUT, OnResetLayout)
         COMMAND_ID_HANDLER(IDM_AUDIO_SETTINGS, OnSettings)
         COMMAND_RANGE_HANDLER(IDM_CREATE_PLAYLIST, IDM_DELETE_PLAYLIST, OnPlaylistCommand)
         COMMAND_ID_HANDLER(Previous, OnPrevious)
@@ -129,6 +139,9 @@ public:
         NOTIFY_HANDLER(Genres, LVN_ODCACHEHINT, OnCategoryCacheHint)
         NOTIFY_HANDLER(Tracks, LVN_ODCACHEHINT, OnCacheHint)
         NOTIFY_HANDLER(Tracks, NM_DBLCLK, OnActivate)
+        NOTIFY_HANDLER(Artists, LVN_ODSTATECHANGED, OnCategoryChanged)
+        NOTIFY_HANDLER(Genres, LVN_ODSTATECHANGED, OnCategoryChanged)
+        NOTIFY_HANDLER(Albums, LVN_ODSTATECHANGED, OnCategoryChanged)
         NOTIFY_HANDLER(Tracks, LVN_KEYDOWN, OnKeyDown)
         NOTIFY_HANDLER(Tracks, LVN_COLUMNCLICK, OnColumnClick)
         NOTIFY_HANDLER(Artists, LVN_ITEMCHANGED, OnCategoryChanged)
@@ -137,18 +150,7 @@ public:
     END_MSG_MAP()
     // clang-format on
 
-    void ApplyCaptionTheme() {
-        DWORD light = 1;
-        DWORD bytes = sizeof(light);
-        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-            L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &bytes);
-        HIGHCONTRASTW contrast { sizeof(contrast) };
-        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
-        BOOL dark = !light && !(contrast.dwFlags & HCF_HIGHCONTRASTON);
-        if (FAILED(DwmSetWindowAttribute(m_hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark)))) {
-            DwmSetWindowAttribute(m_hWnd, 19, &dark, sizeof(dark)); // Earlier Windows 10 builds.
-        }
-    }
+    void ApplyCaptionTheme() { ::ApplyCaptionTheme(m_hWnd); }
     LRESULT OnTheme(UINT, WPARAM, LPARAM, BOOL& handled) {
         ApplyCaptionTheme();
         handled = FALSE;
@@ -157,36 +159,41 @@ public:
     LRESULT OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
         ApplyCaptionTheme();
         frameLayout.LoadDocking();
-        sidebar.Create(m_hWnd, CWindow::rcDefault, nullptr,
-            WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED |
-                LBS_HASSTRINGS,
+        if (!sourcePane.Create(m_hWnd)) {
+            return -1;
+        }
+        sidebar.Create(sourcePane.Window(), CWindow::rcDefault, nullptr,
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | WS_CLIPCHILDREN | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT |
+                LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
             0, Sidebar);
         SetWindowSubclass(sidebar, SidebarInput, 1, (DWORD_PTR) this);
         RebuildSidebar();
         SetIcon(Icon(2613, 16), FALSE);
         SetIcon(Icon(2613, 32), TRUE);
         DWORD buttonStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_ICON;
-        settingsButton.Create(m_hWnd, rcDefault, L"Settings", buttonStyle, 0, 2620);
-        eqButton.Create(m_hWnd, rcDefault, L"Equalizer", buttonStyle, 0, 2621);
-        visualsButton.Create(m_hWnd, rcDefault, L"Visualizers", buttonStyle, 0, 2622);
-        const DWORD toggleStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_RADIOBUTTON | BS_PUSHLIKE;
-        localChoice.Create(m_hWnd, CWindow::rcDefault, L"Local", toggleStyle | WS_GROUP, 0, 2600);
-        remoteChoice.Create(m_hWnd, CWindow::rcDefault, L"Remote", toggleStyle, 0, 2601);
+        settingsButton.Create(sourcePane.Window(), rcDefault, L"Settings", buttonStyle, 0, 2620);
+        eqButton.Create(sourcePane.Window(), rcDefault, L"Equalizer", buttonStyle, 0, 2621);
+        visualsButton.Create(sourcePane.Window(), rcDefault, L"Visualizers", buttonStyle, 0, 2622);
+        libraryChoice.Create(sourcePane.Window(), CWindow::rcDefault, nullptr,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_FOCUSNEVER, 0, 2600);
+        libraryChoice.InsertItem(0, L"Local");
+        libraryChoice.InsertItem(1, L"Remote");
         UpdateLibraryToggle();
-        newPlaylist.Create(
-            m_hWnd, CWindow::rcDefault, L"New playlist...", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, IDM_CREATE_PLAYLIST);
-        search.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 0, Search);
-        search.SendMessage(EM_SETCUEBANNER, FALSE, (LPARAM) L"Search library");
+        search.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | ES_MULTILINE | ES_AUTOHSCROLL, 0, Search);
+        search.SetParent(sidebar);
+        SetWindowSubclass(search, SearchInput, 1, reinterpret_cast<DWORD_PTR>(this));
+        sourcePane.SetControls(libraryChoice, sidebar, settingsButton, eqButton, visualsButton);
+        PositionSearch();
         categories.artistHeading.Create(m_hWnd, CWindow::rcDefault, L"Artists",
             WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX | SS_NOTIFY);
         categories.albumHeading.Create(m_hWnd, CWindow::rcDefault, L"Albums",
             WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX | SS_NOTIFY);
         categories.artists.Create(m_hWnd, CWindow::rcDefault, nullptr,
-            WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_NOCOLUMNHEADER |
+            WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_NOCOLUMNHEADER |
                 LVS_SHOWSELALWAYS,
             0, Artists);
         categories.albums.Create(m_hWnd, CWindow::rcDefault, nullptr,
-            WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_NOCOLUMNHEADER |
+            WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_NOCOLUMNHEADER |
                 LVS_SHOWSELALWAYS,
             0, Albums);
         categories.artists.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
@@ -203,6 +210,9 @@ public:
         categories.genres.InsertColumn(0, L"Genre", LVCFMT_LEFT, 150);
         categories.artists.InsertColumn(0, L"Artist", LVCFMT_LEFT, 300);
         categories.albums.InsertColumn(0, L"Album", LVCFMT_LEFT, 300);
+        equalizerHeading.Create(
+            m_hWnd, CWindow::rcDefault, L"Equalizer", WS_CHILD | SS_CENTERIMAGE | SS_NOPREFIX | SS_NOTIFY);
+        SetWindowSubclass(equalizerHeading, CategoryDockInput, 1, reinterpret_cast<DWORD_PTR>(this));
         trackList.control.Create(m_hWnd, CWindow::rcDefault, nullptr,
             WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS, 0, Tracks);
         trackList.control.SetExtendedListViewStyle(
@@ -313,6 +323,12 @@ public:
             LoadCollection();
             UpdatePlayback();
             ReadCover();
+            if (frameLayout.flexible && frameLayout.tree.Contains(DockItem::Equalizer)) {
+                equalizer = CreateDockedEqualizer(m_hWnd);
+                if (!equalizer) {
+                    frameLayout.tree.Remove(DockItem::Equalizer);
+                }
+            }
         }
         catch (const std::exception& error) {
             MessageBoxA(m_hWnd, error.what(), "musikcore startup failed", MB_OK | MB_ICONERROR);
@@ -328,6 +344,7 @@ public:
     }
     int Scale(int v) const { return frameLayout.Pixels(m_hWnd, v); }
     void SetFonts() {
+        sourcePane.SetZoom(frameLayout.zoomPercent);
         LOGFONTW face {};
         face.lfHeight = -MulDiv(8, GetDpiForWindow(m_hWnd) * frameLayout.zoomPercent, 7200);
         wcscpy_s(face.lfFaceName, L"Tahoma");
@@ -335,13 +352,13 @@ public:
         regularFont = CreateFontIndirectW(&face);
         face.lfWeight = FW_BOLD;
         boldFont = CreateFontIndirectW(&face);
-        for (HWND control : { settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd, newPlaylist.m_hWnd,
-                 localChoice.m_hWnd, remoteChoice.m_hWnd, transport.elapsed.m_hWnd, transport.durationLabel.m_hWnd,
-                 sidebar.m_hWnd, search.m_hWnd, trackList.control.m_hWnd, transport.previous.m_hWnd,
-                 transport.playPause.m_hWnd, transport.stop.m_hWnd, transport.next.m_hWnd, folders.m_hWnd, scan.m_hWnd,
-                 cancelScan.m_hWnd, transport.shuffle.m_hWnd, transport.repeat.m_hWnd, transport.mute.m_hWnd,
-                 transport.nowPlaying.m_hWnd, transport.credits.m_hWnd, status.m_hWnd, categories.artists.m_hWnd,
-                 categories.albums.m_hWnd, categories.artistHeading.m_hWnd, categories.albumHeading.m_hWnd })
+        for (HWND control : { settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd, libraryChoice.m_hWnd,
+                 transport.elapsed.m_hWnd, transport.durationLabel.m_hWnd, sidebar.m_hWnd, search.m_hWnd,
+                 trackList.control.m_hWnd, transport.previous.m_hWnd, transport.playPause.m_hWnd, transport.stop.m_hWnd,
+                 transport.next.m_hWnd, folders.m_hWnd, scan.m_hWnd, cancelScan.m_hWnd, transport.shuffle.m_hWnd,
+                 transport.repeat.m_hWnd, transport.mute.m_hWnd, transport.nowPlaying.m_hWnd, transport.credits.m_hWnd,
+                 status.m_hWnd, categories.artists.m_hWnd, categories.albums.m_hWnd, categories.artistHeading.m_hWnd,
+                 categories.albumHeading.m_hWnd })
         {
             ::SendMessage(control, WM_SETFONT, (WPARAM) regularFont, TRUE);
         }
@@ -350,6 +367,7 @@ public:
         }
         categories.genres.SetFont(regularFont);
         categories.genreHeading.SetFont(regularFont);
+        equalizerHeading.SetFont(regularFont);
         transport.toolIcons.Resize(Scale(16));
         sidebar.SetItemHeight(0, Scale(26));
         if (oldRegular) {
@@ -377,23 +395,18 @@ public:
         return 0;
     }
     LRESULT OnResizeEnd(UINT, WPARAM, LPARAM, BOOL&) {
-        frameLayout.EndResize(m_hWnd);
+        frameLayout.EndResize();
         Relayout();
         return 0;
     }
     LRESULT OnSize(UINT, WPARAM, LPARAM value, BOOL&) {
-        if (frameLayout.DeferResize(m_hWnd)) {
-            return 0;
-        }
         ArrangeChildren();
         return 0;
     }
 
     void ArrangeChildren() {
-        frameLayout.Arrange(m_hWnd,
-            { settingsButton, eqButton, visualsButton, localChoice, remoteChoice, search, sidebar, newPlaylist, status,
-                coverView },
-            categories, trackList, transport, BrowseVisible(), showGenres, cover.Available());
+        frameLayout.Arrange(m_hWnd, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading }, categories,
+            trackList, transport, BrowseVisible(), showGenres, cover.Available());
         RequestVisible();
     }
 
@@ -401,6 +414,16 @@ public:
         POINT p {};
         GetCursorPos(&p);
         ScreenToClient(&p);
+        if (frameLayout.flexible && (HWND) child == m_hWnd) {
+            POINT logical { frameLayout.Logical(m_hWnd, p.x), frameLayout.Logical(m_hWnd, p.y) };
+            int direction = treeResizing ? treeResizeDirection : frameLayout.tree.ResizeDirectionAt(logical);
+            if (direction) {
+                SetCursor(LoadCursor(nullptr, direction == 1 ? IDC_SIZEWE : IDC_SIZENS));
+                return TRUE;
+            }
+            handled = FALSE;
+            return 0;
+        }
         int divider = draggingDivider
             ? draggingDivider
             : ((HWND) child == m_hWnd ? frameLayout.DividerAt(m_hWnd, p, BrowseVisible()) : 0);
@@ -415,12 +438,26 @@ public:
         POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         RECT bounds {};
         GetClientRect(&bounds);
-        if (frameLayout.playbackTop ? pointer.y < Scale(62) : pointer.y >= bounds.bottom - Scale(62)) {
-            BeginDockGesture(DockPane::Playback, -1, pointer);
+        if (!frameLayout.playbackFloating && !frameLayout.tree.Contains(DockItem::Playback) &&
+            (frameLayout.playbackTop ? pointer.y < Scale(62) : pointer.y >= bounds.bottom - Scale(62)))
+        {
+            BeginDockGesture(DockPane::None, 5, pointer);
+            return 0;
+        }
+        if (frameLayout.flexible) {
+            POINT logical { frameLayout.Logical(m_hWnd, pointer.x), frameLayout.Logical(m_hWnd, pointer.y) };
+            if (frameLayout.tree.ResizeAt(logical, {})) {
+                treeResizing = true;
+                frameLayout.BeginResize();
+                treeResizeDirection = frameLayout.tree.ResizeDirectionAt(logical);
+                treeResizePoint = logical;
+                SetCapture();
+            }
             return 0;
         }
         draggingDivider = frameLayout.DividerAt(m_hWnd, pointer, BrowseVisible());
         if (draggingDivider) {
+            frameLayout.BeginResize();
             SetCapture();
         }
         return 0;
@@ -441,11 +478,11 @@ public:
             sidebar.ScreenToClient(&point);
             int row = SidebarRowAt(point);
             int index = PlaylistIndex(row);
-            if (index >= 0 && size_t(index) < playlists.size() && Compatible(dragRow, playlists[index])) {
+            if (index >= 0 && size_t(index) < playlists.size() && dragSelection.Accepts(playlists[index])) {
                 target.playlistRow = row;
             }
         }
-        else if (child == trackList.control && (showQueue || selectedPlaylist)) {
+        else if (child == trackList.control && dragSelection.ids.size() == 1 && (showQueue || selectedPlaylist)) {
             trackList.control.ScreenToClient(&point);
             LVHITTESTINFO hit {};
             hit.pt = point;
@@ -475,6 +512,15 @@ public:
     LRESULT OnMove(UINT, WPARAM, LPARAM l, BOOL&) {
 
         POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        if (treeResizing) {
+            POINT logical { frameLayout.Logical(m_hWnd, pointer.x), frameLayout.Logical(m_hWnd, pointer.y) };
+            POINT delta { logical.x - treeResizePoint.x, logical.y - treeResizePoint.y };
+            if (frameLayout.tree.ResizeAt(treeResizePoint, delta)) {
+                treeResizePoint = logical;
+                ArrangeChildren();
+            }
+            return 0;
+        }
         if (pendingDock != DockPane::None || pendingCategory >= 0) {
             int x = std::max(1, GetSystemMetricsForDpi(SM_CXDRAG, GetDpiForWindow(m_hWnd)) / 2);
             int y = std::max(1, GetSystemMetricsForDpi(SM_CYDRAG, GetDpiForWindow(m_hWnd)) / 2);
@@ -482,9 +528,12 @@ public:
                 return 0;
             }
             if (pendingCategory >= 0) {
+                if (!frameLayout.flexible) {
+                    frameLayout.tree.Reset(frameLayout.sourcesRight, frameLayout.categoryOrder);
+                }
                 categoryDrag = pendingCategory;
                 pendingCategory = -1;
-                const wchar_t* labels[] { L"Genres", L"Artists", L"Albums" };
+                const wchar_t* labels[] { L"Genres", L"Artists", L"Albums", L"Equalizer", L"Sources", L"Playback" };
                 dockDragLabel.SetWindowText(labels[categoryDrag]);
                 dockDragLabel.SetFont(boldFont);
             }
@@ -496,7 +545,7 @@ public:
         }
         if (categoryDrag >= 0) {
             POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-            categoryHover = CategoryTarget(point);
+            UpdatePaneDrop(point);
             dockDragLabel.SetWindowPos(HWND_TOP, point.x + Scale(12), point.y + Scale(16), Scale(90), Scale(26),
                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
             for (HWND heading :
@@ -504,7 +553,7 @@ public:
             {
                 ::InvalidateRect(heading, nullptr, FALSE);
             }
-            SetCursor(LoadCursor(nullptr, categoryHover >= 0 ? IDC_SIZEALL : IDC_NO));
+            SetCursor(LoadCursor(nullptr, IDC_SIZEALL));
             return 0;
         }
         if (docking != DockPane::None) {
@@ -533,34 +582,75 @@ public:
         }
         return 0;
     }
-    bool Compatible(size_t row, const api::PlaylistEntry& target) const {
-        if (!target.sourceId) {
-            return true;
+    struct PlaylistSelection {
+        std::vector<int64_t> ids;
+        std::string commonSource;
+
+        bool Accepts(const api::PlaylistEntry& target) const {
+            return !ids.empty() && (!target.sourceId || commonSource == std::to_string(*target.sourceId));
         }
-        if (!trackList.window) {
-            return false;
+    };
+
+    std::vector<int> SelectedTrackRows(int anchor) const {
+        if (!trackList.window || anchor < 0 || size_t(anchor) >= trackList.window->Result().Size()) {
+            return {};
         }
-        auto view = trackList.DisplayRow(row);
-        if (!view) {
-            return false;
+        if (!trackList.control.GetItemState(anchor, LVIS_SELECTED)) {
+            return { anchor };
         }
-        return view->Value(MC_TRACK_FIELD_SOURCE_ID) == std::to_string(*target.sourceId);
+        std::vector<int> rows;
+        rows.reserve(trackList.control.GetSelectedCount());
+        for (int row = -1; (row = trackList.control.GetNextItem(row, LVNI_SELECTED)) >= 0;) {
+            rows.push_back(row);
+        }
+        return rows;
     }
+
+    PlaylistSelection CollectSelection(int anchor) const {
+        PlaylistSelection selection;
+        const auto scope = selectedSources[remote ? 1 : 0];
+        const bool scopedSearch = scope.has_value() && !selectedPlaylist && !showQueue;
+        if (scopedSearch) {
+            selection.commonSource = std::to_string(*scope);
+        }
+        // Preserve the displayed order even for sorted views and nonadjacent selections.
+        for (int row : SelectedTrackRows(anchor)) {
+            if (!scopedSearch && (selection.ids.empty() || !selection.commonSource.empty())) {
+                auto view = trackList.DisplayRow(row);
+                auto source = view ? view->Value(MC_TRACK_FIELD_SOURCE_ID) : std::string();
+                if (selection.ids.empty()) {
+                    selection.commonSource = source;
+                }
+                else if (source != selection.commonSource) {
+                    selection.commonSource.clear();
+                }
+            }
+            selection.ids.push_back(trackList.window->Result().Id(trackList.SourceRow(row)));
+        }
+        return selection;
+    }
+
     LRESULT OnTrackDrag(int, LPNMHDR header, BOOL&) {
-        dragRow = reinterpret_cast<NMLISTVIEW*>(header)->iItem;
-        dragVersion = trackList.generation;
-        if (dragRow >= 0) {
+        const int row = reinterpret_cast<NMLISTVIEW*>(header)->iItem;
+        dragSelection = CollectSelection(row);
+        if (!dragSelection.ids.empty()) {
+            dragRow = row;
+            dragVersion = trackList.generation;
             SetCapture();
         }
         return 0;
     }
     LRESULT OnLostCapture(UINT, WPARAM, LPARAM, BOOL&) {
 
+        if (draggingDivider && pendingDividerExtent) {
+            ApplyDividerExtent();
+        }
         KillTimer(DividerTimer);
         dividerTimerPending = false;
         pendingDividerExtent.reset();
         ShowDropTarget({});
         dragRow = -1;
+        dragSelection = {};
         if (draggingDivider || docking != DockPane::None) {
             dividerGuide.ShowWindow(SW_HIDE);
         }
@@ -569,6 +659,14 @@ public:
         pendingCategory = -1;
         categoryDrag = -1;
         categoryHover = -1;
+        bool finishResize = treeResizing || draggingDivider;
+        if (finishResize) {
+            frameLayout.EndResize();
+        }
+        treeResizing = false;
+        dockItemHover.reset();
+        dockEdgeHover.reset();
+        dockRootHover = false;
         dividerGuide.ShowWindow(SW_HIDE);
         dockHover.reset();
         dockDragLabel.ShowWindow(SW_HIDE);
@@ -581,24 +679,58 @@ public:
             ::InvalidateRect(heading, nullptr, FALSE);
         }
         draggingDivider = 0;
+        if (finishResize && !closing) {
+            Relayout();
+        }
         return 0;
     }
-    void EditRow(int from, int to) {
+    void SavePlaylistRows(const std::vector<int64_t>& ids) {
+        api::SavePlaylist(*musikcore, *catalog, selectedPlaylist, "", ids,
+            [this](mc_result result, int64_t, std::string_view) {
+                writePending = false;
+                PlaylistWritten(result);
+            });
+        writePending = true;
+    }
+
+    void RemovePlaylistRows(int anchor) {
+        if (!selectedPlaylist || writePending) {
+            return;
+        }
+        const auto rows = SelectedTrackRows(anchor);
+        if (rows.empty()) {
+            return;
+        }
+        // Track IDs may repeat. Remove positions in the saved order, even in a sorted view.
+        const auto& tracks = trackList.window->Result();
+        std::vector<bool> removed(tracks.Size());
+        for (int row : rows) {
+            removed[trackList.SourceRow(row)] = true;
+        }
+        std::vector<int64_t> remaining;
+        remaining.reserve(tracks.Size() - rows.size());
+        for (size_t row = 0; row < tracks.Size(); ++row) {
+            if (!removed[row]) {
+                remaining.push_back(tracks.Id(row));
+            }
+        }
+        SavePlaylistRows(remaining);
+    }
+
+    void MoveRow(int from, int to) {
         if (!trackList.window || writePending || from < 0 || (size_t) from >= trackList.window->Result().Size() ||
-            from == to)
+            to < 0 || from == to)
         {
             return;
         }
-        if (to >= 0 && (size_t) to >= trackList.window->Result().Size()) {
+        if ((size_t) to >= trackList.window->Result().Size()) {
             return;
         }
         from = static_cast<int>(trackList.SourceRow(from));
-        if (to >= 0) {
-            to = static_cast<int>(trackList.SourceRow(to));
-            trackList.manualColumn = -1;
-        }
+        to = static_cast<int>(trackList.SourceRow(to));
+        trackList.manualColumn = -1;
         if (showQueue && visibleQueue) {
-            Report(to < 0 ? playback->Remove(*visibleQueue, from) : playback->Move(*visibleQueue, from, to));
+            Report(playback->Move(*visibleQueue, from, to));
         }
         else if (selectedPlaylist) {
             std::vector<int64_t> ids;
@@ -607,24 +739,16 @@ public:
             }
             auto moved = ids[from];
             ids.erase(ids.begin() + from);
-            if (to >= 0) {
-                ids.insert(ids.begin() + to, moved);
-            }
-            api::SavePlaylist(
-                *musikcore, *catalog, selectedPlaylist, "", ids, [this](mc_result r, int64_t, std::string_view) {
-                    writePending = false;
-                    PlaylistWritten(r);
-                });
-            writePending = true;
+            ids.insert(ids.begin() + to, moved);
+            SavePlaylistRows(ids);
         }
     }
 
-    void AppendRow(int row, const api::PlaylistEntry& playlist) {
-        if (writePending || !trackList.window || !Compatible(row, playlist)) {
+    void AppendSelection(const PlaylistSelection& selection, const api::PlaylistEntry& playlist) {
+        if (writePending || !trackList.window || !selection.Accepts(playlist)) {
             return;
         }
-        api::AppendPlaylist(*musikcore, *catalog, playlist.id,
-            { trackList.window->Result().Id(trackList.SourceRow(row)) },
+        api::AppendPlaylist(*musikcore, *catalog, playlist.id, selection.ids,
             [this](mc_result status, int64_t, std::string_view) {
                 writePending = false;
                 PlaylistWritten(status);
@@ -640,22 +764,340 @@ public:
         ReleaseCapture();
         return true;
     }
+    struct FloatingPane {
+        MainWindow* owner = nullptr;
+        int index = 0;
+        HWND window = nullptr;
+        HWND heading = nullptr;
+        bool moving = false;
+        SIZE initial {};
+        std::vector<std::pair<HWND, RECT>> children;
+    };
+
+    static LRESULT CALLBACK FloatingProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
+        auto* pane = reinterpret_cast<FloatingPane*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (message == WM_NCCREATE) {
+            pane = static_cast<FloatingPane*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+            pane->window = hwnd;
+            ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(pane));
+        }
+        if (!pane) {
+            return ::DefWindowProcW(hwnd, message, w, l);
+        }
+        if (message == WM_ERASEBKGND || message == WM_PRINTCLIENT) {
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            SetDCBrushColor((HDC) w, RGB(214, 211, 203));
+            FillRect((HDC) w, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+            return TRUE;
+        }
+        if (message == WM_SIZE && pane->initial.cx && pane->initial.cy) {
+            struct Placement {
+                HWND child;
+                int x, y, width, height;
+            };
+            std::vector<Placement> pending;
+            HDWP positions = BeginDeferWindowPos(static_cast<int>(pane->children.size()) + 1);
+            auto move = [&](HWND child, int x, int y, int width, int height) {
+                pending.push_back({ child, x, y, width, height });
+                if (positions) {
+                    positions =
+                        ::DeferWindowPos(positions, child, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                    if (!positions) {
+                        for (const auto& item : pending) {
+                            ::SetWindowPos(item.child, nullptr, item.x, item.y, item.width, item.height,
+                                SWP_NOZORDER | SWP_NOACTIVATE);
+                        }
+                    }
+                }
+                else {
+                    ::SetWindowPos(child, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            };
+            if (pane->heading) {
+                move(pane->heading, 0, 0, LOWORD(l), pane->owner->Scale(20));
+            }
+            for (size_t i = 0; i < pane->children.size(); ++i) {
+                const auto& entry = pane->children[i];
+                if (pane->index < 4 && pane->children.size() == 2) {
+                    int headingHeight = std::min<int>(HIWORD(l), pane->owner->Scale(17));
+                    int top = i == 0 ? 0 : headingHeight;
+                    int height = i == 0 ? headingHeight : std::max(0, int(HIWORD(l)) - headingHeight);
+                    move(entry.first, 0, top, LOWORD(l), height);
+                }
+                else {
+                    auto r = entry.second;
+                    int x = MulDiv(r.left, LOWORD(l), pane->initial.cx);
+                    int y = MulDiv(r.top, HIWORD(l), pane->initial.cy);
+                    int right = MulDiv(r.right, LOWORD(l), pane->initial.cx);
+                    int bottom = MulDiv(r.bottom, HIWORD(l), pane->initial.cy);
+                    move(entry.first, x, y, right - x, bottom - y);
+                }
+            }
+            if (positions && !EndDeferWindowPos(positions)) {
+                for (const auto& item : pending) {
+                    ::SetWindowPos(
+                        item.child, nullptr, item.x, item.y, item.width, item.height, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+            return 0;
+        }
+        if (message == WM_MOVING) {
+            pane->moving = true;
+            POINT point {};
+            GetCursorPos(&point);
+            ::ScreenToClient(pane->owner->m_hWnd, &point);
+            SendMessageW(pane->owner->m_hWnd, WM_APP + 60, pane->index, MAKELPARAM(point.x, point.y));
+        }
+        if (message == WM_EXITSIZEMOVE && pane->moving) {
+            pane->moving = false;
+            ::PostMessageW(pane->owner->m_hWnd, WM_APP + 61, pane->index, 0);
+        }
+        if (message == WM_CLOSE) {
+            pane->owner->DockFloating(pane->index);
+            return 0;
+        }
+        switch (message) {
+            case WM_COMMAND:
+            case WM_NOTIFY:
+            case WM_DRAWITEM:
+            case WM_MEASUREITEM:
+            case WM_CTLCOLORSTATIC:
+            case WM_CTLCOLORLISTBOX:
+            case WM_CTLCOLOREDIT:
+            case WM_HSCROLL:
+            case WM_VSCROLL:
+            case WM_CONTEXTMENU:
+                return SendMessageW(pane->owner->m_hWnd, message, w, l);
+        }
+        return ::DefWindowProcW(hwnd, message, w, l);
+    }
+
+    static LRESULT CALLBACK FloatingHeadingInput(
+        HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto* pane = reinterpret_cast<FloatingPane*>(data);
+        if (message == WM_ERASEBKGND) {
+            return 1;
+        }
+        if (message == WM_SIZE) {
+            LRESULT result = DefSubclassProc(hwnd, message, w, l);
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+            return result;
+        }
+        if (message == WM_PAINT) {
+            PAINTSTRUCT paint {};
+            HDC output = ::BeginPaint(hwnd, &paint);
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            PaintBuffered(output, bounds, [&](HDC dc) {
+                SetDCBrushColor(dc, RGB(20, 40, 84));
+                FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, RGB(255, 255, 255));
+                SelectObject(dc, pane->owner->regularFont);
+                wchar_t title[80] {};
+                ::GetWindowTextW(hwnd, title, 80);
+                RECT text = bounds;
+                text.left += pane->owner->Scale(6);
+                DrawTextW(dc, title, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+            });
+            ::EndPaint(hwnd, &paint);
+            return 0;
+        }
+        if (message == WM_LBUTTONDOWN) {
+            ReleaseCapture();
+            POINT point {};
+            GetCursorPos(&point);
+            ::SendMessageW(pane->window, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(point.x, point.y));
+            return 0;
+        }
+        return DefSubclassProc(hwnd, message, w, l);
+    }
+
+    std::vector<HWND> PaneChildren(int index) {
+        switch (index) {
+            case 0:
+                return { categories.genreHeading, categories.genres };
+            case 1:
+                return { categories.artistHeading, categories.artists };
+            case 2:
+                return { categories.albumHeading, categories.albums };
+            case 3:
+                return { equalizerHeading, equalizer };
+            case 4:
+                return { sourcePane.Window() };
+            default:
+                return { transport.shuffle, transport.repeat, transport.mute, transport.previous, transport.playPause,
+                    transport.stop, transport.next, transport.nowPlaying, transport.credits, transport.elapsed,
+                    transport.position, transport.durationLabel, transport.volume, coverView };
+        }
+    }
+
+    static DockItem PaneItem(int index) {
+        const DockItem items[] { DockItem::Genres, DockItem::Artists, DockItem::Albums, DockItem::Equalizer,
+            DockItem::Sources, DockItem::Playback };
+        return items[index];
+    }
+
+    void UnhostPane(int index) {
+        if (!floating[index]) {
+            return;
+        }
+        auto pane = std::move(floating[index]);
+        for (auto& child : pane->children) {
+            ::SetParent(child.first, m_hWnd);
+        }
+        ::DestroyWindow(pane->window);
+        if (index == 5) {
+            frameLayout.playbackFloating = false;
+        }
+    }
+
+    void DockFloating(int index) {
+        if (!floating[index]) {
+            return;
+        }
+        UnhostPane(index);
+        frameLayout.tree.Move(PaneItem(index), DockItem::Tracks, index == 5 ? DockEdge::Bottom : DockEdge::Left);
+        CommitDocking();
+    }
+
+    void FloatPane(int index, POINT point) {
+        if (floating[index]) {
+            return;
+        }
+        auto children = PaneChildren(index);
+        RECT bounds { LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN };
+        for (HWND child : children) {
+            if (!child || !::IsWindowVisible(child)) {
+                continue;
+            }
+            RECT r {};
+            ::GetWindowRect(child, &r);
+            bounds.left = std::min(bounds.left, r.left);
+            bounds.top = std::min(bounds.top, r.top);
+            bounds.right = std::max(bounds.right, r.right);
+            bounds.bottom = std::max(bounds.bottom, r.bottom);
+        }
+        if (bounds.left == LONG_MAX) {
+            return;
+        }
+        auto pane = std::make_unique<FloatingPane>();
+        pane->owner = this;
+        pane->index = index;
+        pane->initial = { std::max(180L, bounds.right - bounds.left), std::max(70L, bounds.bottom - bounds.top) };
+        int extraHeader = index >= 4 ? Scale(20) : 0;
+        pane->initial.cy += extraHeader;
+        static const wchar_t* titles[] { L"Genres", L"Artists", L"Albums", L"Equalizer", L"Sources", L"Playback" };
+        WNDCLASSW wc {};
+        wc.lpfnWndProc = FloatingProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"MusikcubeFloatingPane";
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        RegisterClassW(&wc);
+        POINT screen = point;
+        ClientToScreen(&screen);
+        DWORD style = WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN;
+        RECT outer { 0, 0, pane->initial.cx, pane->initial.cy };
+        AdjustWindowRectEx(&outer, style, FALSE, WS_EX_TOOLWINDOW);
+        HWND host =
+            CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, titles[index], style, screen.x - 40, screen.y - 20,
+                outer.right - outer.left, outer.bottom - outer.top, m_hWnd, nullptr, wc.hInstance, pane.get());
+        if (!host) {
+            return;
+        }
+        ::ApplyCaptionTheme(host);
+        if (extraHeader) {
+            pane->heading = CreateWindowExW(0, L"STATIC", titles[index], WS_CHILD | WS_VISIBLE | SS_NOTIFY, 0, 0,
+                pane->initial.cx, extraHeader, host, nullptr, wc.hInstance, nullptr);
+            SetWindowSubclass(pane->heading, FloatingHeadingInput, 1, reinterpret_cast<DWORD_PTR>(pane.get()));
+        }
+        for (HWND child : children) {
+            if (!child) {
+                continue;
+            }
+            RECT r {};
+            ::GetWindowRect(child, &r);
+            OffsetRect(&r, -bounds.left, -bounds.top + extraHeader);
+            pane->children.emplace_back(child, r);
+            ::SetParent(child, host);
+            ::SetWindowPos(
+                child, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        floating[index] = std::move(pane);
+        frameLayout.flexible = true;
+        frameLayout.tree.Remove(PaneItem(index));
+        if (index == 5) {
+            frameLayout.playbackFloating = true;
+        }
+        ::ShowWindow(host, SW_SHOWNOACTIVATE);
+        Relayout();
+    }
+
+    LRESULT OnFloatingMove(UINT, WPARAM index, LPARAM l, BOOL&) {
+        categoryDrag = static_cast<int>(index);
+        UpdatePaneDrop({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        return 0;
+    }
+
+    LRESULT OnFloatingMoveEnd(UINT, WPARAM index, LPARAM, BOOL&) {
+        auto target = dockItemHover;
+        auto edge = dockEdgeHover;
+        bool root = dockRootHover;
+        BOOL handled = FALSE;
+        OnLostCapture(0, 0, 0, handled);
+        if (index < floating.size() && floating[index] && edge && (target || root)) {
+            UnhostPane(static_cast<int>(index));
+            if (root) {
+                frameLayout.tree.MoveToRoot(PaneItem(static_cast<int>(index)), *edge);
+            }
+            else {
+                frameLayout.tree.Move(PaneItem(static_cast<int>(index)), *target, *edge);
+            }
+            CommitDocking();
+        }
+        return 0;
+    }
+
     LRESULT OnRelease(UINT, WPARAM, LPARAM l, BOOL&) {
 
+        if (treeResizing) {
+            ReleaseCapture();
+            CommitDocking();
+            return 0;
+        }
         if (pendingDock != DockPane::None || pendingCategory >= 0) {
             ReleaseCapture();
             return 0;
         }
         if (categoryDrag >= 0) {
             int from = categoryDrag;
-            int to = CategoryTarget({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+            UpdatePaneDrop({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+            auto target = dockItemHover;
+            auto edge = dockEdgeHover;
+            bool root = dockRootHover;
             ReleaseCapture();
-            if (to >= 0 && to != from) {
-                auto& order = frameLayout.categoryOrder;
-                auto source = std::find(order.begin(), order.end(), from);
-                auto target = std::find(order.begin(), order.end(), to);
-                std::iter_swap(source, target);
+            if (edge && (target || root)) {
+                UnhostPane(from);
+                const DockItem items[] { DockItem::Genres, DockItem::Artists, DockItem::Albums, DockItem::Equalizer,
+                    DockItem::Sources, DockItem::Playback };
+                frameLayout.flexible = true;
+                if (root) {
+                    frameLayout.tree.MoveToRoot(items[from], *edge);
+                }
+                else {
+                    frameLayout.tree.Move(items[from], *target, *edge);
+                }
                 CommitDocking();
+            }
+            else {
+                RECT client {};
+                GetClientRect(&client);
+                POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+                if (!PtInRect(&client, point)) {
+                    FloatPane(from, point);
+                }
             }
             return 0;
         }
@@ -666,6 +1108,10 @@ public:
             if (target) {
                 if (pane == DockPane::Sources) {
                     frameLayout.sourcesRight = *target;
+                    if (frameLayout.flexible) {
+                        frameLayout.tree.Move(
+                            DockItem::Sources, DockItem::Tracks, *target ? DockEdge::Right : DockEdge::Left);
+                    }
                 }
                 else {
                     frameLayout.playbackTop = *target;
@@ -682,18 +1128,19 @@ public:
         }
         const int from = dragRow;
         auto target = FindDropTarget({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        auto selection = std::move(dragSelection);
         if (GetCapture() == m_hWnd) {
             ReleaseCapture();
         }
         try {
             if (target.trackRow >= 0) {
                 int insert = target.trackRow + int(target.after);
-                EditRow(from, insert - int(insert > from));
+                MoveRow(from, insert - int(insert > from));
             }
             else if (target.playlistRow >= 0) {
                 int index = PlaylistIndex(target.playlistRow);
                 if (index >= 0) {
-                    AppendRow(from, playlists[index]);
+                    AppendSelection(selection, playlists[index]);
                 }
             }
         }
@@ -705,6 +1152,11 @@ public:
 
     LRESULT OnDestroy(UINT, WPARAM, LPARAM, BOOL&) {
         closing = true;
+        for (int i = 0; i < 6; ++i) {
+            if (floating[i]) {
+                DockFloating(i);
+            }
+        }
         KillTimer(CategoryRetryTimer);
         transport.StopTimers(m_hWnd);
         cover.Clear();
@@ -733,15 +1185,16 @@ public:
     LRESULT OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(value);
         if (id == 2401) {
-            cover.Draw(item->hDC, item->rcItem);
+            PaintBuffered(item->hDC, item->rcItem, [&](HDC dc) {
+                cover.Draw(dc, item->rcItem);
+            });
             return TRUE;
         }
         if (id == 2402) {
             wchar_t caption[512] {};
             status.GetWindowText(caption, 512);
-            bool showSpectrum = transport.spectrumActive && trackList.window && trackList.window->Result().Size();
-            DrawSummaryBar(item->hDC, item->rcItem, boldFont, caption, showSpectrum ? &transport.spectrum : nullptr,
-                transport.isPlaying, Scale(1));
+            bool showSpectrum = trackList.window && trackList.window->Result().Size();
+            DrawSummaryBar(item->hDC, item->rcItem, boldFont, caption, showSpectrum ? &transport.spectrum : nullptr);
             return TRUE;
         }
         if (id != Sidebar) {
@@ -763,7 +1216,11 @@ public:
         }
         const int size = Scale(16);
         return DrawSidebarItem(*item, heading, boldFont, heading ? nullptr : sidebarIcons.Get(kind, size), size,
-            row == dropPlaylistRow, row == hoverSidebarRow);
+            row == dropPlaylistRow, row == hoverSidebarRow, CanAddPlaylist(row),
+            row == pressedAddRow && row == hoverAddRow ? 2
+                : row == hoverAddRow                   ? 1
+                                                       : 0,
+            !sidebarPrinting);
     }
 
     LRESULT OnBackground(UINT, WPARAM dc, LPARAM, BOOL&) {
@@ -777,13 +1234,15 @@ public:
     LRESULT OnStaticColor(UINT, WPARAM dc, LPARAM control, BOOL&) {
         if ((HWND) control == dockDragLabel.m_hWnd) {
             SetTextColor((HDC) dc, RGB(255, 255, 255));
-            SetBkColor((HDC) dc, RGB(110, 80, 41));
-            SetDCBrushColor((HDC) dc, RGB(110, 80, 41));
+            SetBkColor((HDC) dc, RGB(45, 112, 181));
+            SetDCBrushColor((HDC) dc, RGB(45, 112, 181));
             return (LRESULT) GetStockObject(DC_BRUSH);
         }
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 8; ++i) {
             if ((HWND) control == dockTargets[i].m_hWnd) {
-                bool selected = dockHover && *dockHover == (docking == DockPane::Playback ? i == 0 : i == 1);
+                bool selected = categoryDrag >= 0
+                    ? dockEdgeHover && static_cast<int>(*dockEdgeHover) == i % 4 && dockRootHover == (i >= 4)
+                    : i < 2 && dockHover && *dockHover == (docking == DockPane::Playback ? i == 0 : i == 1);
                 SetTextColor((HDC) dc, RGB(255, 255, 255));
                 SetBkColor((HDC) dc, selected ? RGB(45, 112, 181) : RGB(53, 68, 87));
                 SetDCBrushColor((HDC) dc, selected ? RGB(45, 112, 181) : RGB(53, 68, 87));
@@ -800,7 +1259,7 @@ public:
             return (LRESULT) GetStockObject(DC_BRUSH);
         }
         bool caption = (HWND) control == categories.artistHeading || (HWND) control == categories.albumHeading ||
-            (HWND) control == categories.genreHeading;
+            (HWND) control == categories.genreHeading || (HWND) control == equalizerHeading;
         auto color = caption ? RGB(20, 40, 84) : RGB(214, 211, 203);
         SetTextColor((HDC) dc, caption ? RGB(255, 255, 255) : RGB(25, 25, 25));
         SetBkColor((HDC) dc, color);
@@ -824,10 +1283,6 @@ public:
             KillTimer(DividerTimer);
             dividerTimerPending = false;
             ApplyDividerExtent();
-        }
-        if (id == FrameLayout::ResizeTimer) {
-            frameLayout.FinishDeferredResize(m_hWnd);
-            ArrangeChildren();
         }
         if (id == PlaybackPanel::ClockTimer && playback) {
             try {
@@ -878,18 +1333,15 @@ public:
         SetTimer(1, 300);
         return 0;
     }
-    void UpdateLibraryToggle() {
-        localChoice.SetCheck(remote ? BST_UNCHECKED : BST_CHECKED);
-        remoteChoice.SetCheck(remote ? BST_CHECKED : BST_UNCHECKED);
-        remoteChoice.EnableWindow(!connecting);
-    }
-    LRESULT OnLibraryChoice(WORD, WORD id, HWND, BOOL&) {
-        if (id == 2600) {
+    void UpdateLibraryToggle() { libraryChoice.SetCurSel(remote || connecting ? 1 : 0); }
+    LRESULT OnLibraryChoice(int, LPNMHDR, BOOL&) {
+        int choice = libraryChoice.GetCurSel();
+        if (choice == 0) {
             if (remote || connecting) {
                 SendMessage(WM_COMMAND, 2250);
             }
         }
-        else if (!remote && !connecting) {
+        else if (choice == 1 && !remote && !connecting) {
             if (server.host.empty() || connectionDraft) {
                 SendMessage(WM_COMMAND, 2251);
             }
@@ -897,6 +1349,7 @@ public:
                 StartRemote(server);
             }
         }
+        UpdateLibraryToggle();
         return 0;
     }
     LRESULT OnCollection(WORD, WORD command, HWND, BOOL&) {
@@ -1002,6 +1455,8 @@ public:
             throw std::runtime_error("Library unavailable");
         }
         categories.constraints.clear();
+        categorySelectionChanges = {};
+        ++categories.categoryGeneration;
         auto desired = selectedSources[remote ? 1 : 0];
         if (desired) {
             catalog->SelectSources({ *desired });
@@ -1018,6 +1473,7 @@ public:
         search.EnableWindow(TRUE);
         sourceEntries.clear();
         playlists.clear();
+        sourcePlaylistCache.clear();
         RebuildSidebar();
         const auto ticket = ++collectionTicket;
         api::ListSources(*musikcore, *catalog,
@@ -1042,6 +1498,9 @@ public:
 
     LRESULT OnView(WORD, WORD id, HWND, BOOL&) {
         if (id == 2421) {
+            sidebar.SetTopIndex(0);
+            searchVisible = true;
+            PositionSearch();
             search.SetFocus();
             search.SetSelAll();
             return 0;
@@ -1053,12 +1512,84 @@ public:
         SendMessage(WM_SIZE, 0, MAKELPARAM(rc.right, rc.bottom));
         return 0;
     }
+    LRESULT OnPaneView(WORD, WORD id, HWND, BOOL&) {
+        int pane = id - 2700;
+        if (!frameLayout.flexible) {
+            frameLayout.tree.Reset(frameLayout.sourcesRight, frameLayout.categoryOrder);
+            frameLayout.flexible = true;
+        }
+        if (pane == 0) {
+            showGenres = true;
+        }
+        if (!frameLayout.tree.Contains(PaneItem(pane))) {
+            frameLayout.tree.Move(PaneItem(pane), DockItem::Tracks, DockEdge::Top);
+        }
+        CommitDocking();
+        return 0;
+    }
+
+    LRESULT OnResetLayout(WORD, WORD, HWND, BOOL&) {
+        for (int i = 0; i < static_cast<int>(floating.size()); ++i) {
+            UnhostPane(i);
+        }
+        if (equalizer) {
+            ::DestroyWindow(equalizer);
+            equalizer = nullptr;
+        }
+        equalizerHeading.ShowWindow(SW_HIDE);
+        showGenres = true;
+        hoverDockMenu = pressedDockMenu = -1;
+        frameLayout.ResetDocking();
+        CommitDocking();
+        for (HWND heading :
+            { categories.genreHeading.m_hWnd, categories.artistHeading.m_hWnd, categories.albumHeading.m_hWnd })
+        {
+            ::InvalidateRect(heading, nullptr, FALSE);
+        }
+        return 0;
+    }
+
+    void HidePane(int pane) {
+        if (floating[pane]) {
+            UnhostPane(pane);
+        }
+        if (!frameLayout.flexible) {
+            frameLayout.tree.Reset(frameLayout.sourcesRight, frameLayout.categoryOrder);
+            frameLayout.flexible = true;
+        }
+        frameLayout.tree.Remove(PaneItem(pane));
+        if (pane == 3 && equalizer) {
+            ::DestroyWindow(equalizer);
+            equalizer = nullptr;
+        }
+        CommitDocking();
+    }
     static HICON Icon(int id, int size) {
         return (HICON) LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_SHARED);
     }
     LRESULT OnTools(WORD, WORD id, HWND, BOOL&) {
         if (id == 2621) {
-            EqualizerSettings(m_hWnd);
+            if (!frameLayout.flexible) {
+                frameLayout.tree.Reset(frameLayout.sourcesRight, frameLayout.categoryOrder);
+                frameLayout.flexible = true;
+            }
+            if (floating[3]) {
+                DockFloating(3);
+            }
+            if (frameLayout.tree.Contains(DockItem::Equalizer)) {
+                frameLayout.tree.Remove(DockItem::Equalizer);
+                if (equalizer) {
+                    ::DestroyWindow(equalizer);
+                }
+                equalizer = nullptr;
+            }
+            else {
+                equalizer = CreateDockedEqualizer(m_hWnd);
+                if (equalizer) {
+                    frameLayout.tree.Move(DockItem::Equalizer, DockItem::Tracks, DockEdge::Top);
+                }
+            }
+            CommitDocking();
             return 0;
         }
         HMENU menu = CreatePopupMenu();
@@ -1075,10 +1606,17 @@ public:
                 AppendMenuW(menu, flags, CancelScan, L"Stop scan");
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_STRING | (showGenres ? MF_CHECKED : 0), 2420, L"Genre pane");
+                const wchar_t* paneNames[] { L"Show genres", L"Show artists", L"Show albums" };
+                for (int i = 0; i < 3; ++i) {
+                    if (frameLayout.flexible && !frameLayout.tree.Contains(PaneItem(i)) && !floating[i]) {
+                        AppendMenuW(menu, MF_STRING, 2700 + i, paneNames[i]);
+                    }
+                }
                 AppendMenuW(menu, MF_STRING | (frameLayout.sourcesRight ? MF_CHECKED : 0), IDM_DOCK_SOURCES,
                     L"Dock sources on right");
                 AppendMenuW(menu, MF_STRING | (frameLayout.playbackTop ? MF_CHECKED : 0), IDM_DOCK_PLAYBACK,
                     L"Dock playback at top");
+                AppendMenuW(menu, MF_STRING, IDM_RESET_LAYOUT, L"Reset layout");
                 AppendMenuW(menu, MF_STRING, 2422, L"Activity log");
             }
             else {
@@ -1140,23 +1678,7 @@ public:
                 PlaylistWritten(r);
             };
             if (command == IDM_CREATE_PLAYLIST) {
-                auto name = PlaylistName(m_hWnd, {});
-                if (!name) {
-                    return 0;
-                }
-                auto utf8 = Utf8(*name);
-                mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
-                options.name = { utf8.data(), utf8.size() };
-                if (selectedSources[remote ? 1 : 0]) {
-                    options.ownership = MC_PLAYLIST_SOURCE;
-                    options.source_id = *selectedSources[remote ? 1 : 0];
-                }
-                catalog->CreatePlaylist(
-                    *musikcore, options, {},
-                    [](mc_result r, int64_t, const mc_error*, void* user) {
-                        static_cast<MainWindow*>(user)->PlaylistWritten(r);
-                    },
-                    this);
+                BeginPlaylistEdit(-1, 0, selectedSources[remote ? 1 : 0]);
             }
             else if (target) {
                 if (command == IDM_RENAME_PLAYLIST) {
@@ -1166,9 +1688,13 @@ public:
                     if (entry == playlists.end()) {
                         return 0;
                     }
-                    auto name = PlaylistName(m_hWnd, Wide(entry->name));
-                    if (name) {
-                        api::RenamePlaylist(*musikcore, *catalog, target, Utf8(*name), complete);
+                    for (size_t i = 0; i < sidebarRows.size(); ++i) {
+                        if (PlaylistIndex(static_cast<int>(i)) >= 0 &&
+                            playlists[PlaylistIndex(static_cast<int>(i))].id == target)
+                        {
+                            BeginPlaylistEdit(static_cast<int>(i), target, {});
+                            break;
+                        }
                     }
                 }
                 else if (MessageBox(L"Delete this playlist?", L"musikcube", MB_YESNO | MB_DEFBUTTON2) == IDYES) {
@@ -1207,9 +1733,17 @@ public:
     LRESULT OnDockCommand(WORD, WORD id, HWND, BOOL&) {
         if (id == IDM_DOCK_SOURCES) {
             frameLayout.sourcesRight = !frameLayout.sourcesRight;
+            if (frameLayout.flexible) {
+                frameLayout.tree.Move(
+                    DockItem::Sources, DockItem::Tracks, frameLayout.sourcesRight ? DockEdge::Right : DockEdge::Left);
+            }
         }
         else {
             frameLayout.playbackTop = !frameLayout.playbackTop;
+            if (frameLayout.flexible && frameLayout.tree.Contains(DockItem::Playback)) {
+                frameLayout.tree.MoveToRoot(
+                    DockItem::Playback, frameLayout.playbackTop ? DockEdge::Top : DockEdge::Bottom);
+            }
         }
         CommitDocking();
         return 0;
@@ -1217,6 +1751,13 @@ public:
 
     void CommitDocking() {
         Relayout();
+        if (std::any_of(floating.begin(), floating.end(),
+                [](const auto& pane) {
+                    return bool(pane);
+                }))
+        {
+            return;
+        }
         if (!frameLayout.SaveDocking()) {
             activityLog.Append(L"Could not save the docking layout.");
         }
@@ -1254,6 +1795,93 @@ public:
         SetCapture();
     }
 
+    void UpdatePaneDrop(POINT point) {
+        const DockItem items[] { DockItem::Genres, DockItem::Artists, DockItem::Albums, DockItem::Equalizer,
+            DockItem::Sources, DockItem::Playback };
+        frameLayout.PrepareDocking(m_hWnd, showGenres, BrowseVisible());
+        std::optional<DockEdge> edge;
+        bool root = false;
+        for (int i = 7; i >= 0; --i) {
+            if (!dockTargets[i].IsWindowVisible()) {
+                continue;
+            }
+            RECT bounds {};
+            dockTargets[i].GetWindowRect(&bounds);
+            ::MapWindowPoints(nullptr, m_hWnd, reinterpret_cast<POINT*>(&bounds), 2);
+            if (PtInRect(&bounds, point)) {
+                edge = static_cast<DockEdge>(i % 4);
+                root = i >= 4;
+                break;
+            }
+        }
+        if (!edge) {
+            POINT logical { frameLayout.Logical(m_hWnd, point.x), frameLayout.Logical(m_hWnd, point.y) };
+            dockItemHover = frameLayout.tree.Hit(logical);
+            if (dockItemHover && *dockItemHover == items[categoryDrag]) {
+                dockItemHover.reset();
+            }
+        }
+        dockEdgeHover = edge;
+        dockRootHover = root;
+        RECT client {};
+        GetClientRect(&client);
+        int size = Scale(27), gap = Scale(2), margin = Scale(8);
+        const wchar_t* labels[] { L"\x25C0", L"\x25B6", L"\x25B2", L"\x25BC" };
+        const POINT outer[] { { margin, (client.bottom - size) / 2 },
+            { client.right - size - margin, (client.bottom - size) / 2 }, { (client.right - size) / 2, margin },
+            { (client.right - size) / 2, client.bottom - size - margin } };
+        for (int i = 0; i < 4; ++i) {
+            dockTargets[i + 4].SetWindowText(labels[i]);
+            dockTargets[i + 4].SetFont(boldFont);
+            dockTargets[i + 4].SetWindowPos(
+                HWND_TOP, outer[i].x, outer[i].y, size, size, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            dockTargets[i + 4].Invalidate(FALSE);
+        }
+        if (!dockItemHover && !root) {
+            for (int i = 0; i < 4; ++i) {
+                dockTargets[i].ShowWindow(SW_HIDE);
+            }
+            dividerGuide.ShowWindow(SW_HIDE);
+            return;
+        }
+        RECT target = root ? frameLayout.tree.RootBounds() : frameLayout.tree.Bounds(*dockItemHover);
+        int centerX = Scale((target.left + target.right) / 2);
+        int centerY = Scale((target.top + target.bottom) / 2);
+        const POINT positions[] { { centerX - 3 * size / 2 - gap, centerY - size / 2 },
+            { centerX + size / 2 + gap, centerY - size / 2 }, { centerX - size / 2, centerY - 3 * size / 2 - gap },
+            { centerX - size / 2, centerY + size / 2 + gap } };
+        for (int i = 0; i < 4 && !root; ++i) {
+            dockTargets[i].SetWindowText(labels[i]);
+            dockTargets[i].SetFont(boldFont);
+            dockTargets[i].SetWindowPos(
+                HWND_TOP, positions[i].x, positions[i].y, size, size, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            dockTargets[i].Invalidate(FALSE);
+        }
+        if (root) {
+            for (int i = 0; i < 4; ++i) {
+                dockTargets[i].ShowWindow(SW_HIDE);
+            }
+        }
+        if (edge) {
+            int x = Scale(target.left), y = Scale(target.top);
+            int w = Scale(target.right - target.left), h = Scale(target.bottom - target.top);
+            int thickness = Scale(4);
+            if (*edge == DockEdge::Left || *edge == DockEdge::Right) {
+                int split = root ? (*edge == DockEdge::Left ? w * 3 / 10 : w * 7 / 10) : w / 2;
+                dividerGuide.SetWindowPos(
+                    HWND_TOP, x + split - thickness / 2, y, thickness, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+            else {
+                int split = root ? (*edge == DockEdge::Top ? h * 3 / 10 : h * 7 / 10) : h / 2;
+                dividerGuide.SetWindowPos(
+                    HWND_TOP, x, y + split - thickness / 2, w, thickness, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
+        else {
+            dividerGuide.ShowWindow(SW_HIDE);
+        }
+    }
+
     int CategoryTarget(POINT point) {
         HWND headings[] { categories.genreHeading, categories.artistHeading, categories.albumHeading };
         HWND lists[] { categories.genres, categories.artists, categories.albums };
@@ -1280,9 +1908,119 @@ public:
     }
 
     static LRESULT CALLBACK CategoryDockInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto& self = *reinterpret_cast<MainWindow*>(data);
+        int category = hwnd == self.categories.genreHeading ? 0
+            : hwnd == self.categories.artistHeading         ? 1
+            : hwnd == self.categories.albumHeading          ? 2
+                                                            : 3;
+        if (message == WM_SIZE || message == WM_WINDOWPOSCHANGED || message == WM_SETTEXT || message == WM_SETFONT ||
+            message == WM_SHOWWINDOW)
+        {
+            LRESULT result = DefSubclassProc(hwnd, message, w, l);
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+            return result;
+        }
+        if (message == WM_ERASEBKGND) {
+            return 1;
+        }
+        if (message == WM_PAINT) {
+            PAINTSTRUCT paint {};
+            HDC output = ::BeginPaint(hwnd, &paint);
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            PaintBuffered(output, bounds, [&](HDC dc) {
+                SetDCBrushColor(dc, RGB(20, 40, 84));
+                FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, RGB(255, 255, 255));
+                SelectObject(dc, (HFONT)::SendMessageW(hwnd, WM_GETFONT, 0, 0));
+                wchar_t title[80] {};
+                ::GetWindowTextW(hwnd, title, 80);
+                RECT text = bounds;
+                text.left += self.Scale(6);
+                text.right -= self.Scale(22);
+                DrawTextW(dc, title, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                RECT button = bounds;
+                button.left = std::max(button.left, button.right - self.Scale(19));
+                if (self.hoverDockMenu == category) {
+                    RECT highlight = button;
+                    InflateRect(&highlight, -self.Scale(2), -self.Scale(2));
+                    SetDCBrushColor(dc, self.pressedDockMenu == category ? RGB(44, 92, 146) : RGB(61, 108, 158));
+                    FillRect(dc, &highlight, (HBRUSH) GetStockObject(DC_BRUSH));
+                }
+                int cx = (button.left + button.right) / 2;
+                int cy = (button.top + button.bottom) / 2;
+                int half = std::max(2, self.Scale(3));
+                POINT arrow[] { { cx - half, cy - 1 }, { cx + half, cy - 1 }, { cx, cy + half - 1 } };
+                SetDCBrushColor(dc, RGB(230, 235, 242));
+                auto oldBrush = SelectObject(dc, GetStockObject(DC_BRUSH));
+                auto oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+                Polygon(dc, arrow, 3);
+                SelectObject(dc, oldPen);
+                SelectObject(dc, oldBrush);
+            });
+            ::EndPaint(hwnd, &paint);
+            return 0;
+        }
+        if (message == WM_MOUSEMOVE) {
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            bool over = PtInRect(&bounds, point) && point.x >= bounds.right - self.Scale(22);
+            int next = over ? category : -1;
+            if (self.hoverDockMenu != next) {
+                self.hoverDockMenu = next;
+                ::InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            TRACKMOUSEEVENT track { sizeof(track), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&track);
+        }
+        if (message == WM_MOUSELEAVE && self.hoverDockMenu == category) {
+            self.hoverDockMenu = -1;
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (message == WM_CAPTURECHANGED && self.pressedDockMenu == category) {
+            self.pressedDockMenu = -1;
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (message == WM_LBUTTONUP && self.pressedDockMenu == category) {
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            bool activate = PtInRect(&bounds, pointer) && pointer.x >= bounds.right - self.Scale(22);
+            self.pressedDockMenu = -1;
+            ReleaseCapture();
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+            if (activate) {
+                HMENU menu = CreatePopupMenu();
+                AppendMenuW(menu, MF_STRING, 1, L"Hide");
+                POINT point { bounds.right, bounds.bottom };
+                ::ClientToScreen(hwnd, &point);
+                int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, point.x, point.y, 0, self, nullptr);
+                DestroyMenu(menu);
+                if (command == 1) {
+                    self.HidePane(category);
+                }
+            }
+            return 0;
+        }
         if (message == WM_LBUTTONDOWN) {
-            auto& self = *reinterpret_cast<MainWindow*>(data);
-            int category = hwnd == self.categories.genreHeading ? 0 : hwnd == self.categories.artistHeading ? 1 : 2;
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            if (GET_X_LPARAM(l) >= bounds.right - self.Scale(22)) {
+                self.hoverDockMenu = self.pressedDockMenu = category;
+                ::SetCapture(hwnd);
+                ::InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            if (self.floating[category]) {
+                ReleaseCapture();
+                POINT screen {};
+                GetCursorPos(&screen);
+                ::SendMessageW(
+                    self.floating[category]->window, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(screen.x, screen.y));
+                return 0;
+            }
             POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
             ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);
             self.BeginDockGesture(DockPane::None, category, pointer);
@@ -1296,7 +2034,7 @@ public:
             auto& self = *reinterpret_cast<MainWindow*>(data);
             POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
             ::MapWindowPoints(hwnd, self.m_hWnd, &point, 1);
-            self.BeginDockGesture(DockPane::Playback, -1, point);
+            self.BeginDockGesture(DockPane::None, 5, point);
             return 0;
         }
         return DefSubclassProc(hwnd, message, w, l);
@@ -1304,17 +2042,89 @@ public:
 
     static LRESULT CALLBACK SidebarInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto& self = *reinterpret_cast<MainWindow*>(data);
+        if (message == WM_PAINT && !self.sidebarPrinting) {
+            PAINTSTRUCT paint {};
+            HDC output = ::BeginPaint(hwnd, &paint);
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            PaintBuffered(output, bounds, [&](HDC dc) {
+                SetDCBrushColor(dc, RGB(214, 211, 203));
+                FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+                self.sidebarPrinting = true;
+                DefSubclassProc(hwnd, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+                self.sidebarPrinting = false;
+            });
+            ::EndPaint(hwnd, &paint);
+            return 0;
+        }
+        if (message == WM_COMMAND && (HWND) l == self.search.m_hWnd) {
+            return self.SendMessage(message, w, l);
+        }
+        if (message == WM_CTLCOLOREDIT && ((HWND) l == self.playlistEditor || (HWND) l == self.search.m_hWnd)) {
+            auto dc = (HDC) w;
+            bool selected = (HWND) l == self.playlistEditor && self.playlistEditRow == self.sidebar.GetCurSel();
+            COLORREF background = selected ? RGB(255, 255, 255) : RGB(214, 211, 203);
+            SetBkColor(dc, background);
+            SetTextColor(dc, RGB(25, 25, 25));
+            SetDCBrushColor(dc, background);
+            return (LRESULT) GetStockObject(DC_BRUSH);
+        }
+        if (message == WM_SIZE || message == WM_VSCROLL || message == WM_MOUSEWHEEL) {
+            LRESULT result = DefSubclassProc(hwnd, message, w, l);
+            self.PositionSearch();
+            self.PositionPlaylistEditor();
+            if (message == WM_SIZE) {
+                ::InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return result;
+        }
+        if (message == WM_ERASEBKGND) {
+            RECT area {}, last {};
+            ::GetClientRect(hwnd, &area);
+            int count = self.sidebar.GetCount();
+            if (count > 0 && self.sidebar.GetItemRect(count - 1, &last) != LB_ERR) {
+                area.top = std::clamp<LONG>(last.bottom, 0, area.bottom);
+            }
+            SetDCBrushColor((HDC) w, RGB(214, 211, 203));
+            FillRect((HDC) w, &area, (HBRUSH) GetStockObject(DC_BRUSH));
+            return 1;
+        }
         auto heading = [&](int row) {
             return self.IsSidebarHeading(row);
         };
         if (message == WM_MOUSEMOVE) {
-            int row = self.SidebarRowAt({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+            POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            int row = self.SidebarRowAt(point);
             self.ChangeSidebarHighlight(self.hoverSidebarRow, heading(row) ? -1 : row);
+            RECT bounds {};
+            bool overAdd = self.CanAddPlaylist(row) && self.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
+                point.x >= bounds.right - self.Scale(32);
+            self.ChangeSidebarHighlight(self.hoverAddRow, overAdd ? row : -1);
             TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tracking);
         }
         else if (message == WM_MOUSELEAVE) {
             self.ChangeSidebarHighlight(self.hoverSidebarRow, -1);
+            self.ChangeSidebarHighlight(self.hoverAddRow, -1);
+        }
+        else if (message == WM_CAPTURECHANGED && self.pressedAddRow >= 0) {
+            self.ChangeSidebarHighlight(self.pressedAddRow, -1);
+        }
+        else if (message == WM_LBUTTONUP && self.pressedAddRow >= 0) {
+            int pressed = self.pressedAddRow;
+            POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            int row = self.SidebarRowAt(point);
+            RECT bounds {};
+            bool activate = row == pressed && self.CanAddPlaylist(row) &&
+                self.sidebar.GetItemRect(row, &bounds) != LB_ERR && point.x >= bounds.right - self.Scale(32);
+            self.ChangeSidebarHighlight(self.pressedAddRow, -1);
+            ReleaseCapture();
+            if (activate) {
+                auto source = row == self.globalPlaylistRow ? std::optional<int32_t> {}
+                                                            : self.selectedSources[self.remote ? 1 : 0];
+                self.BeginPlaylistEdit(-1, 0, source);
+            }
+            return 0;
         }
         if (message == WM_CONTEXTMENU) {
             return self.SendMessage(WM_CONTEXTMENU, (WPARAM) hwnd, l);
@@ -1324,11 +2134,25 @@ public:
             RECT bounds {};
             POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
             const int row = LOWORD(hit);
+            if (row == 3 && !HIWORD(hit)) {
+                self.searchVisible = true;
+                self.PositionSearch();
+                self.search.SetFocus();
+                return 0;
+            }
+            if (!HIWORD(hit) && self.CanAddPlaylist(row) && self.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
+                PtInRect(&bounds, pointer) && pointer.x >= bounds.right - self.Scale(32))
+            {
+                self.ChangeSidebarHighlight(self.hoverAddRow, row);
+                self.ChangeSidebarHighlight(self.pressedAddRow, row);
+                ::SetCapture(hwnd);
+                return 0;
+            }
             if (row == 0 && !HIWORD(hit) && self.sidebar.GetItemRect(0, &bounds) != LB_ERR &&
                 PtInRect(&bounds, pointer))
             {
                 ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);
-                self.BeginDockGesture(DockPane::Sources, -1, pointer);
+                self.BeginDockGesture(DockPane::None, 4, pointer);
                 return 0;
             }
             if (HIWORD(hit) || self.sidebar.GetItemRect(row, &bounds) == LB_ERR || !PtInRect(&bounds, pointer) ||
@@ -1348,7 +2172,7 @@ public:
                 ? std::max(1, (int) rect.bottom / std::max(1, self.sidebar.GetItemHeight(0)))
                 : 1;
             int next = w == VK_HOME ? 0 : w == VK_END ? count - 1 : std::clamp(row + step * distance, 0, count - 1);
-            while (next >= 0 && next < count && heading(next)) {
+            while (next >= 0 && next < count && (heading(next) || next == 3)) {
                 next += step;
             }
             if (next >= 0 && next < count && next != row) {
@@ -1363,12 +2187,266 @@ public:
         int source = -1;
         int playlist = -1;
         bool heading = false;
+        int64_t playlistId = 0;
     };
     bool IsSidebarHeading(int row) const {
         return row >= 0 && size_t(row) < sidebarRows.size() && sidebarRows[row].heading;
     }
     int PlaylistIndex(int row) const {
-        return row >= 0 && size_t(row) < sidebarRows.size() ? sidebarRows[row].playlist : -1;
+        if (row < 0 || size_t(row) >= sidebarRows.size() || !sidebarRows[row].playlistId) {
+            return -1;
+        }
+        auto found = std::find_if(playlists.begin(), playlists.end(), [&](const auto& playlist) {
+            return playlist.id == sidebarRows[row].playlistId;
+        });
+        return found == playlists.end() ? -1 : static_cast<int>(found - playlists.begin());
+    }
+
+    void PositionSearch() {
+        if (!search.IsWindow() || !sidebar.IsWindow()) {
+            return;
+        }
+        RECT row {}, client {};
+        sidebar.GetClientRect(&client);
+        bool visible =
+            searchVisible && sidebar.GetItemRect(3, &row) != LB_ERR && row.top >= 0 && row.bottom <= client.bottom;
+        if (visible) {
+            RECT edit = InlineEditBounds(row);
+            RECT current {};
+            search.GetWindowRect(&current);
+            ::MapWindowPoints(nullptr, sidebar, reinterpret_cast<POINT*>(&current), 2);
+            bool wasVisible = (search.GetStyle() & WS_VISIBLE) != 0;
+            if (!EqualRect(&current, &edit) || !wasVisible) {
+                search.SetWindowPos(nullptr, edit.left, edit.top, edit.right - edit.left, edit.bottom - edit.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE | (wasVisible ? 0 : SWP_SHOWWINDOW));
+                AlignInlineEdit(search, edit);
+            }
+        }
+        else if (search.GetStyle() & WS_VISIBLE) {
+            search.ShowWindow(SW_HIDE);
+        }
+    }
+
+    RECT InlineEditBounds(RECT row) const {
+        row.left += Scale(28);
+        row.right = std::max(row.left, row.right - Scale(4));
+        return row;
+    }
+
+    void AlignInlineEdit(HWND edit, RECT bounds) const {
+        HDC dc = ::GetDC(edit);
+        HFONT font = reinterpret_cast<HFONT>(::SendMessageW(edit, WM_GETFONT, 0, 0));
+        auto previous = SelectObject(dc, font ? font : GetStockObject(DEFAULT_GUI_FONT));
+        TEXTMETRICW metrics {};
+        GetTextMetricsW(dc, &metrics);
+        SelectObject(dc, previous);
+        ::ReleaseDC(edit, dc);
+        int height = bounds.bottom - bounds.top;
+        RECT format { 0, std::max(0, (height - int(metrics.tmHeight)) / 2), std::max(0L, bounds.right - bounds.left),
+            height };
+        ::SendMessageW(edit, EM_SETRECTNP, 0, reinterpret_cast<LPARAM>(&format));
+    }
+
+    void PositionPlaylistEditor() {
+        if (!playlistEditor || playlistEditRow < 0) {
+            return;
+        }
+        RECT bounds {};
+        if (sidebar.GetItemRect(playlistEditRow, &bounds) == LB_ERR) {
+            return;
+        }
+        bounds = InlineEditBounds(bounds);
+        int index = PlaylistIndex(playlistEditRow);
+        bool scoped = playlistEditSource.has_value() || (index >= 0 && playlists[index].sourceId.has_value());
+        if (scoped) {
+            HDC dc = ::GetDC(sidebar);
+            auto previous = SelectObject(dc, regularFont);
+            SIZE indentation {};
+            GetTextExtentPoint32W(dc, L"  ", 2, &indentation);
+            SelectObject(dc, previous);
+            ::ReleaseDC(sidebar, dc);
+            bounds.left = std::min(bounds.right, bounds.left + indentation.cx);
+        }
+        RECT current {};
+        ::GetWindowRect(playlistEditor, &current);
+        ::MapWindowPoints(nullptr, sidebar, reinterpret_cast<POINT*>(&current), 2);
+        if (!EqualRect(&bounds, &current)) {
+            ::SetWindowPos(playlistEditor, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            AlignInlineEdit(playlistEditor, bounds);
+        }
+    }
+
+    static LRESULT CALLBACK SearchInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto& self = *reinterpret_cast<MainWindow*>(data);
+        if (message == WM_KEYDOWN && (w == VK_ESCAPE || w == VK_RETURN)) {
+            if (w == VK_ESCAPE) {
+                self.search.SetWindowText(L"");
+            }
+            self.sidebar.SetFocus();
+            return 0;
+        }
+        if (message == WM_KILLFOCUS) {
+            self.searchVisible = false;
+            ::ShowWindow(hwnd, SW_HIDE);
+            self.sidebar.Invalidate(FALSE);
+        }
+        return DefSubclassProc(hwnd, message, w, l);
+    }
+
+    bool CanAddPlaylist(int row) const {
+        if (row == globalPlaylistRow) {
+            return true;
+        }
+        if (row < 0 || size_t(row) >= sidebarRows.size() || sidebarRows[row].source < 0) {
+            return false;
+        }
+        auto selected = selectedSources[remote ? 1 : 0];
+        return selected && sourceEntries[sidebarRows[row].source].first == *selected;
+    }
+
+    static LRESULT CALLBACK PlaylistEditInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto& self = *reinterpret_cast<MainWindow*>(data);
+        if (message == WM_KEYDOWN && (w == VK_RETURN || w == VK_ESCAPE)) {
+            self.FinishPlaylistEdit(w == VK_RETURN);
+            return 0;
+        }
+        if (message == WM_KILLFOCUS) {
+            self.FinishPlaylistEdit(false);
+            return 0;
+        }
+        return DefSubclassProc(hwnd, message, w, l);
+    }
+
+    void BeginPlaylistEdit(int row, int64_t target, std::optional<int32_t> source) {
+        if (!catalog) {
+            return;
+        }
+        if (playlistEditor) {
+            FinishPlaylistEdit(false);
+        }
+        if (!target) {
+            row = globalPlaylistRow;
+            if (source) {
+                for (size_t i = 0; i < sidebarRows.size(); ++i) {
+                    int index = sidebarRows[i].source;
+                    if (index >= 0 && sourceEntries[index].first == *source) {
+                        row = static_cast<int>(i);
+                        break;
+                    }
+                }
+            }
+            if (row < 0) {
+                return;
+            }
+            ++row;
+            sidebar.InsertString(row, L"");
+            sidebarRows.insert(sidebarRows.begin() + row, SidebarRow {});
+            if (row <= globalPlaylistRow) {
+                ++globalPlaylistRow;
+            }
+        }
+        RECT bounds {};
+        if (sidebar.GetItemRect(row, &bounds) == LB_ERR) {
+            return;
+        }
+        RECT client {};
+        sidebar.GetClientRect(&client);
+        if (bounds.top < 0 || bounds.bottom > client.bottom) {
+            sidebar.SetTopIndex(row);
+        }
+        PositionSearch();
+        sidebar.GetItemRect(row, &bounds);
+        bounds = InlineEditBounds(bounds);
+        if (source || (target && playlists[PlaylistIndex(row)].sourceId)) {
+            HDC dc = ::GetDC(sidebar);
+            auto previous = SelectObject(dc, regularFont);
+            SIZE indentation {};
+            GetTextExtentPoint32W(dc, L"  ", 2, &indentation);
+            SelectObject(dc, previous);
+            ::ReleaseDC(sidebar, dc);
+            bounds.left = std::min(bounds.right, bounds.left + indentation.cx);
+        }
+        std::wstring text = target ? L"" : L"New Playlist";
+        if (target) {
+            auto entry = std::find_if(playlists.begin(), playlists.end(), [target](const auto& item) {
+                return item.id == target;
+            });
+            if (entry == playlists.end()) {
+                return;
+            }
+            text = Wide(entry->name);
+        }
+        playlistEditRow = row;
+        playlistEditTarget = target;
+        playlistEditSource = source;
+        playlistEditor =
+            CreateWindowExW(0, L"EDIT", text.c_str(), WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOHSCROLL,
+                bounds.left, bounds.top, std::max(0L, bounds.right - bounds.left),
+                std::max(0L, bounds.bottom - bounds.top), sidebar, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!playlistEditor) {
+            FinishPlaylistEdit(false);
+            return;
+        }
+        ::SendMessageW(playlistEditor, WM_SETFONT, (WPARAM) regularFont, TRUE);
+        AlignInlineEdit(playlistEditor, bounds);
+        SetWindowSubclass(playlistEditor, PlaylistEditInput, 1, reinterpret_cast<DWORD_PTR>(this));
+        ::SetFocus(playlistEditor);
+        ::SendMessageW(playlistEditor, EM_SETSEL, 0, -1);
+    }
+
+    void FinishPlaylistEdit(bool accept) {
+        HWND editor = playlistEditor;
+        playlistEditor = nullptr;
+        int row = playlistEditRow;
+        auto target = playlistEditTarget;
+        auto source = playlistEditSource;
+        playlistEditRow = -1;
+        std::wstring name;
+        if (editor) {
+            int length = ::GetWindowTextLengthW(editor);
+            name.resize(length + 1);
+            ::GetWindowTextW(editor, name.data(), length + 1);
+            name.resize(length);
+            ::DestroyWindow(editor);
+        }
+        if (!target && row >= 0 && row < sidebar.GetCount()) {
+            sidebar.DeleteString(row);
+            sidebarRows.erase(sidebarRows.begin() + row);
+        }
+        RebuildSidebar();
+        if (!closing) {
+            RefreshPlaylists();
+        }
+        if (!accept || name.empty() || !catalog || !musikcore) {
+            return;
+        }
+        try {
+            auto utf8 = Utf8(name);
+            if (target) {
+                api::RenamePlaylist(
+                    *musikcore, *catalog, target, utf8, [this](mc_result result, int64_t, std::string_view) {
+                        PlaylistWritten(result);
+                    });
+            }
+            else {
+                mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
+                options.name = { utf8.data(), utf8.size() };
+                if (source) {
+                    options.ownership = MC_PLAYLIST_SOURCE;
+                    options.source_id = *source;
+                }
+                catalog->CreatePlaylist(
+                    *musikcore, options, {},
+                    [](mc_result result, int64_t, const mc_error*, void* user) {
+                        static_cast<MainWindow*>(user)->PlaylistWritten(result);
+                    },
+                    this);
+            }
+        }
+        catch (const api::Error& error) {
+            Report(error.Result());
+        }
     }
 
 
@@ -1377,7 +2455,7 @@ public:
             return 2;
         }
         for (size_t i = 0; i < sidebarRows.size(); ++i) {
-            int playlist = sidebarRows[i].playlist;
+            int playlist = PlaylistIndex(static_cast<int>(i));
             if (playlist >= 0 && selectedPlaylist == playlists[playlist].id) {
                 return (int) i;
             }
@@ -1408,16 +2486,23 @@ public:
     void LayoutBrowse() { Relayout(); }
 
     void RebuildSidebar() {
+        if (playlistEditor) {
+            return;
+        }
         int top = sidebar.GetTopIndex();
         std::vector<SidebarRow> nextRows;
         std::vector<std::wstring> labels;
         auto add = [&](const std::wstring& label, SidebarRow row) {
+            if (row.playlist >= 0 && size_t(row.playlist) < playlists.size()) {
+                row.playlistId = playlists[row.playlist].id;
+            }
             nextRows.push_back(row);
             labels.push_back(label);
         };
         add(L"Library", { -1, -1, true });
         add(L"All tracks", {});
         add(L"Now Playing", {});
+        add(L"Search...", {});
         add(L"Browse by source", { -1, -1, true });
         auto selectedSource = selectedSources[remote ? 1 : 0];
         for (size_t i = 0; i < sourceEntries.size(); ++i) {
@@ -1425,11 +2510,12 @@ public:
             if (selectedSource && *selectedSource == sourceEntries[i].first) {
                 for (size_t j = 0; j < playlists.size(); ++j) {
                     if (playlists[j].sourceId == selectedSource) {
-                        add(L"    " + Wide(playlists[j].name), { -1, (int) j, false });
+                        add(L"  " + Wide(playlists[j].name), { -1, (int) j, false });
                     }
                 }
             }
         }
+        globalPlaylistRow = static_cast<int>(nextRows.size());
         add(L"Playlists", { -1, -1, true });
         for (size_t i = 0; i < playlists.size(); ++i) {
             if (!selectedSource || !playlists[i].sourceId) {
@@ -1449,7 +2535,7 @@ public:
             std::wstring text(length + 1, L'\0');
             sidebar.GetText(static_cast<int>(oldIndex), text.data());
             text.resize(length);
-            return before.source == after.source && before.playlist == after.playlist &&
+            return before.source == after.source && before.playlistId == after.playlistId &&
                 before.heading == after.heading && text == labels[newIndex];
         };
         size_t prefix = 0;
@@ -1476,8 +2562,7 @@ public:
             }
             return;
         }
-        sidebar.SetRedraw(FALSE);
-        hoverSidebarRow = dropPlaylistRow = -1;
+        hoverSidebarRow = hoverAddRow = pressedAddRow = dropPlaylistRow = -1;
         while (sidebar.GetCount() > static_cast<int>(prefix + suffix)) {
             sidebar.DeleteString(static_cast<int>(prefix));
         }
@@ -1489,7 +2574,7 @@ public:
         if (top >= 0 && top < sidebar.GetCount()) {
             sidebar.SetTopIndex(top);
         }
-        sidebar.SetRedraw(TRUE);
+        PositionSearch();
         RECT changed {};
         sidebar.GetClientRect(&changed);
         RECT first {};
@@ -1502,6 +2587,11 @@ public:
     LRESULT OnSidebar(WORD, WORD, HWND, BOOL&) {
 
         int row = sidebar.GetCurSel();
+        if (row == 3) {
+            sidebar.SetCurSel(ActiveRow());
+            search.SetFocus();
+            return 0;
+        }
         if (!catalog || row < 0 || size_t(row) >= sidebarRows.size() || IsSidebarHeading(row)) {
             sidebar.SetCurSel(ActiveRow());
             return 0;
@@ -1535,16 +2625,23 @@ public:
                 selectedPlaylist = 0;
                 showQueue = false;
                 categories.constraints.clear();
+                categorySelectionChanges = {};
                 KillTimer(1);
                 ++categories.categoryGeneration;
                 ++playlistTicket;
                 if (sourceChanged) {
-                    // Global playlists remain valid while the new scoped list is loading.
+                    // Reuse the last list for this source while its refreshed list is loading.
                     playlists.erase(std::remove_if(playlists.begin(), playlists.end(),
                                         [](const auto& playlist) {
                                             return playlist.sourceId.has_value();
                                         }),
                         playlists.end());
+                    if (source) {
+                        auto cached = sourcePlaylistCache.find(*source);
+                        if (cached != sourcePlaylistCache.end()) {
+                            playlists.insert(playlists.end(), cached->second.begin(), cached->second.end());
+                        }
+                    }
                     RebuildSidebar();
                 }
                 pendingSourceRefresh = true;
@@ -1697,10 +2794,12 @@ public:
             }
         }
         auto targets = playlists;
+        PlaylistSelection selection;
         if (!showQueue && !targets.empty()) {
+            selection = CollectSelection(row);
             auto submenu = CreatePopupMenu();
             for (size_t i = 0; i < targets.size(); ++i) {
-                AppendMenuW(submenu, MF_STRING | (Compatible(row, targets[i]) ? MF_ENABLED : MF_GRAYED), 1000 + i,
+                AppendMenuW(submenu, MF_STRING | (selection.Accepts(targets[i]) ? MF_ENABLED : MF_GRAYED), 1000 + i,
                     Wide(targets[i].name).c_str());
             }
             AppendMenuW(menu, MF_POPUP, (UINT_PTR) submenu, L"Add to playlist");
@@ -1712,7 +2811,7 @@ public:
         }
         try {
             if (action >= 1000 && (size_t) (action - 1000) < targets.size()) {
-                AppendRow(row, targets[action - 1000]);
+                AppendSelection(selection, targets[action - 1000]);
             }
             if (action == 1) {
                 if (showQueue && visibleQueue) {
@@ -1727,13 +2826,20 @@ public:
                 Report(playback->UseTrack(track, action == 2 ? MC_PLAYBACK_TRACK_PLAY_NEXT : MC_PLAYBACK_TRACK_APPEND));
             }
             if (action == 4) {
-                EditRow(row, -1);
+                if (showQueue) {
+                    if (visibleQueue && !writePending) {
+                        Report(playback->Remove(*visibleQueue, trackList.SourceRow(row)));
+                    }
+                }
+                else {
+                    RemovePlaylistRows(row);
+                }
             }
             if (action == 5) {
-                EditRow(row, row - 1);
+                MoveRow(row, row - 1);
             }
             if (action == 6) {
-                EditRow(row, row + 1);
+                MoveRow(row, row + 1);
             }
         }
         catch (const api::Error& error) {
@@ -1909,7 +3015,16 @@ public:
         return 0;
     }
     LRESULT OnKeyDown(int, LPNMHDR header, BOOL&) {
-        if (reinterpret_cast<NMLVKEYDOWN*>(header)->wVKey == VK_RETURN) {
+        const auto key = reinterpret_cast<NMLVKEYDOWN*>(header)->wVKey;
+        if (header->idFrom == Tracks && key == VK_DELETE && selectedPlaylist) {
+            try {
+                RemovePlaylistRows(trackList.control.GetNextItem(-1, LVNI_SELECTED));
+            }
+            catch (const api::Error& error) {
+                Report(error.Result());
+            }
+        }
+        if (header->idFrom == Tracks && key == VK_RETURN) {
             PlaySelection();
         }
         return 0;
@@ -1933,30 +3048,74 @@ public:
         return 0;
     }
 
+    static CategoryField CategoryFor(UINT_PTR controlId) {
+        return controlId == Genres ? CategoryField::Genre :
+            controlId == Artists ? CategoryField::Artist : CategoryField::Album;
+    }
+
+    bool SelectAll(HWND target) {
+        if (target == trackList.control) {
+            trackList.control.SetItemState(-1, LVIS_SELECTED, LVIS_SELECTED);
+            return true;
+        }
+        if (target != categories.artists && target != categories.genres && target != categories.albums) {
+            return false;
+        }
+        categories.updatingCategories = true;
+        CListViewCtrl(target).SetItemState(-1, LVIS_SELECTED, LVIS_SELECTED);
+        categories.updatingCategories = false;
+        QueueCategorySelection(CategoryFor(::GetDlgCtrlID(target)), -1);
+        return true;
+    }
+
+    void QueueCategorySelection(CategoryField field, int row) {
+        auto& pending = categorySelectionChanges[static_cast<size_t>(field)];
+        if (!pending) {
+            pending = row;
+            PostMessage(ApplyCategorySelection, static_cast<WPARAM>(field));
+        }
+        else if (row >= 0) {
+            pending = row;
+        }
+    }
+
     LRESULT OnCategoryChanged(int, LPNMHDR header, BOOL&) {
         if (categories.updatingCategories || showQueue || selectedPlaylist) {
             return 0;
         }
-        auto* change = reinterpret_cast<NMLISTVIEW*>(header);
-        if (!(change->uChanged & LVIF_STATE) || (change->uOldState & LVIS_SELECTED) ||
-            !(change->uNewState & LVIS_SELECTED))
-        {
-            return 0;
+        int row = -1;
+        if (header->code == LVN_ODSTATECHANGED) {
+            auto* change = reinterpret_cast<NMLVODSTATECHANGE*>(header);
+            if (!((change->uOldState ^ change->uNewState) & LVIS_SELECTED)) {
+                return 0;
+            }
         }
-        CategoryField field = header->idFrom == Genres ? CategoryField::Genre
-            : header->idFrom == Artists                ? CategoryField::Artist
-                                                       : CategoryField::Album;
-        if (!categories.Select(field, change->iItem)) {
-            return 0;
+        else {
+            auto* change = reinterpret_cast<NMLISTVIEW*>(header);
+            if (!(change->uChanged & LVIF_STATE) || !((change->uOldState ^ change->uNewState) & LVIS_SELECTED)) {
+                return 0;
+            }
+            if (change->uNewState & LVIS_SELECTED) {
+                row = change->iItem;
+            }
         }
-        trackList.ResetLibrarySort();
-        RefreshCategories();
-        Refresh();
+        QueueCategorySelection(CategoryFor(header->idFrom), row);
+        return 0;
+    }
+
+    LRESULT OnApplyCategorySelection(UINT, WPARAM value, LPARAM, BOOL&) {
+        auto field = static_cast<CategoryField>(value);
+        auto row = std::exchange(categorySelectionChanges[static_cast<size_t>(field)], std::nullopt);
+        if (row && !closing && !showQueue && !selectedPlaylist && categories.Select(field, *row)) {
+            trackList.ResetLibrarySort();
+            RefreshCategories(true);
+            Refresh();
+        }
         return 0;
     }
 
 private:
-    void RefreshCategories() {
+    void RefreshCategories(bool selectionUpdate = false) {
         if (!musikcore || !catalog) {
             return;
         }
@@ -1971,7 +3130,8 @@ private:
             },
             [this] {
                 SetTimer(CategoryRetryTimer, 250);
-            });
+            },
+            [this](CategoryField field) { QueueCategorySelection(field, -1); }, selectionUpdate);
     }
 
     void Relayout() {
@@ -2112,9 +3272,25 @@ private:
                     if (closing || ticket != playlistTicket) {
                         return;
                     }
+                    if (playlistEditor) {
+                        return;
+                    }
                     if (result != MC_OK) {
                         Report(result);
                         return;
+                    }
+                    auto selectedSource = selectedSources[remote ? 1 : 0];
+                    if (selectedSource) {
+                        sourcePlaylistCache[*selectedSource].clear();
+                    }
+                    else {
+                        sourcePlaylistCache.clear();
+                    }
+                    for (const auto& entry : entries) {
+                        if (entry.sourceId && (!selectedSource || *entry.sourceId == *selectedSource)) {
+                            auto& cache = sourcePlaylistCache[*entry.sourceId];
+                            cache.push_back(entry);
+                        }
                     }
                     playlists = std::move(entries);
                     if (selectedPlaylist &&
@@ -2257,6 +3433,8 @@ private:
     unsigned connectionTicket = 0, collectionTicket = 0;
     std::optional<api::PlayQueue> visibleQueue;
     bool writePending = false;
+    std::array<std::optional<int>, 3> categorySelectionChanges;
+    PlaylistSelection dragSelection;
     int draggingDivider = 0, dragRow = -1;
     static constexpr UINT DividerTimer = 6;
     static constexpr UINT CategoryRetryTimer = 7;
@@ -2266,15 +3444,24 @@ private:
     PlaybackPanel transport;
     bool visibleQueued = false, categoryPagesQueued = false;
     FrameLayout frameLayout;
+    SourcePane sourcePane;
     DockPane docking = DockPane::None;
     DockPane pendingDock = DockPane::None;
     int pendingCategory = -1;
     POINT dragOrigin {};
     int categoryDrag = -1;
     int categoryHover = -1;
-    CStatic dockTargets[2];
+    int hoverDockMenu = -1, pressedDockMenu = -1;
+    std::array<std::unique_ptr<FloatingPane>, 6> floating;
+    CStatic dockTargets[8];
     CStatic dockDragLabel;
     std::optional<bool> dockHover;
+    std::optional<DockItem> dockItemHover;
+    std::optional<DockEdge> dockEdgeHover;
+    bool dockRootHover = false;
+    bool treeResizing = false;
+    int treeResizeDirection = 0;
+    POINT treeResizePoint {};
     bool showGenres = true;
     HFONT regularFont = nullptr, boldFont = nullptr;
     ResultSummary summary;
@@ -2286,17 +3473,25 @@ private:
     SidebarIcons sidebarIcons;
     int dropPlaylistRow = -1, dropTrackRow = -1;
     bool dropAfter = false;
-    int hoverSidebarRow = -1;
+    int hoverSidebarRow = -1, hoverAddRow = -1, pressedAddRow = -1;
     CListBox sidebar;
+    bool sidebarPrinting = false;
+    HWND playlistEditor = nullptr;
+    bool searchVisible = false;
+    int playlistEditRow = -1, globalPlaylistRow = -1;
+    int64_t playlistEditTarget = 0;
+    std::optional<int32_t> playlistEditSource;
     std::vector<std::pair<int32_t, std::wstring>> sourceEntries;
     std::vector<SidebarRow> sidebarRows;
     CButton settingsButton, eqButton, visualsButton;
-    CButton localChoice, remoteChoice, newPlaylist;
+    CTabCtrl libraryChoice;
     bool connecting = false;
     CEdit search;
     TrackList trackList;
     CButton folders, scan, cancelScan;
     CStatic dividerGuide, status;
+    CStatic equalizerHeading;
+    HWND equalizer = nullptr;
     std::unique_ptr<api::Context> musikcore;
     std::unique_ptr<api::Playback> playback;
     std::unique_ptr<api::Indexer> indexer;
@@ -2304,6 +3499,7 @@ private:
     bool pendingSourceRefresh = false;
     int64_t selectedPlaylist = 0;
     std::vector<api::PlaylistEntry> playlists;
+    std::unordered_map<int32_t, std::vector<api::PlaylistEntry>> sourcePlaylistCache;
     CategoryBrowser categories;
 };
 
@@ -2326,6 +3522,9 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
             continue;
         }
         if (message.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0) {
+            if (message.wParam == 'A' && window.SelectAll(message.hwnd)) {
+                continue;
+            }
             if (message.wParam == VK_ADD || message.wParam == VK_OEM_PLUS) {
                 window.Zoom(10);
                 continue;
@@ -2340,9 +3539,7 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
             }
         }
         if (message.message == WM_KEYDOWN && message.wParam == 'F' && (GetKeyState(VK_CONTROL) < 0)) {
-            auto input = window.GetDlgItem(MainWindow::Search);
-            input.SetFocus();
-            input.SendMessage(EM_SETSEL, 0, -1);
+            window.SendMessage(WM_COMMAND, 2421);
             continue;
         }
         TranslateMessage(&message);

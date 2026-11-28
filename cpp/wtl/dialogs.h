@@ -7,6 +7,7 @@ std::optional<std::wstring> PlaylistName(HWND parent, std::wstring initial);
 void AudioSettings(HWND parent, musik::core::api::Playback& playback);
 
 void EqualizerSettings(HWND parent);
+HWND CreateDockedEqualizer(HWND parent);
 void ConfigurePlugins(HWND parent);
 
 #include <musikcore/indexer.hpp>

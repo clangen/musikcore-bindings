@@ -1,4 +1,5 @@
 #include "sidebar.h"
+#include "buffered-paint.h"
 #include <algorithm>
 #include <string>
 
@@ -29,8 +30,8 @@ HICON SidebarIcons::Get(SHSTOCKICONID id, int size) {
     return entry->second;
 }
 
-static bool PaintSidebarItem(
-    const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize, bool dropTarget, bool hovered) {
+static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize,
+    bool dropTarget, bool hovered, bool addPlaylist, int addState) {
     if (item.itemID == UINT(-1)) {
         return true;
     }
@@ -70,6 +71,24 @@ static bool PaintSidebarItem(
         }
         rect.left += iconSize + iconSize / 4;
     }
+    if (addPlaylist) {
+        RECT button = item.rcItem;
+        button.left = std::max(button.left, button.right - iconSize * 2);
+        if (addState) {
+            RECT highlight = button;
+            int inset = std::max(2, iconSize / 3);
+            InflateRect(&highlight, -inset, -inset);
+            SetDCBrushColor(item.hDC, addState == 2 ? RGB(174, 199, 226) : RGB(222, 233, 245));
+            FillRect(item.hDC, &highlight, brush);
+            SetDCBrushColor(item.hDC, RGB(91, 130, 173));
+            FrameRect(item.hDC, &highlight, brush);
+        }
+        SetBkMode(item.hDC, TRANSPARENT);
+        SetTextColor(item.hDC, RGB(20, 40, 84));
+        SelectObject(item.hDC, bold);
+        DrawTextW(item.hDC, L"+", -1, &button, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        rect.right = button.left;
+    }
     const auto length = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID, 0);
     if (length >= 0) {
         std::wstring text(size_t(length) + 1, L'\0');
@@ -86,30 +105,20 @@ static bool PaintSidebarItem(
     return true;
 }
 
-bool DrawSidebarItem(
-    const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize, bool dropTarget, bool hovered) {
+bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize, bool dropTarget,
+    bool hovered, bool addPlaylist, int addState, bool buffered) {
     int width = item.rcItem.right - item.rcItem.left;
     int height = item.rcItem.bottom - item.rcItem.top;
     if (width <= 0 || height <= 0 || item.itemID == UINT(-1)) {
         return true;
     }
-    HDC buffer = CreateCompatibleDC(item.hDC);
-    HBITMAP bitmap = buffer ? CreateCompatibleBitmap(item.hDC, width, height) : nullptr;
-    if (!bitmap) {
-        if (buffer) {
-            DeleteDC(buffer);
-        }
-        return PaintSidebarItem(item, heading, bold, icon, iconSize, dropTarget, hovered);
+    if (!buffered) {
+        return PaintSidebarItem(item, heading, bold, icon, iconSize, dropTarget, hovered, addPlaylist, addState);
     }
-    auto previous = SelectObject(buffer, bitmap);
-    SetViewportOrgEx(buffer, -item.rcItem.left, -item.rcItem.top, nullptr);
-    auto buffered = item;
-    buffered.hDC = buffer;
-    PaintSidebarItem(buffered, heading, bold, icon, iconSize, dropTarget, hovered);
-    BitBlt(
-        item.hDC, item.rcItem.left, item.rcItem.top, width, height, buffer, item.rcItem.left, item.rcItem.top, SRCCOPY);
-    SelectObject(buffer, previous);
-    DeleteObject(bitmap);
-    DeleteDC(buffer);
+    PaintBuffered(item.hDC, item.rcItem, [&](HDC dc) {
+        auto buffered = item;
+        buffered.hDC = dc;
+        PaintSidebarItem(buffered, heading, bold, icon, iconSize, dropTarget, hovered, addPlaylist, addState);
+    });
     return true;
 }

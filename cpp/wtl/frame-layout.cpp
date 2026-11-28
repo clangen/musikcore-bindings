@@ -5,6 +5,7 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <filesystem>
+#include <vector>
 #include "config-path.h"
 
 int FrameLayout::Pixels(HWND frame, int logical) const {
@@ -17,6 +18,10 @@ int FrameLayout::Logical(HWND frame, int pixels) const {
 
 void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, CategoryBrowser& categories,
     TrackList& trackList, PlaybackPanel& transport, bool browseVisible, bool showGenres, bool hasCover) {
+    if (flexible) {
+        ArrangeDocked(frame, controls, categories, trackList, transport, browseVisible, showGenres, hasCover);
+        return;
+    }
     RECT client {};
     frame.GetClientRect(&client);
     auto Scale = [&](int v) {
@@ -29,9 +34,33 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
     sidebarEdge = Scale(sourcesRight ? width - side - 6 : side + 6);
     const int sourceX = sourcesRight ? width - side - 2 : 4;
     bool placingTransport = false;
+    struct Placement {
+        HWND child;
+        int x, y, width, height;
+        UINT flags;
+    };
+    std::vector<Placement> pending;
+    pending.reserve(32);
     auto layout = BeginDeferWindowPos(17);
-    auto move = [&](HWND child, int x, int y, int w, int h, int visibility = -1) {
+    auto replay = [&] {
+        for (const auto& item : pending) {
+            ::SetWindowPos(item.child, nullptr, item.x, item.y, item.width, item.height, item.flags);
+        }
+    };
+    auto place = [&](HWND child, int x, int y, int width, int height, UINT flags) {
+        pending.push_back({ child, x, y, width, height, flags });
         if (layout) {
+            layout = ::DeferWindowPos(layout, child, nullptr, x, y, width, height, flags);
+            if (!layout) {
+                replay();
+            }
+        }
+        else {
+            ::SetWindowPos(child, nullptr, x, y, width, height, flags);
+        }
+    };
+    auto move = [&](HWND child, int x, int y, int w, int h, int visibility = -1) {
+        if (child && ::GetParent(child) == frame.m_hWnd) {
             RECT current {};
             ::GetWindowRect(child, &current);
             ::MapWindowPoints(nullptr, frame, reinterpret_cast<POINT*>(&current), 2);
@@ -46,7 +75,7 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
                 if (visibilityChanged) {
                     flags |= visibility ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
                 }
-                layout = ::DeferWindowPos(layout, child, nullptr, left, top, width, height, flags);
+                place(child, left, top, width, height, flags);
             }
         }
     };
@@ -66,38 +95,29 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
             int newLeft = left + start + index * spacing;
             int newTop = Scale(y + (placingTransport ? 0 : contentTop));
             int newWidth = end - start;
-            if (layout &&
-                (current.left != newLeft || current.top != newTop || current.right - current.left != newWidth ||
-                    current.bottom - current.top != Scale(23)))
+            if (current.left != newLeft || current.top != newTop || current.right - current.left != newWidth ||
+                current.bottom - current.top != Scale(23))
             {
-                layout = ::DeferWindowPos(layout, button, nullptr, left + start + index * spacing,
-                    Scale(y + (placingTransport ? 0 : contentTop)), end - start, Scale(23),
-                    SWP_NOZORDER | SWP_NOACTIVATE);
+                place(button, left + start + index * spacing, Scale(y + (placingTransport ? 0 : contentTop)),
+                    end - start, Scale(23), SWP_NOZORDER | SWP_NOACTIVATE);
             }
             ++index;
         }
     };
-    iconRow({ controls.settingsButton, controls.eqButton, controls.visualsButton }, bottom - 26);
+    move(controls.sourcePane, sourceX, 3, side - 2, bottom - 3);
     int x = sourcesRight ? 4 : side + 10;
     int area = std::max(0, width - side - 14);
     int left = area / (showGenres ? 3 : 2);
     int pane = std::clamp(categoryHeight ? categoryHeight : height / 5, 50, std::max(50, height / 2));
     categoryEdge = Scale(contentTop + pane + 6);
-    int half = (side - 2) / 2;
-    move(controls.localChoice, sourceX, 3, half, 22);
-    move(controls.remoteChoice, sourceX + half, 3, side - 2 - half, 22);
-    move(controls.search, sourceX, 31, side - 2, 17);
-    move(controls.sidebar, sourceX, 54, side - 2, bottom - 107);
-    move(controls.newPlaylist, sourceX, bottom - 50, side - 2, 23);
     HWND headings[] { categories.genreHeading, categories.artistHeading, categories.albumHeading };
     HWND lists[] { categories.genres, categories.artists, categories.albums };
     int slot = 0;
     for (int category : categoryOrder) {
         if (!showGenres && category == 0) {
             for (HWND child : { headings[category], lists[category] }) {
-                if (layout && (::GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE)) {
-                    layout = ::DeferWindowPos(layout, child, nullptr, 0, 0, 0, 0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+                if (::GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) {
+                    place(child, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
                 }
             }
             continue;
@@ -132,8 +152,8 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
     move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
     move(transport.durationLabel, right - 37, bottom + 35, 37, 22);
     move(transport.volume, width - 24, bottom + 4, 22, 52);
-    if (layout) {
-        EndDeferWindowPos(layout);
+    if (layout && !EndDeferWindowPos(layout)) {
+        replay();
     }
     if (!resizing) {
         trackList.FitColumns(std::max(Scale(350), Scale(area) - GetSystemMetrics(SM_CXVSCROLL) - 4));
@@ -149,6 +169,166 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
             list->SetColumnWidth(0, width);
         }
     }
+}
+
+void FrameLayout::PrepareDocking(CWindow frame, bool showGenres, bool browseVisible) {
+    RECT client {};
+    frame.GetClientRect(&client);
+    int width = Logical(frame, client.right);
+    int height = Logical(frame, client.bottom);
+    bool dockedPlayback = playbackFloating || tree.Contains(DockItem::Playback);
+    tree.Arrange({ 4, dockedPlayback || !playbackTop ? 3L : 65L, std::max(4, width - 4),
+                     std::max(3, height - (dockedPlayback || playbackTop ? 3 : 65)) },
+        showGenres, browseVisible);
+}
+
+void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, CategoryBrowser& categories,
+    TrackList& trackList, PlaybackPanel& transport, bool browseVisible, bool showGenres, bool hasCover) {
+    PrepareDocking(frame, showGenres, browseVisible);
+    auto scale = [&](int v) {
+        return Pixels(frame, v);
+    };
+    struct Placement {
+        HWND child;
+        RECT rect;
+        UINT flags;
+    };
+    std::vector<Placement> pending;
+    pending.reserve(32);
+    HDWP layout = BeginDeferWindowPos(32);
+    auto move = [&](HWND child, int x, int y, int w, int h, bool visible = true) {
+        if (!child || GetParent(child) != frame.m_hWnd) {
+            return;
+        }
+        RECT old {};
+        GetWindowRect(child, &old);
+        MapWindowPoints(nullptr, frame, reinterpret_cast<POINT*>(&old), 2);
+        RECT next { scale(x), scale(y), scale(x + std::max(0, w)), scale(y + std::max(0, h)) };
+        bool wasVisible = (GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) != 0;
+        if (!EqualRect(&old, &next) || wasVisible != visible) {
+            UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            if (visible != wasVisible) {
+                flags |= visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
+            }
+            pending.push_back({ child, next, flags });
+            if (layout) {
+                layout = DeferWindowPos(
+                    layout, child, nullptr, next.left, next.top, next.right - next.left, next.bottom - next.top, flags);
+                if (!layout) {
+                    for (const auto& item : pending) {
+                        SetWindowPos(item.child, nullptr, item.rect.left, item.rect.top,
+                            item.rect.right - item.rect.left, item.rect.bottom - item.rect.top, item.flags);
+                    }
+                }
+            }
+            else {
+                SetWindowPos(
+                    child, nullptr, next.left, next.top, next.right - next.left, next.bottom - next.top, flags);
+            }
+        }
+    };
+    auto source = tree.Bounds(DockItem::Sources);
+    int sourceWidth = std::max(0L, source.right - source.left);
+    int sourceHeight = std::max(0L, source.bottom - source.top);
+    move(controls.sourcePane, source.left, source.top, sourceWidth, sourceHeight);
+    HWND headings[] { categories.genreHeading, categories.artistHeading, categories.albumHeading };
+    HWND lists[] { categories.genres, categories.artists, categories.albums };
+    const DockItem items[] { DockItem::Genres, DockItem::Artists, DockItem::Albums };
+    for (int i = 0; i < 3; ++i) {
+        RECT r = tree.Bounds(items[i]);
+        bool visible = !IsRectEmpty(&r);
+        int w = std::max(0L, r.right - r.left), h = std::max(0L, r.bottom - r.top);
+        move(headings[i], r.left, r.top, w, std::min(17, h), visible);
+        move(lists[i], r.left, r.top + 17, w, h - 17, visible);
+    }
+    auto tracks = tree.Bounds(DockItem::Tracks);
+    int trackWidth = std::max(0L, tracks.right - tracks.left), trackHeight = std::max(0L, tracks.bottom - tracks.top);
+    move(controls.status, tracks.left, tracks.top, trackWidth, 26);
+    move(trackList.control, tracks.left, tracks.top + 28, trackWidth, trackHeight - 28);
+    auto equalizer = tree.Bounds(DockItem::Equalizer);
+    bool eqVisible = !IsRectEmpty(&equalizer);
+    int eqWidth = std::max(0L, equalizer.right - equalizer.left),
+        eqHeight = std::max(0L, equalizer.bottom - equalizer.top);
+    move(controls.equalizerHeading, equalizer.left, equalizer.top, eqWidth, std::min(17, eqHeight), eqVisible);
+    move(controls.equalizer, equalizer.left, equalizer.top + 17, eqWidth, eqHeight - 17, eqVisible);
+
+    auto finish = [&] {
+        if (layout && !EndDeferWindowPos(layout)) {
+            for (const auto& item : pending) {
+                SetWindowPos(item.child, nullptr, item.rect.left, item.rect.top, item.rect.right - item.rect.left,
+                    item.rect.bottom - item.rect.top, item.flags);
+            }
+        }
+        for (int i = 0; i < 3; ++i) {
+            RECT r = tree.Bounds(items[i]);
+            if (IsRectEmpty(&r) || GetParent(lists[i]) != frame.m_hWnd) {
+                continue;
+            }
+            int column = std::max(0,
+                scale(r.right - r.left) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(lists[i])) - scale(4));
+            if (ListView_GetColumnWidth(lists[i], 0) != column) {
+                ListView_SetColumnWidth(lists[i], 0, column);
+            }
+        }
+        if (!resizing) {
+            trackList.FitColumns(std::max(scale(350), scale(trackWidth) - GetSystemMetrics(SM_CXVSCROLL) - 4));
+        }
+    };
+
+    if (playbackFloating) {
+        finish();
+        return;
+    }
+    RECT client {};
+    frame.GetClientRect(&client);
+    int width = Logical(frame, client.right), height = Logical(frame, client.bottom);
+    RECT playback = tree.Contains(DockItem::Playback)
+        ? tree.Bounds(DockItem::Playback)
+        : RECT { 0, playbackTop ? 0L : long(height - 62), long(width), playbackTop ? 62L : long(height) };
+    int leftEdge = playback.left, bottom = playback.top;
+    int playbackWidth = std::max(0L, playback.right - playback.left);
+    int buttonsWidth = std::min(156, playbackWidth / 3);
+    HWND top[] { transport.shuffle, transport.repeat, transport.mute };
+    HWND lower[] { transport.previous, transport.playPause, transport.stop, transport.next };
+    if (playbackWidth < 300) {
+        int controlsWidth = std::max(0, playbackWidth - 24);
+        for (int i = 0; i < 3; ++i) {
+            move(top[i], leftEdge + controlsWidth * i / 3, bottom + 3, controlsWidth / 3 - 2, 23);
+        }
+        for (int i = 0; i < 4; ++i) {
+            move(lower[i], leftEdge + controlsWidth * i / 4, bottom + 28, controlsWidth / 4 - 2, 23);
+        }
+        move(transport.nowPlaying, leftEdge + 2, bottom + 54, controlsWidth - 4, 16);
+        move(transport.credits, leftEdge + 2, bottom + 71, controlsWidth - 4, 15);
+        move(transport.elapsed, leftEdge + 2, bottom + 88, 32, 22);
+        move(transport.position, leftEdge + 34, bottom + 88, controlsWidth - 68, 22);
+        move(transport.durationLabel, leftEdge + controlsWidth - 34, bottom + 88, 34, 22);
+        move(transport.volume, playback.right - 22, bottom + 3, 20, 107);
+        move(controls.coverView, leftEdge + 2, bottom + 114, 50, 50, hasCover);
+        finish();
+        return;
+    }
+    for (int i = 0; i < 3; ++i) {
+        move(top[i], leftEdge + 4 + buttonsWidth * i / 3, bottom + 7, buttonsWidth / 3 - 2, 23);
+    }
+    for (int i = 0; i < 4; ++i) {
+        move(lower[i], leftEdge + 4 + buttonsWidth * i / 4, bottom + 32, buttonsWidth / 4 - 2, 23);
+    }
+    int info = leftEdge + buttonsWidth + 12, right = playback.right - 27;
+    if (hasCover) {
+        move(controls.coverView, right - 50, bottom + 5, 50, 50);
+        right -= 55;
+    }
+    else {
+        move(controls.coverView, right, bottom, 0, 0, false);
+    }
+    move(transport.nowPlaying, info, bottom + 5, right - info, 16);
+    move(transport.credits, info, bottom + 21, right - info, 15);
+    move(transport.elapsed, info, bottom + 35, 34, 22);
+    move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
+    move(transport.durationLabel, right - 37, bottom + 35, 37, 22);
+    move(transport.volume, playback.right - 24, bottom + 4, 22, 52);
+    finish();
 }
 
 int FrameLayout::DividerAt(CWindow frame, POINT p, bool browseVisible) const {
@@ -204,6 +384,17 @@ int FrameLayout::Preview(
     return height;
 }
 
+void FrameLayout::ResetDocking() {
+    sourcesRight = false;
+    playbackTop = false;
+    playbackFloating = false;
+    sideWidth = 0;
+    categoryHeight = 0;
+    categoryOrder = { 0, 1, 2 };
+    tree.Reset(sourcesRight, categoryOrder);
+    flexible = false;
+}
+
 void FrameLayout::LoadDocking() {
     auto file = GuiConfigDirectory() / L"layout.ini";
     sourcesRight = GetPrivateProfileIntW(L"Dock", L"SourcesRight", 0, file.c_str()) != 0;
@@ -216,6 +407,10 @@ void FrameLayout::LoadDocking() {
     {
         categoryOrder = { first, second, third };
     }
+    tree.Reset(sourcesRight, categoryOrder);
+    wchar_t saved[1024] {};
+    GetPrivateProfileStringW(L"Dock", L"Panes", L"", saved, 1024, file.c_str());
+    flexible = saved[0] && tree.Deserialize(saved);
 }
 
 bool FrameLayout::SaveDocking() const {
@@ -229,7 +424,9 @@ bool FrameLayout::SaveDocking() const {
             L"Dock", L"CategoryFirst", std::to_wstring(categoryOrder[0]).c_str(), file.c_str()) &&
         WritePrivateProfileStringW(
             L"Dock", L"CategorySecond", std::to_wstring(categoryOrder[1]).c_str(), file.c_str()) &&
-        WritePrivateProfileStringW(L"Dock", L"CategoryThird", std::to_wstring(categoryOrder[2]).c_str(), file.c_str());
+        WritePrivateProfileStringW(
+            L"Dock", L"CategoryThird", std::to_wstring(categoryOrder[2]).c_str(), file.c_str()) &&
+        WritePrivateProfileStringW(L"Dock", L"Panes", flexible ? tree.Serialize().c_str() : L"", file.c_str());
 }
 
 std::optional<bool> FrameLayout::DockTarget(CWindow frame, CWindow guide, DockPane pane, POINT point) const {
@@ -254,24 +451,4 @@ std::optional<bool> FrameLayout::DockTarget(CWindow frame, CWindow guide, DockPa
             HWND_TOP, nearStart ? 0 : r.right - thickness, 0, thickness, r.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     return horizontal ? nearStart : !nearStart;
-}
-
-void FrameLayout::EndResize(CWindow frame) {
-    resizing = false;
-    FinishDeferredResize(frame);
-}
-
-bool FrameLayout::DeferResize(CWindow frame) {
-    if (!resizing) {
-        return false;
-    }
-    if (!layoutQueued) {
-        layoutQueued = frame.SetTimer(ResizeTimer, 16) != 0;
-    }
-    return layoutQueued;
-}
-
-void FrameLayout::FinishDeferredResize(CWindow frame) {
-    frame.KillTimer(ResizeTimer);
-    layoutQueued = false;
 }

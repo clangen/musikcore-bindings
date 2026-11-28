@@ -24,7 +24,7 @@ bool Spectrum::Update(int logicalWidth, bool playing) {
         edges.back() = upper;
     }
     bool active = false;
-    constexpr float fullScaleFallSeconds = 2.4f;
+    constexpr float fallPerSecond = 0.044f / 0.045f;
     for (int band = 0; band < count; ++band) {
         float level = 0.f;
         if (frame) {
@@ -34,7 +34,7 @@ bool Spectrum::Update(int logicalWidth, bool playing) {
                 }
             }
         }
-        levels[band] = std::max(level, levels[band] - elapsed / fullScaleFallSeconds);
+        levels[band] = std::max(level, levels[band] - elapsed * fallPerSecond);
         active |= levels[band] > 0.f;
     }
     return active;
@@ -50,9 +50,9 @@ void Spectrum::Draw(HDC dc, RECT rect) const {
     }
     const int bands = int(levels.size());
     const int width = rect.right - rect.left, height = rect.bottom - rect.top - 2;
+    // The original musikcube used its button-face background darkened by 30.
+    SetDCBrushColor(dc, RGB(184, 181, 173));
     for (int row = 0; row < 8; ++row) {
-        COLORREF lit = row >= 5 ? RGB(218, 100, 76) : row >= 3 ? RGB(215, 168, 60) : RGB(149, 163, 73);
-        SetDCBrushColor(dc, lit);
         for (int band = 0; band < bands; ++band) {
             if (levels[band] * 8 <= row) {
                 continue;

@@ -37,49 +37,156 @@ const api::CategoryEntry* CategoryBrowser::Entry(CategoryField field, int row) c
         }
         --index;
     }
+    auto selected = state.selectedRows.find(index);
+    if (selected != state.selectedRows.end()) {
+        return &selected->second;
+    }
     auto found = state.entries.find(index);
     return found == state.entries.end() ? nullptr : &found->second;
 }
 
 bool CategoryBrowser::Select(CategoryField field, int row) {
-    if (row == 0) {
-        auto current = std::find_if(constraints.begin(), constraints.end(), [field](const auto& selection) {
-            return selection.field == FieldKey(field);
-        });
-        constraints.erase(current, constraints.end());
-        return true;
-    }
-    const auto* entry = Entry(field, row);
-    if (!entry) {
-        State(field).requestedSelection = row;
-        LoadVisible();
+    auto& list = List(field);
+    auto& state = State(field);
+    if (!state.validationPages.empty()) {
+        state.selectionPending = true;
+        ValidateSelectionPages(field);
         return false;
     }
-    State(field).requestedSelection = -1;
-    State(field).selectedEntry = *entry;
+    const int totalRows = list.GetItemCount();
+    const int selectedCount = list.GetSelectedCount();
+    const bool all = totalRows > 0 && selectedCount == totalRows;
+    if (row == 0 && !all) {
+        updatingCategories = true;
+        list.SetItemState(-1, 0, LVIS_SELECTED);
+        list.SetItemState(0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        updatingCategories = false;
+    }
+    else if (!all && selectedCount > 1 && list.GetItemState(0, LVIS_SELECTED)) {
+        updatingCategories = true;
+        list.SetItemState(0, 0, LVIS_SELECTED);
+        updatingCategories = false;
+    }
+    std::vector<int64_t> keys;
+    std::set<size_t> missingPages;
+    if (!all && row != 0) {
+        for (int selected = list.GetNextItem(-1, LVNI_SELECTED); selected >= 0;
+            selected = list.GetNextItem(selected, LVNI_SELECTED))
+        {
+            if (!selected) {
+                continue;
+            }
+            const auto* entry = Entry(field, selected);
+            if (!entry) {
+                size_t index = static_cast<size_t>(selected - 1 - static_cast<int>(!!state.pinned));
+                missingPages.insert(index / PageSize * PageSize);
+            }
+            else {
+                keys.push_back(entry->key);
+                size_t index = static_cast<size_t>(selected - 1);
+                if (state.pinned && index == 0) {
+                    continue;
+                }
+                index -= !!state.pinned;
+                state.selectedRows.insert_or_assign(index, *entry);
+                state.selectedEntry = *entry;
+            }
+        }
+    }
+    if (!missingPages.empty()) {
+        state.selectionPending = true;
+        for (auto offset : missingPages) {
+            if (state.pending.size() >= 4) {
+                break;
+            }
+            LoadPage(field, offset);
+        }
+        return false;
+    }
+    state.selectionPending = false;
+    if (!all && keys.empty()) {
+        updatingCategories = true;
+        list.SetItemState(0, LVIS_SELECTED, LVIS_SELECTED);
+        updatingCategories = false;
+    }
+    for (auto it = state.selectedRows.begin(); it != state.selectedRows.end();) {
+        int position = static_cast<int>(it->first + 1 + !!state.pinned);
+        if (all || !(list.GetItemState(position, LVIS_SELECTED) & LVIS_SELECTED)) {
+            it = state.selectedRows.erase(it);
+        }
+        else {
+            ++it;
+        }
+    }
     auto prior = std::find_if(constraints.begin(), constraints.end(), [field](const auto& selection) {
         return selection.field == FieldKey(field);
     });
     constraints.erase(prior, constraints.end());
-    constraints.push_back({ FieldKey(field), entry->key });
+    for (auto key : keys) {
+        constraints.push_back({ FieldKey(field), key });
+    }
     return true;
 }
 
 void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& library, std::string_view filter,
-    std::function<void(mc_result)> reportValue, std::function<void()> retryValue, bool retrying) {
+    std::function<void(mc_result)> reportValue, std::function<void()> retryValue,
+    std::function<void(CategoryField)> selectionReadyValue, bool selectionUpdate, bool retrying) {
+    const bool sameScope =
+        context == &contextValue && catalog == &library && lastRefreshGeneration == categoryGeneration;
     context = &contextValue;
     catalog = &library;
     report = std::move(reportValue);
     scheduleRetry = std::move(retryValue);
+    selectionReady = std::move(selectionReadyValue);
     initialRetryPending = false;
     if (!retrying) {
         initialRetryCount = 0;
     }
+    std::optional<CategoryField> clearedField;
+    if (!retrying) {
+        for (auto group = constraints.begin(); group != constraints.end();) {
+            auto end = std::find_if(group, constraints.end(), [&](const auto& item) {
+                return item.field != group->field;
+            });
+            if (end - group > 1) {
+                for (auto field : { CategoryField::Genre, CategoryField::Artist, CategoryField::Album }) {
+                    if (group->field != FieldKey(field)) {
+                        continue;
+                    }
+                    const auto& state = State(field);
+                    bool sameUpstream = state.selections.size() == static_cast<size_t>(group - constraints.begin()) &&
+                        std::equal(state.selections.begin(), state.selections.end(), constraints.begin(),
+                            [](const auto& a, const auto& b) {
+                                return a.field == b.field && a.key == b.key;
+                            });
+                    bool selectedPinned = state.pinned && std::any_of(group, end, [&](const auto& item) {
+                        return item.key == state.pinned->key;
+                    });
+                    size_t knownSelections = state.selectedRows.size() + static_cast<size_t>(selectedPinned);
+                    if (!sameScope || !state.initialized || (!selectionUpdate && state.pinned) ||
+                        state.search != filter || !sameUpstream || knownSelections != static_cast<size_t>(end - group))
+                    {
+                        clearedField = field;
+                    }
+                    break;
+                }
+                if (clearedField) {
+                    constraints.erase(group, constraints.end());
+                    break;
+                }
+            }
+            group = end;
+        }
+    }
     const auto version = ++categoryGeneration;
+    lastRefreshGeneration = version;
     for (auto field : { CategoryField::Artist, CategoryField::Album, CategoryField::Genre }) {
         auto& state = State(field);
         auto current = std::find_if(constraints.begin(), constraints.end(), [field](const auto& selection) {
             return selection.field == FieldKey(field);
+        });
+        auto end = std::find_if(current, constraints.end(), [field](const auto& selection) {
+            return selection.field != FieldKey(field);
         });
         std::optional<int64_t> selected;
         if (current != constraints.end()) {
@@ -88,6 +195,12 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
         std::optional<api::CategoryEntry> oldSelection;
         if (state.selectedEntry && selected && state.selectedEntry->key == *selected) {
             oldSelection = state.selectedEntry;
+        }
+        for (const auto& row : state.selectedRows) {
+            if (selected && row.second.key == *selected) {
+                oldSelection = row.second;
+                break;
+            }
         }
         for (const auto& row : state.entries) {
             if (selected && row.second.key == *selected) {
@@ -98,15 +211,29 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
         if (state.pinned && selected && state.pinned->key == *selected) {
             oldSelection = state.pinned;
         }
-        state.search = std::string(filter);
-        state.selections.clear();
-        for (auto it = constraints.begin(); it != current; ++it) {
-            state.selections.push_back(*it);
-        }
-        state.loading = true;
+        std::vector<api::CategorySelection> upstream;
+        upstream.assign(constraints.begin(), current);
+        bool scopeUnchanged = state.initialized && sameScope && state.search == filter &&
+            state.selections.size() == upstream.size() &&
+            std::equal(
+                state.selections.begin(), state.selections.end(), upstream.begin(), [](const auto& a, const auto& b) {
+                    return a.field == b.field && a.key == b.key;
+                });
+        bool restoreMultiple = current != constraints.end() && end - current > 1 && scopeUnchanged && !state.pinned &&
+            state.selectedRows.size() == static_cast<size_t>(end - current);
+        auto previousSelectedRows = restoreMultiple ? state.selectedRows : decltype(state.selectedRows) {};
+        size_t previousTotal = state.total;
+        bool unchanged = selectionUpdate && !state.loading && state.validationPages.empty() && scopeUnchanged;
+        state.pending.clear();
         state.retryPending.clear();
         state.retryCounts.clear();
-        state.requestedSelection = -1;
+        if (unchanged) {
+            continue;
+        }
+        state.search = std::string(filter);
+        state.selections = std::move(upstream);
+        state.loading = true;
+        state.selectionPending = false;
         api::RelatedCategoriesQuery query;
         query.field = FieldKey(field);
         query.filter.trackFilter = state.search;
@@ -115,7 +242,8 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
         query.limit = PageSize;
         try {
             api::GetRelatedCategories(*context, *catalog, query,
-                [this, version, field, selected, oldSelection = std::move(oldSelection)](
+                [this, version, field, selected, clearedField, restoreMultiple, previousTotal,
+                    previousSelectedRows = std::move(previousSelectedRows), oldSelection = std::move(oldSelection)](
                     mc_result result, api::CategoryPage page, std::string_view) mutable {
                     if (version != categoryGeneration) {
                         return;
@@ -127,10 +255,17 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
                         return;
                     }
                     current.entries.clear();
+                    current.selectedRows.clear();
+                    current.validationPages.clear();
                     current.pending.clear();
                     current.failed.clear();
                     current.total = page.total;
+                    current.initialized = true;
                     current.pinned = selected && !page.anchorIndex ? std::move(oldSelection) : std::nullopt;
+                    bool invalidRestore = restoreMultiple && (current.total != previousTotal || !page.anchorIndex);
+                    if (restoreMultiple) {
+                        current.pinned.reset();
+                    }
                     for (size_t i = 0; i < page.entries.size(); ++i) {
                         current.entries.emplace(i, std::move(page.entries[i]));
                     }
@@ -146,25 +281,78 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
                         selection = 1;
                     }
                     list.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
-                    if (selection >= 0) {
+                    if (restoreMultiple && !invalidRestore) {
+                        current.selectedRows = std::move(previousSelectedRows);
+                        for (const auto& [index, value] : current.selectedRows) {
+                            auto loaded = current.entries.find(index);
+                            if ((index < PageSize && loaded == current.entries.end()) ||
+                                (loaded != current.entries.end() && loaded->second.key != value.key))
+                            {
+                                invalidRestore = true;
+                                break;
+                            }
+                            int row = static_cast<int>(index + 1);
+                            list.SetItemState(row, LVIS_SELECTED, LVIS_SELECTED);
+                            current.validationPages.insert(index / PageSize * PageSize);
+                        }
+                        current.validationPages.erase(0);
+                    }
+                    else if (selection >= 0) {
                         list.SetItemState(selection, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
                         list.SetSelectionMark(selection);
                         list.EnsureVisible(selection, FALSE);
                     }
                     updatingCategories = false;
+                    if (invalidRestore) {
+                        ResetSelection(field);
+                    }
                     const wchar_t* title = field == CategoryField::Genre ? L"Genres"
                         : field == CategoryField::Artist                 ? L"Artists"
                                                                          : L"Albums";
                     auto heading = L" " + std::wstring(title) + L" (" + std::to_wstring(page.total) + L" visible)";
                     Heading(field).SetWindowText(heading.c_str());
                     list.Invalidate(FALSE);
+                    ValidateSelectionPages(field);
                     LoadVisible();
+                    if ((current.selectionPending || clearedField == field) && selectionReady) {
+                        selectionReady(field);
+                    }
                 });
         }
         catch (const api::Error& error) {
             state.loading = false;
             InitialPageFailed(error.Result());
         }
+    }
+    LoadVisible();
+}
+
+void CategoryBrowser::ResetSelection(CategoryField field) {
+    auto& state = State(field);
+    state.validationPages.clear();
+    state.selectedRows.clear();
+    state.selectionPending = false;
+    auto first = std::find_if(constraints.begin(), constraints.end(), [field](const auto& selection) {
+        return selection.field == FieldKey(field);
+    });
+    constraints.erase(first, constraints.end());
+    auto& list = List(field);
+    updatingCategories = true;
+    list.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    list.SetItemState(0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    updatingCategories = false;
+    if (selectionReady) {
+        selectionReady(field);
+    }
+}
+
+void CategoryBrowser::ValidateSelectionPages(CategoryField field) {
+    auto& state = State(field);
+    for (auto offset : state.validationPages) {
+        if (state.pending.size() >= 4) {
+            break;
+        }
+        LoadPage(field, offset);
     }
 }
 
@@ -200,11 +388,30 @@ void CategoryBrowser::LoadPage(CategoryField field, size_t offset) {
                     auto search = current.search;
                     auto onError = report;
                     auto retry = scheduleRetry;
-                    Refresh(*context, *catalog, search, std::move(onError), std::move(retry));
+                    auto onSelectionReady = selectionReady;
+                    Refresh(
+                        *context, *catalog, search, std::move(onError), std::move(retry), std::move(onSelectionReady));
                     return;
                 }
+                if (current.validationPages.count(offset)) {
+                    auto first = current.selectedRows.lower_bound(offset);
+                    auto last = current.selectedRows.lower_bound(offset + PageSize);
+                    for (auto it = first; it != last; ++it) {
+                        size_t local = it->first - offset;
+                        if (local >= page.entries.size() || page.entries[local].key != it->second.key) {
+                            ResetSelection(field);
+                            return;
+                        }
+                    }
+                    current.validationPages.erase(offset);
+                }
                 for (size_t i = 0; i < page.entries.size(); ++i) {
-                    current.entries.insert_or_assign(offset + i, std::move(page.entries[i]));
+                    size_t index = offset + i;
+                    int row = static_cast<int>(index + 1 + !!current.pinned);
+                    if (List(field).GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) {
+                        current.selectedRows.insert_or_assign(index, page.entries[i]);
+                    }
+                    current.entries.insert_or_assign(index, std::move(page.entries[i]));
                 }
                 current.retryCounts.erase(offset);
                 auto& list = List(field);
@@ -219,11 +426,9 @@ void CategoryBrowser::LoadPage(CategoryField field, size_t offset) {
                 if (!page.entries.empty()) {
                     list.RedrawItems(first, first + static_cast<int>(page.entries.size()) - 1);
                 }
-                int selected = current.requestedSelection;
-                if (selected >= 0 && Entry(field, selected)) {
-                    current.requestedSelection = -1;
-                    list.SetItemState(selected, 0, LVIS_SELECTED | LVIS_FOCUSED);
-                    list.SetItemState(selected, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                ValidateSelectionPages(field);
+                if (current.selectionPending && current.validationPages.empty() && selectionReady) {
+                    selectionReady(field);
                 }
                 LoadVisible();
             });
@@ -244,6 +449,9 @@ void CategoryBrowser::PageFailed(CategoryField field, size_t offset, mc_result e
     }
     state.retryCounts.erase(offset);
     state.failed.insert(offset);
+    if (state.selectionPending || state.validationPages.count(offset)) {
+        ResetSelection(field);
+    }
     report(error);
 }
 
@@ -265,11 +473,18 @@ void CategoryBrowser::RetryPages() {
         auto search = states[0].search;
         auto onError = report;
         auto retry = scheduleRetry;
-        Refresh(*context, *catalog, search, std::move(onError), std::move(retry), true);
+        auto onSelectionReady = selectionReady;
+        Refresh(
+            *context, *catalog, search, std::move(onError), std::move(retry), std::move(onSelectionReady), false, true);
         return;
     }
-    for (auto& state : states) {
+    for (auto field : { CategoryField::Genre, CategoryField::Artist, CategoryField::Album }) {
+        auto& state = State(field);
         state.retryPending.clear();
+        ValidateSelectionPages(field);
+        if (state.selectionPending && state.validationPages.empty() && selectionReady) {
+            selectionReady(field);
+        }
     }
     LoadVisible();
 }

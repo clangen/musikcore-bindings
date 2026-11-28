@@ -12,7 +12,8 @@ class CategoryBrowser {
 public:
     bool Select(CategoryField field, int row);
     void Refresh(musik::core::api::Context& context, const musik::core::api::Library& catalog, std::string_view filter,
-        std::function<void(mc_result)> report, std::function<void()> scheduleRetry, bool retrying = false);
+        std::function<void(mc_result)> report, std::function<void()> scheduleRetry,
+        std::function<void(CategoryField)> selectionReady, bool selectionUpdate = false, bool retrying = false);
     void LoadVisible();
     void RetryPages();
     const musik::core::api::CategoryEntry* Entry(CategoryField field, int row) const;
@@ -25,17 +26,20 @@ public:
 private:
     struct PageState {
         std::map<size_t, musik::core::api::CategoryEntry> entries;
+        std::map<size_t, musik::core::api::CategoryEntry> selectedRows;
         std::set<size_t> pending;
         std::set<size_t> failed;
         std::set<size_t> retryPending;
+        std::set<size_t> validationPages;
         std::map<size_t, unsigned> retryCounts;
         std::optional<musik::core::api::CategoryEntry> pinned;
         std::optional<musik::core::api::CategoryEntry> selectedEntry;
         std::vector<musik::core::api::CategorySelection> selections;
         std::string search;
         size_t total = 0;
-        int requestedSelection = -1;
         bool loading = false;
+        bool initialized = false;
+        bool selectionPending = false;
     };
     static constexpr size_t PageSize = 100;
     std::array<PageState, 3> states;
@@ -43,6 +47,8 @@ private:
     const musik::core::api::Library* catalog = nullptr;
     std::function<void(mc_result)> report;
     std::function<void()> scheduleRetry;
+    std::function<void(CategoryField)> selectionReady;
+    size_t lastRefreshGeneration = 0;
     unsigned initialRetryCount = 0;
     bool initialRetryPending = false;
 
@@ -51,6 +57,8 @@ private:
     CListViewCtrl& List(CategoryField field);
     CStatic& Heading(CategoryField field);
     void LoadPage(CategoryField field, size_t offset);
+    void ValidateSelectionPages(CategoryField field);
+    void ResetSelection(CategoryField field);
     void PageFailed(CategoryField field, size_t offset, mc_result error);
     void InitialPageFailed(mc_result error);
 };
