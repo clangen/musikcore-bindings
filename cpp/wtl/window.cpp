@@ -87,6 +87,12 @@ public:
         MESSAGE_HANDLER(WM_MOUSEMOVE, OnMove)
         MESSAGE_HANDLER(WM_LBUTTONUP, OnRelease)
         MESSAGE_HANDLER(WM_CAPTURECHANGED, OnLostCapture)
+        NOTIFY_HANDLER(Genres, LVN_BEGINDRAG, OnCategoryDrag)
+        NOTIFY_HANDLER(Genres, NM_DBLCLK, OnCategoryActivate)
+        NOTIFY_HANDLER(Artists, LVN_BEGINDRAG, OnCategoryDrag)
+        NOTIFY_HANDLER(Artists, NM_DBLCLK, OnCategoryActivate)
+        NOTIFY_HANDLER(Albums, LVN_BEGINDRAG, OnCategoryDrag)
+        NOTIFY_HANDLER(Albums, NM_DBLCLK, OnCategoryActivate)
         NOTIFY_HANDLER(Tracks, LVN_BEGINDRAG, OnTrackDrag)
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
         MESSAGE_HANDLER(WM_TIMER, OnTimer)
@@ -484,11 +490,11 @@ public:
             sidebar.ScreenToClient(&point);
             int row = SidebarRowAt(point);
             int index = PlaylistIndex(row);
-            if (index >= 0 && size_t(index) < playlists.size() && dragSelection.Accepts(playlists[index])) {
+            if (index >= 0 && size_t(index) < playlists.size() && (categoryTrackDrag ? CategoryDropCompatible(playlists[index]) : dragSelection.Accepts(playlists[index]))) {
                 target.playlistRow = row;
             }
         }
-        else if (child == trackList.control && dragSelection.ids.size() == 1 && (showQueue || selectedPlaylist)) {
+        else if (child == trackList.control && !categoryTrackDrag && dragSelection.ids.size() == 1 && (showQueue || selectedPlaylist)) {
             trackList.control.ScreenToClient(&point);
             LVHITTESTINFO hit {};
             hit.pt = point;
@@ -636,6 +642,100 @@ public:
         return selection;
     }
 
+    bool CategoryDropCompatible(const api::PlaylistEntry& target) const {
+        auto source = selectedSources[remote ? 1 : 0];
+        return !target.sourceId || (source && *target.sourceId == *source);
+    }
+
+    bool PrepareCategoryAction(LPNMHDR header, int row) {
+        if (!catalog || !musikcore || showQueue || selectedPlaylist || row < 0 || writePending) {
+            return false;
+        }
+        auto field = CategoryFor(header->idFrom);
+        if (row > 0 && !categories.Select(field, row)) {
+            return false;
+        }
+        categorySelectionChanges = {};
+        trackList.ResetLibrarySort();
+        RefreshCategories(true);
+        Refresh();
+        return true;
+    }
+
+    void QueryCategoryTracks(std::function<void(api::TrackResult)> complete) {
+        int length = search.GetWindowTextLength();
+        std::wstring value(length + 1, L'\0');
+        search.GetWindowText(value.data(), length + 1);
+        value.resize(length);
+        auto text = Utf8(value);
+        api::TrackSearch query;
+        query.filter.trackFilter = text;
+        query.filter.selections = categories.EffectiveSelections(categories.constraints);
+        query.order = trackList.order;
+        auto version = trackList.generation;
+        api::OpenTrackSearch(*musikcore, *catalog, query,
+            [this, version, complete = std::move(complete)](mc_result result, api::TrackResult tracks, std::string_view) {
+                if (closing || version != trackList.generation) return;
+                if (result != MC_OK) {
+                    Report(result);
+                    return;
+                }
+                complete(std::move(tracks));
+            });
+    }
+
+    void AppendCategoryTracks(const api::PlaylistEntry& playlist) {
+        if (!CategoryDropCompatible(playlist)) return;
+        QueryCategoryTracks([this, id = playlist.id](api::TrackResult tracks) {
+            if (writePending || tracks.Size() == 0) return;
+            std::vector<int64_t> ids;
+            ids.reserve(tracks.Size());
+            for (size_t row = 0; row < tracks.Size(); ++row) ids.push_back(tracks.Id(row));
+            try {
+                api::AppendPlaylist(*musikcore, *catalog, id, ids,
+                    [this](mc_result result, int64_t, std::string_view) {
+                        writePending = false;
+                        PlaylistWritten(result);
+                    });
+                writePending = true;
+            }
+            catch (const api::Error& error) {
+                Report(error.Result());
+            }
+        });
+    }
+
+    LRESULT OnCategoryDrag(int, LPNMHDR header, BOOL&) {
+        int row = reinterpret_cast<NMLISTVIEW*>(header)->iItem;
+        try {
+            if (PrepareCategoryAction(header, row)) {
+                categoryTrackDrag = true;
+                dragRow = row;
+                dragVersion = trackList.generation;
+                SetCapture();
+            }
+        }
+        catch (const api::Error& error) {
+            Report(error.Result());
+        }
+        return 0;
+    }
+
+    LRESULT OnCategoryActivate(int, LPNMHDR header, BOOL&) {
+        int row = reinterpret_cast<NMITEMACTIVATE*>(header)->iItem;
+        try {
+            if (PrepareCategoryAction(header, row)) {
+                QueryCategoryTracks([this](api::TrackResult tracks) {
+                    if (tracks.Size() && playback) Report(playback->Play(tracks, 0));
+                });
+            }
+        }
+        catch (const api::Error& error) {
+            Report(error.Result());
+        }
+        return 0;
+    }
+
     LRESULT OnTrackDrag(int, LPNMHDR header, BOOL&) {
         const int row = reinterpret_cast<NMLISTVIEW*>(header)->iItem;
         dragSelection = CollectSelection(row);
@@ -657,6 +757,7 @@ public:
         ShowDropTarget({});
         dragRow = -1;
         dragSelection = {};
+        categoryTrackDrag = false;
         if (draggingDivider || docking != DockPane::None) {
             dividerGuide.ShowWindow(SW_HIDE);
         }
@@ -1135,6 +1236,7 @@ public:
         const int from = dragRow;
         auto target = FindDropTarget({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         auto selection = std::move(dragSelection);
+        bool wasCategoryDrag = categoryTrackDrag;
         if (GetCapture() == m_hWnd) {
             ReleaseCapture();
         }
@@ -1146,7 +1248,12 @@ public:
             else if (target.playlistRow >= 0) {
                 int index = PlaylistIndex(target.playlistRow);
                 if (index >= 0) {
-                    AppendSelection(selection, playlists[index]);
+                    if (wasCategoryDrag) {
+                        AppendCategoryTracks(playlists[index]);
+                    }
+                    else {
+                        AppendSelection(selection, playlists[index]);
+                    }
                 }
             }
         }
@@ -3517,6 +3624,7 @@ private:
     std::optional<api::PlayQueue> visibleQueue;
     bool writePending = false;
     std::array<std::optional<int>, 3> categorySelectionChanges;
+    bool categoryTrackDrag = false;
     PlaylistSelection dragSelection;
     int draggingDivider = 0, dragRow = -1;
     static constexpr UINT DividerTimer = 6;
