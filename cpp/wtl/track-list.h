@@ -8,7 +8,7 @@ class TrackList {
 public:
     using SortedResult = std::function<void(std::vector<int64_t>)>;
     using ReportError = std::function<void(mc_result)>;
-    void ApplySort(musik::core::api::Context&, bool manual, SortedResult, ReportError);
+    void ApplySort(musik::core::api::Context&, bool manual, SortedResult, ReportError, std::function<void()>);
     size_t generation = 0;
     bool SelectSort(int column, bool manual);
     void ResetLibrarySort();
@@ -35,7 +35,7 @@ private:
     RECT Gutter() const;
     static LRESULT CALLBACK PaintInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     void ReadSortPage(musik::core::api::Context&, bool manual, size_t version, int column, bool descending,
-        TrackSortRows rows, SortedResult, ReportError);
+        TrackSortRows rows, SortedResult, ReportError, std::function<void()>);
     int previousWidth = 0;
     std::array<int, 7> proportions {}, appliedWidths {};
 };

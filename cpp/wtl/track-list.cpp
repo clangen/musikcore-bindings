@@ -236,7 +236,7 @@ void TrackList::Install(api::Context& context, api::TrackResult found, std::func
 }
 
 void TrackList::ReadSortPage(api::Context& context, bool manual, size_t version, int column, bool descending,
-    TrackSortRows rows, SortedResult done, ReportError report) {
+    TrackSortRows rows, SortedResult done, ReportError report, std::function<void()> complete) {
     if (rows.Size() == window->Result().Size()) {
         rows.Sort(column, descending);
         // Publishing a display permutation keeps duplicate queue entries independently editable.
@@ -250,6 +250,7 @@ void TrackList::ReadSortPage(api::Context& context, bool manual, size_t version,
         control.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
         control.Invalidate(FALSE);
         UpdateSortHeader(column, descending);
+        complete();
         return;
     }
     api::TrackRange range { rows.Size(), std::min<size_t>(512, window->Result().Size() - rows.Size()),
@@ -260,7 +261,7 @@ void TrackList::ReadSortPage(api::Context& context, bool manual, size_t version,
     }
     api::ReadTracks(context, window->Result(), range,
         [this, &context, version, column, descending, manual, rows = std::move(rows), done = std::move(done),
-            report = std::move(report)](mc_result result, api::TrackPage page, std::string_view) mutable {
+            report = std::move(report), complete = std::move(complete)](mc_result result, api::TrackPage page, std::string_view) mutable {
             if (version != generation) {
                 return;
             }
@@ -270,7 +271,7 @@ void TrackList::ReadSortPage(api::Context& context, bool manual, size_t version,
             }
             rows.Append(page, column);
             try {
-                ReadSortPage(context, manual, version, column, descending, std::move(rows), done, report);
+                ReadSortPage(context, manual, version, column, descending, std::move(rows), done, report, complete);
             }
             catch (const api::Error& e) {
                 report(e.Result());
@@ -278,15 +279,17 @@ void TrackList::ReadSortPage(api::Context& context, bool manual, size_t version,
         });
 }
 
-void TrackList::ApplySort(api::Context& context, bool manual, SortedResult done, ReportError report) {
+void TrackList::ApplySort(api::Context& context, bool manual, SortedResult done, ReportError report,
+    std::function<void()> complete) {
     int column = manual ? manualColumn : sortColumn;
     bool descending = manual ? manualDescending : reverseOrder;
     if (column >= 0 && (manual || column == 0) && window->Result().Size()) {
         UpdateSortHeader(-1, false);
-        ReadSortPage(context, manual, generation, column, descending, {}, std::move(done), std::move(report));
+        ReadSortPage(context, manual, generation, column, descending, {}, std::move(done), std::move(report), std::move(complete));
     }
     else {
         UpdateSortHeader(column, descending);
+        complete();
     }
 }
 

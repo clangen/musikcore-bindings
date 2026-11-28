@@ -11,6 +11,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 extern CAppModule _Module;
 namespace api = musik::core::api;
@@ -494,7 +495,7 @@ public:
                 target.playlistRow = row;
             }
         }
-        else if (child == trackList.control && !categoryTrackDrag && dragSelection.ids.size() == 1 && (showQueue || selectedPlaylist)) {
+        else if (child == trackList.control && !categoryTrackDrag && (selectedPlaylist || (showQueue && dragSelection.ids.size() == 1))) {
             trackList.control.ScreenToClient(&point);
             LVHITTESTINFO hit {};
             hit.pt = point;
@@ -739,6 +740,10 @@ public:
     LRESULT OnTrackDrag(int, LPNMHDR header, BOOL&) {
         const int row = reinterpret_cast<NMLISTVIEW*>(header)->iItem;
         dragSelection = CollectSelection(row);
+        draggedPlaylistRows.clear();
+        if (selectedPlaylist) {
+            for (int selected : SelectedTrackRows(row)) draggedPlaylistRows.push_back(trackList.SourceRow(selected));
+        }
         if (!dragSelection.ids.empty()) {
             dragRow = row;
             dragVersion = trackList.generation;
@@ -757,6 +762,7 @@ public:
         ShowDropTarget({});
         dragRow = -1;
         dragSelection = {};
+        draggedPlaylistRows.clear();
         categoryTrackDrag = false;
         if (draggingDivider || docking != DockPane::None) {
             dividerGuide.ShowWindow(SW_HIDE);
@@ -791,63 +797,57 @@ public:
         }
         return 0;
     }
-    void SavePlaylistRows(const std::vector<int64_t>& ids) {
-        api::SavePlaylist(*musikcore, *catalog, selectedPlaylist, "", ids,
-            [this](mc_result result, int64_t, std::string_view) {
+    void RemovePlaylistRows(int anchor) {
+        if (!selectedPlaylist || writePending) return;
+        std::vector<size_t> rows;
+        for (int row : SelectedTrackRows(anchor)) rows.push_back(trackList.SourceRow(row));
+        if (rows.empty()) return;
+        const auto playlist = selectedPlaylist;
+        const auto ticket = collectionTicket;
+        api::RemovePlaylistRows(*musikcore, *catalog, playlist, rows,
+            [this, playlist, ticket](mc_result result, int64_t, std::string_view) {
                 writePending = false;
+                if (result == MC_OK && ticket == collectionTicket && selectedPlaylist == playlist) {
+                    pendingPlaylistSelection = std::vector<int64_t> {};
+                    pendingSelectionPlaylist = playlist;
+                }
                 PlaylistWritten(result);
             });
         writePending = true;
     }
 
-    void RemovePlaylistRows(int anchor) {
-        if (!selectedPlaylist || writePending) {
-            return;
+    void MovePlaylistRows(const std::vector<size_t>& rows, size_t destination) {
+        if (!selectedPlaylist || writePending || rows.empty()) return;
+        std::vector<int64_t> entryIds;
+        entryIds.reserve(rows.size());
+        for (auto row : rows) {
+            entryIds.push_back(trackList.window->Result().PlaylistTrackId(row));
         }
-        const auto rows = SelectedTrackRows(anchor);
-        if (rows.empty()) {
-            return;
-        }
-        // Track IDs may repeat. Remove positions in the saved order, even in a sorted view.
-        const auto& tracks = trackList.window->Result();
-        std::vector<bool> removed(tracks.Size());
-        for (int row : rows) {
-            removed[trackList.SourceRow(row)] = true;
-        }
-        std::vector<int64_t> remaining;
-        remaining.reserve(tracks.Size() - rows.size());
-        for (size_t row = 0; row < tracks.Size(); ++row) {
-            if (!removed[row]) {
-                remaining.push_back(tracks.Id(row));
-            }
-        }
-        SavePlaylistRows(remaining);
+        const auto playlist = selectedPlaylist;
+        const auto ticket = collectionTicket;
+        api::MovePlaylistRows(*musikcore, *catalog, playlist, rows, destination,
+            [this, playlist, ticket, entryIds = std::move(entryIds)](mc_result result, int64_t, std::string_view) mutable {
+                writePending = false;
+                if (result == MC_OK && ticket == collectionTicket && selectedPlaylist == playlist) {
+                    pendingPlaylistSelection = std::move(entryIds);
+                    pendingSelectionPlaylist = playlist;
+                }
+                PlaylistWritten(result);
+            });
+        writePending = true;
     }
 
     void MoveRow(int from, int to) {
-        if (!trackList.window || writePending || from < 0 || (size_t) from >= trackList.window->Result().Size() ||
-            to < 0 || from == to)
-        {
-            return;
-        }
-        if ((size_t) to >= trackList.window->Result().Size()) {
-            return;
-        }
-        from = static_cast<int>(trackList.SourceRow(from));
-        to = static_cast<int>(trackList.SourceRow(to));
-        trackList.manualColumn = -1;
+        if (!trackList.window || writePending || from < 0 || to < 0 ||
+            size_t(from) >= trackList.window->Result().Size() ||
+            size_t(to) >= trackList.window->Result().Size() || from == to) return;
+        auto source = trackList.SourceRow(from);
+        auto target = trackList.SourceRow(to);
         if (showQueue && visibleQueue) {
-            Report(playback->Move(*visibleQueue, from, to));
+            Report(playback->Move(*visibleQueue, source, target));
         }
         else if (selectedPlaylist) {
-            std::vector<int64_t> ids;
-            for (size_t i = 0; i < trackList.window->Result().Size(); ++i) {
-                ids.push_back(trackList.window->Result().Id(i));
-            }
-            auto moved = ids[from];
-            ids.erase(ids.begin() + from);
-            ids.insert(ids.begin() + to, moved);
-            SavePlaylistRows(ids);
+            MovePlaylistRows({ source }, target + (target > source ? 1 : 0));
         }
     }
 
@@ -1236,6 +1236,7 @@ public:
         const int from = dragRow;
         auto target = FindDropTarget({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         auto selection = std::move(dragSelection);
+        auto movedRows = std::move(draggedPlaylistRows);
         bool wasCategoryDrag = categoryTrackDrag;
         if (GetCapture() == m_hWnd) {
             ReleaseCapture();
@@ -1243,7 +1244,13 @@ public:
         try {
             if (target.trackRow >= 0) {
                 int insert = target.trackRow + int(target.after);
-                MoveRow(from, insert - int(insert > from));
+                if (selectedPlaylist) {
+                    size_t gap = trackList.SourceRow(target.trackRow) + int(target.after);
+                    MovePlaylistRows(movedRows, gap);
+                }
+                else {
+                    MoveRow(from, insert - int(insert > from));
+                }
             }
             else if (target.playlistRow >= 0) {
                 int index = PlaylistIndex(target.playlistRow);
@@ -3551,6 +3558,8 @@ private:
     }
 
     void ClearDisplayedResult() {
+        pendingPlaylistSelection.reset();
+        pendingSelectionPlaylist = 0;
         pendingSourceRefresh = false;
         ++trackList.generation;
         ResetSummary();
@@ -3584,7 +3593,31 @@ private:
             },
             [this](mc_result error) {
                 Report(error);
-            });
+            },
+            [this] { RestorePlaylistSelection(); });
+    }
+
+    void RestorePlaylistSelection() {
+        if (!pendingPlaylistSelection || !trackList.window || selectedPlaylist != pendingSelectionPlaylist) return;
+        auto ids = std::move(*pendingPlaylistSelection);
+        pendingPlaylistSelection.reset();
+        pendingSelectionPlaylist = 0;
+        std::unordered_set<int64_t> selected(ids.begin(), ids.end());
+        trackList.control.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+        int first = -1;
+        for (size_t row = 0; row < trackList.window->Result().Size(); ++row) {
+            auto source = trackList.SourceRow(row);
+            auto id = trackList.window->Result().PlaylistTrackId(source);
+            if (id > 0 && selected.count(id)) {
+                trackList.control.SetItemState(static_cast<int>(row), LVIS_SELECTED, LVIS_SELECTED);
+                if (first < 0) first = static_cast<int>(row);
+            }
+        }
+        if (first >= 0) {
+            trackList.control.SetItemState(first, LVIS_FOCUSED, LVIS_FOCUSED);
+            trackList.control.SetSelectionMark(first);
+            trackList.control.EnsureVisible(first, FALSE);
+        }
     }
 
     void InstallResult(api::TrackResult found) {
@@ -3625,7 +3658,10 @@ private:
     bool writePending = false;
     std::array<std::optional<int>, 3> categorySelectionChanges;
     bool categoryTrackDrag = false;
+    std::optional<std::vector<int64_t>> pendingPlaylistSelection;
+    int64_t pendingSelectionPlaylist = 0;
     PlaylistSelection dragSelection;
+    std::vector<size_t> draggedPlaylistRows;
     int draggingDivider = 0, dragRow = -1;
     static constexpr UINT DividerTimer = 6;
     static constexpr UINT CategoryRetryTimer = 7;
