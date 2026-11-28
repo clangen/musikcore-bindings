@@ -12,7 +12,8 @@ void ResultSummary::Reset(api::Context& context) {
     if (pending) {
         context.Cancel(std::exchange(pending, 0));
     }
-    offset = seconds = bytes = 0;
+    offset = bytes = 0;
+    duration = {};
     haveSize = haveDuration = false;
 }
 
@@ -37,7 +38,7 @@ void ResultSummary::Read(api::Context& context, const api::TrackResult& result, 
                 auto track = page.Track(i);
                 if (auto duration = track.Duration()) {
                     haveDuration = true;
-                    seconds += duration->count();
+                    this->duration += *duration;
                 }
                 auto value = track.Value(MC_TRACK_FIELD_FILESIZE);
                 uint64_t size = 0;
@@ -54,7 +55,8 @@ void ResultSummary::Read(api::Context& context, const api::TrackResult& result, 
 
 std::wstring ResultSummary::Caption(size_t count) const {
     std::wstring text = L"song count: " + std::to_wstring(count);
-    if (haveDuration) {
+    if (haveDuration && duration.count() < static_cast<double>(UINT64_MAX)) {
+        const auto seconds = static_cast<uint64_t>(duration.count());
         const auto days = seconds / 86400;
         text += L"    running time: ";
         if (days >= 7) {

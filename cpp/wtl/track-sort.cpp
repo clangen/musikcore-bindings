@@ -25,7 +25,7 @@ void TrackSortRows::Append(const musik::core::api::TrackPage& page, int column) 
                 break;
             case 5:
                 if (auto time = track.Duration()) {
-                    row.number = time->count();
+                    row.duration = *time;
                 }
                 break;
             case 6:
@@ -41,6 +41,9 @@ void TrackSortRows::Sort(int column, bool descending) {
         if (column >= 1 && column <= 4) {
             int comparison = StrCmpLogicalW(a.text.c_str(), b.text.c_str());
             return descending ? comparison > 0 : comparison < 0;
+        }
+        if (column == 5) {
+            return descending ? a.duration > b.duration : a.duration < b.duration;
         }
         return descending ? a.number > b.number : a.number < b.number;
     });

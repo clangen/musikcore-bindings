@@ -180,8 +180,8 @@ std::wstring TrackList::CellText(int index, int column) const {
                 text = Wide(row->Genre());
                 break;
             case 5:
-                if (auto duration = row->Duration()) {
-                    auto seconds = duration->count();
+                if (auto duration = row->Duration(); duration && duration->count() < static_cast<double>(INT64_MAX)) {
+                    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(*duration).count();
                     wchar_t buffer[32];
                     swprintf_s(buffer, L"%lld:%02lld", seconds / 60, seconds % 60);
                     text = buffer;

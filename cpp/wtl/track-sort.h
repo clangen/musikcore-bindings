@@ -19,6 +19,7 @@ private:
         musik::core::api::TrackView track;
         std::wstring text;
         int64_t number;
+        std::chrono::duration<double> duration { -1 };
     };
     std::vector<Row> rows;
 };

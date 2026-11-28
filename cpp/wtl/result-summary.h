@@ -14,6 +14,7 @@ public:
 private:
     mc_request_id pending = 0;
     size_t revision = 0, offset = 0;
-    uint64_t seconds = 0, bytes = 0;
+    std::chrono::duration<double> duration {};
+    uint64_t bytes = 0;
     bool haveDuration = false, haveSize = false;
 };
