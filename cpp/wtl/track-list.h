@@ -14,6 +14,7 @@ public:
     void ResetLibrarySort();
     void InsertColumns();
     void FitColumns(int available);
+    void PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness) const;
     void Install(musik::core::api::Context&, musik::core::api::TrackResult, std::function<void(mc_result)>);
     mc_result LoadVisible();
     std::wstring CellText(int index, int column) const;
@@ -30,6 +31,8 @@ public:
     TrackSortRows sortedRows;
 
 private:
+    RECT Gutter() const;
+    static LRESULT CALLBACK PaintInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     void ReadSortPage(musik::core::api::Context&, bool manual, size_t version, int column, bool descending,
         TrackSortRows rows, SortedResult, ReportError);
     int previousWidth = 0;

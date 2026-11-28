@@ -20,6 +20,80 @@ void TrackList::InsertColumns() {
     for (int i = 0; i < std::size(columns); ++i) {
         control.InsertColumn(i, columns[i].label, LVCFMT_LEFT, columns[i].width);
     }
+    SetWindowSubclass(control, PaintInput, 1, reinterpret_cast<DWORD_PTR>(this));
+}
+
+RECT TrackList::Gutter() const {
+    RECT client {};
+    control.GetClientRect(&client);
+    auto header = control.GetHeader();
+    if (header.IsWindow() && header.IsWindowVisible()) {
+        RECT bounds {};
+        header.GetWindowRect(&bounds);
+        ::MapWindowPoints(nullptr, control, reinterpret_cast<POINT*>(&bounds), 2);
+        client.top = std::clamp(static_cast<int>(bounds.bottom), 0, static_cast<int>(client.bottom));
+    }
+    int edge = 0;
+    for (int i = 0; i < header.GetItemCount(); ++i) {
+        RECT column {};
+        if (header.GetItemRect(i, &column)) {
+            ::MapWindowPoints(header, control, reinterpret_cast<POINT*>(&column), 2);
+            edge = std::max(edge, static_cast<int>(column.right));
+        }
+    }
+    client.left = std::clamp(edge, 0, static_cast<int>(client.right));
+    return client;
+}
+
+LRESULT CALLBACK TrackList::PaintInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+    if (message == WM_PAINT) {
+        auto& self = *reinterpret_cast<TrackList*>(data);
+        RECT gutter = self.Gutter();
+        if (!IsRectEmpty(&gutter)) {
+            // Include the unoccupied strip in the listview's double-buffered paint.
+            InvalidateRect(window, &gutter, FALSE);
+        }
+    }
+    return DefSubclassProc(window, message, w, l);
+}
+
+void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness) const {
+    RECT gutter = Gutter();
+    if (IsRectEmpty(&gutter)) {
+        return;
+    }
+    const int saved = SaveDC(dc);
+    IntersectClipRect(dc, gutter.left, gutter.top, gutter.right, gutter.bottom);
+    const int first = std::max(0, control.GetTopIndex());
+    const int end = std::min(control.GetItemCount(), first + control.GetCountPerPage() + 1);
+    for (int row = first; row < end; ++row) {
+        RECT line {};
+        if (!control.GetItemRect(row, &line, LVIR_BOUNDS)) {
+            continue;
+        }
+        line.left = 0;
+        line.right = gutter.right;
+        const bool selected = (control.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+        SetDCBrushColor(dc, selected ? RGB(210, 207, 199) : row % 2 ? RGB(244, 244, 244) : RGB(255, 255, 255));
+        FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
+        if (selected && ::GetFocus() == control && control.GetItemState(row, LVIS_FOCUSED) &&
+            !(::SendMessageW(control, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+        {
+            DrawFocusRect(dc, &line);
+        }
+        if (row == dropRow) {
+            RECT marker = line;
+            if (dropAfter) {
+                marker.top = marker.bottom - markerThickness;
+            }
+            else {
+                marker.bottom = marker.top + markerThickness;
+            }
+            SetDCBrushColor(dc, RGB(20, 40, 84));
+            FillRect(dc, &marker, (HBRUSH) GetStockObject(DC_BRUSH));
+        }
+    }
+    RestoreDC(dc, saved);
 }
 
 void TrackList::FitColumns(int available) {

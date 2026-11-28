@@ -2855,7 +2855,11 @@ public:
     LRESULT OnStripe(int, LPNMHDR hdr, BOOL&) {
         auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(hdr);
         if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-            return CDRF_NOTIFYITEMDRAW;
+            return CDRF_NOTIFYITEMDRAW | (hdr->idFrom == Tracks ? CDRF_NOTIFYPOSTPAINT : 0);
+        }
+        if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT && hdr->idFrom == Tracks) {
+            trackList.PaintGutter(draw->nmcd.hdc, dropTrackRow, dropAfter, Scale(2));
+            return CDRF_DODEFAULT;
         }
         if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
             CListViewCtrl list(hdr->hwndFrom);
