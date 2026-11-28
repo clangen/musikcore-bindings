@@ -1,3 +1,4 @@
+#include "caption-theme.h"
 #include <windows.h>
 #include <musikcore/musikcore.hpp>
 #include <algorithm>
@@ -62,7 +63,7 @@ namespace {
         int count = int(std::min<size_t>(PageSize, c.fields.size() - c.first));
         for (int i = 0; i < count; ++i) {
             auto& f = c.fields[c.first + i];
-            int y = 28 + i * 19;
+            int y = 26 + i * 17;
             auto name = Wide(f.key);
             if (std::holds_alternative<bool>(f.value)) {
                 HWND box = Add(h, c, L"BUTTON", name, WS_TABSTOP | BS_AUTOCHECKBOX, Editor + i, 7, y, 316, 15);
@@ -88,7 +89,7 @@ namespace {
         if (!count) {
             Add(h, c, L"STATIC", L"No settings available.", 0, -1, 7, 29, 318, 13);
         }
-        int footer = 30 + std::max(1, count) * 19;
+        int footer = 28 + std::max(1, count) * 17;
         for (int id : { 2510, 2511 }) {
             HWND button = GetDlgItem(h, id);
             Place(h, button, id == 2510 ? 7 : 60, footer, 50, 16);
@@ -170,6 +171,7 @@ namespace {
         auto* c = reinterpret_cast<Configuration*>(GetWindowLongPtrW(h, DWLP_USER));
         try {
             if (msg == WM_INITDIALOG) {
+                ApplyCaptionTheme(h);
                 c = reinterpret_cast<Configuration*>(l);
                 SetWindowLongPtrW(h, DWLP_USER, l);
                 c->plugins = api::ListPlugins();

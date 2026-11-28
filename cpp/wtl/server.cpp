@@ -1,4 +1,5 @@
-﻿#include "server.h"
+#include "caption-theme.h"
+#include "server.h"
 namespace {
     std::wstring ReadText(HWND h, int id) {
         std::wstring text(GetWindowTextLengthW(GetDlgItem(h, id)) + 1, 0);
@@ -7,6 +8,7 @@ namespace {
     }
     INT_PTR CALLBACK Edit(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (msg == WM_INITDIALOG) {
+            ApplyCaptionTheme(h);
             auto& s = *reinterpret_cast<Server*>(l);
             SetDlgItemTextW(h, 2301, s.host.c_str());
             SetDlgItemTextW(h, 2302, s.password.c_str());

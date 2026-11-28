@@ -1,4 +1,5 @@
-﻿#include <windows.h>
+#include "caption-theme.h"
+#include <windows.h>
 #include <shlobj.h>
 #include <atlbase.h>
 #include <musikcore/indexer.hpp>
@@ -20,6 +21,7 @@ namespace {
         auto* f = reinterpret_cast<Folders*>(GetWindowLongPtr(h, DWLP_USER));
         try {
             if (msg == WM_INITDIALOG) {
+                ApplyCaptionTheme(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 Reload(h, *reinterpret_cast<Folders*>(l));
             }

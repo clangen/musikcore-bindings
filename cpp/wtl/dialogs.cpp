@@ -1,4 +1,5 @@
-﻿#include "dialogs.h"
+#include "caption-theme.h"
+#include "dialogs.h"
 #include "resources.h"
 #include "text.h"
 #include <commctrl.h>
@@ -9,6 +10,7 @@ namespace api = musik::core::api;
 namespace {
     INT_PTR CALLBACK NameProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (msg == WM_INITDIALOG) {
+            ApplyCaptionTheme(h);
             SetWindowLongPtr(h, DWLP_USER, l);
             SetDlgItemTextW(h, IDC_NAME, reinterpret_cast<std::wstring*>(l)->c_str());
             return TRUE;
@@ -63,6 +65,7 @@ namespace {
         try {
             mc_result result = MC_OK;
             if (msg == WM_INITDIALOG) {
+                ApplyCaptionTheme(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 a = reinterpret_cast<Audio*>(l);
 

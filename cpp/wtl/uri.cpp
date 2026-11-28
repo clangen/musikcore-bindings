@@ -1,4 +1,5 @@
-﻿#include <windows.h>
+#include "caption-theme.h"
+#include <windows.h>
 #include <commctrl.h>
 #include <filesystem>
 #include <musikcore/player.hpp>
@@ -48,6 +49,7 @@ namespace {
         auto* state = reinterpret_cast<PlayerDialog*>(GetWindowLongPtr(h, DWLP_USER));
         try {
             if (msg == WM_INITDIALOG) {
+                ApplyCaptionTheme(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 reinterpret_cast<PlayerDialog*>(l)->Init(h);
                 return TRUE;
