@@ -399,11 +399,13 @@ fn exercise(profile: &Path) {
     assert_eq!(first.entries.len(), 1);
     assert_eq!(first.total, 1);
     let mut filtered = query.clone();
+    filtered.anchor_key = Some(first.entries[0].key);
     filtered.name_filter = "no-category-has-this-name-49d641";
     let names = receive(&context, |done| library.get_related_categories(&context, &filtered, done))
         .unwrap();
     assert!(names.entries.is_empty());
     assert_eq!(names.total, 0);
+    assert_eq!(names.anchor_index, None);
 
     {
         query.anchor_key = Some(first.entries[0].key);

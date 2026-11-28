@@ -38,6 +38,7 @@ impl Fixture {
         std::fs::create_dir_all(&root).unwrap();
         let sql = "CREATE TABLE tracks(id INTEGER PRIMARY KEY,title TEXT,visible INTEGER,duration INTEGER,visual_artist_id INTEGER,album_id INTEGER,visual_genre_id INTEGER,disc INTEGER,track INTEGER);
             INSERT INTO tracks VALUES(1,'音楽 — Björk 🎵',1,2,1,1,1,1,1),(2,'Second',1,3,1,1,1,1,2),(3,'Hidden',0,4,1,1,1,1,3);
+            CREATE TABLE replay_gain(track_id INTEGER PRIMARY KEY,track_gain REAL,track_peak REAL,album_gain REAL,album_peak REAL);
             CREATE TABLE artists(id INTEGER PRIMARY KEY,name TEXT); INSERT INTO artists VALUES(1,'Artist');
             CREATE TABLE albums(id INTEGER PRIMARY KEY,name TEXT); INSERT INTO albums VALUES(1,'Album');
             CREATE TABLE genres(id INTEGER PRIMARY KEY,name TEXT); INSERT INTO genres VALUES(1,'Genre');
