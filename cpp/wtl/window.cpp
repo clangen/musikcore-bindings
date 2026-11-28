@@ -144,6 +144,9 @@ public:
         NOTIFY_HANDLER(Albums, LVN_ODSTATECHANGED, OnCategoryChanged)
         NOTIFY_HANDLER(Tracks, LVN_KEYDOWN, OnKeyDown)
         NOTIFY_HANDLER(Tracks, LVN_COLUMNCLICK, OnColumnClick)
+        NOTIFY_HANDLER(Artists, NM_CLICK, OnCategoryClick)
+        NOTIFY_HANDLER(Genres, NM_CLICK, OnCategoryClick)
+        NOTIFY_HANDLER(Albums, NM_CLICK, OnCategoryClick)
         NOTIFY_HANDLER(Artists, LVN_ITEMCHANGED, OnCategoryChanged)
         NOTIFY_HANDLER(Albums, LVN_ITEMCHANGED, OnCategoryChanged)
         NOTIFY_HANDLER(Genres, LVN_ITEMCHANGED, OnCategoryChanged)
@@ -1502,6 +1505,7 @@ public:
             searchVisible = true;
             PositionSearch();
             search.SetFocus();
+            sidebar.SetCurSel(-1);
             search.SetSelAll();
             return 0;
         }
@@ -2138,6 +2142,7 @@ public:
                 self.searchVisible = true;
                 self.PositionSearch();
                 self.search.SetFocus();
+                self.sidebar.SetCurSel(-1);
                 return 0;
             }
             if (!HIWORD(hit) && self.CanAddPlaylist(row) && self.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
@@ -2289,6 +2294,7 @@ public:
         if (message == WM_KILLFOCUS) {
             self.searchVisible = false;
             ::ShowWindow(hwnd, SW_HIDE);
+            self.RebuildSidebar();
             self.sidebar.Invalidate(FALSE);
         }
         return DefSubclassProc(hwnd, message, w, l);
@@ -2502,7 +2508,11 @@ public:
         add(L"Library", { -1, -1, true });
         add(L"All tracks", {});
         add(L"Now Playing", {});
-        add(L"Search...", {});
+        int searchLength = search.GetWindowTextLength();
+        std::wstring searchText(searchLength + 1, L'\0');
+        search.GetWindowText(searchText.data(), searchLength + 1);
+        searchText.resize(searchLength);
+        add(searchText.empty() ? L"Search..." : L"Search: " + searchText, {});
         add(L"Browse by source", { -1, -1, true });
         auto selectedSource = selectedSources[remote ? 1 : 0];
         for (size_t i = 0; i < sourceEntries.size(); ++i) {
@@ -2570,7 +2580,7 @@ public:
         for (size_t i = prefix; i < labels.size() - suffix; ++i) {
             sidebar.InsertString(static_cast<int>(i), labels[i].c_str());
         }
-        sidebar.SetCurSel(ActiveRow());
+        sidebar.SetCurSel(searchVisible && ::GetFocus() == search ? -1 : ActiveRow());
         if (top >= 0 && top < sidebar.GetCount()) {
             sidebar.SetTopIndex(top);
         }
@@ -2588,8 +2598,10 @@ public:
 
         int row = sidebar.GetCurSel();
         if (row == 3) {
-            sidebar.SetCurSel(ActiveRow());
+            searchVisible = true;
+            PositionSearch();
             search.SetFocus();
+            sidebar.SetCurSel(-1);
             return 0;
         }
         if (!catalog || row < 0 || size_t(row) >= sidebarRows.size() || IsSidebarHeading(row)) {
@@ -2893,7 +2905,7 @@ public:
             FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, RGB(22, 22, 22));
-            auto savedFont = SelectObject(dc, playing ? boldFont : regularFont);
+            auto savedFont = SelectObject(dc, (playing || (hdr->idFrom != Tracks && row == 0)) ? boldFont : regularFont);
             auto header = list.GetHeader();
             for (int column = 0; column < header.GetItemCount(); ++column) {
                 RECT cell {};
@@ -3083,6 +3095,15 @@ public:
         }
     }
 
+    LRESULT OnCategoryClick(int, LPNMHDR header, BOOL&) {
+        auto* click = reinterpret_cast<NMITEMACTIVATE*>(header);
+        if (click->iItem == 0 && search.GetWindowTextLength() > 0) {
+            search.SetWindowText(L"");
+            RebuildSidebar();
+        }
+        return 0;
+    }
+
     LRESULT OnCategoryChanged(int, LPNMHDR header, BOOL&) {
         if (categories.updatingCategories || showQueue || selectedPlaylist) {
             return 0;
@@ -3111,6 +3132,10 @@ public:
         auto field = static_cast<CategoryField>(value);
         auto row = std::exchange(categorySelectionChanges[static_cast<size_t>(field)], std::nullopt);
         if (row && !closing && !showQueue && !selectedPlaylist && categories.Select(field, *row)) {
+            if (*row == 0 && search.GetWindowTextLength() > 0) {
+                search.SetWindowText(L"");
+                RebuildSidebar();
+            }
             trackList.ResetLibrarySort();
             RefreshCategories(true);
             Refresh();
