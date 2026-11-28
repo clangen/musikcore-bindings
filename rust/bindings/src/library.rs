@@ -152,6 +152,9 @@ impl Sort {
     }
 }
 
+/// Maximum category selections across all fields in a library filter.
+pub const MAX_FILTER_SELECTIONS: usize = ffi::MC_LIBRARY_FILTER_MAX_SELECTIONS as usize;
+
 /// A shared set of constraints for category and track queries.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LibraryFilter<'a> {
@@ -248,6 +251,8 @@ fn native_filter(
 /// Browse category values present on tracks matching shared constraints.
 #[derive(Clone, Debug)]
 pub struct RelatedCategoriesQuery<'a> {
+    /// Optional substring to match names within this category pane.
+    pub name_filter: &'a str,
     /// Built-in category field to browse.
     pub field: TrackField<'a>,
     /// Shared track membership constraints.
@@ -264,6 +269,7 @@ impl<'a> RelatedCategoriesQuery<'a> {
     pub fn new(field: TrackField<'a>) -> Self {
         Self {
             field,
+            name_filter: "",
             filter: LibraryFilter::default(),
             anchor_key: None,
             offset: 0,
@@ -1056,6 +1062,7 @@ impl Library {
             anchor_key: query.anchor_key.as_ref().map_or(ptr::null(), |key| key as *const i64),
             offset: query.offset,
             limit: query.limit,
+            name_filter: text(query.name_filter)?,
         };
         context.submit("browse categories", done, |data, id| unsafe {
             ffi::mc_library_get_related_categories_async(

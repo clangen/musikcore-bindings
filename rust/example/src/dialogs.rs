@@ -14,11 +14,10 @@ pub enum Editor {
         draft: Server,
         identity: String,
     },
-    NewPlaylist(String),
-    Rename(i64, String),
     Delete(i64, String),
     AddToPlaylist {
-        track: i64,
+        tracks: Vec<i64>,
+        source: Option<i32>,
         selected: Option<i64>,
     },
     Folders {
@@ -200,15 +199,8 @@ impl Dialogs {
             self.source_revision = catalog.source_revision();
             /* playlist IDs are source-scoped. never confirm an old editor against
             a newly selected library after an asynchronous disconnect. */
-            if matches!(
-                self.open,
-                Some(
-                    Editor::NewPlaylist(_)
-                        | Editor::Rename(..)
-                        | Editor::Delete(..)
-                        | Editor::AddToPlaylist { .. }
-                )
-            ) || catalog.using_remote && matches!(self.open, Some(Editor::Folders { .. }))
+            if matches!(self.open, Some(Editor::Delete(..) | Editor::AddToPlaylist { .. }))
+                || catalog.using_remote && matches!(self.open, Some(Editor::Folders { .. }))
             {
                 self.open = None;
             }
@@ -220,8 +212,6 @@ impl Dialogs {
             Editor::Remote {
                 ..
             } => "Connect to a library",
-            Editor::NewPlaylist(_) => "New playlist",
-            Editor::Rename(..) => "Rename playlist",
             Editor::Delete(..) => "Delete playlist?",
             Editor::AddToPlaylist {
                 ..
@@ -324,22 +314,12 @@ impl Dialogs {
                                 }
                                 draft.reset_trust_if_identity_changed(identity);
                             }
-                            Editor::NewPlaylist(name) | Editor::Rename(_, name) => {
-                                ui.label("Name");
-                                let field = ui.add(
-                                    egui::TextEdit::singleline(name)
-                                        .hint_text("Playlist name")
-                                        .desired_width(f32::INFINITY),
-                                );
-                                if first {
-                                    field.request_focus();
-                                }
-                            }
                             Editor::Delete(_, name) => {
                                 ui.label(format!("Remove “{name}” from your library?"));
                             }
                             Editor::AddToPlaylist {
                                 selected,
+                                source,
                                 ..
                             } => {
                                 ui.label("Playlist");
@@ -347,7 +327,16 @@ impl Dialogs {
                                     ui.label("Create a playlist first.");
                                 } else {
                                     if selected.is_none() {
-                                        *selected = Some(catalog.browse.playlists[0].id.as_raw());
+                                        *selected = catalog
+                                            .browse
+                                            .playlists
+                                            .iter()
+                                            .find(|playlist| {
+                                                playlist.source.as_ref().is_none_or(|owner| {
+                                                    *source == Some(owner.as_raw())
+                                                })
+                                            })
+                                            .map(|playlist| playlist.id.as_raw());
                                     }
                                     egui::ComboBox::from_id_salt("playlist-target")
                                         .selected_text(selected.map_or_else(String::new, |id| {
@@ -355,10 +344,17 @@ impl Dialogs {
                                         }))
                                         .show_ui(ui, |ui| {
                                             for playlist in &catalog.browse.playlists {
-                                                ui.selectable_value(
-                                                    selected,
-                                                    Some(playlist.id.as_raw()),
-                                                    &playlist.name,
+                                                ui.add_enabled_ui(
+                                                    playlist.source.as_ref().is_none_or(|owner| {
+                                                        *source == Some(owner.as_raw())
+                                                    }),
+                                                    |ui| {
+                                                        ui.selectable_value(
+                                                            selected,
+                                                            Some(playlist.id.as_raw()),
+                                                            &playlist.name,
+                                                        );
+                                                    },
                                                 );
                                             }
                                         });
@@ -630,34 +626,6 @@ impl Dialogs {
                             }
                             close |= action(ui, "Cancel", false, true, pair);
                         }
-                        Editor::NewPlaylist(name) => {
-                            let enabled = !catalog.writing() && !name.trim().is_empty();
-                            if action(ui, "Create", true, enabled, pair) || enter && enabled {
-                                let result = catalog.create_playlist(
-                                    name.trim(),
-                                    &[],
-                                    &format!(
-                                        "Created {}. Drag a track onto it to add it.",
-                                        name.trim()
-                                    ),
-                                );
-                                match result {
-                                    Ok(()) => close = true,
-                                    Err(error) => self.status = Some(error),
-                                }
-                            }
-                            close |= action(ui, "Cancel", false, true, pair);
-                        }
-                        Editor::Rename(id, name) => {
-                            let enabled = !catalog.writing() && !name.trim().is_empty();
-                            if action(ui, "Save name", true, enabled, pair) || enter && enabled {
-                                match catalog.rename(*id, name.trim()) {
-                                    Ok(()) => close = true,
-                                    Err(error) => self.status = Some(error),
-                                }
-                            }
-                            close |= action(ui, "Cancel", false, true, pair);
-                        }
                         Editor::Delete(id, _) => {
                             let enabled = !catalog.writing();
                             if action(ui, "Delete", true, enabled, pair) || enter && enabled {
@@ -669,14 +637,15 @@ impl Dialogs {
                             close |= action(ui, "Cancel", false, true, pair);
                         }
                         Editor::AddToPlaylist {
-                            track,
+                            tracks,
                             selected,
+                            ..
                         } => {
                             let enabled = !catalog.writing() && selected.is_some();
                             if (action(ui, "Add", true, enabled, pair) || enter && enabled)
                                 && let Some(id) = selected
                             {
-                                match catalog.append(*id, *track) {
+                                match catalog.append_tracks(*id, tracks, true) {
                                     Ok(()) => close = true,
                                     Err(error) => self.status = Some(error),
                                 }

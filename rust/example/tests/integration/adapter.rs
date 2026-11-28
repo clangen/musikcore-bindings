@@ -76,6 +76,94 @@ pub(crate) fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         std::thread::park_timeout(Duration::from_millis(2));
     }
     println!("ok: index updates replace stale metadata without clearing visible rows");
+
+    /* hold an already delivered SDK completion before Catalog processes it.
+    a second keystroke edits the filter during its debounce interval. */
+    c.filter_category(1, "h".into());
+    c.refresh()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        c.core().dispatch().map_err(|e| e.to_string())?;
+        if c.requests.inbox.borrow().iter().any(|event| {
+            matches!(
+                event,
+                Event::Completion(Completion {
+                    kind: Kind::CategoryNames(1, _),
+                    ..
+                })
+            )
+        }) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("Category completion gate timed out.".into());
+        }
+        std::thread::park_timeout(Duration::from_millis(2));
+    }
+    c.filter_category(1, "he".into());
+    c.dispatch(ui)?;
+    assert_eq!(c.browse.categories[1].name_filter, "he");
+    assert_eq!(c.ids(), original, "retired work must not replace the visible tracks");
+    assert!(c.browse.categories[1].matching_keys.is_none());
+    println!("ok: typing invalidates a ready category completion before the debounce expires");
+
+    c.filter_category(1, "no-artist-matches-this-query".into());
+    assert!(
+        c.category_query().is_err(),
+        "an unresolved name filter must not become an unfiltered action"
+    );
+    c.refresh()?;
+    until(c, ui, |c| !c.browse.searching && !c.categories_loading())?;
+    assert_eq!(c.count(), 0);
+    let before = c.queue()?.ids().to_vec();
+    c.run_category(c.category_query()?, CategoryAction::Play)?;
+    assert_eq!(c.queue()?.ids(), before);
+    c.filter_category(1, String::new());
+    c.refresh()?;
+    until(c, ui, |c| !c.browse.searching && !c.categories_loading() && c.count() == 72)?;
+    println!("ok: pending and empty category filters never play an unconstrained selection");
+
+    let fixture = [original[0], original[1], original[0], original[2]];
+    c.create_playlist("Batch positions", &fixture, "")?;
+    until(c, ui, |c| {
+        !c.writing() && c.browse.playlists.iter().any(|p| p.name == "Batch positions")
+    })?;
+    let playlist =
+        c.browse.playlists.iter().find(|p| p.name == "Batch positions").unwrap().id.as_raw();
+    c.navigate(View::Playlist(playlist))?;
+    until(c, ui, |c| !c.browse.searching && c.count() == 4)?;
+    assert_eq!(c.reorder_rows(&[0, 2], 4)?, vec![2, 3]);
+    until(c, ui, |c| {
+        !c.writing()
+            && !c.browse.searching
+            && c.ids() == [original[1], original[2], original[0], original[0]]
+    })?;
+    c.remove_rows(&[1, 3])?;
+    until(c, ui, |c| !c.writing() && !c.browse.searching && c.ids() == [original[1], original[0]])?;
+    assert!(c.remove_rows(&[0, 0]).is_err());
+    c.delete(playlist)?;
+    until(c, ui, |c| {
+        !c.writing() && !c.browse.playlists.iter().any(|p| p.id.as_raw() == playlist)
+    })?;
+
+    let tracks = c.make_result(&fixture)?;
+    c.playback.borrow_mut().replace_queue(&tracks).map_err(|e| e.to_string())?;
+    c.navigate(View::Queue)?;
+    until(c, ui, |c| !c.browse.searching && c.count() == 4)?;
+    c.reorder_rows(&[0, 2], 4)?;
+    until(c, ui, |c| c.ids() == [original[1], original[2], original[0], original[0]])?;
+    c.reorder_rows(&[2, 3], 0)?;
+    until(c, ui, |c| c.ids() == [original[0], original[0], original[1], original[2]])?;
+    c.reorder_rows(&[0, 1], 4)?;
+    until(c, ui, |c| c.ids() == [original[1], original[2], original[0], original[0]])?;
+    c.remove_rows(&[1, 3])?;
+    until(c, ui, |c| c.ids() == [original[1], original[0]])?;
+    c.playback.borrow_mut().clear_queue().map_err(|e| e.to_string())?;
+    c.navigate(View::Library)?;
+    until(c, ui, |c| !c.browse.searching && !c.categories_loading() && c.count() == 72)?;
+    println!(
+        "ok: batch playlist and queue edits preserve duplicate positions and reject invalid selections"
+    );
     Ok(())
 }
 

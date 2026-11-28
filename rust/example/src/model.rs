@@ -1,7 +1,7 @@
 /* frontend state shared by the renderer and SDK adapter. identities include the
 source revision because track and category IDs only make sense in one library. */
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     time::{Duration, Instant},
 };
 
@@ -73,15 +73,79 @@ impl Column {
     }
 }
 
+/* positions distinguish duplicate playlist entries. the anchor stays fixed
+while Shift extends a range; focus is the row operated on by Enter/arrows. */
+#[derive(Clone, Debug, Default)]
+pub struct RowSelection {
+    pub rows: BTreeSet<usize>,
+    pub focus: Option<usize>,
+    anchor: Option<usize>,
+}
+impl RowSelection {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub fn select(&mut self, row: usize, extend: bool, toggle: bool) {
+        if extend {
+            let anchor = self.anchor.unwrap_or(row);
+            if !toggle {
+                self.rows.clear();
+            }
+            self.rows.extend(anchor.min(row)..=anchor.max(row));
+            self.anchor = Some(anchor);
+        } else {
+            if !toggle {
+                self.rows.clear();
+            }
+            if !toggle || !self.rows.remove(&row) {
+                self.rows.insert(row);
+            }
+            self.anchor = Some(row);
+        }
+        self.focus = Some(row);
+    }
+    pub fn all(&mut self, count: usize) {
+        self.rows = (0..count).collect();
+        self.focus = count.checked_sub(1);
+        self.anchor = (count > 0).then_some(0);
+    }
+}
+
+/* remove and move by position so equal track IDs remain separate entries. */
+pub fn move_rows<T: Clone>(
+    values: &mut Vec<T>,
+    rows: &[usize],
+    insertion: usize,
+) -> Option<Vec<usize>> {
+    if rows.is_empty()
+        || rows.windows(2).any(|pair| pair[0] >= pair[1])
+        || rows.last().is_some_and(|row| *row >= values.len())
+        || insertion > values.len()
+    {
+        return None;
+    }
+    let selected: Vec<_> = rows.iter().map(|row| values[*row].clone()).collect();
+    let target = insertion - rows.iter().filter(|row| **row < insertion).count();
+    for row in rows.iter().rev() {
+        values.remove(*row);
+    }
+    let result = (target..target + selected.len()).collect();
+    values.splice(target..target, selected);
+    Some(result)
+}
+
 #[derive(Default)]
 pub struct Category {
     pub choices: Vec<Choice>,
-    pub selected: Option<Choice>,
+    pub selected: Vec<Choice>,
+    pub name_filter: String,
+    pub matching_keys: Option<Vec<i64>>,
+    pub anchor: Option<i64>,
     pub total: usize,
     pub next_offset: usize,
     pub page_failed: bool,
     pub failed_offset: usize,
-    pub(crate) pinned: bool,
+    pub(crate) pinned: HashSet<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -93,15 +157,43 @@ pub enum CategoryPageUpdate {
 
 impl Category {
     pub fn replace(&mut self, mut values: Vec<Choice>) {
-        /* keep the active filter understandable even when it has no matches. */
-        self.pinned = false;
-        if let Some(selected) = &self.selected
-            && !values.iter().any(|value| value.id == selected.id)
-        {
-            values.insert(0, selected.clone());
-            self.pinned = true;
-        }
+        let missing: Vec<_> = self
+            .selected
+            .iter()
+            .filter(|choice| !values.iter().any(|value| value.id == choice.id))
+            .cloned()
+            .collect();
+        self.pinned = missing.iter().map(|choice| choice.id).collect();
+        values.splice(0..0, missing);
         self.choices = values;
+    }
+
+    pub fn select(&mut self, choice: Choice, extend: bool, toggle: bool) {
+        let mut selection = RowSelection::default();
+        selection.rows = self
+            .choices
+            .iter()
+            .enumerate()
+            .filter_map(|(row, entry)| {
+                self.selected.iter().any(|c| c.id == entry.id).then_some(row)
+            })
+            .collect();
+        selection.anchor = self.anchor.and_then(|id| self.choices.iter().position(|c| c.id == id));
+        if let Some(row) = self.choices.iter().position(|c| c.id == choice.id) {
+            selection.select(row, extend, toggle);
+            self.selected = selection.rows.iter().map(|row| self.choices[*row].clone()).collect();
+            self.anchor = selection.anchor.map(|row| self.choices[row].id);
+        }
+    }
+    pub fn active(&self) -> bool {
+        !self.selected.is_empty() || !self.name_filter.is_empty()
+    }
+    pub fn keys(&self) -> Vec<i64> {
+        if self.selected.is_empty() {
+            self.matching_keys.clone().unwrap_or_default()
+        } else {
+            self.selected.iter().map(|choice| choice.id).collect()
+        }
     }
 
     pub fn apply_page(
@@ -125,26 +217,17 @@ impl Category {
         if offset == 0 {
             self.replace(values);
         } else {
-            let pinned = self.pinned
-                && self
-                    .choices
-                    .first()
-                    .zip(self.selected.as_ref())
-                    .is_some_and(|(first, selected)| first.id == selected.id);
-            let pin_is_in_page = pinned
-                && values.iter().any(|value| {
-                    self.selected.as_ref().is_some_and(|selected| selected.id == value.id)
-                });
-            let start = usize::from(pinned);
-            let existing: HashSet<_> =
-                self.choices[start..].iter().map(|choice| choice.id).collect();
-            if values.iter().any(|value| existing.contains(&value.id)) {
+            /* pinned selections are presentation rows, not part of page offsets.
+            merge by identity when a later page finally reaches them. */
+            if values.iter().any(|value| {
+                self.choices.iter().any(|c| c.id == value.id) && !self.pinned.contains(&value.id)
+            }) {
                 return CategoryPageUpdate::Changed;
             }
-            if pin_is_in_page {
-                self.choices.remove(0);
-                self.pinned = false;
+            for value in &values {
+                self.pinned.remove(&value.id);
             }
+            self.choices.retain(|c| !values.iter().any(|value| value.id == c.id));
             self.choices.append(&mut values);
         }
         self.total = total;

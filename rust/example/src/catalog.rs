@@ -21,10 +21,30 @@ type TrackPage = ::musikcore::TrackPage;
 type Queue = ::musikcore::PlayQueue;
 type Done<T> = Box<dyn FnOnce(::musikcore::Result<T>)>;
 
+/* an owned query captures a category drag's intent even if browsing changes. */
+#[derive(Clone)]
+pub struct CategoryQuery {
+    text: String,
+    selections: Vec<(usize, i64)>,
+    sort: ::musikcore::Sort,
+    descending: bool,
+    empty: bool,
+}
+#[derive(Clone)]
+pub enum CategoryAction {
+    Play,
+    Append(i64),
+    Queue(::musikcore::InsertPosition),
+}
+const CATEGORY_FIELDS: [::musikcore::TrackField<'static>; 3] =
+    [track_fields::GENRE, track_fields::ARTIST, track_fields::ALBUM];
+
 #[derive(Clone)]
 enum Kind {
     Search(usize),
     Category(usize, usize),
+    CategoryNames(usize, usize),
+    CategoryAction(CategoryAction, bool),
     Playlists,
     Sources,
     Page(usize),
@@ -287,12 +307,18 @@ impl Catalog {
             .active
             .iter()
             .filter(|(_, (_, kind))| {
-                matches!(kind, Kind::Search(_) | Kind::Category(..) | Kind::Page(_))
+                matches!(
+                    kind,
+                    Kind::Search(_) | Kind::Category(..) | Kind::CategoryNames(..) | Kind::Page(_)
+                )
             })
             .map(|(ticket, _)| *ticket)
             .collect();
         for ticket in obsolete {
-            if let Some((id, _)) = self.requests.active.remove(&ticket) {
+            if let Some((id, kind)) = self.requests.active.remove(&ticket) {
+                if let Kind::CategoryNames(field, _) = kind {
+                    self.browse.categories[field].matching_keys = None;
+                }
                 let _ = id.cancel();
             }
         }
@@ -314,29 +340,126 @@ impl Catalog {
     /* choices form a chain: replacing an earlier choice retires its descendants,
     while choosing any All entry starts over, including the text search. */
     pub fn select_category(&mut self, field: usize, choice: Option<Choice>) {
+        self.select_category_with_modifiers(field, choice, false, false);
+    }
+    pub fn select_category_with_modifiers(
+        &mut self,
+        field: usize,
+        choice: Option<Choice>,
+        extend: bool,
+        toggle: bool,
+    ) {
         let Some(choice) = choice else {
             self.browse.category_order.clear();
             for category in &mut self.browse.categories {
-                category.selected = None;
+                category.selected.clear();
+                category.name_filter.clear();
+                category.matching_keys = None;
+                category.anchor = None;
             }
             self.browse.filter.clear();
             return;
         };
-        if self.browse.categories[field].selected.as_ref() == Some(&choice) {
+        if !extend && !toggle && self.browse.categories[field].selected == vec![choice.clone()] {
             return;
         }
-        let position = self
-            .browse
-            .category_order
-            .iter()
-            .position(|i| *i == field)
-            .unwrap_or(self.browse.category_order.len());
-        for descendant in self.browse.category_order.drain(position..) {
-            self.browse.categories[descendant].selected = None;
+        self.retire_category_descendants(field);
+        self.browse.categories[field].select(choice, extend, toggle);
+        if self.browse.categories[field].active() {
+            self.browse.category_order.push(field);
         }
-        self.browse.categories[field].selected = Some(choice);
-        self.browse.category_order.push(field);
     }
+    fn retire_category_descendants(&mut self, field: usize) {
+        let position = self.category_rank(field).unwrap_or(self.browse.category_order.len());
+        for descendant in self.browse.category_order.drain(position..) {
+            if descendant != field {
+                self.browse.categories[descendant].selected.clear();
+                self.browse.categories[descendant].name_filter.clear();
+                self.browse.categories[descendant].matching_keys = None;
+            }
+        }
+    }
+    pub fn filter_category(&mut self, field: usize, text: String) {
+        /* another keystroke can arrive after an old completion is queued but
+        before the debounce starts its replacement. retire that work before
+        clearing the filter state it would otherwise try to update. */
+        self.cancel_query();
+        self.retire_category_descendants(field);
+        let category = &mut self.browse.categories[field];
+        category.selected.clear();
+        category.name_filter = text;
+        category.matching_keys = None;
+        if category.active() {
+            self.browse.category_order.push(field);
+        }
+    }
+    fn selections(&self, fields: &[usize]) -> Vec<(usize, i64)> {
+        fields
+            .iter()
+            .flat_map(|field| {
+                self.browse.categories[*field].keys().into_iter().map(move |key| (*field, key))
+            })
+            .collect()
+    }
+    fn category_matches_nothing(&self) -> bool {
+        self.browse.categories.iter().any(|category| {
+            !category.name_filter.is_empty()
+                && category.selected.is_empty()
+                && category.matching_keys.as_ref().is_some_and(Vec::is_empty)
+        })
+    }
+    pub fn category_query(&self) -> Result<CategoryQuery> {
+        if self
+            .browse
+            .categories
+            .iter()
+            .any(|category| !category.name_filter.is_empty() && category.matching_keys.is_none())
+            || self
+                .requests
+                .active
+                .values()
+                .any(|(_, kind)| matches!(kind, Kind::CategoryNames(..)))
+        {
+            return Err("Wait for the category filter to finish.".into());
+        }
+        Ok(CategoryQuery {
+            text: self.browse.filter.clone(),
+            selections: self.selections(&[0, 1, 2]),
+            sort: self.browse.order,
+            descending: self.browse.descending,
+            empty: self.category_matches_nothing(),
+        })
+    }
+    pub fn run_category(&mut self, query: CategoryQuery, action: CategoryAction) -> Result<()> {
+        if query.empty {
+            return Ok(());
+        }
+        let selections: Vec<_> = query
+            .selections
+            .iter()
+            .map(|(field, key)| ::musikcore::CategorySelection::new(CATEGORY_FIELDS[*field], *key))
+            .collect();
+        self.request(
+            Kind::CategoryAction(action, query.descending),
+            |c, done| {
+                c.library().search(
+                    c.core(),
+                    ::musikcore::Search {
+                        filter: ::musikcore::LibraryFilter {
+                            track_filter: &query.text,
+                            selections: &selections,
+                            ..Default::default()
+                        },
+                        sort: query.sort,
+                    },
+                    done,
+                )
+            },
+            Payload::Tracks,
+        )?;
+        Ok(())
+    }
+
     pub fn category_rank(&self, field: usize) -> Option<usize> {
         self.browse.category_order.iter().position(|i| *i == field)
     }
@@ -347,15 +470,38 @@ impl Catalog {
             [..self.category_rank(field).unwrap_or(self.browse.category_order.len())]
     }
     pub fn refresh(&mut self) -> Result<()> {
-        self.browse.category_order.retain(|i| self.browse.categories[*i].selected.is_some());
+        self.browse.category_order.retain(|i| self.browse.categories[*i].active());
         for i in 0..self.browse.categories.len() {
-            if self.browse.categories[i].selected.is_some()
-                && !self.browse.category_order.contains(&i)
-            {
+            if self.browse.categories[i].active() && !self.browse.category_order.contains(&i) {
                 self.browse.category_order.push(i);
             }
         }
         self.cancel_query();
+        if self.browse.page == View::Library {
+            let unresolved: Vec<_> = (0..3)
+                .filter(|i| {
+                    !self.browse.categories[*i].name_filter.is_empty()
+                        && self.browse.categories[*i].matching_keys.is_none()
+                })
+                .collect();
+            if !unresolved.is_empty() {
+                self.browse.searching = true;
+                for field in unresolved {
+                    self.browse.categories[field].matching_keys = Some(Vec::new());
+                    self.request_category_names(field, 0)?;
+                }
+                return Ok(());
+            }
+        }
+        if self.browse.page == View::Library && self.category_matches_nothing() {
+            let empty = self.make_result(&[])?;
+            self.adopt(empty);
+            for category in &mut self.browse.categories {
+                category.apply_page(0, 0, Vec::new());
+            }
+            self.browse.searching = false;
+            return Ok(());
+        }
         match self.browse.page {
             View::Queue => {
                 self.browse.searching = false;
@@ -374,17 +520,13 @@ impl Catalog {
             View::Library => {
                 self.browse.searching = true;
                 let text = self.browse.filter.trim().to_owned();
-                let fields = [track_fields::GENRE, track_fields::ARTIST, track_fields::ALBUM];
-                let selections = self
-                    .browse
-                    .categories
+                let keys = self.selections(&[0, 1, 2]);
+                let selections: Vec<_> = keys
                     .iter()
-                    .enumerate()
-                    .filter_map(|(index, category)| {
-                        category.selected.as_ref().map(|choice| (fields[index], choice.id))
+                    .map(|(field, key)| {
+                        ::musikcore::CategorySelection::new(CATEGORY_FIELDS[*field], *key)
                     })
-                    .map(|(field, id)| ::musikcore::CategorySelection::new(field, id))
-                    .collect::<Vec<_>>();
+                    .collect();
                 self.requests.parts.insert(0, None);
                 self.request(
                     Kind::Search(0),
@@ -412,30 +554,38 @@ impl Catalog {
         Ok(())
     }
 
+    fn request_category_names(&mut self, field: usize, offset: usize) -> Result<()> {
+        self.request(
+            Kind::CategoryNames(field, offset),
+            |c, done| {
+                let mut query = ::musikcore::CategoryNameQuery::new(CATEGORY_FIELDS[field]);
+                query.name_filter = &c.browse.categories[field].name_filter;
+                query.offset = offset;
+                query.limit = 1000;
+                c.library().filter_categories_by_name(c.core(), &query, done)
+            },
+            Payload::Choices,
+        )?;
+        Ok(())
+    }
     fn request_category_page(&mut self, field: usize, offset: usize) -> Result<()> {
-        let fields = [track_fields::GENRE, track_fields::ARTIST, track_fields::ALBUM];
-        let text = self.browse.filter.trim().to_owned();
-        let selections = self
-            .category_predecessors(field)
+        let keys = self.selections(self.category_predecessors(field));
+        let selections: Vec<_> = keys
             .iter()
-            .filter_map(|index| {
-                self.browse.categories[*index]
-                    .selected
-                    .as_ref()
-                    .map(|choice| (fields[*index], choice.id))
-            })
-            .map(|(field, id)| ::musikcore::CategorySelection::new(field, id))
-            .collect::<Vec<_>>();
-        let anchor = self.browse.categories[field].selected.as_ref().map(|choice| choice.id);
+            .map(|(field, key)| ::musikcore::CategorySelection::new(CATEGORY_FIELDS[*field], *key))
+            .collect();
+        let text = self.browse.filter.trim().to_owned();
+        let anchor = self.browse.categories[field].selected.first().map(|choice| choice.id);
         self.request(
             Kind::Category(field, offset),
             |catalog, done| {
-                let mut query = ::musikcore::RelatedCategoriesQuery::new(fields[field]);
+                let mut query = ::musikcore::RelatedCategoriesQuery::new(CATEGORY_FIELDS[field]);
                 query.filter = ::musikcore::LibraryFilter {
                     track_filter: &text,
                     selections: &selections,
                     ..Default::default()
                 };
+                query.name_filter = &catalog.browse.categories[field].name_filter;
                 query.anchor_key = anchor;
                 query.offset = offset;
                 catalog.library().get_related_categories(catalog.core(), &query, done)
@@ -798,8 +948,13 @@ impl Catalog {
                     if c.source != self.requests.source_revision {
                         continue;
                     }
-                    if matches!(c.kind, Kind::Search(_) | Kind::Category(..) | Kind::Page(_))
-                        && c.query != self.requests.generation
+                    if matches!(
+                        c.kind,
+                        Kind::Search(_)
+                            | Kind::Category(..)
+                            | Kind::CategoryNames(..)
+                            | Kind::Page(_)
+                    ) && c.query != self.requests.generation
                     {
                         continue;
                     }
@@ -819,6 +974,11 @@ impl Catalog {
                                 Kind::Page(offset) => {
                                     self.window.pending_pages.remove(&offset);
                                     self.window.failed_pages.insert(offset);
+                                }
+                                Kind::CategoryNames(field, _) => {
+                                    self.browse.categories[field].matching_keys = None;
+                                    self.cancel_query();
+                                    self.browse.searching = false;
                                 }
                                 Kind::Search(_) => {
                                     self.cancel_query();
@@ -848,6 +1008,54 @@ impl Catalog {
                             if let Some(slot) = self.requests.parts.get_mut(&part) {
                                 *slot = Some(tracks.ids().collect());
                                 self.finish_search()?;
+                            }
+                        }
+                        (Kind::CategoryNames(field, offset), Payload::Choices(page)) => {
+                            if page.total > ::musikcore::MAX_FILTER_SELECTIONS
+                                || (page.entries.is_empty() && offset < page.total)
+                            {
+                                self.browse.categories[field].matching_keys = None;
+                                self.cancel_query();
+                                self.browse.searching = false;
+                                self.report("Category filter returned too many matches or changed. Refine the filter and try again.", true, false);
+                                continue;
+                            }
+                            let next = offset + page.entries.len();
+                            let keys = self.browse.categories[field]
+                                .matching_keys
+                                .as_mut()
+                                .expect("pending category filter");
+                            keys.extend(page.entries.iter().map(|entry| entry.key));
+                            if next < page.total {
+                                self.request_category_names(field, next)?;
+                            } else if !self
+                                .requests
+                                .active
+                                .values()
+                                .any(|(_, kind)| matches!(kind, Kind::CategoryNames(..)))
+                            {
+                                self.refresh()?;
+                            }
+                        }
+                        (Kind::CategoryAction(action, descending), Payload::Tracks(tracks)) => {
+                            let mut ids: Vec<_> = tracks.ids().collect();
+                            if descending {
+                                ids.reverse();
+                            }
+                            if !ids.is_empty() {
+                                let result = match action {
+                                    CategoryAction::Play => {
+                                        let result = self.make_result(&ids)?;
+                                        self.play_result(&result)
+                                    }
+                                    CategoryAction::Queue(position) => {
+                                        self.queue_ids(&ids, position)
+                                    }
+                                    CategoryAction::Append(playlist) => {
+                                        self.append_tracks(playlist, &ids, false)
+                                    }
+                                };
+                                self.action(result);
                             }
                         }
                         (Kind::Category(index, offset), Payload::Choices(page)) => {
@@ -1143,41 +1351,97 @@ impl Catalog {
         Ok(())
     }
 
-    pub fn play_next(&mut self, row: usize) -> Result<()> {
-        let track = self
-            .window
-            .tracks
-            .as_ref()
-            .ok_or("No track result")?
-            .track(row)
-            .map_err(|e| e.to_string())?;
-        self.playback
-            .borrow_mut()
-            .use_track(&track, ::musikcore::TrackAction::PlayNext)
-            .map_err(|e| e.to_string())?;
+    fn play_result(&mut self, tracks: &Tracks) -> Result<()> {
+        self.playback.borrow_mut().play(tracks, 0).map_err(|e| e.to_string())?;
         self.playback_key = Some(self.selected_key());
         Ok(())
     }
-
-    pub fn reorder(&mut self, from: usize, to: usize) -> Result<()> {
-        if from >= self.count() || to >= self.count() || from == to {
-            return Ok(());
-        }
+    pub fn play_ids(&mut self, ids: &[i64]) -> Result<()> {
+        let tracks = self.make_result(ids)?;
+        self.play_result(&tracks)
+    }
+    pub fn queue_ids(&mut self, ids: &[i64], position: ::musikcore::InsertPosition) -> Result<()> {
+        let result = self.make_result(ids)?;
+        self.playback.borrow_mut().insert(&result, position).map_err(|e| e.to_string())?;
+        self.playback_key = Some(self.selected_key());
+        Ok(())
+    }
+    pub fn remove_rows(&mut self, rows: &[usize]) -> Result<()> {
+        self.validate_rows(rows)?;
         match self.browse.page {
             View::Queue => {
                 let queue = self.queue()?;
                 self.validate_queue(&queue)?;
-                self.playback.borrow_mut().move_row(&queue, from, to).map_err(|e| e.to_string())?;
-                self.cancel_query();
-                self.refresh_queue()
+                /* each removal changes the queue revision. refresh the snapshot
+                for the next position; remove backwards to keep positions valid. */
+                for row in rows.iter().rev() {
+                    let queue = self.queue()?;
+                    self.playback
+                        .borrow_mut()
+                        .remove_row(&queue, *row)
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(())
             }
             View::Playlist(id) => {
                 let mut ids = self.window.ids.clone();
-                model::move_row(&mut ids, from, to);
-                self.edit_playlist(id, ids, "")
+                for row in rows.iter().rev() {
+                    ids.remove(*row);
+                }
+                self.edit_playlist(id, ids, "Tracks removed.")
             }
-            _ => Err("Only queues and playlists can be reordered.".into()),
+            _ => Ok(()),
         }
+    }
+    fn validate_rows(&self, rows: &[usize]) -> Result<()> {
+        if rows.is_empty()
+            || rows.windows(2).any(|pair| pair[0] >= pair[1])
+            || rows.last().is_some_and(|row| *row >= self.count())
+        {
+            return Err("The track selection changed. Select the tracks again.".into());
+        }
+        Ok(())
+    }
+    pub fn reorder_rows(&mut self, rows: &[usize], insertion: usize) -> Result<Vec<usize>> {
+        self.validate_rows(rows)?;
+        let mut ids = self.window.ids.clone();
+        let positions =
+            model::move_rows(&mut ids, rows, insertion).ok_or("Invalid drop position")?;
+        match self.browse.page {
+            View::Playlist(id) => self.edit_playlist(id, ids, "")?,
+            View::Queue => {
+                let queue = self.queue()?;
+                self.validate_queue(&queue)?;
+                let mut current: Vec<_> = (0..self.count()).collect();
+                let mut moves: Vec<_> =
+                    rows.iter().copied().zip(positions.iter().copied()).collect();
+                /* move the trailing selected row first when shifting right,
+                so later moves cannot displace a row already put in its slot. */
+                if positions[0] >= rows[0] {
+                    moves.reverse();
+                }
+                for (original, target) in moves {
+                    let from =
+                        current.iter().position(|row| *row == original).expect("selected row");
+                    if from != target {
+                        let queue = self.queue()?;
+                        self.playback
+                            .borrow_mut()
+                            .move_row(&queue, from, target)
+                            .map_err(|e| e.to_string())?;
+                        model::move_row(&mut current, from, target);
+                    }
+                }
+                self.cancel_query();
+                self.refresh_queue()?;
+            }
+            _ => return Err("Only queues and playlists can be reordered.".into()),
+        }
+        Ok(positions)
+    }
+    #[cfg(feature = "checks")]
+    pub fn reorder(&mut self, from: usize, to: usize) -> Result<()> {
+        self.reorder_rows(&[from], to + usize::from(to > from)).map(|_| ())
     }
     pub fn writing(&self) -> bool {
         self.requests
@@ -1256,32 +1520,27 @@ impl Catalog {
         )?;
         Ok(())
     }
-    pub fn append(&mut self, playlist: i64, track: i64) -> Result<()> {
+    pub fn append_tracks(&mut self, playlist: i64, ids: &[i64], notify: bool) -> Result<()> {
         if self.writing() {
             return Err("Wait for the current playlist edit to finish.".into());
         }
-        self.append_to(playlist, track, true)
-    }
-    pub fn append_from_drop(&mut self, playlist: i64, track: i64) -> Result<()> {
-        if self.writing() {
-            return Err("Wait for the current playlist edit to finish.".into());
-        }
-        self.append_to(playlist, track, false)
-    }
-    fn append_to(&mut self, playlist: i64, track: i64, notify: bool) -> Result<()> {
         let message = if notify {
             format!("Added to {}.", self.playlist_name(playlist))
         } else {
             String::new()
         };
         let playlist = self.playlist_id(playlist)?;
-        let tracks = self.track_ids_for_edit(&[track])?;
+        let tracks = self.track_ids_for_edit(ids)?;
         self.request(
             Kind::Write(message),
             |c, done| c.library().append_playlist(c.core(), &playlist, &tracks, done),
             |_| Payload::Written,
         )?;
         Ok(())
+    }
+    #[cfg(feature = "checks")]
+    pub fn append(&mut self, playlist: i64, track: i64) -> Result<()> {
+        self.append_tracks(playlist, &[track], true)
     }
     pub fn rename(&mut self, playlist: i64, name: &str) -> Result<()> {
         if self.writing() {
@@ -1307,22 +1566,9 @@ impl Catalog {
         )?;
         Ok(())
     }
+    #[cfg(feature = "checks")]
     pub fn remove(&mut self, row: usize) -> Result<()> {
-        match self.browse.page {
-            View::Queue => {
-                let queue = self.queue()?;
-                self.validate_queue(&queue)?;
-                self.playback.borrow_mut().remove_row(&queue, row).map_err(|e| e.to_string())
-            }
-            View::Playlist(id) => {
-                let mut ids = self.window.ids.clone();
-                if row < ids.len() {
-                    ids.remove(row);
-                }
-                self.edit_playlist(id, ids, "Track removed.")
-            }
-            _ => Ok(()),
-        }
+        self.remove_rows(&[row])
     }
     pub fn control(&self, command: ::musikcore::PlaybackCommand) -> Result<()> {
         self.playback.borrow_mut().control(command).map_err(|e| e.to_string())

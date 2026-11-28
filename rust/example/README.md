@@ -93,8 +93,11 @@ default.
   Green, yellow, and red panel borders mark the first, second, and third choice.
   Any **All …** entry resets every category and clears search to show all tracks.
   Clearing search by itself keeps the selected categories.
-- Click selects a track. Double click or Enter plays it. Arrow keys navigate
-  the focused track list. Command/Ctrl+F focuses search.
+- Click selects a track. Shift selects a range; Command/Ctrl toggles individual
+  rows, and Command/Ctrl+A selects all tracks. Playlist and queue actions apply
+  to the selection in displayed order, including duplicate track entries.
+  Double click or Enter plays the focused track. Arrow keys navigate the
+  focused track list; Shift extends the selection. Command/Ctrl+F focuses search.
   Global media controls continue to work while the window is minimized or hidden.
 - Command/Ctrl+Plus (or Equals) and Minus scale the whole interface;
   Command/Ctrl+0 restores its original size.
@@ -102,8 +105,17 @@ default.
   A selected playing row retains an olive outline.
 - Click a metadata heading to sort or reverse. Drag any heading, including **#**, to move it to the orange insertion line. Drag the divider between headings to resize them.
   Drag the sidebar or category divider to resize its pane.
-- Track menus provide Play, Play next, and Add to playlist. Queue and playlist
-  rows can be reordered by dragging. Playlist menus provide Rename and Delete.
+- Category panes support Shift and Command/Ctrl multi-selection. Type while a
+  category pane is focused to filter its names and the related panes/tracks;
+  Backspace edits the filter and Escape clears it. Double-click a category or
+  press Enter to play its matching tracks. Drag categories onto playlists to
+  append their matching tracks, respecting the active search and category filters.
+- Track menus provide Play, Play next, Add to queue, and Add to playlist.
+  Drag selected queue or playlist rows to move them together. Delete removes
+  selected entries from a queue or playlist.
+- Use the sidebar + button to name a new playlist inline. Rename from its
+  context menu. Enter saves, Escape or clicking away cancels. Changing the
+  source or library cancels an inline draft. Playlist menus also provide Delete.
   Accepted drag-and-drop changes are quiet; errors stay visible.
 - The transport includes artwork, independent shuffle/repeat states, seek,
   volume, and clickable mute. Long metadata wraps within its own space.

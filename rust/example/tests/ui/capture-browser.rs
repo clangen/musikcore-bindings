@@ -32,11 +32,11 @@ impl Browser {
                 self.capture_wait(ctx, |c| {
                     c.snapshot.state == ::musikcore::PlaybackState::Playing
                 })?;
-                self.selected = if view == "playing" {
-                    None
-                } else {
-                    Some((0, self.catalog.ids()[0]))
-                };
+                self.selected.clear();
+                if view != "playing" {
+                    self.selected.select(0, false, false);
+                }
+                self.selection_revision = self.catalog.browse.revision;
                 if view == "queue" {
                     self.catalog.navigate(Page::Queue)?;
                 }
@@ -59,7 +59,7 @@ impl Browser {
             "visualizers" => self.dialogs.visualizers(self.catalog.core())?,
             "settings" => self.dialogs.settings(self.catalog.core())?,
             "server" => self.dialogs.remote(),
-            "new-playlist" => self.dialogs.open(Editor::NewPlaylist(String::new())),
+            "new-playlist" => self.begin_playlist_edit(None, String::new()),
             _ => {}
         }
         crate::capture::prepare(&mut self.catalog, ctx)?;

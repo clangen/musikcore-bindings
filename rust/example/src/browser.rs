@@ -1,7 +1,7 @@
 /* the desktop shell follows the WinUI reference. presentation state lives here;
 Catalog owns SDK handles and Dialogs owns modal drafts and platform operations. */
 use crate::{
-    catalog::Catalog,
+    catalog::{Catalog, CategoryAction, CategoryQuery},
     dialogs::{Dialogs, Editor},
     model::{self, Choice, Column, Page, ROW_HEIGHT, SEARCH_DELAY, SPECTRUM_INTERVAL, Spectrum},
     musikcore::Result,
@@ -32,17 +32,30 @@ struct DraggedTrack {
     revision: u64,
     page: Page,
     row: usize,
-    id: i64,
+    rows: Vec<usize>,
+    ids: Vec<i64>,
+    category: Option<CategoryQuery>,
     title: String,
 }
 #[derive(Clone)]
 struct DraggedColumn(Column);
 
+struct PlaylistDraft {
+    target: Option<i64>,
+    name: String,
+    revision: u64,
+    source: Option<::musikcore::SourceId>,
+    first_frame: bool,
+}
+
 pub struct Browser {
     pub(crate) catalog: Catalog,
     dialogs: Dialogs,
     search_at: Option<Instant>,
-    selected: Option<(usize, i64)>,
+    selected: model::RowSelection,
+    selection_revision: u64,
+    category_focus: Option<usize>,
+    playlist_draft: Option<PlaylistDraft>,
     columns: Vec<Column>,
     column_shares: Option<[f32; 5]>,
     category_height: f32,
@@ -105,7 +118,10 @@ impl Browser {
             catalog,
             dialogs,
             search_at: None,
-            selected: None,
+            selected: Default::default(),
+            selection_revision: 0,
+            category_focus: None,
+            playlist_draft: None,
             columns: vec![
                 Column::Number,
                 Column::Title,
@@ -149,7 +165,7 @@ impl Browser {
         }
     }
     fn navigate(&mut self, page: Page) {
-        self.selected = None;
+        self.selected.clear();
         self.scroll_to = Some(0);
         self.pending_play = None;
         let result = self.catalog.navigate(page);
@@ -171,8 +187,134 @@ impl Browser {
             self.catalog.select(remote)
         };
         self.catalog.action(result);
-        self.selected = None;
+        self.selected.clear();
         self.scroll_to = Some(0);
+    }
+    fn selection_ids(&self) -> Vec<i64> {
+        self.selected.rows.iter().filter_map(|row| self.catalog.ids().get(*row).copied()).collect()
+    }
+    fn selection_source(&self, rows: &[usize]) -> Option<i32> {
+        if self.catalog.browse.page == Page::Library && self.catalog.browse.source.is_some() {
+            return self.catalog.browse.source.as_ref().map(|source| source.as_raw());
+        }
+        let mut sources =
+            rows.iter().map(|row| self.catalog.row(*row).and_then(|track| track.source_id));
+        let source = sources.next().flatten()?;
+        sources.all(|other| other == Some(source)).then_some(source)
+    }
+    fn begin_playlist_edit(&mut self, target: Option<i64>, name: String) {
+        self.category_focus = None;
+        self.playlist_draft = Some(PlaylistDraft {
+            target,
+            name,
+            revision: self.catalog.source_revision(),
+            source: self.catalog.browse.source.clone(),
+            first_frame: true,
+        });
+    }
+    fn playlist_editor(&mut self, ui: &mut Ui) {
+        let draft = self.playlist_draft.as_mut().expect("playlist draft");
+        let response = ui.add_sized(
+            vec2(ui.available_width(), 34.0),
+            egui::TextEdit::singleline(&mut draft.name)
+                .id(Id::unique("inline-playlist"))
+                .hint_text("Playlist name"),
+        );
+        if draft.first_frame {
+            response.request_focus();
+            response.scroll_to_me(Some(Align::Center));
+            draft.first_frame = false;
+        }
+        let enter =
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let escape =
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if enter && (draft.name.trim().is_empty() || self.catalog.writing()) {
+            response.request_focus();
+        }
+        if escape || response.lost_focus() && !enter {
+            self.playlist_draft = None;
+        } else if enter && !draft.name.trim().is_empty() && !self.catalog.writing() {
+            let result = if let Some(id) = draft.target {
+                self.catalog.rename(id, draft.name.trim())
+            } else {
+                self.catalog.create_playlist(draft.name.trim(), &[], "Playlist created.")
+            };
+            if result.is_ok() {
+                self.playlist_draft = None;
+            }
+            self.catalog.action(result);
+        }
+    }
+    fn category_keyboard(&mut self, ui: &mut Ui) {
+        if ui.input(|input| input.modifiers.command && input.key_pressed(egui::Key::F)) {
+            self.category_focus = None;
+        }
+        let Some(field) = self.category_focus else {
+            return;
+        };
+        if self.dialogs.open.is_some()
+            || self.playlist_draft.is_some()
+            || self.catalog.browse.page != Page::Library
+        {
+            return;
+        }
+        let events = ui.input_mut(|input| {
+            let mut claimed = Vec::new();
+            input.events.retain(|event| {
+                let owned = matches!(
+                    event,
+                    egui::Event::Text(_)
+                        | egui::Event::Key {
+                            key: egui::Key::Backspace | egui::Key::Escape | egui::Key::Enter,
+                            pressed: true,
+                            ..
+                        }
+                );
+                if owned {
+                    claimed.push(event.clone());
+                }
+                !owned
+            });
+            claimed
+        });
+        let mut text = self.catalog.browse.categories[field].name_filter.clone();
+        let previous = text.clone();
+        for event in events {
+            match event {
+                egui::Event::Text(value) => text.push_str(&value),
+                egui::Event::Key {
+                    key: egui::Key::Backspace,
+                    pressed: true,
+                    ..
+                } => {
+                    text.pop();
+                }
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                } => text.clear(),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    pressed: true,
+                    ..
+                } => {
+                    if !self.catalog.browse.searching {
+                        let result = self.catalog.category_query().and_then(|query| {
+                            self.catalog.run_category(query, CategoryAction::Play)
+                        });
+                        self.catalog.action(result);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if text != previous {
+            self.catalog.filter_category(field, text);
+            self.search_at = Some(Instant::now() + SEARCH_DELAY);
+            ui.ctx().request_repaint_after(SEARCH_DELAY);
+        }
     }
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -273,7 +415,7 @@ impl Browser {
             let result = self.catalog.select_library_source(source);
             self.catalog.action(result);
             if self.catalog.browse.source_changed {
-                self.selected = None;
+                self.selected.clear();
                 self.scroll_to = Some(0);
             }
         }
@@ -319,7 +461,7 @@ impl Browser {
                     .on_hover_text("New playlist")
                     .clicked()
                 {
-                    self.dialogs.open(Editor::NewPlaylist(String::new()));
+                    self.begin_playlist_edit(None, String::new());
                 }
             });
         });
@@ -337,7 +479,18 @@ impl Browser {
         egui::ScrollArea::vertical().id_salt("sidebar-playlists").max_height(playlist_height).show(
             ui,
             |ui| {
+                if self.playlist_draft.as_ref().is_some_and(|draft| draft.target.is_none()) {
+                    self.playlist_editor(ui);
+                }
                 for playlist in playlists {
+                    if self
+                        .playlist_draft
+                        .as_ref()
+                        .is_some_and(|draft| draft.target == Some(playlist.id.as_raw()))
+                    {
+                        self.playlist_editor(ui);
+                        continue;
+                    }
                     let selected = self.catalog.browse.page == Page::Playlist(playlist.id.as_raw());
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
@@ -391,8 +544,10 @@ impl Browser {
                     response.context_menu(|ui| {
                         ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                         if ui.button("Rename playlist").clicked() {
-                            self.dialogs
-                                .open(Editor::Rename(playlist.id.as_raw(), playlist.name.clone()));
+                            self.begin_playlist_edit(
+                                Some(playlist.id.as_raw()),
+                                playlist.name.clone(),
+                            );
                             ui.close();
                         }
                         if ui.button("Delete playlist").clicked() {
@@ -405,7 +560,14 @@ impl Browser {
                         && allowed(&drag)
                     {
                         self.catalog.notice = None;
-                        let result = self.catalog.append_from_drop(playlist.id.as_raw(), drag.id);
+                        let result = if let Some(query) = &drag.category {
+                            self.catalog.run_category(
+                                query.clone(),
+                                CategoryAction::Append(playlist.id.as_raw()),
+                            )
+                        } else {
+                            self.catalog.append_tracks(playlist.id.as_raw(), &drag.ids, false)
+                        };
                         self.catalog.action(result);
                     }
                 }
@@ -543,6 +705,9 @@ impl Browser {
             if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
                 response.request_focus();
             }
+            if response.has_focus() {
+                self.category_focus = None;
+            }
             let mut changed = response.changed();
             if !self.catalog.browse.filter.is_empty()
                 && ui
@@ -612,7 +777,7 @@ impl Browser {
         if let Some(at) = self.search_at {
             if Instant::now() >= at {
                 self.search_at = None;
-                self.selected = None;
+                self.selected.clear();
                 self.scroll_to = Some(0);
                 let result = self.catalog.refresh();
                 self.catalog.action(result);
@@ -656,13 +821,8 @@ impl Browser {
                                         vec2(width - 4.0, 26.0),
                                         Sense::hover(),
                                     );
-                                    ui.painter().text(
-                                        pos2(label.left() + 8.0, label.center().y),
-                                        egui::Align2::LEFT_CENTER,
-                                        ["Genres", "Artists", "Albums"][i],
-                                        widgets::bold(13.0),
-                                        ACCENT,
-                                    );
+                                    let heading = format!("{}{}", ["Genres", "Artists", "Albums"][i], if self.catalog.browse.categories[i].name_filter.is_empty() { String::new() } else { format!(" · {}", self.catalog.browse.categories[i].name_filter) });
+                                    clipped_text_font(ui.painter(), label.shrink2(vec2(8.0, 0.0)), &heading, ACCENT, widgets::bold(13.0), false);
                                     if loading {
                                         for row in 0..((height - 28.0) / ROW_HEIGHT) as usize {
                                             let rect = Rect::from_min_size(
@@ -674,10 +834,7 @@ impl Browser {
                                         }
                                         return;
                                     }
-                                    let selected = self.catalog.browse.categories[i]
-                                        .selected
-                                        .as_ref()
-                                        .map(|c| c.id);
+                                    let selected = self.catalog.browse.categories[i].selected.clone();
                                     let mut choices = vec![Choice {
                                         id: i64::MIN,
                                         name: ["All genres", "All artists", "All albums"][i].into(),
@@ -695,7 +852,7 @@ impl Browser {
                                     if self.restore_categories {
                                         let index = choices
                                             .iter()
-                                            .position(|c| Some(c.id) == selected)
+                                            .position(|c| selected.iter().any(|value| value.id == c.id))
                                             .unwrap_or(0);
                                         scroll = scroll.vertical_scroll_offset(
                                             index.saturating_sub(1) as f32 * ROW_HEIGHT,
@@ -742,9 +899,9 @@ impl Browser {
                                                 let choice = &choices[index];
                                                 let label = model::category_label(&choice.name);
                                                 let active = if index == 0 {
-                                                    selected.is_none()
+                                                    selected.is_empty()
                                                 } else {
-                                                    selected == Some(choice.id)
+                                                    selected.iter().any(|value| value.id == choice.id)
                                                 };
                                                 let playing_name = [
                                                     self.catalog.playing.genre.as_str(),
@@ -759,7 +916,7 @@ impl Browser {
                                                         .eq_ignore_ascii_case(playing_name);
                                                 let (rect, response) = ui.allocate_exact_size(
                                                     vec2(width - 4.0, ROW_HEIGHT),
-                                                    Sense::click(),
+                                                    Sense::CLICK | Sense::DRAG,
                                                 );
                                                 response.widget_info(|| {
                                                     egui::WidgetInfo::selected(
@@ -789,15 +946,43 @@ impl Browser {
                                                     13.0,
                                                     false,
                                                 );
-                                                if response.clicked() {
+                                                if response.clicked() || response.drag_started() {
+                                                    self.category_focus = Some(i);
+                                                    let modifiers = ui.input(|input| input.modifiers);
                                                     if index == 0 {
                                                         self.restore_categories = true;
                                                     }
-                                                    self.catalog.select_category(
-                                                        i,
-                                                        (index != 0).then(|| choice.clone()),
-                                                    );
-                                                    changed = true;
+                                                    if !response.drag_started() || !active {
+                                                        self.catalog.select_category_with_modifiers(
+                                                            i, (index != 0).then(|| choice.clone()), modifiers.shift, modifiers.command || modifiers.ctrl,
+                                                        );
+                                                        changed = true;
+                                                    }
+                                                }
+                                                response.context_menu(|ui| {
+                                                    for (label, action) in [("Play", CategoryAction::Play), ("Play next", CategoryAction::Queue(::musikcore::InsertPosition::PlayNext)), ("Add to queue", CategoryAction::Queue(::musikcore::InsertPosition::Append))] {
+                                                        if ui.button(label).clicked() {
+                                                            if index != 0 && !active { self.catalog.select_category(i, Some(choice.clone())); changed = true; }
+                                                            let result = self.catalog.category_query().and_then(|query| self.catalog.run_category(query, action));
+                                                            self.catalog.action(result); ui.close();
+                                                        }
+                                                    }
+                                                });
+                                                if response.double_clicked() {
+                                                    let query = self.catalog.category_query();
+                                                    let result = query.and_then(|query| self.catalog.run_category(query, CategoryAction::Play));
+                                                    self.catalog.action(result);
+                                                }
+                                                if response.drag_started() && let Ok(query) = self.catalog.category_query() {
+                                                    response.dnd_set_drag_payload(DraggedTrack {
+                                                        source: self.catalog.source_revision(),
+                                                        source_id: self.catalog.browse.source.as_ref().map(|source| source.as_raw()),
+                                                        revision: self.catalog.browse.revision,
+                                                        page: Page::Library,
+                                                        row: 0, rows: Vec::new(), ids: Vec::new(),
+                                                        category: Some(query),
+                                                        title: label.to_owned(),
+                                                    });
                                                 }
                                             }
                                         },
@@ -831,7 +1016,7 @@ impl Browser {
         ui.add_space(7.0);
         if changed {
             self.search_at = None;
-            self.selected = None;
+            self.selected.clear();
             self.scroll_to = Some(0);
             let result = self.catalog.refresh();
             self.catalog.action(result);
@@ -1110,7 +1295,12 @@ impl Browser {
                 )
             });
         }
-        let focus_row = self.selected.filter(|_| table_focus.has_focus()).map(|s| s.0);
+        let focus_row = self.selected.focus.filter(|_| table_focus.has_focus());
+        if table_focus.has_focus()
+            && ui.input(|input| input.modifiers.command && input.key_pressed(egui::Key::A))
+        {
+            self.selected.all(count);
+        }
 
         scroll.show_rows(ui, ROW_HEIGHT, count, |ui, range| {
             self.viewport = range.clone();
@@ -1130,8 +1320,7 @@ impl Browser {
                     );
                     let row = self.catalog.row(index);
                     let id = self.catalog.ids()[index];
-                    let selected =
-                        self.selected.is_some_and(|(i, track)| i == index && track == id);
+                    let selected = self.selected.rows.contains(&index);
                     let playing = self.catalog.playing_in_view() && self.catalog.playing.id == id;
                     let title = row.as_ref().map_or("Loading track", |row| row.title.as_str());
                     response.widget_info(|| {
@@ -1216,14 +1405,18 @@ impl Browser {
                             track_placeholder(ui, index, column, cell);
                         }
                     }
-                    if response.is_pointer_button_down_on()
-                        || response.clicked()
-                        || response.secondary_clicked()
+                    if response.clicked() || response.secondary_clicked() || response.drag_started()
                     {
-                        self.selected = Some((index, id));
-                        if !table_focus.has_focus() {
-                            table_focus.request_focus();
+                        let modifiers = ui.input(|input| input.modifiers);
+                        if response.clicked() || !selected {
+                            self.selected.select(
+                                index,
+                                modifiers.shift,
+                                modifiers.command || modifiers.ctrl,
+                            );
                         }
+                        self.category_focus = None;
+                        table_focus.request_focus();
                     }
                     if response.double_clicked() {
                         play = Some((index, id));
@@ -1242,36 +1435,65 @@ impl Browser {
                             ),
                             egui::StrokeKind::Inside,
                         );
-                        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        if self.selected.focus == Some(index)
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        {
                             play = Some((index, id));
                         }
                     }
                     if let Some(row) = &row {
                         if response.drag_started() {
+                            let rows: Vec<_> = self.selected.rows.iter().copied().collect();
+                            let ids = rows.iter().map(|row| self.catalog.ids()[*row]).collect();
                             response.dnd_set_drag_payload(DraggedTrack {
                                 source: self.catalog.source_revision(),
-                                source_id: row.source_id,
+                                source_id: self.selection_source(&rows),
                                 revision: self.catalog.browse.revision,
                                 page: self.catalog.browse.page,
                                 row: index,
-                                id,
-                                title: row.title.clone(),
+                                rows,
+                                ids,
+                                category: None,
+                                title: if self.selected.rows.len() > 1 {
+                                    format!("{} tracks", self.selected.rows.len())
+                                } else {
+                                    row.title.clone()
+                                },
                             });
                         }
                         response.context_menu(|ui| {
                             ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                             if ui.button("Play").clicked() {
-                                play = Some((index, id));
+                                if self.selected.rows.len() > 1 {
+                                    let result = self.catalog.play_ids(&self.selection_ids());
+                                    self.catalog.action(result);
+                                } else {
+                                    play = Some((index, id));
+                                }
                                 ui.close();
                             }
                             if ui.button("Play next").clicked() {
-                                let result = self.catalog.play_next(index);
+                                let ids = self.selection_ids();
+                                let result = self
+                                    .catalog
+                                    .queue_ids(&ids, ::musikcore::InsertPosition::PlayNext);
+                                self.catalog.action(result);
+                                ui.close();
+                            }
+                            if ui.button("Add to queue").clicked() {
+                                let ids = self.selection_ids();
+                                let result = self
+                                    .catalog
+                                    .queue_ids(&ids, ::musikcore::InsertPosition::Append);
                                 self.catalog.action(result);
                                 ui.close();
                             }
                             if ui.button("Add to playlist").clicked() {
                                 self.dialogs.open(Editor::AddToPlaylist {
-                                    track: id,
+                                    tracks: self.selection_ids(),
+                                    source: self.selection_source(
+                                        &self.selected.rows.iter().copied().collect::<Vec<_>>(),
+                                    ),
                                     selected: None,
                                 });
                                 ui.close();
@@ -1289,11 +1511,21 @@ impl Browser {
                                     ui.close();
                                 }
                                 if index > 0 && ui.button("Move up").clicked() {
-                                    reorder = Some((index, index - 1));
+                                    let rows: Vec<_> = self.selected.rows.iter().copied().collect();
+                                    if let Some(first) =
+                                        rows.first().copied().filter(|row| *row > 0)
+                                    {
+                                        reorder = Some((rows, first - 1));
+                                    }
                                     ui.close();
                                 }
                                 if index + 1 < count && ui.button("Move down").clicked() {
-                                    reorder = Some((index, index + 1));
+                                    let rows: Vec<_> = self.selected.rows.iter().copied().collect();
+                                    if let Some(last) =
+                                        rows.last().copied().filter(|row| *row + 1 < count)
+                                    {
+                                        reorder = Some((rows, last + 2));
+                                    }
                                     ui.close();
                                 }
                             }
@@ -1304,6 +1536,7 @@ impl Browser {
                             && drag.revision == self.catalog.browse.revision
                             && drag.page == self.catalog.browse.page
                             && drag.page != Page::Library
+                            && drag.category.is_none()
                             && !self.catalog.writing()
                     };
                     if let Some(drag) =
@@ -1331,8 +1564,17 @@ impl Browser {
                         let after = ui.input(|i| {
                             i.pointer.hover_pos().is_some_and(|p| p.y >= rect.center().y)
                         });
-                        reorder =
-                            Some((drag.row, model::insertion_position(drag.row, index, after)));
+                        let result =
+                            self.catalog.reorder_rows(&drag.rows, index + usize::from(after));
+                        match result {
+                            Ok(rows) => {
+                                self.selected.clear();
+                                for row in rows {
+                                    self.selected.select(row, false, true);
+                                }
+                            }
+                            Err(error) => self.catalog.report(error, true, false),
+                        }
                     }
                 });
             }
@@ -1373,20 +1615,40 @@ impl Browser {
             if let Some(next) = next {
                 /* own navigation must consume egui's spatial focus move too. */
                 ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-                self.selected = Some((next, self.catalog.ids()[next]));
+                let modifiers = ui.input(|input| input.modifiers);
+                if (modifiers.command || modifiers.ctrl) && !modifiers.shift {
+                    self.selected.focus = Some(next);
+                } else {
+                    self.selected.select(
+                        next,
+                        modifiers.shift,
+                        modifiers.command || modifiers.ctrl,
+                    );
+                }
                 self.scroll_to = Some(next);
             }
         }
-        if let Some((from, to)) = reorder {
-            let id = self.catalog.ids()[from];
-            let result = self.catalog.reorder(from, to);
-            if result.is_ok() {
-                self.selected = Some((to, id));
+        if let Some((rows, insertion)) = reorder {
+            match self.catalog.reorder_rows(&rows, insertion) {
+                Ok(rows) => {
+                    self.selected.clear();
+                    for row in rows {
+                        self.selected.select(row, false, true);
+                    }
+                }
+                Err(error) => self.catalog.report(error, true, false),
             }
-            self.catalog.action(result);
         }
-        if let Some(row) = remove {
-            let result = self.catalog.remove(row);
+        if remove.is_some()
+            || table_focus.has_focus()
+                && ui.input(|input| {
+                    input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace)
+                })
+                && self.catalog.browse.page != Page::Library
+                && !self.selected.rows.is_empty()
+        {
+            let rows = self.selected.rows.iter().copied().collect::<Vec<_>>();
+            let result = self.catalog.remove_rows(&rows);
             self.catalog.action(result);
         }
         if let Some((row, id)) = play {
@@ -1567,7 +1829,7 @@ impl Browser {
                         {
                             self.pending_play = Some((
                                 self.catalog.browse.revision,
-                                self.selected.map_or(0, |s| s.0),
+                                self.selected.focus.unwrap_or(0),
                             ));
                         } else {
                             let result = self.catalog.control(command);
@@ -1692,10 +1954,22 @@ impl eframe::App for Browser {
 impl Browser {
     pub(crate) fn render(&mut self, ui: &mut Ui) {
         ui.set_style(ui.ctx().style_of(egui::Theme::Dark));
+        if self.selection_revision != self.catalog.browse.revision {
+            self.selected.clear();
+            self.selection_revision = self.catalog.browse.revision;
+        }
+        if self.playlist_draft.as_ref().is_some_and(|draft| {
+            draft.revision != self.catalog.source_revision()
+                || draft.source != self.catalog.browse.source
+        }) {
+            self.playlist_draft = None;
+        }
+        self.category_keyboard(ui);
+
         self.choosing_remote &= matches!(self.dialogs.open, Some(Editor::Remote { .. }));
         if self.catalog.browse.source_changed {
             self.catalog.browse.source_changed = false;
-            self.selected = None;
+            self.selected.clear();
             self.scroll_to = Some(0);
         }
         let now = Instant::now();

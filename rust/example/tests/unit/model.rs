@@ -23,7 +23,7 @@ fn category_retains_the_active_filter_when_search_has_no_matches() {
     };
     let mut category = Category {
         choices: vec![],
-        selected: Some(selected.clone()),
+        selected: vec![selected.clone()],
         ..Default::default()
     };
     category.replace(vec![]);
@@ -47,7 +47,7 @@ fn category_pages_preserve_selection_and_detect_shifted_results() {
         name: "Second".into(),
     };
     let mut category = Category {
-        selected: Some(selected.clone()),
+        selected: vec![selected.clone()],
         ..Default::default()
     };
     assert_eq!(
@@ -72,7 +72,7 @@ fn category_pages_load_large_results_and_unpin_late_selection() {
         })
         .collect();
     let mut category = Category {
-        selected: Some(choices[220].clone()),
+        selected: vec![choices[220].clone()],
         ..Default::default()
     };
     assert_eq!(category.apply_page(0, 251, choices[..100].to_vec()), CategoryPageUpdate::Applied);
@@ -84,7 +84,7 @@ fn category_pages_load_large_results_and_unpin_late_selection() {
     assert_eq!(category.apply_page(200, 251, choices[200..].to_vec()), CategoryPageUpdate::Applied);
     assert_eq!(category.choices, choices);
     assert_eq!(category.next_offset, 251);
-    assert_eq!(category.selected, Some(choices[220].clone()));
+    assert_eq!(category.selected, vec![choices[220].clone()]);
 }
 #[test]
 fn category_intersections_preserve_search_order_and_duplicate_positions() {
@@ -314,4 +314,29 @@ fn spectrum_decay_preserves_elapsed_time_at_the_lower_refresh_rate() {
         assert!((original - reduced).abs() < 0.00001);
         assert!(reduced > 0.0 && reduced < 0.2);
     }
+}
+
+#[test]
+fn range_selection_toggles_and_keeps_a_stable_anchor() {
+    let mut selection = RowSelection::default();
+    selection.select(2, false, false);
+    selection.select(5, true, false);
+    assert_eq!(selection.rows.iter().copied().collect::<Vec<_>>(), vec![2, 3, 4, 5]);
+    selection.select(3, true, false);
+    assert_eq!(selection.rows.iter().copied().collect::<Vec<_>>(), vec![2, 3]);
+    selection.select(7, false, true);
+    selection.select(2, false, true);
+    assert_eq!(selection.rows.iter().copied().collect::<Vec<_>>(), vec![3, 7]);
+    selection.all(3);
+    assert_eq!(selection.rows.iter().copied().collect::<Vec<_>>(), vec![0, 1, 2]);
+}
+
+#[test]
+fn moving_nonadjacent_duplicate_entries_preserves_order() {
+    let mut ids = vec![7, 2, 7, 4, 5];
+    assert_eq!(move_rows(&mut ids, &[0, 2], 5), Some(vec![3, 4]));
+    assert_eq!(ids, vec![2, 4, 5, 7, 7]);
+    let before = ids.clone();
+    assert!(move_rows(&mut ids, &[3, 3], 0).is_none());
+    assert_eq!(ids, before);
 }

@@ -82,14 +82,14 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     })?;
     let electronic =
         c.browse.categories[0].choices.iter().find(|v| v.name == "Electronic").unwrap().clone();
-    c.browse.categories[0].selected = Some(electronic);
+    c.browse.categories[0].selected = vec![electronic];
     c.refresh()?;
     until(&mut c, &ui, "contextual categories", |c| {
         !c.browse.searching && c.count() == 24 && c.browse.categories[1].choices.len() == 1
     })?;
     assert_eq!(c.browse.categories[1].choices[0].name, "Artist 002");
     let selected: Choice = c.browse.categories[1].choices[0].clone();
-    c.browse.categories[1].selected = Some(selected.clone());
+    c.browse.categories[1].selected = vec![selected.clone()];
     c.browse.filter = "no matches".into();
     c.refresh()?;
     until(&mut c, &ui, "empty category query", |c| !c.browse.searching && c.count() == 0)?;

@@ -108,7 +108,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         .find(|choice| choice.id > 0)
         .cloned()
         .ok_or("No artist to test")?;
-    c.browse.categories[1].selected = Some(artist.clone());
+    c.browse.categories[1].selected = vec![artist.clone()];
     c.refresh()?;
     until(&mut c, &ui, "artist category and contextual categories", |c| {
         !c.browse.searching
@@ -123,7 +123,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         .find(|choice| choice.id > 0)
         .cloned()
         .ok_or("No album to test")?;
-    c.browse.categories[2].selected = Some(album);
+    c.browse.categories[2].selected = vec![album];
     c.refresh()?;
     until(&mut c, &ui, "combined artist/album filter", |c| {
         !c.browse.searching && c.count() > 0 && !c.categories_loading()
@@ -133,7 +133,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     until(&mut c, &ui, "empty search retains selected categories", |c| {
         !c.browse.searching && c.count() == 0 && !c.categories_loading()
     })?;
-    assert_eq!(c.browse.categories[1].selected.as_ref().unwrap().id, artist.id);
+    assert_eq!(c.browse.categories[1].selected.first().unwrap().id, artist.id);
     assert!(c.browse.categories[1].choices.iter().any(|v| v.id == artist.id));
     c.select(false)?;
     until(&mut c, &ui, "return to local while remote stays reusable", |c| {

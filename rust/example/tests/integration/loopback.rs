@@ -88,14 +88,14 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         until(c, ui, "remote source filter", |c| {
             !c.browse.searching && c.count() == 72 && !c.categories_loading()
         })?;
-        c.browse.categories[0].selected = Some(
+        c.browse.categories[0].selected = vec![
             c.browse.categories[0]
                 .choices
                 .iter()
                 .find(|v| v.name == "Electronic")
                 .ok_or("Fixture genre missing")?
                 .clone(),
-        );
+        ];
         c.refresh()?;
         until(c, ui, "fixture remote genre", |c| {
             !c.browse.searching && c.count() == 24 && !c.categories_loading()
