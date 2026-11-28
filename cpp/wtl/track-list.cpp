@@ -57,7 +57,8 @@ LRESULT CALLBACK TrackList::PaintInput(HWND window, UINT message, WPARAM w, LPAR
     return DefSubclassProc(window, message, w, l);
 }
 
-void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness) const {
+void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness,
+    const std::function<bool(int)>& isPlaying) const {
     RECT gutter = Gutter();
     if (IsRectEmpty(&gutter)) {
         return;
@@ -74,7 +75,11 @@ void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThick
         line.left = 0;
         line.right = gutter.right;
         const bool selected = (control.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
-        SetDCBrushColor(dc, selected ? RGB(210, 207, 199) : row % 2 ? RGB(244, 244, 244) : RGB(255, 255, 255));
+        COLORREF highlight = GetSysColor(COLOR_HIGHLIGHT);
+        COLORREF playing = RGB(std::min(255, GetRValue(highlight) + 40),
+            std::min(255, GetGValue(highlight) + 40), std::min(255, GetBValue(highlight) + 40));
+        SetDCBrushColor(dc, isPlaying(row) ? playing : selected ? highlight :
+            row % 2 ? RGB(244, 244, 244) : RGB(255, 255, 255));
         FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
         if (selected && ::GetFocus() == control && control.GetItemState(row, LVIS_FOCUSED) &&
             !(::SendMessageW(control, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))

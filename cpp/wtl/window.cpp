@@ -2864,13 +2864,25 @@ public:
         ManageFolders(m_hWnd, *indexer);
         return 0;
     }
+    bool IsPlayingTrack(int row) const {
+        if (!transport.isPlaying || !trackList.window || row < 0 ||
+            size_t(row) >= trackList.window->Result().Size()) {
+            return false;
+        }
+        if (showQueue && visibleQueue) {
+            return trackList.SourceRow(row) == visibleQueue->CurrentRow();
+        }
+        return transport.playingId && trackList.window->Result().Id(trackList.SourceRow(row)) == transport.playingId;
+    }
+
     LRESULT OnStripe(int, LPNMHDR hdr, BOOL&) {
         auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(hdr);
         if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
             return CDRF_NOTIFYITEMDRAW | (hdr->idFrom == Tracks ? CDRF_NOTIFYPOSTPAINT : 0);
         }
         if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT && hdr->idFrom == Tracks) {
-            trackList.PaintGutter(draw->nmcd.hdc, dropTrackRow, dropAfter, Scale(2));
+            trackList.PaintGutter(draw->nmcd.hdc, dropTrackRow, dropAfter, Scale(2),
+                [this](int row) { return IsPlayingTrack(row); });
             return CDRF_DODEFAULT;
         }
         if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
@@ -2886,8 +2898,7 @@ public:
             bool selected = (list.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
             bool playing = false;
             if (hdr->idFrom == Tracks) {
-                playing = transport.playingId && trackList.window && (size_t) row < trackList.window->Result().Size() &&
-                    trackList.window->Result().Id(trackList.SourceRow(row)) == transport.playingId;
+                playing = IsPlayingTrack(row);
             }
             else if (row > 0) {
                 auto& name = hdr->idFrom == Artists ? transport.playingArtist
@@ -2897,14 +2908,18 @@ public:
                     : hdr->idFrom == Albums         ? CategoryField::Album
                                                     : CategoryField::Genre;
                 const auto* value = categories.Entry(field, row);
-                playing = value && !name.empty() && value->value == name;
+                playing = transport.isPlaying && value && !name.empty() && value->value == name;
             }
             HDC dc = draw->nmcd.hdc;
-            auto bg = selected ? RGB(210, 207, 199) : row % 2 ? RGB(244, 244, 244) : RGB(255, 255, 255);
+            COLORREF highlight = GetSysColor(COLOR_HIGHLIGHT);
+            COLORREF playingColor = RGB(std::min(255, GetRValue(highlight) + 40),
+                std::min(255, GetGValue(highlight) + 40), std::min(255, GetBValue(highlight) + 40));
+            auto bg = playing ? playingColor : selected ? highlight :
+                hdr->idFrom == Tracks && row % 2 ? RGB(244, 244, 244) : RGB(255, 255, 255);
             SetDCBrushColor(dc, bg);
             FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
             SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, RGB(22, 22, 22));
+            SetTextColor(dc, playing || selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(22, 22, 22));
             auto savedFont = SelectObject(dc, (playing || (hdr->idFrom != Tracks && row == 0)) ? boldFont : regularFont);
             auto header = list.GetHeader();
             for (int column = 0; column < header.GetItemCount(); ++column) {
@@ -3097,9 +3112,8 @@ public:
 
     LRESULT OnCategoryClick(int, LPNMHDR header, BOOL&) {
         auto* click = reinterpret_cast<NMITEMACTIVATE*>(header);
-        if (click->iItem == 0 && search.GetWindowTextLength() > 0) {
-            search.SetWindowText(L"");
-            RebuildSidebar();
+        if (click->iItem == 0 && !showQueue && !selectedPlaylist) {
+            QueueCategorySelection(CategoryFor(header->idFrom), 0);
         }
         return 0;
     }
@@ -3131,11 +3145,29 @@ public:
     LRESULT OnApplyCategorySelection(UINT, WPARAM value, LPARAM, BOOL&) {
         auto field = static_cast<CategoryField>(value);
         auto row = std::exchange(categorySelectionChanges[static_cast<size_t>(field)], std::nullopt);
-        if (row && !closing && !showQueue && !selectedPlaylist && categories.Select(field, *row)) {
-            if (*row == 0 && search.GetWindowTextLength() > 0) {
+        if (!row || closing || showQueue || selectedPlaylist) {
+            return 0;
+        }
+        if (*row == 0) {
+            categorySelectionChanges = {};
+            categories.constraints.clear();
+            categories.updatingCategories = true;
+            for (HWND window : { categories.genres.m_hWnd, categories.artists.m_hWnd, categories.albums.m_hWnd }) {
+                CListViewCtrl list(window);
+                list.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+                list.SetItemState(0, LVIS_SELECTED, LVIS_SELECTED);
+            }
+            categories.updatingCategories = false;
+            if (search.GetWindowTextLength() > 0) {
                 search.SetWindowText(L"");
                 RebuildSidebar();
             }
+            KillTimer(1);
+            trackList.ResetLibrarySort();
+            RefreshCategories();
+            Refresh();
+        }
+        else if (categories.Select(field, *row)) {
             trackList.ResetLibrarySort();
             RefreshCategories(true);
             Refresh();
@@ -3214,8 +3246,9 @@ private:
         }
         try {
             auto previousId = transport.playingId;
+            auto wasPlaying = transport.isPlaying;
             transport.Update(*playback, m_hWnd, status);
-            if (transport.playingId != previousId) {
+            if (transport.playingId != previousId || transport.isPlaying != wasPlaying) {
                 for (auto* list : { &trackList.control, &categories.artists, &categories.albums, &categories.genres }) {
                     list->Invalidate(FALSE);
                 }

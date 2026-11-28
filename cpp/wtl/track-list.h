@@ -14,7 +14,8 @@ public:
     void ResetLibrarySort();
     void InsertColumns();
     void FitColumns(int available);
-    void PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness) const;
+    void PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness,
+        const std::function<bool(int)>& isPlaying) const;
     void Install(musik::core::api::Context&, musik::core::api::TrackResult, std::function<void(mc_result)>);
     mc_result LoadVisible();
     std::wstring CellText(int index, int column) const;
