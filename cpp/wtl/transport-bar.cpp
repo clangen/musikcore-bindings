@@ -1,4 +1,5 @@
 #include "transport-bar.h"
+#include "buffered-paint.h"
 #include <windowsx.h>
 #include <algorithm>
 
@@ -117,21 +118,10 @@ LRESULT DrawTransportBar(const NMCUSTOMDRAW& draw, bool centered) {
     if (width <= 0 || height <= 0) {
         return CDRF_SKIPDEFAULT;
     }
-    HDC buffer = CreateCompatibleDC(draw.hdc);
-    HBITMAP bitmap = buffer ? CreateCompatibleBitmap(draw.hdc, width, height) : nullptr;
-    if (!bitmap) {
-        if (buffer) {
-            DeleteDC(buffer);
-        }
-        return PaintTransportBar(draw, centered);
-    }
-    auto previous = SelectObject(buffer, bitmap);
-    auto buffered = draw;
-    buffered.hdc = buffer;
-    PaintTransportBar(buffered, centered);
-    BitBlt(draw.hdc, 0, 0, width, height, buffer, 0, 0, SRCCOPY);
-    SelectObject(buffer, previous);
-    DeleteObject(bitmap);
-    DeleteDC(buffer);
+    PaintBuffered(draw.hdc, client, [&](HDC dc) {
+        auto buffered = draw;
+        buffered.hdc = dc;
+        PaintTransportBar(buffered, centered);
+    });
     return CDRF_SKIPDEFAULT;
 }
