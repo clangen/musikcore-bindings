@@ -14,7 +14,7 @@ void ResultSummary::Reset(api::Context& context) {
     }
     offset = bytes = 0;
     duration = {};
-    haveSize = haveDuration = false;
+    haveDuration = false;
 }
 
 void ResultSummary::Read(api::Context& context, const api::TrackResult& result, std::function<void(bool)> ready) {
@@ -44,7 +44,6 @@ void ResultSummary::Read(api::Context& context, const api::TrackResult& result, 
                 uint64_t size = 0;
                 if (!value.empty() &&
                     std::from_chars(value.data(), value.data() + value.size(), size).ec == std::errc {}) {
-                    haveSize = true;
                     bytes += size;
                 }
             }
@@ -58,7 +57,7 @@ std::wstring ResultSummary::Caption(size_t count) const {
     if (haveDuration && duration.count() < static_cast<double>(UINT64_MAX)) {
         const auto seconds = static_cast<uint64_t>(duration.count());
         const auto days = seconds / 86400;
-        text += L"    running time: ";
+        text += L"  \u00b7  running time: ";
         if (days >= 7) {
             text += std::to_wstring(days / 7) + L"w ";
         }
@@ -70,10 +69,10 @@ std::wstring ResultSummary::Caption(size_t count) const {
             seconds / 60 % 60, seconds % 60);
         text += time;
     }
-    if (haveSize) {
+    if (this->bytes > 0) {
         wchar_t size[80] {};
         if (SUCCEEDED(StrFormatByteSizeEx(bytes, SFBS_FLAGS_ROUND_TO_NEAREST_DISPLAYED_DIGIT, size, _countof(size)))) {
-            text += L"    size: ";
+            text += L"  \u00b7  size: ";
             text += size;
         }
     }

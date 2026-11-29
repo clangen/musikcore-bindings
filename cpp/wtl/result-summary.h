@@ -16,5 +16,5 @@ private:
     size_t revision = 0, offset = 0;
     std::chrono::duration<double> duration {};
     uint64_t bytes = 0;
-    bool haveDuration = false, haveSize = false;
+    bool haveDuration = false;
 };
