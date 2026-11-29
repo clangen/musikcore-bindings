@@ -28,8 +28,8 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
         return Pixels(frame, v);
     };
     int width = Logical(frame, client.right);
-    int height = Logical(frame, client.bottom);
-    int contentTop = playbackTop ? 62 : 0;
+    int height = Logical(frame, client.bottom) - ToolbarHeight;
+    int contentTop = (playbackTop ? 62 : 0) + ToolbarHeight;
     int side = std::clamp(sideWidth ? sideWidth : width * 17 / 100, 158, std::max(158, width / 2));
     sidebarEdge = Scale(sourcesRight ? width - side - 6 : side + 6);
     const int sourceX = sourcesRight ? width - side - 2 : 4;
@@ -64,7 +64,7 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
             RECT current {};
             ::GetWindowRect(child, &current);
             ::MapWindowPoints(nullptr, frame, reinterpret_cast<POINT*>(&current), 2);
-            int left = Scale(x), top = Scale(y + (placingTransport ? 0 : contentTop));
+            int left = Scale(x), top = Scale(y + (placingTransport ? ToolbarHeight : contentTop));
             int width = Scale(std::max(0, w)), height = Scale(std::max(0, h));
             bool visible = (::GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) != 0;
             bool visibilityChanged = visibility >= 0 && visible != (visibility != 0);
@@ -93,12 +93,12 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
             ::GetWindowRect(button, &current);
             ::MapWindowPoints(nullptr, frame, reinterpret_cast<POINT*>(&current), 2);
             int newLeft = left + start + index * spacing;
-            int newTop = Scale(y + (placingTransport ? 0 : contentTop));
+            int newTop = Scale(y + (placingTransport ? ToolbarHeight : contentTop));
             int newWidth = end - start;
             if (current.left != newLeft || current.top != newTop || current.right - current.left != newWidth ||
                 current.bottom - current.top != Scale(23))
             {
-                place(button, left + start + index * spacing, Scale(y + (placingTransport ? 0 : contentTop)),
+                place(button, left + start + index * spacing, Scale(y + (placingTransport ? ToolbarHeight : contentTop)),
                     end - start, Scale(23), SWP_NOZORDER | SWP_NOACTIVATE);
             }
             ++index;
@@ -177,7 +177,7 @@ void FrameLayout::PrepareDocking(CWindow frame, bool showGenres, bool browseVisi
     int width = Logical(frame, client.right);
     int height = Logical(frame, client.bottom);
     bool dockedPlayback = playbackFloating || tree.Contains(DockItem::Playback);
-    tree.Arrange({ 4, dockedPlayback || !playbackTop ? 3L : 65L, std::max(4, width - 4),
+    tree.Arrange({ 4, ToolbarHeight + (dockedPlayback || !playbackTop ? 3L : 65L), std::max(4, width - 4),
                      std::max(3, height - (dockedPlayback || playbackTop ? 3 : 65)) },
         showGenres, browseVisible);
 }
@@ -284,7 +284,7 @@ void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, Ca
     int width = Logical(frame, client.right), height = Logical(frame, client.bottom);
     RECT playback = tree.Contains(DockItem::Playback)
         ? tree.Bounds(DockItem::Playback)
-        : RECT { 0, playbackTop ? 0L : long(height - 62), long(width), playbackTop ? 62L : long(height) };
+        : RECT { 0, playbackTop ? long(ToolbarHeight) : long(height - 62), long(width), playbackTop ? long(ToolbarHeight + 62) : long(height) };
     int leftEdge = playback.left, bottom = playback.top;
     int playbackWidth = std::max(0L, playback.right - playback.left);
     int buttonsWidth = std::min(156, playbackWidth / 3);
@@ -337,7 +337,7 @@ int FrameLayout::DividerAt(CWindow frame, POINT p, bool browseVisible) const {
     };
     RECT bounds {};
     frame.GetClientRect(&bounds);
-    if (p.y < (playbackTop ? Scale(62) : 0) || p.y >= bounds.bottom - (playbackTop ? 0 : Scale(62))) {
+    if (p.y < (Scale(ToolbarHeight + (playbackTop ? 62 : 0))) || p.y >= bounds.bottom - (playbackTop ? 0 : Scale(62))) {
         return 0;
     }
     if (std::abs(p.x - sidebarEdge) <= Scale(4)) {
@@ -368,17 +368,17 @@ int FrameLayout::Preview(
         if (showGuide) {
             dividerGuide.SetWindowPos(HWND_TOP,
                 (sourcesRight ? bounds.right - Scale(width + 6) : Scale(width + 6)) - thickness / 2,
-                Scale(playbackTop ? 65 : 3), thickness, std::max(0, int(bounds.bottom) - Scale(65)),
+                Scale(ToolbarHeight + (playbackTop ? 65 : 3)), thickness, std::max(0, int(bounds.bottom) - Scale(ToolbarHeight + 65)),
                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         return width;
     }
     int height = std::clamp(
-        logical(GET_Y_LPARAM(pointer)) - (playbackTop ? 68 : 6), 50, std::max(50, logical(bounds.bottom) / 2));
+        logical(GET_Y_LPARAM(pointer)) - (ToolbarHeight + (playbackTop ? 68 : 6)), 50, std::max(50, logical(bounds.bottom) / 2));
     int left = sourcesRight ? Scale(4) : sidebarEdge + Scale(4);
     int right = sourcesRight ? sidebarEdge - Scale(4) : int(bounds.right) - Scale(4);
     if (showGuide) {
-        dividerGuide.SetWindowPos(HWND_TOP, left, Scale(height + (playbackTop ? 68 : 6)) - thickness / 2,
+        dividerGuide.SetWindowPos(HWND_TOP, left, Scale(height + (ToolbarHeight + (playbackTop ? 68 : 6))) - thickness / 2,
             std::max(0, right - left), thickness, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     return height;

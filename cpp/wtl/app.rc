@@ -1,4 +1,4 @@
-﻿#include <windows.h>
+#include <windows.h>
 #include "resources.h"
 1 24 "app.manifest"
 
@@ -48,7 +48,7 @@ END
 #include "server.rcinc"
 
 #include "configuration.rcinc"
-2613 ICON "icons/musikCube.ico"
+IDI_MUSIKCUBE ICON "icons/musikCube.ico"
 
 #include "folders.rcinc"
 
@@ -63,3 +63,4 @@ BEGIN
     PUSHBUTTON "&Reset to flat",2624,7,100,70,15
     DEFPUSHBUTTON "Close",IDOK,315,100,52,15
 END
+

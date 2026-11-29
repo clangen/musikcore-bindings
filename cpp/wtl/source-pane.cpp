@@ -1,6 +1,5 @@
 #include "source-pane.h"
 #include <algorithm>
-#include <array>
 
 HWND SourcePane::Create(HWND ownerWindow) {
     owner = ownerWindow;
@@ -14,13 +13,8 @@ HWND SourcePane::Create(HWND ownerWindow) {
         0, 0, 0, owner, nullptr, wc.hInstance, this);
 }
 
-void SourcePane::SetControls(
-    HWND libraryWindow, HWND sidebarWindow, HWND settingsWindow, HWND equalizerWindow, HWND visualizersWindow) {
-    library = libraryWindow;
+void SourcePane::SetControls(HWND sidebarWindow) {
     sidebar = sidebarWindow;
-    settings = settingsWindow;
-    equalizer = equalizerWindow;
-    visualizers = visualizersWindow;
     Layout();
 }
 
@@ -32,53 +26,14 @@ void SourcePane::SetZoom(int percent) {
 }
 
 void SourcePane::Layout() {
-    if (!window || !library || !sidebar || !settings || !equalizer || !visualizers) {
+    if (!window || !sidebar) {
         return;
     }
     RECT bounds {};
     GetClientRect(window, &bounds);
-    auto scale = [&](int value) {
-        return MulDiv(value, GetDpiForWindow(window) * zoom, 9600);
-    };
     int width = std::max(0L, bounds.right);
     int height = std::max(0L, bounds.bottom);
-    int top = scale(27), buttonTop = std::max(0, height - scale(25));
-    struct Placement {
-        HWND child;
-        int x, y, width, height;
-    };
-    std::array<Placement, 5> placements {};
-    size_t count = 0;
-    auto add = [&](HWND child, int x, int y, int w, int h) {
-        RECT current {};
-        GetWindowRect(child, &current);
-        MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&current), 2);
-        w = std::max(0, w);
-        h = std::max(0, h);
-        if (current.left != x || current.top != y || current.right - current.left != w ||
-            current.bottom - current.top != h)
-        {
-            placements[count++] = { child, x, y, w, h };
-        }
-    };
-    add(library, 0, 0, width, scale(22));
-    add(sidebar, 0, top, width, std::max(0, buttonTop - top - scale(4)));
-    HWND buttons[] { settings, equalizer, visualizers };
-    for (int i = 0; i < 3; ++i) {
-        int left = width * i / 3, right = width * (i + 1) / 3;
-        add(buttons[i], left, buttonTop, right - left - scale(2), scale(23));
-    }
-    HDWP batch = BeginDeferWindowPos(static_cast<int>(count));
-    for (size_t i = 0; i < count && batch; ++i) {
-        const auto& p = placements[i];
-        batch = DeferWindowPos(batch, p.child, nullptr, p.x, p.y, p.width, p.height, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-    if (!batch || !EndDeferWindowPos(batch)) {
-        for (size_t i = 0; i < count; ++i) {
-            const auto& p = placements[i];
-            SetWindowPos(p.child, nullptr, p.x, p.y, p.width, p.height, SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-    }
+    SetWindowPos(sidebar, nullptr, 0, 0, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 LRESULT CALLBACK SourcePane::WindowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {

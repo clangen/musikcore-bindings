@@ -20,6 +20,7 @@ public:
     int64_t playingId = 0;
     std::string playingArtist, playingAlbum, playingGenre;
     bool isPlaying = false, spectrumActive = false;
+    bool shuffleActive = false, repeatActive = false, muteActive = false;
 
 private:
     std::wstring playbackLabel, songLabel, creditLabel;

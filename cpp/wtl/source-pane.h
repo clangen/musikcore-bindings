@@ -6,7 +6,7 @@
 class SourcePane {
 public:
     HWND Create(HWND owner);
-    void SetControls(HWND library, HWND sidebar, HWND settings, HWND equalizer, HWND visualizers);
+    void SetControls(HWND sidebar);
     void SetZoom(int percent);
     HWND Window() const { return window; }
 
@@ -15,6 +15,6 @@ private:
     void Layout();
 
     HWND window = nullptr, owner = nullptr;
-    HWND library = nullptr, sidebar = nullptr, settings = nullptr, equalizer = nullptr, visualizers = nullptr;
+    HWND sidebar = nullptr;
     int zoom = 100;
 };

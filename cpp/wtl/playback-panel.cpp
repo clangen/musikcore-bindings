@@ -67,15 +67,18 @@ void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow statu
         volume.SetPos(100 - (int) std::lround(snapshot->volume * 100));
     }
     toolIcons.PlaybackState(playing, snapshot->muted, snapshot->repeat == MC_PLAYBACK_REPEAT_TRACK);
-    if ((shuffle.GetCheck() == BST_CHECKED) != !!snapshot->shuffled) {
-        shuffle.SetCheck(snapshot->shuffled);
+    if (shuffleActive != !!snapshot->shuffled) {
+        shuffleActive = !!snapshot->shuffled;
+        shuffle.Invalidate(FALSE);
     }
-    if ((mute.GetCheck() == BST_CHECKED) != !!snapshot->muted) {
-        mute.SetCheck(snapshot->muted);
+    if (muteActive != !!snapshot->muted) {
+        muteActive = !!snapshot->muted;
+        mute.Invalidate(FALSE);
     }
     bool repeating = snapshot->repeat == MC_PLAYBACK_REPEAT_TRACK || snapshot->repeat == MC_PLAYBACK_REPEAT_LIST;
-    if ((repeat.GetCheck() == BST_CHECKED) != repeating) {
-        repeat.SetCheck(repeating);
+    if (repeatActive != repeating) {
+        repeatActive = repeating;
+        repeat.Invalidate(FALSE);
     }
     SetTextIfChanged(mute, snapshot->muted ? L"Unmute" : L"Mute");
     SetTextIfChanged(shuffle, snapshot->shuffled ? L"Shuffle on" : L"Shuffle");

@@ -16,6 +16,7 @@ struct FrameControls {
 
 class FrameLayout {
 public:
+    static constexpr int ToolbarHeight = 34;
     void BeginResize() { resizing = true; }
     void EndResize() { resizing = false; }
     void LoadDocking();

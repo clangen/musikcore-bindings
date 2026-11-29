@@ -19,6 +19,7 @@ namespace api = musik::core::api;
 #include "text.h"
 #include "sidebar.h"
 #include "button-icons.h"
+#include "app-icons.h"
 #include "activity-log.h"
 #include "caption-theme.h"
 #include "buffered-paint.h"
@@ -39,6 +40,7 @@ namespace api = musik::core::api;
 #include <shlwapi.h>
 #include <uxtheme.h>
 #include <vsstyle.h>
+#include <vssym32.h>
 
 class MainWindow : public CWindowImpl<MainWindow> {
 public:
@@ -178,21 +180,24 @@ public:
             0, Sidebar);
         SetWindowSubclass(sidebar, SidebarInput, 1, (DWORD_PTR) this);
         RebuildSidebar();
-        SetIcon(Icon(2613, 16), FALSE);
-        SetIcon(Icon(2613, 32), TRUE);
-        DWORD buttonStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_ICON;
-        settingsButton.Create(sourcePane.Window(), rcDefault, L"Settings", buttonStyle, 0, 2620);
-        eqButton.Create(sourcePane.Window(), rcDefault, L"Equalizer", buttonStyle, 0, 2621);
-        visualsButton.Create(sourcePane.Window(), rcDefault, L"Visualizers", buttonStyle, 0, 2622);
-        libraryChoice.Create(sourcePane.Window(), CWindow::rcDefault, nullptr,
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_FOCUSNEVER, 0, 2600);
+        SetIcon(static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_MUSIKCUBE),
+            IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)), FALSE);
+        SetIcon(static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_MUSIKCUBE),
+            IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED)), TRUE);
+        DWORD toolbarStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_ICON | BS_OWNERDRAW;
+        settingsButton.Create(m_hWnd, rcDefault, L"Settings", toolbarStyle, 0, 2620);
+        eqButton.Create(m_hWnd, rcDefault, L"Equalizer", toolbarStyle, 0, 2621);
+        visualsButton.Create(m_hWnd, rcDefault, L"Visualizers", toolbarStyle, 0, 2622);
+        libraryChoice.Create(m_hWnd, CWindow::rcDefault, nullptr,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_FIXEDWIDTH, 0, 2600);
+        SetWindowSubclass(libraryChoice, LibraryTabsInput, 1, reinterpret_cast<DWORD_PTR>(this));
         libraryChoice.InsertItem(0, L"Local");
         libraryChoice.InsertItem(1, L"Remote");
         UpdateLibraryToggle();
         search.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | ES_MULTILINE | ES_AUTOHSCROLL, 0, Search);
         search.SetParent(sidebar);
         SetWindowSubclass(search, SearchInput, 1, reinterpret_cast<DWORD_PTR>(this));
-        sourcePane.SetControls(libraryChoice, sidebar, settingsButton, eqButton, visualsButton);
+        sourcePane.SetControls(sidebar);
         PositionSearch();
         categories.artistHeading.Create(m_hWnd, CWindow::rcDefault, L"Artists",
             WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX | SS_NOTIFY);
@@ -233,18 +238,23 @@ public:
         trackList.InsertColumns();
         int columnOrder[] = { 1, 2, 3, 5, 0, 4, 6 };
         trackList.control.SetColumnOrderArray(7, columnOrder);
-        transport.previous.Create(m_hWnd, CWindow::rcDefault, L"Prev", buttonStyle, 0, Previous);
-        transport.playPause.Create(m_hWnd, CWindow::rcDefault, L"Play", buttonStyle, 0, PlayPause);
-        transport.stop.Create(m_hWnd, CWindow::rcDefault, L"Stop", buttonStyle, 0, Stop);
-        transport.next.Create(m_hWnd, CWindow::rcDefault, L"Next", buttonStyle, 0, Next);
-        folders.Create(m_hWnd, CWindow::rcDefault, L"Add music folder...", WS_CHILD, 0, Folders);
+        transport.previous.Create(m_hWnd, CWindow::rcDefault, L"Prev", toolbarStyle, 0, Previous);
+        transport.playPause.Create(m_hWnd, CWindow::rcDefault, L"Play", toolbarStyle, 0, PlayPause);
+        transport.stop.Create(m_hWnd, CWindow::rcDefault, L"Stop", toolbarStyle, 0, Stop);
+        transport.next.Create(m_hWnd, CWindow::rcDefault, L"Next", toolbarStyle, 0, Next);
+        folders.Create(m_hWnd, CWindow::rcDefault, L"Folders", toolbarStyle, 0, Folders);
+        for (HWND button : { settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd, folders.m_hWnd,
+                 transport.previous.m_hWnd, transport.playPause.m_hWnd, transport.stop.m_hWnd, transport.next.m_hWnd }) {
+            SetWindowSubclass(button, ToolbarButtonInput, 1, 0);
+        }
         scan.Create(m_hWnd, CWindow::rcDefault, L"Scan", WS_CHILD, 0, Scan);
         cancelScan.Create(m_hWnd, CWindow::rcDefault, L"Stop scan", WS_CHILD, 0, CancelScan);
-        transport.shuffle.Create(
-            m_hWnd, CWindow::rcDefault, L"Shuffle", buttonStyle | BS_CHECKBOX | BS_PUSHLIKE, 0, Shuffle);
-        transport.repeat.Create(
-            m_hWnd, CWindow::rcDefault, L"Repeat", buttonStyle | BS_CHECKBOX | BS_PUSHLIKE, 0, Repeat);
-        transport.mute.Create(m_hWnd, CWindow::rcDefault, L"Mute", buttonStyle | BS_CHECKBOX | BS_PUSHLIKE, 0, Mute);
+        transport.shuffle.Create(m_hWnd, CWindow::rcDefault, L"Shuffle", toolbarStyle, 0, Shuffle);
+        transport.repeat.Create(m_hWnd, CWindow::rcDefault, L"Repeat", toolbarStyle, 0, Repeat);
+        transport.mute.Create(m_hWnd, CWindow::rcDefault, L"Mute", toolbarStyle, 0, Mute);
+        for (HWND button : { transport.shuffle.m_hWnd, transport.repeat.m_hWnd, transport.mute.m_hWnd }) {
+            SetWindowSubclass(button, ToolbarButtonInput, 1, 0);
+        }
         transport.position.Create(m_hWnd, CWindow::rcDefault, nullptr,
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, 0, Position);
         transport.volume.Create(m_hWnd, CWindow::rcDefault, nullptr,
@@ -277,7 +287,7 @@ public:
         }
         transport.toolIcons.Attach(m_hWnd,
             { settingsButton, eqButton, visualsButton, transport.shuffle, transport.repeat, transport.mute,
-                transport.previous, transport.playPause, transport.stop, transport.next });
+                transport.previous, transport.playPause, transport.stop, transport.next, folders });
         SetFonts();
 
         try {
@@ -381,6 +391,9 @@ public:
         categories.genres.SetFont(regularFont);
         categories.genreHeading.SetFont(regularFont);
         equalizerHeading.SetFont(regularFont);
+        const int iconSize = Scale(16);
+        this->libraryTabIcons = { AppIcon(L"computer", iconSize), AppIcon(L"network-server", iconSize) };
+        TabCtrl_SetItemSize(libraryChoice, Scale(88), Scale(27));
         transport.toolIcons.Resize(Scale(16));
         sidebar.SetItemHeight(0, Scale(26));
         if (oldRegular) {
@@ -417,7 +430,24 @@ public:
         return 0;
     }
 
+    int TabPaneEdge() const {
+        return Scale(FrameLayout::ToolbarHeight) - Scale(4);
+    }
+
     void ArrangeChildren() {
+        RECT client {};
+        GetClientRect(&client);
+        int topHeight = Scale(FrameLayout::ToolbarHeight);
+        int margin = Scale(3);
+        libraryChoice.SetWindowPos(HWND_BOTTOM, 0, 0, client.right, topHeight, SWP_NOACTIVATE);
+        int buttonWidth = Scale(23);
+        int buttonTop = (TabPaneEdge() - buttonWidth) / 2;
+        folders.EnableWindow(!remote && !connecting);
+        HWND tools[] { settingsButton, eqButton, visualsButton, folders };
+        for (int i = 0; i < 4; ++i) {
+            int x = client.right - margin - buttonWidth * (i + 1) - margin * i;
+            ::SetWindowPos(tools[i], HWND_TOP, x, buttonTop, buttonWidth, buttonWidth, SWP_NOACTIVATE);
+        }
         frameLayout.Arrange(m_hWnd, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading }, categories,
             trackList, transport, BrowseVisible(), showGenres, cover.Available());
         RequestVisible();
@@ -1302,8 +1332,199 @@ public:
         return TRUE;
     }
 
+    static LRESULT CALLBACK LibraryTabsInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto& self = *reinterpret_cast<MainWindow*>(data);
+        if (message == TCM_GETITEMRECT) {
+            return DefSubclassProc(hwnd, message, w, l);
+        }
+        RECT firstTab {};
+        int offset = TabCtrl_GetItemRect(hwnd, 0, &firstTab)
+            ? self.TabPaneEdge() + 1 - firstTab.bottom : 0;
+        if (message == WM_ERASEBKGND) {
+            return 1;
+        }
+        if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP || message == WM_LBUTTONDBLCLK ||
+            message == WM_MOUSEMOVE) {
+            l = MAKELPARAM(GET_X_LPARAM(l), GET_Y_LPARAM(l) - offset);
+        }
+        if (message == WM_MOUSEMOVE) {
+            TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tracking);
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (message == WM_MOUSELEAVE || message == WM_SIZE || message == WM_THEMECHANGED ||
+            message == WM_SETFONT || message == WM_ENABLE || message == WM_SETFOCUS ||
+            message == WM_KILLFOCUS || message == TCM_SETCURSEL) {
+            LRESULT result = DefSubclassProc(hwnd, message, w, l);
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+            return result;
+        }
+        if (message == WM_PAINT || message == WM_PRINTCLIENT) {
+            PAINTSTRUCT ps {};
+            HDC output = message == WM_PAINT ? ::BeginPaint(hwnd, &ps) : reinterpret_cast<HDC>(w);
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            PaintBuffered(output, bounds, [&](HDC dc) {
+                constexpr COLORREF strip = RGB(214, 220, 215);
+                constexpr COLORREF page = RGB(243, 245, 243);
+                constexpr COLORREF edge = RGB(201, 207, 202);
+                constexpr COLORREF hover = RGB(228, 233, 229);
+                HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+                SelectObject(dc, brush);
+                SetDCBrushColor(dc, strip);
+                FillRect(dc, &bounds, brush);
+                RECT surface = bounds;
+                surface.top = self.TabPaneEdge();
+                RECT seam = surface;
+                seam.top--;
+                seam.bottom = surface.top;
+                SetDCBrushColor(dc, edge);
+                FillRect(dc, &seam, brush);
+                SetDCBrushColor(dc, page);
+                FillRect(dc, &surface, brush);
+                SelectObject(dc, GetStockObject(DC_PEN));
+                SetDCPenColor(dc, RGB(186, 193, 187));
+                POINT cursor {};
+                GetCursorPos(&cursor);
+                ::ScreenToClient(hwnd, &cursor);
+                SetBkMode(dc, TRANSPARENT);
+                SelectObject(dc, self.regularFont);
+                int selected = TabCtrl_GetCurSel(hwnd);
+                int count = TabCtrl_GetItemCount(hwnd);
+                for (int order = 0; order < count; ++order) {
+                    int i = selected >= 0 && order >= selected
+                        ? (order == count - 1 ? selected : order + 1) : order;
+                    RECT rect {};
+                    if (!TabCtrl_GetItemRect(hwnd, i, &rect)) {
+                        continue;
+                    }
+                    OffsetRect(&rect, 0, offset);
+                    bool hot = PtInRect(&rect, cursor) != FALSE;
+                    const bool active = i == selected;
+                    if (active || hot) {
+                        SetDCBrushColor(dc, active ? page : hover);
+                        RECT body = rect;
+                        InflateRect(&body, -self.Scale(1), 0);
+                        const int radius = self.Scale(6);
+                        const int foot = self.Scale(3);
+                        const int base = surface.top;
+                        // Both states meet the strip with the same small outward curve.
+                        BeginPath(dc);
+                        MoveToEx(dc, body.left - foot, base, nullptr);
+                        POINT leftFoot[] = { { body.left, base }, { body.left, base - foot },
+                            { body.left, base - foot } };
+                        PolyBezierTo(dc, leftFoot, 3);
+                        LineTo(dc, body.left, body.top + radius);
+                        POINT leftCorner[] = { { body.left, body.top + radius / 2 },
+                            { body.left + radius / 2, body.top }, { body.left + radius, body.top } };
+                        PolyBezierTo(dc, leftCorner, 3);
+                        LineTo(dc, body.right - radius, body.top);
+                        POINT rightCorner[] = { { body.right - radius / 2, body.top },
+                            { body.right, body.top + radius / 2 }, { body.right, body.top + radius } };
+                        PolyBezierTo(dc, rightCorner, 3);
+                        LineTo(dc, body.right, base - foot);
+                        POINT rightFoot[] = { { body.right, base - foot }, { body.right, base },
+                            { body.right + foot, base } };
+                        PolyBezierTo(dc, rightFoot, 3);
+                        CloseFigure(dc);
+                        EndPath(dc);
+                        if (active) {
+                            StrokeAndFillPath(dc);
+                            // Open the bottom border into the identically colored content strip.
+                            RECT join { body.left - foot, base, body.right + foot + 1, base + 1 };
+                            FillRect(dc, &join, brush);
+                            RECT highlight { body.left + radius, body.top, body.right - radius, body.top + 1 };
+                            SetDCBrushColor(dc, RGB(216, 221, 217));
+                            FillRect(dc, &highlight, brush);
+                        }
+                        else {
+                            FillPath(dc);
+                            SetDCBrushColor(dc, edge);
+                            FillRect(dc, &seam, brush);
+                        }
+                    }
+                    SetTextColor(dc, GetSysColor(::IsWindowEnabled(hwnd) ? COLOR_BTNTEXT : COLOR_GRAYTEXT));
+                    wchar_t label[80] {};
+                    TCITEMW item {};
+                    item.mask = TCIF_TEXT;
+                    item.pszText = label;
+                    item.cchTextMax = _countof(label);
+                    TabCtrl_GetItem(hwnd, i, &item);
+                    UINT textFlags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+                    RECT textRect = rect;
+                    if (i < static_cast<int>(self.libraryTabIcons.size()) && self.libraryTabIcons[i]) {
+                        SIZE textSize {};
+                        GetTextExtentPoint32W(dc, label, lstrlenW(label), &textSize);
+                        const int size = self.Scale(16);
+                        const int gap = self.Scale(4);
+                        const int x = (rect.left + rect.right - size - gap - textSize.cx) / 2;
+                        DrawIconEx(dc, x, (rect.top + rect.bottom - size) / 2, self.libraryTabIcons[i],
+                            size, size, 0, nullptr, DI_NORMAL);
+                        textRect.left = x + size + gap;
+                        textFlags = (textFlags & ~DT_CENTER) | DT_LEFT;
+                    }
+                    DrawTextW(dc, label, -1, &textRect, textFlags);
+                    if (i == selected && GetFocus() == hwnd &&
+                        !(SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+                        RECT focus = rect;
+                        InflateRect(&focus, -3, -3);
+                        DrawFocusRect(dc, &focus);
+                    }
+                }
+            });
+            if (message == WM_PAINT) {
+                ::EndPaint(hwnd, &ps);
+            }
+            return 0;
+        }
+        return DefSubclassProc(hwnd, message, w, l);
+    }
+
+    static LRESULT CALLBACK ToolbarButtonInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+        if (message == WM_MOUSEMOVE) {
+            TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tracking);
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        else if (message == WM_MOUSELEAVE || message == WM_ENABLE || message == WM_SETFOCUS || message == WM_KILLFOCUS) {
+            ::InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return DefSubclassProc(hwnd, message, w, l);
+    }
+
     LRESULT OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(value);
+        if (id == Folders || (id >= 2620 && id <= 2622) || (id >= Previous && id <= Next) ||
+            id == Shuffle || id == Repeat || id == Mute) {
+            POINT cursor {};
+            GetCursorPos(&cursor);
+            ::ScreenToClient(item->hwndItem, &cursor);
+            bool hover = PtInRect(&item->rcItem, cursor);
+            bool pressed = (item->itemState & ODS_SELECTED) != 0 ||
+                (id == Shuffle && transport.shuffleActive) || (id == Repeat && transport.repeatActive) ||
+                (id == Mute && transport.muteActive);
+            COLORREF fill = pressed ? RGB(174, 171, 163) : hover ? RGB(234, 231, 223) : RGB(224, 221, 213);
+            SetDCBrushColor(item->hDC, fill);
+            FillRect(item->hDC, &item->rcItem, (HBRUSH) GetStockObject(DC_BRUSH));
+            SetDCBrushColor(item->hDC, RGB(128, 128, 128));
+            FrameRect(item->hDC, &item->rcItem, (HBRUSH) GetStockObject(DC_BRUSH));
+            if (pressed) {
+                RECT inner = item->rcItem;
+                InflateRect(&inner, -1, -1);
+                SetDCBrushColor(item->hDC, RGB(234, 231, 223));
+                FrameRect(item->hDC, &inner, (HBRUSH) GetStockObject(DC_BRUSH));
+            }
+            HICON icon = (HICON) SendMessageW(item->hwndItem, BM_GETIMAGE, IMAGE_ICON, 0);
+            int size = Scale(16);
+            DrawIconEx(item->hDC, (item->rcItem.right - size) / 2 + (pressed ? 1 : 0),
+                (item->rcItem.bottom - size) / 2 + (pressed ? 1 : 0), icon, size, size, 0, nullptr, DI_NORMAL);
+            if (item->itemState & ODS_FOCUS) {
+                RECT focus = item->rcItem;
+                InflateRect(&focus, -3, -3);
+                DrawFocusRect(item->hDC, &focus);
+            }
+            return TRUE;
+        }
         if (id == 2401) {
             PaintBuffered(item->hDC, item->rcItem, [&](HDC dc) {
                 cover.Draw(dc, item->rcItem);
@@ -1323,24 +1544,27 @@ public:
         }
         const int row = static_cast<int>(item->itemID);
         const bool heading = IsSidebarHeading(row);
-        SHSTOCKICONID kind = SIID_DOCASSOC;
+        const wchar_t* kind = L"view-media-playlist";
         if (row == 1) {
-            kind = SIID_STACK;
+            kind = L"view-media-track";
         }
         else if (row == 2) {
-            kind = SIID_AUDIOFILES;
+            kind = L"view-media-queue";
+        }
+        else if (row == 3) {
+            kind = L"edit-find";
         }
         else if (row >= 0 && size_t(row) < sidebarRows.size() && sidebarRows[row].source >= 0) {
             const auto& label = sourceEntries[sidebarRows[row].source].second;
-            kind = label == L"Audio CDs" || label == L"Audio CD" ? SIID_DRIVECD : SIID_FOLDER;
+            kind = label == L"Audio CDs" || label == L"Audio CD" ? L"media-optical-audio" : L"folder";
         }
         const int size = Scale(16);
-        return DrawSidebarItem(*item, heading, boldFont, heading ? nullptr : sidebarIcons.Get(kind, size), size,
+        return DrawSidebarItem(*item, heading, boldFont, heading ? nullptr : AppIcon(kind, size), size,
             row == dropPlaylistRow, row == hoverSidebarRow, CanAddPlaylist(row),
             row == pressedAddRow && row == hoverAddRow ? 2
                 : row == hoverAddRow                   ? 1
                                                        : 0,
-            !sidebarPrinting);
+            playlistEditor && row == playlistEditRow, !sidebarPrinting);
     }
 
     LRESULT OnBackground(UINT, WPARAM dc, LPARAM, BOOL&) {
@@ -1685,9 +1909,6 @@ public:
             equalizer = nullptr;
         }
         CommitDocking();
-    }
-    static HICON Icon(int id, int size) {
-        return (HICON) LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_SHARED);
     }
     LRESULT OnTools(WORD, WORD id, HWND, BOOL&) {
         if (id == 2621) {
@@ -2072,14 +2293,9 @@ public:
                 }
                 int cx = (button.left + button.right) / 2;
                 int cy = (button.top + button.bottom) / 2;
-                int half = std::max(2, self.Scale(3));
-                POINT arrow[] { { cx - half, cy - 1 }, { cx + half, cy - 1 }, { cx, cy + half - 1 } };
-                SetDCBrushColor(dc, RGB(230, 235, 242));
-                auto oldBrush = SelectObject(dc, GetStockObject(DC_BRUSH));
-                auto oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-                Polygon(dc, arrow, 3);
-                SelectObject(dc, oldPen);
-                SelectObject(dc, oldBrush);
+                const int size = self.Scale(12);
+                DrawIconEx(dc, cx - size / 2, cy - size / 2, AppIcon(L"pan-down", size),
+                    size, size, 0, nullptr, DI_NORMAL);
             });
             ::EndPaint(hwnd, &paint);
             return 0;
@@ -2185,7 +2401,9 @@ public:
         if (message == WM_CTLCOLOREDIT && ((HWND) l == self.playlistEditor || (HWND) l == self.search.m_hWnd)) {
             auto dc = (HDC) w;
             bool selected = (HWND) l == self.playlistEditor && self.playlistEditRow == self.sidebar.GetCurSel();
-            COLORREF background = selected ? RGB(255, 255, 255) : RGB(214, 211, 203);
+            COLORREF background = selected ? RGB(255, 255, 255)
+                : (HWND) l == self.playlistEditor && self.playlistEditRow == self.hoverSidebarRow
+                    ? RGB(238, 236, 230) : RGB(214, 211, 203);
             SetBkColor(dc, background);
             SetTextColor(dc, RGB(25, 25, 25));
             SetDCBrushColor(dc, background);
@@ -2351,7 +2569,8 @@ public:
     }
 
     RECT InlineEditBounds(RECT row) const {
-        row.left += Scale(28);
+        const int iconSize = Scale(16);
+        row.left += iconSize / 2 + iconSize + iconSize / 4;
         row.right = std::max(row.left, row.right - Scale(4));
         return row;
     }
@@ -2367,6 +2586,7 @@ public:
         int height = bounds.bottom - bounds.top;
         RECT format { 0, std::max(0, (height - int(metrics.tmHeight)) / 2), std::max(0L, bounds.right - bounds.left),
             height };
+        ::SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
         ::SendMessageW(edit, EM_SETRECTNP, 0, reinterpret_cast<LPARAM>(&format));
     }
 
@@ -2379,11 +2599,10 @@ public:
             return;
         }
         bounds = InlineEditBounds(bounds);
-        int index = PlaylistIndex(playlistEditRow);
-        bool scoped = playlistEditSource.has_value() || (index >= 0 && playlists[index].sourceId.has_value());
-        if (scoped) {
+        InflateRect(&bounds, 0, -Scale(2));
+        if (playlistEditRow < globalPlaylistRow) {
             HDC dc = ::GetDC(sidebar);
-            auto previous = SelectObject(dc, regularFont);
+            auto previous = SelectObject(dc, playlistEditRow == sidebar.GetCurSel() ? boldFont : regularFont);
             SIZE indentation {};
             GetTextExtentPoint32W(dc, L"  ", 2, &indentation);
             SelectObject(dc, previous);
@@ -2393,6 +2612,10 @@ public:
         RECT current {};
         ::GetWindowRect(playlistEditor, &current);
         ::MapWindowPoints(nullptr, sidebar, reinterpret_cast<POINT*>(&current), 2);
+        POINT textPosition {};
+        if (::SendMessageW(playlistEditor, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&textPosition), 0) != -1) {
+            bounds.left -= textPosition.x;
+        }
         if (!EqualRect(&bounds, &current)) {
             ::SetWindowPos(playlistEditor, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
                 bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -2482,9 +2705,10 @@ public:
         PositionSearch();
         sidebar.GetItemRect(row, &bounds);
         bounds = InlineEditBounds(bounds);
-        if (source || (target && playlists[PlaylistIndex(row)].sourceId)) {
+        InflateRect(&bounds, 0, -Scale(2));
+        if (row < globalPlaylistRow) {
             HDC dc = ::GetDC(sidebar);
-            auto previous = SelectObject(dc, regularFont);
+            auto previous = SelectObject(dc, row == sidebar.GetCurSel() ? boldFont : regularFont);
             SIZE indentation {};
             GetTextExtentPoint32W(dc, L"  ", 2, &indentation);
             SelectObject(dc, previous);
@@ -2505,16 +2729,23 @@ public:
         playlistEditTarget = target;
         playlistEditSource = source;
         playlistEditor =
-            CreateWindowExW(0, L"EDIT", text.c_str(), WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOHSCROLL,
+            CreateWindowExW(0, L"EDIT", text.c_str(), WS_CHILD | ES_MULTILINE | ES_AUTOHSCROLL,
                 bounds.left, bounds.top, std::max(0L, bounds.right - bounds.left),
                 std::max(0L, bounds.bottom - bounds.top), sidebar, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!playlistEditor) {
             FinishPlaylistEdit(false);
             return;
         }
-        ::SendMessageW(playlistEditor, WM_SETFONT, (WPARAM) regularFont, TRUE);
+        RECT rowBounds {};
+        if (sidebar.GetItemRect(row, &rowBounds) != LB_ERR) {
+            ::InvalidateRect(sidebar, &rowBounds, FALSE);
+        }
+        HFONT editFont = row == sidebar.GetCurSel() ? boldFont : regularFont;
+        ::SendMessageW(playlistEditor, WM_SETFONT, (WPARAM) editFont, TRUE);
         AlignInlineEdit(playlistEditor, bounds);
+        PositionPlaylistEditor();
         SetWindowSubclass(playlistEditor, PlaylistEditInput, 1, reinterpret_cast<DWORD_PTR>(this));
+        ::ShowWindow(playlistEditor, SW_SHOWNA);
         ::SetFocus(playlistEditor);
         ::SendMessageW(playlistEditor, EM_SETSEL, 0, -1);
     }
@@ -3697,7 +3928,6 @@ private:
     bool closing = false;
     size_t playlistTicket = 0;
     std::optional<api::Library> catalog;
-    SidebarIcons sidebarIcons;
     int dropPlaylistRow = -1, dropTrackRow = -1;
     bool dropAfter = false;
     int hoverSidebarRow = -1, hoverAddRow = -1, pressedAddRow = -1;
@@ -3711,6 +3941,7 @@ private:
     std::vector<std::pair<int32_t, std::wstring>> sourceEntries;
     std::vector<SidebarRow> sidebarRows;
     CButton settingsButton, eqButton, visualsButton;
+    std::array<HICON, 2> libraryTabIcons {};
     CTabCtrl libraryChoice;
     bool connecting = false;
     CEdit search;
