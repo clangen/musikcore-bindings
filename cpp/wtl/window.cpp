@@ -25,6 +25,7 @@ namespace api = musik::core::api;
 #include "app-icons.h"
 #include "activity-log.h"
 #include "caption-theme.h"
+#include "window-placement.h"
 #include "theme.h"
 #include "theme-menu.h"
 #include "buffered-paint.h"
@@ -49,7 +50,7 @@ namespace api = musik::core::api;
 
 class MainWindow : public CWindowImpl<MainWindow> {
 public:
-    DECLARE_WND_CLASS(L"MusikcubeWtl")
+    DECLARE_WND_CLASS_EX(L"MusikcubeWtl", CS_DBLCLKS, -1)
     enum {
         Search = 100,
         Tracks,
@@ -4168,7 +4169,17 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
         return 1;
     }
     window.ResizeClient(1000, 650);
+    CenterWindowInWorkArea(window);
+    // Hold back the first composed dark frame until the native children have painted.
+    BOOL cloak = TRUE;
+    const bool cloaked = Theme::IsDark() && show != SW_HIDE &&
+        SUCCEEDED(DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak)));
     window.ShowWindow(show);
+    if (cloaked) {
+        window.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        cloak = FALSE;
+        DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak));
+    }
     if (indexer) {
         window.PostMessage(WM_COMMAND, MainWindow::Folders);
     }

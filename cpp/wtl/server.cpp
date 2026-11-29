@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "window-placement.h"
 #include "localization.h"
 #include "server.h"
 namespace {
@@ -11,6 +12,7 @@ namespace {
         if (msg == WM_INITDIALOG) {
             LocalizeDialog(h);
             ApplyCaptionTheme(h);
+            CenterDialog(h);
             auto& s = *reinterpret_cast<Server*>(l);
             SetDlgItemTextW(h, 2301, s.host.c_str());
             SetDlgItemTextW(h, 2302, s.password.c_str());

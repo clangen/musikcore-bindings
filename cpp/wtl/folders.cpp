@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "window-placement.h"
 #include "localization.h"
 #include <windows.h>
 #include <shlobj.h>
@@ -24,6 +25,7 @@ namespace {
             if (msg == WM_INITDIALOG) {
                 LocalizeDialog(h);
                 ApplyCaptionTheme(h);
+                CenterDialog(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 Reload(h, *reinterpret_cast<Folders*>(l));
             }

@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "window-placement.h"
 #include "localization.h"
 #include "theme.h"
 #include "dialogs.h"
@@ -165,6 +166,7 @@ namespace {
             LocalizeDialog(dialog);
 
             ApplyCaptionTheme(dialog);
+            CenterDialog(dialog);
             data = reinterpret_cast<EqualizerDialog*>(l);
             SetWindowLongPtrW(dialog, DWLP_USER, l);
             state = data && data->state ? &*data->state : nullptr;

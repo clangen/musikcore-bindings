@@ -1,5 +1,6 @@
 #include "activity-log.h"
 #include "theme.h"
+#include "window-placement.h"
 #include "localization.h"
 
 void ActivityLog::ApplyTheme() {
@@ -37,16 +38,12 @@ void ActivityLog::Append(const std::wstring& message) {
 
 void ActivityLog::Open(HWND owner) {
     if (!m_hWnd) {
-        RECT bounds {};
-        ::GetWindowRect(owner, &bounds);
-        int dpi = GetDpiForWindow(owner);
-        bounds.left += MulDiv(32, dpi, 96);
-        bounds.top += MulDiv(32, dpi, 96);
-        bounds.right = bounds.left + MulDiv(600, dpi, 96);
-        bounds.bottom = bounds.top + MulDiv(280, dpi, 96);
+        const int dpi = GetDpiForWindow(owner);
+        RECT bounds { 0, 0, MulDiv(600, dpi, 96), MulDiv(280, dpi, 96) };
         if (!Create(owner, bounds, Localize(L"activity_log").c_str(), WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW)) {
             return;
         }
+        CenterWindowInWorkArea(this->m_hWnd, owner);
     }
     view.SetWindowText(history.c_str());
     this->ApplyTheme();

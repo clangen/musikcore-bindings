@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "window-placement.h"
 #include "localization.h"
 #include "transport-bar.h"
 #include <windows.h>
@@ -54,6 +55,7 @@ namespace {
             if (msg == WM_INITDIALOG) {
                 LocalizeDialog(h);
                 ApplyCaptionTheme(h);
+                CenterDialog(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 reinterpret_cast<PlayerDialog*>(l)->Init(h);
                 return TRUE;

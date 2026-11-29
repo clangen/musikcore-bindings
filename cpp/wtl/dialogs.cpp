@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "window-placement.h"
 #include "localization.h"
 #include "dialogs.h"
 #include "resources.h"
@@ -13,6 +14,7 @@ namespace {
         if (msg == WM_INITDIALOG) {
             LocalizeDialog(h);
             ApplyCaptionTheme(h);
+            CenterDialog(h);
             SetWindowLongPtr(h, DWLP_USER, l);
             SetDlgItemTextW(h, IDC_NAME, reinterpret_cast<std::wstring*>(l)->c_str());
             return TRUE;
@@ -69,6 +71,7 @@ namespace {
             if (msg == WM_INITDIALOG) {
                 LocalizeDialog(h);
                 ApplyCaptionTheme(h);
+                CenterDialog(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 a = reinterpret_cast<Audio*>(l);
 
