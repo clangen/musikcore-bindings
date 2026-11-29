@@ -141,7 +141,7 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
     int right = width - 5;
     if (hasCover) {
         move(controls.coverView, info, bottom + 5, 50, 50);
-        info += 55;
+        info += 58;
     }
     else {
         move(controls.coverView, right, bottom, 0, 0);
@@ -326,10 +326,11 @@ void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, Ca
     for (int i = 0; i < 4; ++i) {
         move(lower[i], leftEdge + 4 + buttonsWidth * i / 4, bottom + 32, buttonsWidth / 4 - 2, 23);
     }
-    int info = leftEdge + buttonsWidth + 12, right = playback.right - 5;
+    const int lastButtonRight = leftEdge + 4 + buttonsWidth * 3 / 4 + buttonsWidth / 4 - 2;
+    int info = lastButtonRight + 8, right = playback.right - 5;
     if (hasCover) {
         move(controls.coverView, info, bottom + 5, 50, 50);
-        info += 55;
+        info += 58;
     }
     else {
         move(controls.coverView, right, bottom, 0, 0, false);
