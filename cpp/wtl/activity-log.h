@@ -12,15 +12,19 @@ public:
     MESSAGE_HANDLER(WM_CREATE, OnCreate)
     MESSAGE_HANDLER(WM_SIZE, OnSize)
     MESSAGE_HANDLER(WM_CLOSE, OnClose)
+    MESSAGE_HANDLER(WM_CTLCOLORSTATIC, OnTextColor)
+    MESSAGE_HANDLER(WM_CTLCOLOREDIT, OnTextColor)
     END_MSG_MAP()
 
     void Append(const std::wstring& message);
     void Open(HWND owner);
+    void ApplyTheme();
 
 private:
     LRESULT OnCreate(UINT, WPARAM, LPARAM, BOOL&);
     LRESULT OnSize(UINT, WPARAM, LPARAM, BOOL&);
     LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&);
+    LRESULT OnTextColor(UINT, WPARAM, LPARAM, BOOL&);
     CEdit view;
     std::wstring history;
 };

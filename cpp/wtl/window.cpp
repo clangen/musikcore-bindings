@@ -199,6 +199,7 @@ public:
         if (::IsWindow(equalizer)) {
             Theme::ApplyCaption(equalizer);
         }
+        this->activityLog.ApplyTheme();
         for (auto& pane : this->floating) {
             if (pane && ::IsWindow(pane->window)) {
                 Theme::ApplyCaption(pane->window);

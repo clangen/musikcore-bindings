@@ -1,4 +1,16 @@
 #include "activity-log.h"
+#include "theme.h"
+#include "localization.h"
+#include <uxtheme.h>
+
+void ActivityLog::ApplyTheme() {
+    if (!this->m_hWnd) {
+        return;
+    }
+    Theme::ApplyCaption(this->m_hWnd);
+    SetWindowTheme(this->view, Theme::IsDark() ? L"DarkMode_Explorer" : nullptr, nullptr);
+    RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
 
 void ActivityLog::Append(const std::wstring& message) {
     SYSTEMTIME now {};
@@ -33,11 +45,12 @@ void ActivityLog::Open(HWND owner) {
         bounds.top += MulDiv(32, dpi, 96);
         bounds.right = bounds.left + MulDiv(600, dpi, 96);
         bounds.bottom = bounds.top + MulDiv(280, dpi, 96);
-        if (!Create(owner, bounds, L"Activity log", WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW)) {
+        if (!Create(owner, bounds, Localize(L"activity_log").c_str(), WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW)) {
             return;
         }
     }
     view.SetWindowText(history.c_str());
+    this->ApplyTheme();
     view.SetSel(-1, -1);
     ShowWindow(SW_SHOWNORMAL);
     view.SendMessage(EM_SCROLLCARET);
@@ -60,4 +73,12 @@ LRESULT ActivityLog::OnSize(UINT, WPARAM, LPARAM size, BOOL&) {
 LRESULT ActivityLog::OnClose(UINT, WPARAM, LPARAM, BOOL&) {
     ShowWindow(SW_HIDE);
     return 0;
+}
+
+LRESULT ActivityLog::OnTextColor(UINT, WPARAM w, LPARAM, BOOL&) {
+    HDC dc = reinterpret_cast<HDC>(w);
+    SetTextColor(dc, Theme::Current().foreground);
+    SetBkColor(dc, Theme::Current().surface);
+    SetDCBrushColor(dc, Theme::Current().surface);
+    return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
 }
