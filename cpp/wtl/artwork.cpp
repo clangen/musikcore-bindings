@@ -1,4 +1,5 @@
-﻿#include "artwork.h"
+#include "artwork.h"
+#include "theme.h"
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <charconv>
@@ -233,7 +234,7 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner, s
         });
 }
 void Artwork::Draw(HDC dc, RECT rect) {
-    SetDCBrushColor(dc, RGB(214, 211, 203));
+    SetDCBrushColor(dc, Theme::Current().background);
     FillRect(dc, &rect, (HBRUSH) GetStockObject(DC_BRUSH));
     if (!image) {
         return;

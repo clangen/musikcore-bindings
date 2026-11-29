@@ -1,4 +1,5 @@
 #include "transport-bar.h"
+#include "theme.h"
 #include "buffered-paint.h"
 #include <windowsx.h>
 #include <algorithm>
@@ -72,12 +73,13 @@ static LRESULT PaintTransportBar(const NMCUSTOMDRAW& draw, bool centered) {
     }
     HWND bar = draw.hdr.hwndFrom;
     auto brush = (HBRUSH) GetStockObject(DC_BRUSH);
-    SetDCBrushColor(draw.hdc, RGB(214, 211, 203));
+    SetDCBrushColor(draw.hdc, Theme::Current().background);
     RECT client {};
     GetClientRect(bar, &client);
     FillRect(draw.hdc, &client, brush);
     RECT channel = Channel(bar);
-    FrameRect(draw.hdc, &channel, GetSysColorBrush(COLOR_3DSHADOW));
+    SetDCBrushColor(draw.hdc, Theme::Current().border);
+    FrameRect(draw.hdc, &channel, brush);
     InflateRect(&channel, -1, -1);
     int value = int(SendMessageW(bar, TBM_GETPOS, 0, 0));
     int maximum = int(SendMessageW(bar, TBM_GETRANGEMAX, 0, 0));
@@ -85,7 +87,7 @@ static LRESULT PaintTransportBar(const NMCUSTOMDRAW& draw, bool centered) {
         int middle = (channel.top + channel.bottom - 1) / 2;
         int marker = channel.top + MulDiv(channel.bottom - channel.top - 1, value, maximum);
         RECT fill { channel.left, std::min(middle, marker), channel.right, std::max(middle, marker) + 1 };
-        SetDCBrushColor(draw.hdc, RGB(19, 41, 89));
+        SetDCBrushColor(draw.hdc, Theme::Current().accent);
         FillRect(draw.hdc, &fill, brush);
         RECT thumb { channel.left - 2, marker, channel.right + 2, marker + 1 };
         FillRect(draw.hdc, &thumb, brush);
@@ -100,7 +102,7 @@ static LRESULT PaintTransportBar(const NMCUSTOMDRAW& draw, bool centered) {
     else {
         channel.right = channel.left + MulDiv(channel.right - channel.left, value, maximum);
     }
-    SetDCBrushColor(draw.hdc, RGB(19, 41, 89));
+    SetDCBrushColor(draw.hdc, Theme::Current().accent);
     FillRect(draw.hdc, &channel, brush);
     if (GetFocus() == bar && !(SendMessageW(bar, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
         DrawFocusRect(draw.hdc, &client);

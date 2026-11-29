@@ -1,10 +1,88 @@
 #include "track-list.h"
+#include "theme.h"
+#include "buffered-paint.h"
 #include "text.h"
 #include <algorithm>
 
 namespace api = musik::core::api;
 
 namespace {
+    LRESULT CALLBACK HeaderPaint(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+        if (message == WM_MOUSEMOVE) {
+            TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, window, 0 };
+            TrackMouseEvent(&tracking);
+            if (Theme::IsDark()) {
+                InvalidateRect(window, nullptr, FALSE);
+            }
+        }
+        if (message == WM_MOUSELEAVE && Theme::IsDark()) {
+            InvalidateRect(window, nullptr, FALSE);
+        }
+        if (Theme::IsDark() && message == WM_ERASEBKGND) {
+            return 1;
+        }
+        if (Theme::IsDark() && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
+            PAINTSTRUCT paint {};
+            HDC output = message == WM_PAINT ? BeginPaint(window, &paint) : reinterpret_cast<HDC>(w);
+            RECT bounds {};
+            GetClientRect(window, &bounds);
+            PaintBuffered(output, bounds, [&](HDC dc) {
+                const auto& palette = Theme::Current();
+                HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+                SetDCBrushColor(dc, palette.panel);
+                FillRect(dc, &bounds, brush);
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, palette.foreground);
+                SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)));
+                POINT cursor {};
+                GetCursorPos(&cursor);
+                ScreenToClient(window, &cursor);
+                for (int i = 0; i < Header_GetItemCount(window); ++i) {
+                    RECT item {};
+                    if (!Header_GetItemRect(window, i, &item)) {
+                        continue;
+                    }
+                    if (PtInRect(&item, cursor) && GetCapture() != window) {
+                        SetDCBrushColor(dc, palette.hover);
+                        FillRect(dc, &item, brush);
+                    }
+                    RECT separator { item.right - 1, item.top + 4, item.right, item.bottom - 4 };
+                    SetDCBrushColor(dc, palette.border);
+                    FillRect(dc, &separator, brush);
+                    wchar_t label[256] {};
+                    HDITEMW data {};
+                    data.mask = HDI_TEXT | HDI_FORMAT;
+                    data.pszText = label;
+                    data.cchTextMax = static_cast<int>(std::size(label));
+                    Header_GetItem(window, i, &data);
+                    RECT text = item;
+                    text.left += 5;
+                    text.right -= 5;
+                    if (data.fmt & (HDF_SORTUP | HDF_SORTDOWN)) {
+                        const int middle = (item.top + item.bottom) / 2;
+                        const int x = item.right - 9;
+                        POINT arrow[3] { { x - 3, middle + 2 }, { x + 3, middle + 2 }, { x, middle - 2 } };
+                        if (data.fmt & HDF_SORTDOWN) {
+                            arrow[0].y = arrow[1].y = middle - 2;
+                            arrow[2].y = middle + 2;
+                        }
+                        SelectObject(dc, GetStockObject(NULL_PEN));
+                        SetDCBrushColor(dc, palette.foreground);
+                        SelectObject(dc, brush);
+                        Polygon(dc, arrow, 3);
+                        text.right -= 10;
+                    }
+                    DrawTextW(dc, label, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                }
+            });
+            if (message == WM_PAINT) {
+                EndPaint(window, &paint);
+            }
+            return 0;
+        }
+        return DefSubclassProc(window, message, w, l);
+    }
+
     struct Column {
         const wchar_t* label;
         int width;
@@ -21,6 +99,7 @@ void TrackList::InsertColumns() {
         control.InsertColumn(i, columns[i].label, LVCFMT_LEFT, columns[i].width);
     }
     SetWindowSubclass(control, PaintInput, 1, reinterpret_cast<DWORD_PTR>(this));
+    SetWindowSubclass(control.GetHeader(), HeaderPaint, 1, 0);
 }
 
 RECT TrackList::Gutter() const {
@@ -60,6 +139,33 @@ LRESULT CALLBACK TrackList::PaintInput(HWND window, UINT message, WPARAM w, LPAR
 void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness,
     const std::function<bool(int)>& isPlaying) const {
     RECT gutter = Gutter();
+    RECT client {};
+    control.GetClientRect(&client);
+    const int count = control.GetItemCount();
+    const int firstVisible = std::max(0, control.GetTopIndex());
+    const int lastVisible = std::min(count, firstVisible + control.GetCountPerPage() + 1);
+    RECT empty = client;
+    if (count == 0) {
+        empty.top = gutter.top;
+    }
+    else if (lastVisible == count) {
+        RECT last {};
+        if (control.GetItemRect(count - 1, &last, LVIR_BOUNDS)) {
+            empty.top = std::clamp(static_cast<int>(last.bottom), static_cast<int>(gutter.top),
+                static_cast<int>(client.bottom));
+        }
+        else {
+            empty.top = client.bottom;
+        }
+    }
+    else {
+        empty.top = client.bottom;
+    }
+    if (!IsRectEmpty(&empty)) {
+        // Column dividers belong to the header, not the empty content area.
+        SetDCBrushColor(dc, Theme::Current().surface);
+        FillRect(dc, &empty, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    }
     if (IsRectEmpty(&gutter)) {
         return;
     }
@@ -75,11 +181,11 @@ void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThick
         line.left = 0;
         line.right = gutter.right;
         const bool selected = (control.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
-        COLORREF highlight = GetSysColor(COLOR_HIGHLIGHT);
-        COLORREF playing = RGB(std::min(255, GetRValue(highlight) + 40),
+        COLORREF highlight = Theme::IsDark() ? Theme::Current().selection : GetSysColor(COLOR_HIGHLIGHT);
+        COLORREF playing = Theme::IsDark() ? Theme::Current().playing : RGB(std::min(255, GetRValue(highlight) + 40),
             std::min(255, GetGValue(highlight) + 40), std::min(255, GetBValue(highlight) + 40));
         SetDCBrushColor(dc, isPlaying(row) ? playing : selected ? highlight :
-            row % 2 ? RGB(244, 244, 244) : RGB(255, 255, 255));
+            row % 2 ? Theme::Current().surfaceAlt : Theme::Current().surface);
         FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
         if (selected && ::GetFocus() == control && control.GetItemState(row, LVIS_FOCUSED) &&
             !(::SendMessageW(control, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
@@ -94,7 +200,7 @@ void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThick
             else {
                 marker.bottom = marker.top + markerThickness;
             }
-            SetDCBrushColor(dc, RGB(20, 40, 84));
+            SetDCBrushColor(dc, Theme::Current().dropBorder);
             FillRect(dc, &marker, (HBRUSH) GetStockObject(DC_BRUSH));
         }
     }

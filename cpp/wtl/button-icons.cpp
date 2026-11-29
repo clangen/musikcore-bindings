@@ -26,6 +26,11 @@ void ButtonIcons::Resize(int size) {
         Draw(i);
     }
 }
+void ButtonIcons::Refresh() {
+    for (size_t i = 0; i < this->buttons.size(); ++i) {
+        this->Draw(i);
+    }
+}
 void ButtonIcons::Draw(size_t i) {
     HICON icon = AppIcon(this->symbols[i], this->pixels);
     SendMessageW(this->buttons[i], BM_SETIMAGE, IMAGE_ICON, reinterpret_cast<LPARAM>(icon));

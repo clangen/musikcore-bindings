@@ -6,6 +6,7 @@ class ButtonIcons {
 public:
     void Attach(HWND parent, std::array<HWND, 11> buttons);
     void Resize(int size);
+    void Refresh();
     void PlaybackState(bool playing, bool muted, bool repeatOne);
 
 private:

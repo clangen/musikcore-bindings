@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "theme.h"
 #include "dialogs.h"
 #include "resources.h"
 #include "transport-bar.h"
@@ -201,9 +202,9 @@ namespace {
         }
         if (message == WM_CTLCOLORDLG || message == WM_CTLCOLORSTATIC) {
             auto dc = reinterpret_cast<HDC>(w);
-            SetBkColor(dc, RGB(214, 211, 203));
-            SetTextColor(dc, RGB(25, 25, 25));
-            SetDCBrushColor(dc, RGB(214, 211, 203));
+            SetBkColor(dc, Theme::Current().background);
+            SetTextColor(dc, Theme::Current().foreground);
+            SetDCBrushColor(dc, Theme::Current().background);
             return reinterpret_cast<INT_PTR>(GetStockObject(DC_BRUSH));
         }
         if (message == WM_NOTIFY) {

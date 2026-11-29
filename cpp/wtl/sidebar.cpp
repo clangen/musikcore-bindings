@@ -1,4 +1,5 @@
 #include "sidebar.h"
+#include "theme.h"
 #include "app-icons.h"
 #include "buffered-paint.h"
 #include <algorithm>
@@ -14,27 +15,28 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
     RECT rect = item.rcItem;
     HBRUSH brush = (HBRUSH) GetStockObject(DC_BRUSH);
     SetDCBrushColor(item.hDC,
-        heading                      ? RGB(194, 190, 181)
-            : selected || dropTarget ? RGB(255, 255, 255)
-                                     : RGB(214, 211, 203));
+        heading                      ? Theme::Current().panel
+            : selected || dropTarget ? Theme::Current().surface
+                                     : Theme::Current().background);
     FillRect(item.hDC, &rect, brush);
     if (selected || dropTarget) {
-        FrameRect(item.hDC, &rect, GetSysColorBrush(COLOR_3DSHADOW));
+        SetDCBrushColor(item.hDC, Theme::Current().border);
+        FrameRect(item.hDC, &rect, brush);
         RECT stripe = rect;
         stripe.right = stripe.left + std::max(2, iconSize / 4);
-        SetDCBrushColor(item.hDC, RGB(20, 40, 84));
+        SetDCBrushColor(item.hDC, Theme::Current().accent);
         FillRect(item.hDC, &stripe, brush);
     }
     if (hovered && !heading && !selected && !dropTarget) {
-        SetDCBrushColor(item.hDC, RGB(238, 236, 230));
+        SetDCBrushColor(item.hDC, Theme::Current().hover);
         FillRect(item.hDC, &rect, brush);
-        SetDCBrushColor(item.hDC, RGB(162, 158, 149));
+        SetDCBrushColor(item.hDC, Theme::Current().border);
         FrameRect(item.hDC, &rect, brush);
     }
     if (dropTarget) {
-        SetDCBrushColor(item.hDC, RGB(204, 218, 237));
+        SetDCBrushColor(item.hDC, Theme::Current().dropTarget);
         FillRect(item.hDC, &rect, brush);
-        SetDCBrushColor(item.hDC, RGB(37, 72, 122));
+        SetDCBrushColor(item.hDC, Theme::Current().dropBorder);
         FrameRect(item.hDC, &rect, brush);
     }
     rect.left += iconSize / 2;
@@ -53,9 +55,9 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
             const int left = (button.left + button.right - side) / 2;
             const int top = (button.top + button.bottom - side) / 2;
             RECT highlight { left, top, left + side, top + side };
-            SetDCBrushColor(item.hDC, addState == 2 ? RGB(200, 200, 200) : RGB(232, 232, 232));
+            SetDCBrushColor(item.hDC, addState == 2 ? Theme::Current().controlPressed : Theme::Current().controlHover);
             FillRect(item.hDC, &highlight, brush);
-            SetDCBrushColor(item.hDC, RGB(160, 160, 160));
+            SetDCBrushColor(item.hDC, Theme::Current().border);
             FrameRect(item.hDC, &highlight, brush);
         }
         DrawIconEx(item.hDC, (button.left + button.right - iconSize) / 2,
@@ -69,7 +71,7 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
         SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, (LPARAM) text.data());
         SelectObject(item.hDC, heading || selected ? bold : (HFONT) SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
         SetBkMode(item.hDC, TRANSPARENT);
-        SetTextColor(item.hDC, RGB(25, 25, 25));
+        SetTextColor(item.hDC, Theme::Current().foreground);
         DrawTextW(item.hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
     if (dropTarget || ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT))) {

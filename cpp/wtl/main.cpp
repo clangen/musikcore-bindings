@@ -2,15 +2,25 @@
 #include <atlbase.h>
 #include <atlapp.h>
 #include "window.h"
+#include "theme.h"
 #include <shellapi.h>
+#include <gdiplus.h>
 
 CAppModule _Module;
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    Gdiplus::GdiplusStartupInput graphicsInput;
+    ULONG_PTR graphicsToken = 0;
+    if (Gdiplus::GdiplusStartup(&graphicsToken, &graphicsInput, nullptr) != Gdiplus::Ok) {
+        MessageBoxW(nullptr, L"Could not initialize graphics.", L"musikcube", MB_OK | MB_ICONERROR);
+        CoUninitialize();
+        return 1;
+    }
     INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES };
     InitCommonControlsEx(&controls);
     _Module.Init(nullptr, instance);
+    Theme::Initialize();
     int count = 0;
     auto args = CommandLineToArgvW(GetCommandLineW(), &count);
     std::wstring mode = count > 1 ? args[1] : L"";
@@ -28,6 +38,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         result = RunUri(mode);
     }
     _Module.Term();
+    Gdiplus::GdiplusShutdown(graphicsToken);
     CoUninitialize();
     return result;
 }

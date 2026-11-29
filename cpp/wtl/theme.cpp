@@ -1,0 +1,300 @@
+#include "theme.h"
+#include "config-path.h"
+#include "buffered-paint.h"
+#include <dwmapi.h>
+#include <commctrl.h>
+#include <uxtheme.h>
+#include <filesystem>
+#include <string>
+#include <algorithm>
+#include <iterator>
+
+namespace Theme {
+    namespace {
+        Mode mode = Mode::System;
+        bool effectiveDark = false;
+        const Palette light {
+            RGB(214, 211, 203), RGB(25, 25, 25), RGB(194, 190, 181), RGB(255, 255, 255),
+            RGB(244, 244, 244), RGB(162, 158, 149), RGB(238, 236, 230),
+            RGB(0, 120, 215), RGB(255, 255, 255), RGB(40, 160, 255), RGB(20, 40, 84),
+            RGB(20, 40, 84), RGB(255, 255, 255), RGB(224, 221, 213), RGB(234, 231, 223),
+            RGB(174, 171, 163), RGB(184, 181, 173),
+            RGB(214, 220, 215), RGB(243, 245, 243), RGB(201, 207, 202),
+            RGB(228, 233, 229), RGB(186, 193, 187), RGB(216, 221, 217),
+            RGB(204, 218, 237), RGB(37, 72, 122), RGB(53, 68, 87), RGB(45, 112, 181),
+            RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255)
+        };
+        const Palette dark {
+            RGB(32, 32, 32), RGB(235, 235, 235), RGB(39, 39, 39), RGB(28, 28, 28),
+            RGB(34, 34, 34), RGB(71, 71, 71), RGB(51, 51, 51),
+            RGB(45, 83, 118), RGB(255, 255, 255), RGB(58, 105, 146), RGB(130, 180, 235),
+            RGB(43, 43, 43), RGB(245, 245, 245), RGB(40, 40, 40), RGB(60, 60, 60),
+            RGB(75, 75, 75), RGB(50, 50, 50),
+            RGB(17, 20, 18), RGB(32, 35, 33), RGB(51, 54, 52),
+            RGB(43, 47, 44), RGB(59, 62, 60), RGB(52, 55, 53),
+            RGB(47, 74, 101), RGB(117, 170, 220), RGB(53, 68, 87), RGB(45, 112, 181),
+            RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255)
+        };
+        // Gruvbox Dark Medium colors mirror the Rust client's palette.
+        const Palette gruvbox {
+            RGB(40, 40, 40), RGB(235, 219, 178), RGB(50, 48, 47), RGB(50, 48, 47),
+            RGB(56, 53, 51), RGB(80, 73, 69), RGB(60, 56, 54),
+            RGB(98, 99, 46), RGB(235, 219, 178), RGB(250, 189, 47), RGB(184, 187, 38),
+            RGB(60, 56, 54), RGB(235, 219, 178), RGB(60, 56, 54), RGB(80, 73, 69),
+            RGB(98, 99, 46), RGB(80, 73, 69),
+            RGB(40, 40, 40), RGB(60, 56, 54), RGB(80, 73, 69),
+            RGB(80, 73, 69), RGB(102, 92, 84), RGB(102, 92, 84),
+            RGB(104, 47, 36), RGB(254, 128, 25), RGB(60, 56, 54), RGB(98, 99, 46),
+            RGB(80, 73, 69), RGB(98, 99, 46), RGB(40, 40, 40), RGB(189, 174, 147), RGB(235, 219, 178)
+        };
+        LRESULT CALLBACK DialogButton(HWND button, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+            if (message == WM_MOUSEMOVE) {
+                TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, button, 0 };
+                TrackMouseEvent(&tracking);
+                if (IsDark()) {
+                    InvalidateRect(button, nullptr, FALSE);
+                }
+            }
+            if (message == WM_MOUSELEAVE && IsDark()) {
+                InvalidateRect(button, nullptr, FALSE);
+            }
+            if (IsDark() && message == WM_ERASEBKGND) {
+                return 1;
+            }
+            if (IsDark() && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
+                PAINTSTRUCT paint {};
+                HDC output = message == WM_PAINT ? BeginPaint(button, &paint) : reinterpret_cast<HDC>(w);
+                RECT bounds {};
+                GetClientRect(button, &bounds);
+                PaintBuffered(output, bounds, [&](HDC dc) {
+                    const auto& palette = Current();
+                    const auto style = GetWindowLongPtrW(button, GWL_STYLE) & BS_TYPEMASK;
+                    const bool check = style == BS_CHECKBOX || style == BS_AUTOCHECKBOX ||
+                        style == BS_3STATE || style == BS_AUTO3STATE;
+                    const bool radio = style == BS_RADIOBUTTON || style == BS_AUTORADIOBUTTON;
+                    const bool group = style == BS_GROUPBOX;
+                    POINT cursor {};
+                    GetCursorPos(&cursor);
+                    ScreenToClient(button, &cursor);
+                    const bool hot = IsWindowEnabled(button) && PtInRect(&bounds, cursor);
+                    const bool pressed = (SendMessageW(button, BM_GETSTATE, 0, 0) & BST_PUSHED) != 0;
+                    HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+                    SetDCBrushColor(dc, (check || radio || group) ? palette.background
+                        : pressed ? palette.controlPressed : hot ? palette.controlHover : palette.control);
+                    FillRect(dc, &bounds, brush);
+                    SetBkMode(dc, TRANSPARENT);
+                    SetTextColor(dc, IsWindowEnabled(button) ? palette.foreground : palette.mutedForeground);
+                    auto font = reinterpret_cast<HFONT>(SendMessageW(button, WM_GETFONT, 0, 0));
+                    if (font) SelectObject(dc, font);
+                    wchar_t label[512] {};
+                    GetWindowTextW(button, label, static_cast<int>(std::size(label)));
+                    RECT text = bounds;
+                    if (check || radio) {
+                        const int size = MulDiv(13, GetDpiForWindow(button), 96);
+                        const int y = (bounds.bottom - bounds.top - size) / 2;
+                        RECT mark { bounds.left, y, bounds.left + size, y + size };
+                        SetDCBrushColor(dc, palette.surface);
+                        FillRect(dc, &mark, brush);
+                        SetDCBrushColor(dc, palette.border);
+                        FrameRect(dc, &mark, brush);
+                        if (SendMessageW(button, BM_GETCHECK, 0, 0) != BST_UNCHECKED) {
+                            HPEN pen = CreatePen(PS_SOLID, std::max(1, size / 7), palette.foreground);
+                            auto previous = SelectObject(dc, pen);
+                            if (radio) {
+                                RECT dot = mark;
+                                InflateRect(&dot, -size / 3, -size / 3);
+                                SetDCBrushColor(dc, palette.foreground);
+                                FillRect(dc, &dot, brush);
+                            }
+                            else {
+                                MoveToEx(dc, mark.left + size / 4, mark.top + size / 2, nullptr);
+                                LineTo(dc, mark.left + size / 2, mark.bottom - size / 4);
+                                LineTo(dc, mark.right - size / 5, mark.top + size / 4);
+                            }
+                            SelectObject(dc, previous);
+                            DeleteObject(pen);
+                        }
+                        text.left += size + MulDiv(4, GetDpiForWindow(button), 96);
+                    }
+                    else if (!group) {
+                        SetDCBrushColor(dc, palette.border);
+                        FrameRect(dc, &bounds, brush);
+                    }
+                    DrawTextW(dc, label, -1, &text, DT_SINGLELINE | DT_VCENTER |
+                        ((check || radio || group) ? DT_LEFT : DT_CENTER));
+                    if (GetFocus() == button && !(SendMessageW(button, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+                        RECT focus = bounds;
+                        InflateRect(&focus, -2, -2);
+                        DrawFocusRect(dc, &focus);
+                    }
+                });
+                if (message == WM_PAINT) EndPaint(button, &paint);
+                return 0;
+            }
+            if (message == WM_NCDESTROY) {
+                RemoveWindowSubclass(button, DialogButton, 1);
+            }
+            LRESULT result = DefSubclassProc(button, message, w, l);
+            if (IsDark() && (message == BM_SETCHECK || message == BM_SETSTATE || message == WM_ENABLE ||
+                    message == WM_SETTEXT || message == WM_SETFOCUS || message == WM_KILLFOCUS)) {
+                InvalidateRect(button, nullptr, FALSE);
+            }
+            return result;
+        }
+
+        LRESULT CALLBACK DialogCombo(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+            const auto type = GetWindowLongPtrW(window, GWL_STYLE) & 0x3;
+            if (message == WM_MOUSEMOVE) {
+                TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, window, 0 };
+                TrackMouseEvent(&tracking);
+                if (IsDark()) InvalidateRect(window, nullptr, FALSE);
+            }
+            if (message == WM_MOUSELEAVE && IsDark()) {
+                InvalidateRect(window, nullptr, FALSE);
+            }
+            if (IsDark() && type == CBS_DROPDOWNLIST && message == WM_ERASEBKGND) {
+                return 1;
+            }
+            if (IsDark() && type == CBS_DROPDOWNLIST && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
+                PAINTSTRUCT paint {};
+                HDC output = message == WM_PAINT ? BeginPaint(window, &paint) : reinterpret_cast<HDC>(w);
+                RECT bounds {};
+                GetClientRect(window, &bounds);
+                PaintBuffered(output, bounds, [&](HDC dc) {
+                    const auto& palette = Current();
+                    HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+                    SetDCBrushColor(dc, palette.surface);
+                    FillRect(dc, &bounds, brush);
+                    SetDCBrushColor(dc, palette.border);
+                    FrameRect(dc, &bounds, brush);
+                    auto font = reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0));
+                    if (font) SelectObject(dc, font);
+                    SetBkMode(dc, TRANSPARENT);
+                    SetTextColor(dc, IsWindowEnabled(window) ? palette.foreground : palette.mutedForeground);
+                    wchar_t label[1024] {};
+                    GetWindowTextW(window, label, static_cast<int>(std::size(label)));
+                    const int buttonWidth = MulDiv(18, GetDpiForWindow(window), 96);
+                    RECT text = bounds;
+                    text.left += MulDiv(5, GetDpiForWindow(window), 96);
+                    text.right -= buttonWidth;
+                    DrawTextW(dc, label, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    const int x = bounds.right - buttonWidth / 2;
+                    const int y = (bounds.top + bounds.bottom) / 2;
+                    POINT arrow[] { { x - 3, y - 1 }, { x + 3, y - 1 }, { x, y + 2 } };
+                    SelectObject(dc, GetStockObject(NULL_PEN));
+                    SelectObject(dc, brush);
+                    SetDCBrushColor(dc, palette.foreground);
+                    Polygon(dc, arrow, 3);
+                    if (GetFocus() == window && !(SendMessageW(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+                        InflateRect(&text, -1, -2);
+                        DrawFocusRect(dc, &text);
+                    }
+                });
+                if (message == WM_PAINT) EndPaint(window, &paint);
+                return 0;
+            }
+            if (message == WM_NCDESTROY) RemoveWindowSubclass(window, DialogCombo, 1);
+            LRESULT result = DefSubclassProc(window, message, w, l);
+            if (IsDark() && (message == CB_SETCURSEL || message == WM_ENABLE || message == WM_SETTEXT ||
+                    message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_KEYUP ||
+                    message == WM_LBUTTONUP || message == WM_MOUSEWHEEL)) {
+                InvalidateRect(window, nullptr, FALSE);
+            }
+            return result;
+        }
+
+        BOOL CALLBACK ThemeDialogChild(HWND child, LPARAM) {
+            wchar_t name[64] {};
+            GetClassNameW(child, name, static_cast<int>(std::size(name)));
+            if (_wcsicmp(name, L"ComboBox") == 0) {
+                SetWindowSubclass(child, DialogCombo, 1, 0);
+            }
+            if (_wcsicmp(name, L"Button") == 0) {
+                SetWindowSubclass(child, DialogButton, 1, 0);
+            }
+            if (_wcsicmp(name, L"Button") == 0 || _wcsicmp(name, L"ComboBox") == 0 ||
+                _wcsicmp(name, L"Edit") == 0 || _wcsicmp(name, WC_LISTVIEWW) == 0) {
+                SetWindowTheme(child, IsDark() ? L"DarkMode_Explorer" : nullptr, nullptr);
+            }
+            return TRUE;
+        }
+
+        LRESULT CALLBACK DialogTheme(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+            if (message == WM_SHOWWINDOW && w) {
+                EnumChildWindows(window, ThemeDialogChild, 0);
+            }
+            if (IsDark() && (message == WM_CTLCOLORDLG || message == WM_CTLCOLORSTATIC ||
+                    message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX || message == WM_CTLCOLORBTN)) {
+                HDC dc = reinterpret_cast<HDC>(w);
+                const auto& palette = Current();
+                COLORREF background = (message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX)
+                    ? palette.surface : palette.background;
+                SetTextColor(dc, palette.foreground);
+                SetBkColor(dc, background);
+                SetDCBrushColor(dc, background);
+                return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+            }
+            if (message == WM_NCDESTROY) {
+                RemoveWindowSubclass(window, DialogTheme, 1);
+            }
+            return DefSubclassProc(window, message, w, l);
+        }
+
+        bool SystemDark() {
+            DWORD lightTheme = 1;
+            DWORD bytes = sizeof(lightTheme);
+            RegGetValueW(HKEY_CURRENT_USER, LR"(Software\Microsoft\Windows\CurrentVersion\Themes\Personalize)",
+                L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &lightTheme, &bytes);
+            return lightTheme == 0;
+        }
+    }
+
+    void Initialize() {
+        auto file = GuiConfigDirectory() / L"appearance.ini";
+        int saved = GetPrivateProfileIntW(L"Appearance", L"Theme", 0, file.c_str());
+        mode = saved >= 0 && saved <= 3 ? static_cast<Mode>(saved) : Mode::System;
+        Refresh();
+    }
+
+    Mode GetMode() { return mode; }
+
+    void SetMode(Mode value) {
+        mode = value;
+        Refresh();
+        auto directory = GuiConfigDirectory();
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        if (!error) {
+            auto file = directory / L"appearance.ini";
+            auto text = std::to_wstring(static_cast<int>(value));
+            WritePrivateProfileStringW(L"Appearance", L"Theme", text.c_str(), file.c_str());
+        }
+    }
+
+    void Refresh() {
+        HIGHCONTRASTW contrast { sizeof(contrast) };
+        bool highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+            (contrast.dwFlags & HCF_HIGHCONTRASTON);
+        effectiveDark = !highContrast && (mode == Mode::Dark || mode == Mode::GruvboxDarkMedium || (mode == Mode::System && SystemDark()));
+    }
+
+    bool IsDark() { return effectiveDark; }
+
+    const Palette& Current() {
+        if (!IsDark()) return light;
+        return mode == Mode::GruvboxDarkMedium ? gruvbox : dark;
+    }
+
+    void ApplyCaption(HWND window) {
+        wchar_t name[32] {};
+        GetClassNameW(window, name, static_cast<int>(std::size(name)));
+        if (wcscmp(name, L"#32770") == 0) {
+            SetWindowSubclass(window, DialogTheme, 1, 0);
+            EnumChildWindows(window, ThemeDialogChild, 0);
+        }
+        BOOL darkMode = IsDark();
+        if (FAILED(DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkMode, sizeof(darkMode)))) {
+            DwmSetWindowAttribute(window, 19, &darkMode, sizeof(darkMode));
+        }
+    }
+}

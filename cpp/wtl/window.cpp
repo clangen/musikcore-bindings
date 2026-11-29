@@ -1,5 +1,7 @@
 #include <windows.h>
 #include <dwmapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #include <shlobj.h>
 #include <atlbase.h>
 #include <atlapp.h>
@@ -22,6 +24,8 @@ namespace api = musik::core::api;
 #include "app-icons.h"
 #include "activity-log.h"
 #include "caption-theme.h"
+#include "theme.h"
+#include "theme-menu.h"
 #include "buffered-paint.h"
 #include "result-summary.h"
 #include "summary-bar.h"
@@ -104,6 +108,7 @@ public:
         MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
         MESSAGE_HANDLER(WM_DRAWITEM, OnDrawItem)
         MESSAGE_HANDLER(WM_MEASUREITEM, OnMeasureItem)
+        MESSAGE_HANDLER(WM_MENUCHAR, OnMenuChar)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnBackground)
         MESSAGE_HANDLER(WM_CTLCOLORLISTBOX, OnStaticColor)
         MESSAGE_HANDLER(WM_CTLCOLORSTATIC, OnStaticColor)
@@ -121,6 +126,7 @@ public:
         COMMAND_RANGE_HANDLER(2700,2702, OnPaneView)
         COMMAND_RANGE_HANDLER(IDM_DOCK_SOURCES, IDM_DOCK_PLAYBACK, OnDockCommand)
         COMMAND_ID_HANDLER(IDM_RESET_LAYOUT, OnResetLayout)
+        COMMAND_RANGE_HANDLER(IDM_THEME_SYSTEM, IDM_THEME_GRUVBOX, OnAppearance)
         COMMAND_ID_HANDLER(IDM_AUDIO_SETTINGS, OnSettings)
         COMMAND_RANGE_HANDLER(IDM_CREATE_PLAYLIST, IDM_DELETE_PLAYLIST, OnPlaylistCommand)
         COMMAND_ID_HANDLER(Previous, OnPrevious)
@@ -163,11 +169,56 @@ public:
     // clang-format on
 
     void ApplyCaptionTheme() { ::ApplyCaptionTheme(m_hWnd); }
+
+    void ApplyTheme() {
+        this->ApplyCaptionTheme();
+        const auto& palette = Theme::Current();
+        const wchar_t* controlTheme = Theme::IsDark() ? L"DarkMode_Explorer" : nullptr;
+        for (HWND list : { categories.genres.m_hWnd, categories.artists.m_hWnd,
+                 categories.albums.m_hWnd, trackList.control.m_hWnd }) {
+            if (!::IsWindow(list)) {
+                continue;
+            }
+            ListView_SetBkColor(list, palette.surface);
+            ListView_SetTextBkColor(list, palette.surface);
+            ListView_SetTextColor(list, palette.foreground);
+            SetWindowTheme(list, controlTheme, nullptr);
+            HWND header = ListView_GetHeader(list);
+            if (header) {
+                SetWindowTheme(header, controlTheme, nullptr);
+                ::InvalidateRect(header, nullptr, TRUE);
+            }
+        }
+        if (libraryChoice.IsWindow()) {
+            const int iconSize = Scale(16);
+            this->libraryTabIcons = { AppIcon(L"computer", iconSize), AppIcon(L"network-server", iconSize) };
+            this->transport.toolIcons.Refresh();
+        }
+        if (::IsWindow(equalizer)) {
+            Theme::ApplyCaption(equalizer);
+        }
+        for (auto& pane : this->floating) {
+            if (pane && ::IsWindow(pane->window)) {
+                Theme::ApplyCaption(pane->window);
+                ::RedrawWindow(pane->window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+            }
+        }
+        ::RedrawWindow(m_hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+
     LRESULT OnTheme(UINT, WPARAM, LPARAM, BOOL& handled) {
-        ApplyCaptionTheme();
+        Theme::Refresh();
+        this->ApplyTheme();
         handled = FALSE;
         return 0;
     }
+
+    LRESULT OnAppearance(WORD, WORD id, HWND, BOOL&) {
+        Theme::SetMode(static_cast<Theme::Mode>(id - IDM_THEME_SYSTEM));
+        this->ApplyTheme();
+        return 0;
+    }
+
     LRESULT OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
         ApplyCaptionTheme();
         frameLayout.LoadDocking();
@@ -289,6 +340,7 @@ public:
             { settingsButton, eqButton, visualsButton, transport.shuffle, transport.repeat, transport.mute,
                 transport.previous, transport.playPause, transport.stop, transport.next, folders });
         SetFonts();
+        ApplyTheme();
 
         try {
             mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
@@ -924,7 +976,7 @@ public:
         if (message == WM_ERASEBKGND || message == WM_PRINTCLIENT) {
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
-            SetDCBrushColor((HDC) w, RGB(214, 211, 203));
+            SetDCBrushColor((HDC) w, Theme::Current().background);
             FillRect((HDC) w, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
             return TRUE;
         }
@@ -1027,10 +1079,10 @@ public:
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
             PaintBuffered(output, bounds, [&](HDC dc) {
-                SetDCBrushColor(dc, RGB(20, 40, 84));
+                SetDCBrushColor(dc, Theme::Current().heading);
                 FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
                 SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, RGB(255, 255, 255));
+                SetTextColor(dc, Theme::Current().headingText);
                 SelectObject(dc, pane->owner->regularFont);
                 wchar_t title[80] {};
                 ::GetWindowTextW(hwnd, title, 80);
@@ -1323,7 +1375,19 @@ public:
         return 0;
     }
 
+    LRESULT OnMenuChar(UINT, WPARAM key, LPARAM menu, BOOL& handled) {
+        LRESULT result = 0;
+        if (Theme::MenuChar(reinterpret_cast<HMENU>(menu), LOWORD(key), result)) {
+            return result;
+        }
+        handled = FALSE;
+        return 0;
+    }
+
     LRESULT OnMeasureItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
+        if (Theme::MeasureMenu(*reinterpret_cast<MEASUREITEMSTRUCT*>(value))) {
+            return TRUE;
+        }
         if (id != Sidebar) {
             handled = FALSE;
             return 0;
@@ -1365,10 +1429,11 @@ public:
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
             PaintBuffered(output, bounds, [&](HDC dc) {
-                constexpr COLORREF strip = RGB(214, 220, 215);
-                constexpr COLORREF page = RGB(243, 245, 243);
-                constexpr COLORREF edge = RGB(201, 207, 202);
-                constexpr COLORREF hover = RGB(228, 233, 229);
+                const auto& palette = Theme::Current();
+                const COLORREF strip = palette.tabStrip;
+                const COLORREF page = palette.tabSurface;
+                const COLORREF edge = palette.tabEdge;
+                const COLORREF hover = palette.tabHover;
                 HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
                 SelectObject(dc, brush);
                 SetDCBrushColor(dc, strip);
@@ -1383,7 +1448,7 @@ public:
                 SetDCBrushColor(dc, page);
                 FillRect(dc, &surface, brush);
                 SelectObject(dc, GetStockObject(DC_PEN));
-                SetDCPenColor(dc, RGB(186, 193, 187));
+                SetDCPenColor(dc, palette.tabOutline);
                 POINT cursor {};
                 GetCursorPos(&cursor);
                 ::ScreenToClient(hwnd, &cursor);
@@ -1405,45 +1470,52 @@ public:
                         SetDCBrushColor(dc, active ? page : hover);
                         RECT body = rect;
                         InflateRect(&body, -self.Scale(1), 0);
-                        const int radius = self.Scale(6);
-                        const int foot = self.Scale(3);
+                        const int radius = self.Scale(10);
+                        const int foot = self.Scale(4);
                         const int base = surface.top;
-                        // Both states meet the strip with the same small outward curve.
-                        BeginPath(dc);
-                        MoveToEx(dc, body.left - foot, base, nullptr);
-                        POINT leftFoot[] = { { body.left, base }, { body.left, base - foot },
-                            { body.left, base - foot } };
-                        PolyBezierTo(dc, leftFoot, 3);
-                        LineTo(dc, body.left, body.top + radius);
-                        POINT leftCorner[] = { { body.left, body.top + radius / 2 },
-                            { body.left + radius / 2, body.top }, { body.left + radius, body.top } };
-                        PolyBezierTo(dc, leftCorner, 3);
-                        LineTo(dc, body.right - radius, body.top);
-                        POINT rightCorner[] = { { body.right - radius / 2, body.top },
-                            { body.right, body.top + radius / 2 }, { body.right, body.top + radius } };
-                        PolyBezierTo(dc, rightCorner, 3);
-                        LineTo(dc, body.right, base - foot);
-                        POINT rightFoot[] = { { body.right, base - foot }, { body.right, base },
-                            { body.right + foot, base } };
-                        PolyBezierTo(dc, rightFoot, 3);
-                        CloseFigure(dc);
-                        EndPath(dc);
+                        // Draw the filled outline with antialiasing, including the outward lower corners.
+                        {
+                            Gdiplus::Graphics graphics(dc);
+                            graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                            Gdiplus::GraphicsPath path;
+                            path.StartFigure();
+                            path.AddBezier(body.left - foot, base, body.left, base,
+                                body.left, base - foot, body.left, base - foot);
+                            path.AddLine(body.left, base - foot, body.left, body.top + radius);
+                            path.AddBezier(body.left, body.top + radius, body.left, body.top + radius / 2,
+                                body.left + radius / 2, body.top, body.left + radius, body.top);
+                            path.AddLine(body.left + radius, body.top, body.right - radius, body.top);
+                            path.AddBezier(body.right - radius, body.top, body.right - radius / 2, body.top,
+                                body.right, body.top + radius / 2, body.right, body.top + radius);
+                            path.AddLine(body.right, body.top + radius, body.right, base - foot);
+                            path.AddBezier(body.right, base - foot, body.right, base - foot,
+                                body.right, base, body.right + foot, base);
+                            path.CloseFigure();
+                            auto color = [](COLORREF value) {
+                                return Gdiplus::Color(255, GetRValue(value), GetGValue(value), GetBValue(value));
+                            };
+                            Gdiplus::SolidBrush fill(color(active ? page : hover));
+                            graphics.FillPath(&fill, &path);
+                            if (active) {
+                                Gdiplus::Pen outline(color(palette.tabOutline), 1.0f);
+                                graphics.DrawPath(&outline, &path);
+                            }
+                        }
                         if (active) {
-                            StrokeAndFillPath(dc);
                             // Open the bottom border into the identically colored content strip.
                             RECT join { body.left - foot, base, body.right + foot + 1, base + 1 };
+                            SetDCBrushColor(dc, page);
                             FillRect(dc, &join, brush);
                             RECT highlight { body.left + radius, body.top, body.right - radius, body.top + 1 };
-                            SetDCBrushColor(dc, RGB(216, 221, 217));
+                            SetDCBrushColor(dc, palette.tabHighlight);
                             FillRect(dc, &highlight, brush);
                         }
                         else {
-                            FillPath(dc);
                             SetDCBrushColor(dc, edge);
                             FillRect(dc, &seam, brush);
                         }
                     }
-                    SetTextColor(dc, GetSysColor(::IsWindowEnabled(hwnd) ? COLOR_BTNTEXT : COLOR_GRAYTEXT));
+                    SetTextColor(dc, ::IsWindowEnabled(hwnd) ? palette.foreground : GetSysColor(COLOR_GRAYTEXT));
                     wchar_t label[80] {};
                     TCITEMW item {};
                     item.mask = TCIF_TEXT;
@@ -1494,6 +1566,9 @@ public:
 
     LRESULT OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(value);
+        if (Theme::DrawMenu(*item)) {
+            return TRUE;
+        }
         if (id == Folders || (id >= 2620 && id <= 2622) || (id >= Previous && id <= Next) ||
             id == Shuffle || id == Repeat || id == Mute) {
             POINT cursor {};
@@ -1503,15 +1578,16 @@ public:
             bool pressed = (item->itemState & ODS_SELECTED) != 0 ||
                 (id == Shuffle && transport.shuffleActive) || (id == Repeat && transport.repeatActive) ||
                 (id == Mute && transport.muteActive);
-            COLORREF fill = pressed ? RGB(174, 171, 163) : hover ? RGB(234, 231, 223) : RGB(224, 221, 213);
+            const auto& palette = Theme::Current();
+            COLORREF fill = pressed ? palette.controlPressed : hover ? palette.controlHover : palette.control;
             SetDCBrushColor(item->hDC, fill);
             FillRect(item->hDC, &item->rcItem, (HBRUSH) GetStockObject(DC_BRUSH));
-            SetDCBrushColor(item->hDC, RGB(128, 128, 128));
+            SetDCBrushColor(item->hDC, palette.border);
             FrameRect(item->hDC, &item->rcItem, (HBRUSH) GetStockObject(DC_BRUSH));
             if (pressed) {
                 RECT inner = item->rcItem;
                 InflateRect(&inner, -1, -1);
-                SetDCBrushColor(item->hDC, RGB(234, 231, 223));
+                SetDCBrushColor(item->hDC, palette.controlHover);
                 FrameRect(item->hDC, &inner, (HBRUSH) GetStockObject(DC_BRUSH));
             }
             HICON icon = (HICON) SendMessageW(item->hwndItem, BM_GETIMAGE, IMAGE_ICON, 0);
@@ -1570,16 +1646,16 @@ public:
     LRESULT OnBackground(UINT, WPARAM dc, LPARAM, BOOL&) {
         RECT bounds;
         GetClientRect(&bounds);
-        SetDCBrushColor((HDC) dc, RGB(214, 211, 203));
+        SetDCBrushColor((HDC) dc, Theme::Current().background);
         FillRect((HDC) dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
         return TRUE;
     }
 
     LRESULT OnStaticColor(UINT, WPARAM dc, LPARAM control, BOOL&) {
         if ((HWND) control == dockDragLabel.m_hWnd) {
-            SetTextColor((HDC) dc, RGB(255, 255, 255));
-            SetBkColor((HDC) dc, RGB(45, 112, 181));
-            SetDCBrushColor((HDC) dc, RGB(45, 112, 181));
+            SetTextColor((HDC) dc, Theme::Current().dockText);
+            SetBkColor((HDC) dc, Theme::Current().dockActive);
+            SetDCBrushColor((HDC) dc, Theme::Current().dockActive);
             return (LRESULT) GetStockObject(DC_BRUSH);
         }
         for (int i = 0; i < 8; ++i) {
@@ -1587,9 +1663,9 @@ public:
                 bool selected = categoryDrag >= 0
                     ? dockEdgeHover && static_cast<int>(*dockEdgeHover) == i % 4 && dockRootHover == (i >= 4)
                     : i < 2 && dockHover && *dockHover == (docking == DockPane::Playback ? i == 0 : i == 1);
-                SetTextColor((HDC) dc, RGB(255, 255, 255));
-                SetBkColor((HDC) dc, selected ? RGB(45, 112, 181) : RGB(53, 68, 87));
-                SetDCBrushColor((HDC) dc, selected ? RGB(45, 112, 181) : RGB(53, 68, 87));
+                SetTextColor((HDC) dc, Theme::Current().dockText);
+                SetBkColor((HDC) dc, selected ? Theme::Current().dockActive : Theme::Current().dockTarget);
+                SetDCBrushColor((HDC) dc, selected ? Theme::Current().dockActive : Theme::Current().dockTarget);
                 return (LRESULT) GetStockObject(DC_BRUSH);
             }
         }
@@ -1597,15 +1673,15 @@ public:
         if (categoryDrag >= 0 && categoryHover >= 0 && categoryHover != categoryDrag &&
             (HWND) control == headings[categoryHover])
         {
-            SetTextColor((HDC) dc, RGB(255, 255, 255));
-            SetBkColor((HDC) dc, RGB(45, 112, 181));
-            SetDCBrushColor((HDC) dc, RGB(45, 112, 181));
+            SetTextColor((HDC) dc, Theme::Current().dockText);
+            SetBkColor((HDC) dc, Theme::Current().dockActive);
+            SetDCBrushColor((HDC) dc, Theme::Current().dockActive);
             return (LRESULT) GetStockObject(DC_BRUSH);
         }
         bool caption = (HWND) control == categories.artistHeading || (HWND) control == categories.albumHeading ||
             (HWND) control == categories.genreHeading || (HWND) control == equalizerHeading;
-        auto color = caption ? RGB(20, 40, 84) : RGB(214, 211, 203);
-        SetTextColor((HDC) dc, caption ? RGB(255, 255, 255) : RGB(25, 25, 25));
+        auto color = caption ? Theme::Current().heading : Theme::Current().background;
+        SetTextColor((HDC) dc, caption ? Theme::Current().headingText : Theme::Current().foreground);
         SetBkColor((HDC) dc, color);
         SetDCBrushColor((HDC) dc, color);
         return (LRESULT) GetStockObject(DC_BRUSH);
@@ -1959,6 +2035,17 @@ public:
                     L"Dock sources on right");
                 AppendMenuW(menu, MF_STRING | (frameLayout.playbackTop ? MF_CHECKED : 0), IDM_DOCK_PLAYBACK,
                     L"Dock playback at top");
+                HMENU appearance = CreatePopupMenu();
+                const auto mode = Theme::GetMode();
+                AppendMenuW(appearance, MF_STRING | (mode == Theme::Mode::System ? MF_CHECKED : 0),
+                    IDM_THEME_SYSTEM, L"Use Windows setting");
+                AppendMenuW(appearance, MF_STRING | (mode == Theme::Mode::Light ? MF_CHECKED : 0),
+                    IDM_THEME_LIGHT, L"Light");
+                AppendMenuW(appearance, MF_STRING | (mode == Theme::Mode::Dark ? MF_CHECKED : 0),
+                    IDM_THEME_DARK, L"Dark");
+                AppendMenuW(appearance, MF_STRING | (mode == Theme::Mode::GruvboxDarkMedium ? MF_CHECKED : 0),
+                    IDM_THEME_GRUVBOX, L"Gruvbox Dark Medium");
+                AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(appearance), L"Appearance");
                 AppendMenuW(menu, MF_STRING, IDM_RESET_LAYOUT, L"Reset layout");
                 AppendMenuW(menu, MF_STRING, 2422, L"Activity log");
             }
@@ -1973,7 +2060,7 @@ public:
             RECT rect {};
             ::GetWindowRect(button, &rect);
             int command =
-                TrackPopupMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN, rect.left, rect.top, 0, m_hWnd, nullptr);
+                Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN, rect.left, rect.top, m_hWnd);
             if (command && id == 2620) {
                 PostMessage(WM_COMMAND, command);
             }
@@ -2272,10 +2359,10 @@ public:
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
             PaintBuffered(output, bounds, [&](HDC dc) {
-                SetDCBrushColor(dc, RGB(20, 40, 84));
+                SetDCBrushColor(dc, Theme::Current().heading);
                 FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
                 SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, RGB(255, 255, 255));
+                SetTextColor(dc, Theme::Current().headingText);
                 SelectObject(dc, (HFONT)::SendMessageW(hwnd, WM_GETFONT, 0, 0));
                 wchar_t title[80] {};
                 ::GetWindowTextW(hwnd, title, 80);
@@ -2288,7 +2375,7 @@ public:
                 if (self.hoverDockMenu == category) {
                     RECT highlight = button;
                     InflateRect(&highlight, -self.Scale(2), -self.Scale(2));
-                    SetDCBrushColor(dc, self.pressedDockMenu == category ? RGB(44, 92, 146) : RGB(61, 108, 158));
+                    SetDCBrushColor(dc, self.pressedDockMenu == category ? Theme::Current().dockPressed : Theme::Current().dockHover);
                     FillRect(dc, &highlight, (HBRUSH) GetStockObject(DC_BRUSH));
                 }
                 int cx = (button.left + button.right) / 2;
@@ -2334,7 +2421,7 @@ public:
                 AppendMenuW(menu, MF_STRING, 1, L"Hide");
                 POINT point { bounds.right, bounds.bottom };
                 ::ClientToScreen(hwnd, &point);
-                int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, point.x, point.y, 0, self, nullptr);
+                int command = Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, point.x, point.y, self);
                 DestroyMenu(menu);
                 if (command == 1) {
                     self.HidePane(category);
@@ -2386,7 +2473,7 @@ public:
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
             PaintBuffered(output, bounds, [&](HDC dc) {
-                SetDCBrushColor(dc, RGB(214, 211, 203));
+                SetDCBrushColor(dc, Theme::Current().background);
                 FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
                 self.sidebarPrinting = true;
                 DefSubclassProc(hwnd, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
@@ -2401,11 +2488,11 @@ public:
         if (message == WM_CTLCOLOREDIT && ((HWND) l == self.playlistEditor || (HWND) l == self.search.m_hWnd)) {
             auto dc = (HDC) w;
             bool selected = (HWND) l == self.playlistEditor && self.playlistEditRow == self.sidebar.GetCurSel();
-            COLORREF background = selected ? RGB(255, 255, 255)
+            COLORREF background = selected ? Theme::Current().surface
                 : (HWND) l == self.playlistEditor && self.playlistEditRow == self.hoverSidebarRow
-                    ? RGB(238, 236, 230) : RGB(214, 211, 203);
+                    ? Theme::Current().hover : Theme::Current().background;
             SetBkColor(dc, background);
-            SetTextColor(dc, RGB(25, 25, 25));
+            SetTextColor(dc, Theme::Current().foreground);
             SetDCBrushColor(dc, background);
             return (LRESULT) GetStockObject(DC_BRUSH);
         }
@@ -2425,7 +2512,7 @@ public:
             if (count > 0 && self.sidebar.GetItemRect(count - 1, &last) != LB_ERR) {
                 area.top = std::clamp<LONG>(last.bottom, 0, area.bottom);
             }
-            SetDCBrushColor((HDC) w, RGB(214, 211, 203));
+            SetDCBrushColor((HDC) w, Theme::Current().background);
             FillRect((HDC) w, &area, (HBRUSH) GetStockObject(DC_BRUSH));
             return 1;
         }
@@ -3113,7 +3200,7 @@ public:
                 AppendMenuW(popup, MF_STRING, IDM_DELETE_PLAYLIST, L"Delete playlist...");
             }
             auto ticket = collectionTicket;
-            int command = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, m_hWnd, nullptr);
+            int command = Theme::TrackMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd);
             DestroyMenu(popup);
             if (command && ticket == collectionTicket) {
                 PlaylistCommand(command, target);
@@ -3166,7 +3253,7 @@ public:
             }
             AppendMenuW(menu, MF_POPUP, (UINT_PTR) submenu, L"Add to playlist");
         }
-        auto action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, m_hWnd, nullptr);
+        auto action = Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd);
         DestroyMenu(menu);
         if (revision != trackList.generation || !trackList.window) {
             return 0;
@@ -3261,15 +3348,16 @@ public:
                 playing = transport.isPlaying && value && !name.empty() && value->value == name;
             }
             HDC dc = draw->nmcd.hdc;
-            COLORREF highlight = GetSysColor(COLOR_HIGHLIGHT);
-            COLORREF playingColor = RGB(std::min(255, GetRValue(highlight) + 40),
+            const auto& palette = Theme::Current();
+            COLORREF highlight = Theme::IsDark() ? palette.selection : GetSysColor(COLOR_HIGHLIGHT);
+            COLORREF playingColor = Theme::IsDark() ? palette.playing : RGB(std::min(255, GetRValue(highlight) + 40),
                 std::min(255, GetGValue(highlight) + 40), std::min(255, GetBValue(highlight) + 40));
             auto bg = playing ? playingColor : selected ? highlight :
-                hdr->idFrom == Tracks && row % 2 ? RGB(244, 244, 244) : RGB(255, 255, 255);
+                hdr->idFrom == Tracks && row % 2 ? palette.surfaceAlt : palette.surface;
             SetDCBrushColor(dc, bg);
             FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
             SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, playing || selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(22, 22, 22));
+            SetTextColor(dc, playing ? palette.playingText : selected ? palette.selectionText : palette.foreground);
             auto savedFont = SelectObject(dc, (playing || (hdr->idFrom != Tracks && row == 0)) ? boldFont : regularFont);
             auto header = list.GetHeader();
             for (int column = 0; column < header.GetItemCount(); ++column) {
@@ -3310,7 +3398,7 @@ public:
                 else {
                     marker.bottom = marker.top + Scale(2);
                 }
-                SetDCBrushColor(dc, RGB(20, 40, 84));
+                SetDCBrushColor(dc, Theme::Current().dropBorder);
                 FillRect(dc, &marker, (HBRUSH) GetStockObject(DC_BRUSH));
             }
             SelectObject(dc, savedFont);

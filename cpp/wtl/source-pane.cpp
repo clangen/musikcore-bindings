@@ -1,4 +1,5 @@
 #include "source-pane.h"
+#include "theme.h"
 #include <algorithm>
 
 HWND SourcePane::Create(HWND ownerWindow) {
@@ -58,7 +59,7 @@ LRESULT CALLBACK SourcePane::WindowProc(HWND hwnd, UINT message, WPARAM w, LPARA
     if (message == WM_ERASEBKGND || message == WM_PRINTCLIENT) {
         RECT bounds {};
         GetClientRect(hwnd, &bounds);
-        SetDCBrushColor(reinterpret_cast<HDC>(w), RGB(214, 211, 203));
+        SetDCBrushColor(reinterpret_cast<HDC>(w), Theme::Current().background);
         FillRect(reinterpret_cast<HDC>(w), &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         return TRUE;
     }

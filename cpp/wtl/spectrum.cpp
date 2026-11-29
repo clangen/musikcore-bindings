@@ -1,4 +1,5 @@
 #include "spectrum.h"
+#include "theme.h"
 #include <musikcore/visualizer.h>
 #include <algorithm>
 #include <cmath>
@@ -50,8 +51,8 @@ void Spectrum::Draw(HDC dc, RECT rect) const {
     }
     const int bands = int(levels.size());
     const int width = rect.right - rect.left, height = rect.bottom - rect.top - 2;
-    // The original musikcube used its button-face background darkened by 30.
-    SetDCBrushColor(dc, RGB(184, 181, 173));
+    // Spectrum bars contrast with the summary background in both palettes.
+    SetDCBrushColor(dc, Theme::Current().spectrumBackground);
     for (int row = 0; row < 8; ++row) {
         for (int band = 0; band < bands; ++band) {
             if (levels[band] * 8 <= row) {
