@@ -2592,18 +2592,17 @@ public:
             return self.SendMessage(WM_CONTEXTMENU, (WPARAM) hwnd, l);
         }
         if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
-            auto hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, l);
             RECT bounds {};
             POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-            const int row = LOWORD(hit);
-            if (row == 3 && !HIWORD(hit)) {
+            const int row = self.SidebarRowAt(pointer);
+            if (row == 3) {
                 self.searchVisible = true;
                 self.PositionSearch();
                 self.search.SetFocus();
                 self.sidebar.SetCurSel(-1);
                 return 0;
             }
-            if (!HIWORD(hit) && self.CanAddPlaylist(row) && self.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
+            if (row >= 0 && self.CanAddPlaylist(row) && self.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
                 PtInRect(&bounds, pointer) && pointer.x >= bounds.right - self.Scale(32))
             {
                 self.ChangeSidebarHighlight(self.hoverAddRow, row);
@@ -2611,16 +2610,14 @@ public:
                 ::SetCapture(hwnd);
                 return 0;
             }
-            if (heading(row) && !HIWORD(hit) && self.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
-                PtInRect(&bounds, pointer))
-            {
-                ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);
-                self.BeginDockGesture(DockPane::None, 4, pointer);
+            if (row == 1 && self.sidebar.GetCurSel() == row && self.search.GetWindowTextLength() > 0) {
+                self.sidebar.SetFocus();
+                self.SelectSidebar();
                 return 0;
             }
-            if (HIWORD(hit) || self.sidebar.GetItemRect(row, &bounds) == LB_ERR || !PtInRect(&bounds, pointer) ||
-                heading(row))
-            {
+            if (row < 0 || heading(row)) {
+                ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);
+                self.BeginDockGesture(DockPane::None, 4, pointer);
                 return 0;
             }
         }
