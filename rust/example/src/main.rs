@@ -244,6 +244,7 @@ fn main() -> Result<()> {
         "musikcube",
         options,
         Box::new(move |cc| {
+            cc.egui_ctx.set_zoom_factor(0.9);
             if browse {
                 Ok(Box::new(browser::Browser::new(
                     &cc.egui_ctx,
