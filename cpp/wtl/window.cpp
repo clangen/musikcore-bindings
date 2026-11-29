@@ -1606,10 +1606,9 @@ public:
             int size = Scale(16);
             DrawIconEx(item->hDC, (item->rcItem.right - size) / 2 + (pressed ? 1 : 0),
                 (item->rcItem.bottom - size) / 2 + (pressed ? 1 : 0), icon, size, size, 0, nullptr, DI_NORMAL);
-            if (item->itemState & ODS_FOCUS) {
-                RECT focus = item->rcItem;
-                InflateRect(&focus, -3, -3);
-                DrawFocusRect(item->hDC, &focus);
+            if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT)) {
+                SetDCBrushColor(item->hDC, palette.accent);
+                FrameRect(item->hDC, &item->rcItem, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
             }
             return TRUE;
         }

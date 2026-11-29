@@ -61,6 +61,9 @@ namespace Theme {
             RGB(80, 73, 69), RGB(98, 99, 46), RGB(40, 40, 40), RGB(189, 174, 147), RGB(235, 219, 178)
         };
         LRESULT CALLBACK DialogButton(HWND button, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+            if (!IsDark() && message == WM_UPDATEUISTATE) {
+                w = MAKEWPARAM(UIS_SET, HIWORD(w) | UISF_HIDEFOCUS);
+            }
             if (message == WM_MOUSEMOVE) {
                 TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, button, 0 };
                 TrackMouseEvent(&tracking);
@@ -138,7 +141,8 @@ namespace Theme {
                     if (GetFocus() == button && !(SendMessageW(button, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
                         RECT focus = bounds;
                         InflateRect(&focus, -2, -2);
-                        DrawFocusRect(dc, &focus);
+                        SetDCBrushColor(dc, palette.accent);
+                        FrameRect(dc, &focus, brush);
                     }
                 });
                 if (message == WM_PAINT) EndPaint(button, &paint);
@@ -226,6 +230,9 @@ namespace Theme {
             }
             if (_wcsicmp(name, L"Button") == 0) {
                 SetWindowSubclass(child, DialogButton, 1, 0);
+                if (!IsDark()) {
+                    SendMessageW(child, WM_UPDATEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
+                }
             }
             ApplyNativeControl(child);
             return TRUE;
