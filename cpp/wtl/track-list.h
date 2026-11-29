@@ -39,3 +39,6 @@ private:
     int previousWidth = 0;
     std::array<int, 7> proportions {}, appliedWidths {};
 };
+
+// Paint the space below the final row inside the native list view paint.
+void PaintEmptyListArea(HWND window, HDC dc, int contentTop = 0);

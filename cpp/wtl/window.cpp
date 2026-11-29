@@ -3358,11 +3358,16 @@ public:
     LRESULT OnStripe(int, LPNMHDR hdr, BOOL&) {
         auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(hdr);
         if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-            return CDRF_NOTIFYITEMDRAW | (hdr->idFrom == Tracks ? CDRF_NOTIFYPOSTPAINT : 0);
+            return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
         }
-        if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT && hdr->idFrom == Tracks) {
-            trackList.PaintGutter(draw->nmcd.hdc, dropTrackRow, dropAfter, Scale(2),
-                [this](int row) { return IsPlayingTrack(row); });
+        if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
+            if (hdr->idFrom == Tracks) {
+                this->trackList.PaintGutter(draw->nmcd.hdc, this->dropTrackRow, this->dropAfter, this->Scale(2),
+                    [this](int row) { return this->IsPlayingTrack(row); });
+            }
+            else {
+                PaintEmptyListArea(hdr->hwndFrom, draw->nmcd.hdc);
+            }
             return CDRF_DODEFAULT;
         }
         if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {

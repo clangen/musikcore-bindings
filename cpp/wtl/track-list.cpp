@@ -137,9 +137,8 @@ LRESULT CALLBACK TrackList::PaintInput(HWND window, UINT message, WPARAM w, LPAR
     return DefSubclassProc(window, message, w, l);
 }
 
-void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness,
-    const std::function<bool(int)>& isPlaying) const {
-    RECT gutter = Gutter();
+void PaintEmptyListArea(HWND window, HDC dc, int contentTop) {
+    CListViewCtrl control(window);
     RECT client {};
     control.GetClientRect(&client);
     const int count = control.GetItemCount();
@@ -147,12 +146,12 @@ void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThick
     const int lastVisible = std::min(count, firstVisible + control.GetCountPerPage() + 1);
     RECT empty = client;
     if (count == 0) {
-        empty.top = gutter.top;
+        empty.top = contentTop;
     }
     else if (lastVisible == count) {
         RECT last {};
         if (control.GetItemRect(count - 1, &last, LVIR_BOUNDS)) {
-            empty.top = std::clamp(static_cast<int>(last.bottom), static_cast<int>(gutter.top),
+            empty.top = std::clamp(static_cast<int>(last.bottom), static_cast<int>(contentTop),
                 static_cast<int>(client.bottom));
         }
         else {
@@ -167,6 +166,12 @@ void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThick
         SetDCBrushColor(dc, Theme::Current().surface);
         FillRect(dc, &empty, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     }
+}
+
+void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness,
+    const std::function<bool(int)>& isPlaying) const {
+    RECT gutter = Gutter();
+    PaintEmptyListArea(control, dc, gutter.top);
     if (IsRectEmpty(&gutter)) {
         return;
     }
