@@ -1,16 +1,29 @@
 #include "theme.h"
-#include "config-path.h"
 #include "buffered-paint.h"
+#include <musikcore/settings.hpp>
 #include <dwmapi.h>
 #include <commctrl.h>
 #include <uxtheme.h>
-#include <filesystem>
 #include <string>
 #include <algorithm>
 #include <iterator>
 
 namespace Theme {
     namespace {
+        constexpr auto ThemeKey = "WtlTheme";
+        namespace api = musik::core::api;
+
+        bool SaveMode(Mode value) {
+            try {
+                api::Settings settings(MC_SETTINGS_APPLICATION);
+                settings.SetInt(ThemeKey, static_cast<int32_t>(value));
+                return settings.Save() == MC_OK;
+            }
+            catch (const api::Error&) {
+                return false;
+            }
+        }
+
         Mode mode = Mode::System;
         bool effectiveDark = false;
         const Palette light {
@@ -252,25 +265,24 @@ namespace Theme {
     }
 
     void Initialize() {
-        auto file = GuiConfigDirectory() / L"appearance.ini";
-        int saved = GetPrivateProfileIntW(L"Appearance", L"Theme", 0, file.c_str());
+        int saved = 0;
+        try {
+            const api::Settings settings(MC_SETTINGS_APPLICATION);
+            saved = settings.GetInt(ThemeKey, 0);
+        }
+        catch (const api::Error&) {
+            // Use the system theme if the settings store is unavailable.
+        }
         mode = saved >= 0 && saved <= 3 ? static_cast<Mode>(saved) : Mode::System;
         Refresh();
     }
 
     Mode GetMode() { return mode; }
 
-    void SetMode(Mode value) {
+    bool SetMode(Mode value) {
         mode = value;
         Refresh();
-        auto directory = GuiConfigDirectory();
-        std::error_code error;
-        std::filesystem::create_directories(directory, error);
-        if (!error) {
-            auto file = directory / L"appearance.ini";
-            auto text = std::to_wstring(static_cast<int>(value));
-            WritePrivateProfileStringW(L"Appearance", L"Theme", text.c_str(), file.c_str());
-        }
+        return SaveMode(value);
     }
 
     void Refresh() {

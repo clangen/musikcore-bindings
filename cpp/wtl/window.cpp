@@ -217,8 +217,11 @@ public:
     }
 
     LRESULT OnAppearance(WORD, WORD id, HWND, BOOL&) {
-        Theme::SetMode(static_cast<Theme::Mode>(id - IDM_THEME_SYSTEM));
+        const bool saved = Theme::SetMode(static_cast<Theme::Mode>(id - IDM_THEME_SYSTEM));
         this->ApplyTheme();
+        if (!saved) {
+            ::MessageBoxW(this->m_hWnd, Localize(L"theme_save_failed").c_str(), L"musikcube", MB_OK | MB_ICONWARNING);
+        }
         return 0;
     }
 

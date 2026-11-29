@@ -18,6 +18,7 @@
     "all_albums": "All Albums",
     "layout": "Layout",
     "appearance": "Appearance",
+    "theme_save_failed": "Could not save the theme. This choice applies until you close musikcube.",
     "use_windows_setting": "Use Windows setting",
     "light": "Light",
     "dark": "Dark",

@@ -15,7 +15,7 @@ namespace Theme {
     void Initialize();
     Mode GetMode();
     void Refresh();
-    void SetMode(Mode mode);
+    bool SetMode(Mode mode);
     bool IsDark();
     const Palette& Current();
     void ApplyCaption(HWND window);
