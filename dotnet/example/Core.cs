@@ -41,7 +41,9 @@ internal sealed class Core : IDisposable
         this.queue = queue;
         var runtime = File.Exists(Path.Combine(AppContext.BaseDirectory, "musikcore.dll"))
             ? AppContext.BaseDirectory
-            : Path.Combine(AppContext.BaseDirectory, "musikcore");
+            : File.Exists(Path.Combine(AppContext.BaseDirectory, "..", "musikcore.dll"))
+                ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."))
+                : Path.Combine(AppContext.BaseDirectory, "musikcore");
         NativeRuntime.LoadFromDirectory(runtime);
         NativeRuntime.ConfigureWindowsPluginSearch();
         musikcore = new Context(new Musikcore.ContextOptions

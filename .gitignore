@@ -11,3 +11,5 @@
 # Shared staged SDK and sample applications
 /bin/
 /build/
+
+/dotnet/launcher/build/

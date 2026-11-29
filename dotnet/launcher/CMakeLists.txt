@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(musikcube_winui_launcher LANGUAGES CXX)
+add_executable(musikcube-winui WIN32 main.cpp)
+target_compile_definitions(musikcube-winui PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_features(musikcube-winui PRIVATE cxx_std_17)
