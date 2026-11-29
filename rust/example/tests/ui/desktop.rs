@@ -236,10 +236,10 @@ pub fn run(plugins: &Path) -> Result<()> {
     };
     d.until("visible library", |d| d.app.catalog.count() == 72 && d.app.catalog.row(0).is_some())?;
     d.until("source list", |d| !d.app.catalog.browse.sources_loading)?;
-    assert!(d.point("All sources")?.y > d.point("Local")?.y);
-    d.click("All sources")?;
-    d.until("source popup", |d| d.text("All sources").is_some())?;
-    d.click("All sources")?;
+    assert!(d.point("Music files")?.y > d.point("Local")?.y);
+    d.click("Music files")?;
+    d.until("source popup", |d| d.text("Music files").is_some())?;
+    d.click("Music files")?;
     d.until("Files scope", |d| {
         d.app.catalog.browse.source.as_ref().is_some_and(|id| id.as_raw() == 0)
             && !d.app.catalog.browse.searching
@@ -247,9 +247,9 @@ pub fn run(plugins: &Path) -> Result<()> {
             && d.app.catalog.count() == 72
             && d.app.catalog.row(0).is_some()
     })?;
-    d.click("All sources")?;
-    d.until("source popup reset", |d| d.text("All sources").is_some())?;
-    d.click("All sources")?;
+    d.click("Music files")?;
+    d.until("source popup reset", |d| d.text("Music files").is_some())?;
+    d.click("Music files")?;
     d.until("all sources scope", |d| {
         d.app.catalog.browse.source.is_none()
             && !d.app.catalog.browse.searching

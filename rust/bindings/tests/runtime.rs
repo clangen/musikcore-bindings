@@ -699,7 +699,7 @@ fn source_scopes(context: &Context, library: &Library) {
     let sources = receive(context, |done| library.sources(context, done)).unwrap();
     let files = sources.iter().find(|source| source.id.as_raw() == 0).unwrap();
     let empty = sources.iter().find(|source| source.id.as_raw() == 7).unwrap();
-    assert_eq!(files.label, "All sources");
+    assert_eq!(files.label, "Music files");
     assert_eq!(library.scope().unwrap(), LibraryScope::default());
 
     let stale = Rc::new(RefCell::new(None));
