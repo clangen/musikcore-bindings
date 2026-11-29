@@ -79,8 +79,7 @@ default.
 
 ## Using the app
 
-- Local and Remote select the collection. Search is retained across sources;
-  source-scoped category selections are reset.
+- Local and Remote select the collection and clear the toolbar search and category selections.
 - The selector below Local and Remote filters the collection by source. All sources
   is the default. Each collection keeps its own selection during the session.
   Changing it resets category selections and refreshes tracks and playlists;
@@ -92,7 +91,9 @@ default.
   Earlier category lists stay fixed; changing an earlier choice clears later ones.
   Green, yellow, and red panel borders mark the first, second, and third choice.
   Any **All …** entry resets every category and clears search to show all tracks.
-  Clearing search by itself keeps the selected categories.
+  Selecting Library or All sources also clears search. Switching to a named source
+  keeps the query. Escape or the clear button clears only the text.
+  Editing a nonempty query from a playlist or the play queue opens the full library.
 - Click selects a track. Shift selects a range; Command/Ctrl toggles individual
   rows, and Command/Ctrl+A selects all tracks. Playlist and queue actions apply
   to the selection in displayed order, including duplicate track entries.

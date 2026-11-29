@@ -235,6 +235,22 @@ pub fn run(plugins: &Path) -> Result<()> {
         size: egui::vec2(1222.0, 780.0),
     };
     d.until("visible library", |d| d.app.catalog.count() == 72 && d.app.catalog.row(0).is_some())?;
+    for label in ["Search your library", "alignment probe"] {
+        if label == "alignment probe" {
+            d.command(egui::Key::F);
+            d.frame(vec![Event::Text(label.into())]);
+            d.frame(vec![]);
+        }
+        let center = d.point(label)?;
+        let field = fill_at(&d, center, crate::widgets::TILE).ok_or("Search text outside field")?;
+        assert!(
+            (center.y - field.center().y).abs() <= 1.0,
+            "{label}: painted center {}, field center {}",
+            center.y,
+            field.center().y
+        );
+    }
+    d.key(egui::Key::Escape);
     d.until("source list", |d| !d.app.catalog.browse.sources_loading)?;
     assert!(d.point("All sources")?.y > d.point("Local")?.y);
     d.click("All sources")?;
@@ -266,7 +282,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(genres.x < artists.x && artists.x < albums.x);
     assert!((genres.y - artists.y).abs() < 2.0 && (artists.y - albums.y).abs() < 2.0);
     assert!(d.point("Library")?.x < genres.x + 80.0);
-    println!("ok: three vertical categories and left-aligned page heading");
+    println!("ok: three vertical categories beside library navigation");
 
     /* header labels use the full control width. the hover background must
     cover those same bounds so the text cannot extend past an inset highlight,
@@ -480,6 +496,27 @@ pub fn run(plugins: &Path) -> Result<()> {
             !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
         })?;
     }
+    d.click("Play queue")?;
+    d.command(egui::Key::F);
+    d.frame(vec![Event::Text("toolbar test".into())]);
+    d.until("queue search opens library", |d| {
+        d.app.catalog.browse.page == Page::Library && d.app.catalog.browse.filter == "toolbar test"
+    })?;
+    d.key(egui::Key::Escape);
+    d.until("Escape clears focused toolbar search", |d| d.app.catalog.browse.filter.is_empty())?;
+    d.command(egui::Key::F);
+    d.frame(vec![Event::Text("keep on queue".into())]);
+    d.click("Play queue")?;
+    assert_eq!(d.app.catalog.browse.filter, "keep on queue");
+    d.click("Library")?;
+    assert!(d.app.catalog.browse.filter.is_empty());
+    d.until("library reset", |d| {
+        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+    })?;
+    d.click("Electronic")?;
+    d.until("category selection after navigation", |d| {
+        !d.app.catalog.browse.searching && d.app.catalog.count() == 24
+    })?;
     println!("ok: progressive categories preserve selection order and every All entry resets");
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("no matches for fixture".into())]);
@@ -492,7 +529,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         .find_map(|shape| {
             if let Shape::Rect(rect) = &shape.shape {
                 if (rect.rect.width() - 226.0).abs() < 0.1
-                    && (rect.rect.height() - 34.0).abs() < 0.1
+                    && (rect.rect.height() - 26.0).abs() < 0.1
                     && rect.fill == crate::widgets::TILE
                 {
                     Some(rect.rect)

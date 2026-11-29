@@ -373,6 +373,7 @@ impl Browser {
                 {
                     self.dialogs.folders();
                 }
+                self.toolbar_search(ui, loading);
             });
         });
     }
@@ -393,12 +394,14 @@ impl Browser {
             .as_ref()
             .and_then(|id| self.catalog.browse.sources.iter().find(|entry| &entry.id == id))
             .map_or("All sources", |entry| source_name(&entry.label));
+        let mut all_sources_clicked = false;
         ui.add_enabled_ui(!loading && !self.catalog.browse.sources_loading, |ui| {
             egui::ComboBox::from_id_salt("library-source")
                 .width(ui.available_width())
                 .selected_text(source_label)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut source, None, "All sources");
+                    all_sources_clicked =
+                        ui.selectable_value(&mut source, None, "All sources").clicked();
                     for entry in &self.catalog.browse.sources {
                         ui.selectable_value(
                             &mut source,
@@ -408,6 +411,14 @@ impl Browser {
                     }
                 });
         });
+        if all_sources_clicked {
+            self.catalog.reset_library_filters();
+            self.search_at = None;
+            self.restore_categories = true;
+            if source == self.catalog.browse.source {
+                self.navigate(Page::Library);
+            }
+        }
         if source != self.catalog.browse.source {
             let result = self.catalog.select_library_source(source);
             self.catalog.action(result);
@@ -426,6 +437,9 @@ impl Browser {
         .clicked()
             && !loading
         {
+            self.catalog.reset_library_filters();
+            self.search_at = None;
+            self.restore_categories = true;
             self.navigate(Page::Library);
         }
         let queue = widgets::nav(
@@ -592,106 +606,110 @@ impl Browser {
             },
         );
     }
-    fn header(&mut self, ui: &mut Ui, library: bool, loading: bool) {
-        let title = match if library {
-            Page::Library
-        } else {
-            self.catalog.browse.page
-        } {
-            Page::Library => "Library".into(),
-            Page::Queue => "Play queue".into(),
-            Page::Playlist(id) => self.catalog.playlist_name(id),
-        };
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-        let width = if ui.ctx().content_rect().width() < 820.0 {
+    fn toolbar_search(&mut self, ui: &mut Ui, loading: bool) {
+        let width: f32 = if ui.ctx().content_rect().width() < 820.0 {
             140.0
         } else {
             226.0
         };
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(width.min(ui.available_width()), 26.0), Sense::hover());
         let geometry =
-            crate::geometry::Header::new(rect, width, !self.catalog.browse.filter.is_empty());
-        let title_rect = if library {
-            geometry.title
-        } else {
-            rect
-        };
-        clipped_text_font(ui.painter(), title_rect, &title, TEXT, widgets::bold(27.0), false);
-        if library {
-            ui.painter().rect_filled(geometry.search, 4, TILE);
-            ui.painter().rect_stroke(
-                geometry.search,
-                4,
-                Stroke::new(
-                    1.0,
-                    if loading || self.catalog.browse.filter.is_empty() {
-                        LINE
-                    } else {
-                        ACCENT
-                    },
-                ),
-                egui::StrokeKind::Inside,
-            );
-            let mut search = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(geometry.search)
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            let ui = &mut search;
-            ui.set_clip_rect(geometry.search);
-
-            if loading {
-                let status = if self.catalog.connecting {
-                    "Connecting…"
+            crate::geometry::SearchField::new(rect, !self.catalog.browse.filter.is_empty());
+        ui.painter().rect_filled(geometry.search, 4, TILE);
+        ui.painter().rect_stroke(
+            geometry.search,
+            4,
+            Stroke::new(
+                1.0,
+                if loading || self.catalog.browse.filter.is_empty() {
+                    LINE
                 } else {
-                    "Loading…"
-                };
-                let mut label = geometry.search.shrink2(vec2(8.0, 0.0));
-                if !self.reduced_motion {
-                    let center = pos2(label.left() + 8.0, label.center().y);
-                    let spinner = Rect::from_center_size(center, vec2(16.0, 16.0));
-                    ui.put(spinner, egui::Spinner::new().size(16.0).color(ACCENT));
-                    label.min.x += 22.0;
-                }
-                clipped_text(ui.painter(), label, status, MUTED, 13.0, false);
-                return;
+                    ACCENT
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let mut search = ui.new_child(
+            UiBuilder::new().max_rect(geometry.search).layout(Layout::left_to_right(Align::Center)),
+        );
+        let ui = &mut search;
+        ui.set_clip_rect(geometry.search);
+        ui.spacing_mut().interact_size.y = geometry.input.height();
+
+        if loading {
+            let status = if self.catalog.connecting {
+                "Connecting…"
+            } else {
+                "Loading…"
+            };
+            let mut label = geometry.search.shrink2(vec2(8.0, 0.0));
+            if !self.reduced_motion {
+                let center = pos2(label.left() + 8.0, label.center().y);
+                let spinner = Rect::from_center_size(center, vec2(16.0, 16.0));
+                ui.put(spinner, egui::Spinner::new().size(16.0).color(ACCENT));
+                label.min.x += 22.0;
             }
-            let response = ui.put(
-                geometry.input,
-                egui::TextEdit::singleline(&mut self.catalog.browse.filter)
-                    .hint_text("Search your library")
-                    .frame(Frame::NONE)
-                    .margin(egui::Margin::ZERO)
-                    .align(egui::Align2::LEFT_CENTER),
-            );
-            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
-                response.request_focus();
-            }
-            if response.has_focus() {
-                self.category_focus = None;
-            }
-            let mut changed = response.changed();
-            if !self.catalog.browse.filter.is_empty()
+            clipped_text(ui.painter(), label, status, MUTED, 13.0, false);
+            return;
+        }
+        let id = egui::Id::new("library-search");
+        let escape = self.dialogs.open.is_none()
+            && ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id))
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let response = ui.put(
+            geometry.input,
+            egui::TextEdit::singleline(&mut self.catalog.browse.filter)
+                .id(id)
+                .hint_text("Search your library")
+                .frame(Frame::NONE)
+                .margin(egui::Margin::ZERO)
+                .align(egui::Align2::LEFT_CENTER),
+        );
+        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+            response.request_focus();
+        }
+        if response.has_focus() {
+            self.category_focus = None;
+        }
+        let mut changed = response.changed();
+        if escape
+            || (!self.catalog.browse.filter.is_empty()
                 && ui
                     .put(geometry.clear, egui::Button::new("×").frame(false))
                     .on_hover_text("Clear search")
-                    .clicked()
-            {
-                self.catalog.browse.filter.clear();
-                changed = true;
+                    .clicked())
+        {
+            self.catalog.browse.filter.clear();
+            changed = true;
+            if escape {
+                response.surrender_focus();
+            } else {
                 response.request_focus();
-                self.restore_categories = true;
             }
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                self.search_at = Some(Instant::now());
-            }
-            if changed {
-                self.search_at = Some(Instant::now() + SEARCH_DELAY);
-                ui.ctx().request_repaint_after(SEARCH_DELAY);
-            }
+            self.restore_categories = true;
         }
-        if self.catalog.notice.is_some() {
-            ui.add_space(5.0);
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.search_at = Some(Instant::now());
         }
+        if changed
+            && !self.catalog.browse.filter.is_empty()
+            && self.catalog.browse.page != Page::Library
+        {
+            self.search_at = None;
+            let result = self.catalog.select_library_source(None);
+            if result.is_ok() {
+                self.catalog.clear_category_filters();
+                self.navigate(Page::Library);
+            } else {
+                self.catalog.action(result);
+            }
+        } else if changed {
+            self.search_at = Some(Instant::now() + SEARCH_DELAY);
+            ui.ctx().request_repaint_after(SEARCH_DELAY);
+        }
+    }
+    fn browse_status(&mut self, ui: &mut Ui) {
         if let Some(notice) = &self.catalog.notice {
             let message = notice.text.clone();
             let error = notice.error;
@@ -2006,19 +2024,15 @@ impl Browser {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let loading = self.catalog.remote_loading();
                 let library = loading || self.catalog.browse.page == Page::Library;
-                self.header(ui, library, loading);
+                self.browse_status(ui);
+                if self.catalog.notice.is_some() {
+                    ui.add_space(7.0);
+                }
                 if library {
-                    ui.add_space(if !loading && self.catalog.notice.is_some() {
-                        7.0
-                    } else {
-                        12.0
-                    });
                     self.categories(ui, loading);
                     if !self.catalog.categories_loading() {
                         self.restore_categories = false;
                     }
-                } else {
-                    ui.add_space(26.0);
                 }
                 self.meter(ui);
                 ui.add_space(5.0);

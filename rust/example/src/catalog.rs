@@ -344,14 +344,7 @@ impl Catalog {
         toggle: bool,
     ) -> bool {
         let Some(choice) = choice else {
-            self.browse.category_order.clear();
-            for category in &mut self.browse.categories {
-                category.selected.clear();
-                category.name_filter.clear();
-                category.matching_keys = None;
-                category.anchor = None;
-            }
-            self.browse.filter.clear();
+            self.reset_library_filters();
             return true;
         };
         if !extend && !toggle && self.browse.categories[field].selected == vec![choice.clone()] {
@@ -366,6 +359,19 @@ impl Catalog {
             self.browse.category_order.push(field);
         }
         true
+    }
+    pub fn reset_library_filters(&mut self) {
+        self.clear_category_filters();
+        self.browse.filter.clear();
+    }
+    pub fn clear_category_filters(&mut self) {
+        self.browse.category_order.clear();
+        for category in &mut self.browse.categories {
+            category.selected.clear();
+            category.name_filter.clear();
+            category.matching_keys = None;
+            category.anchor = None;
+        }
     }
     fn retire_category_descendants(&mut self, field: usize) {
         let position = self.category_rank(field).unwrap_or(self.browse.category_order.len());
@@ -775,6 +781,7 @@ impl Catalog {
         self.core().set_library(Some(library)).map_err(|e| e.to_string())?;
         self.requests.source_revision += 1;
         self.using_remote = remote;
+        self.browse.filter.clear();
         self.browse.sources.clear();
         self.browse.source =
             self.library().scope().map_err(|error| error.to_string())?.sources.and_then(

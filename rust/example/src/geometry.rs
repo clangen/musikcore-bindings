@@ -58,22 +58,16 @@ impl Transport {
         }
     }
 }
-pub struct Header {
-    pub title: Rect,
+pub struct SearchField {
     pub search: Rect,
     pub input: Rect,
     pub clear: Rect,
 }
-impl Header {
-    pub fn new(rect: Rect, search_width: f32, has_text: bool) -> Self {
-        let search = Rect::from_center_size(
-            pos2(rect.right() - search_width / 2.0, rect.center().y),
-            vec2(search_width, 34.0),
-        );
-        let title = Rect::from_min_max(rect.min, pos2(search.left() - 10.0, rect.bottom()));
+impl SearchField {
+    pub fn new(search: Rect, has_text: bool) -> Self {
         let clear = Rect::from_center_size(
             pos2(search.right() - 14.0, search.center().y),
-            vec2(26.0, 30.0),
+            vec2(26.0, search.height()),
         );
         let input = Rect::from_min_max(
             pos2(search.left() + 8.0, search.top() + 1.0),
@@ -87,7 +81,6 @@ impl Header {
             ),
         );
         Self {
-            title,
             search,
             input,
             clear,

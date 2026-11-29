@@ -331,14 +331,14 @@ fn transport_budgets_do_not_collide_at_compact_breakpoints() {
 fn header_search_and_clear_share_the_vertical_center() {
     /* text and its clear button must remain centered when search becomes active. */
     use eframe::egui::{Rect, pos2, vec2};
-    let bounds = Rect::from_min_size(pos2(238.0, 12.0), vec2(968.0, 38.0));
+    let bounds = Rect::from_min_size(pos2(238.0, 12.0), vec2(226.0, 26.0));
     for populated in [false, true] {
-        let layout = crate::geometry::Header::new(bounds, 226.0, populated);
+        let layout = crate::geometry::SearchField::new(bounds, populated);
         assert_eq!(layout.search.center().y, bounds.center().y);
         assert_eq!(layout.input.center().y, bounds.center().y);
         assert_eq!(layout.clear.center().y, bounds.center().y);
         assert_eq!(layout.search.right(), bounds.right());
-        assert!(layout.title.right() < layout.search.left());
+        assert!(layout.search.contains_rect(layout.clear));
         assert!(layout.search.contains_rect(layout.input));
         if populated {
             assert!(layout.input.right() <= layout.clear.left());
