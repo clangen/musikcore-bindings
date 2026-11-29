@@ -140,19 +140,20 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
     int info = side + 10;
     int right = width - 5;
     if (hasCover) {
-        move(controls.coverView, right - 50, bottom + 5, 50, 50);
-        right -= 55;
+        move(controls.coverView, info, bottom + 5, 50, 50);
+        info += 55;
     }
     else {
         move(controls.coverView, right, bottom, 0, 0);
     }
     const int volumeWidth = std::clamp((right - info) / 3, 24, 76);
     const int volumeLeft = right - volumeWidth - 38;
-    move(transport.volumeLabel, volumeLeft - 28, bottom + 5, 24, 16);
-    move(transport.volume, volumeLeft, bottom + 3, volumeWidth, 20);
-    move(transport.volumePercent, volumeLeft + volumeWidth + 4, bottom + 5, 34, 16);
+    const int volumeCenter = bottom + 20;
+    move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
+    move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
+    move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
     move(transport.nowPlaying, info, bottom + 5, volumeLeft - info - 32, 16);
-    move(transport.credits, info, bottom + 21, right - info, 15);
+    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15);
     move(transport.elapsed, info, bottom + 35, 34, 22);
     move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
     move(transport.durationLabel, right - 37, bottom + 35, 37, 22);
@@ -296,23 +297,26 @@ void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, Ca
     HWND lower[] { transport.previous, transport.playPause, transport.stop, transport.next };
     if (playbackWidth < 300) {
         int controlsWidth = std::max(0, playbackWidth - 4);
+        const int coverSize = std::min(50, controlsWidth / 4);
+        const int buttonRowWidth = hasCover ? std::max(0, controlsWidth - coverSize - 6) : controlsWidth;
         for (int i = 0; i < 4; ++i) {
-            move(top[i], leftEdge + controlsWidth * i / 4, bottom + 3, controlsWidth / 4 - 2, 23);
+            move(top[i], leftEdge + buttonRowWidth * i / 4, bottom + 3, buttonRowWidth / 4 - 2, 23);
         }
         for (int i = 0; i < 4; ++i) {
-            move(lower[i], leftEdge + controlsWidth * i / 4, bottom + 28, controlsWidth / 4 - 2, 23);
+            move(lower[i], leftEdge + buttonRowWidth * i / 4, bottom + 28, buttonRowWidth / 4 - 2, 23);
         }
         const int volumeWidth = std::clamp(controlsWidth / 3, 24, 76);
         const int volumeLeft = leftEdge + controlsWidth - volumeWidth - 38;
-        move(transport.volumeLabel, volumeLeft - 28, bottom + 54, 24, 16);
-        move(transport.volume, volumeLeft, bottom + 52, volumeWidth, 20);
-        move(transport.volumePercent, volumeLeft + volumeWidth + 4, bottom + 54, 34, 16);
+        const int volumeCenter = bottom + 73;
+        move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
+        move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
+        move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
         move(transport.nowPlaying, leftEdge + 2, bottom + 54, controlsWidth - volumeWidth - 72, 16);
-        move(transport.credits, leftEdge + 2, bottom + 71, controlsWidth - 4, 15);
+        move(transport.credits, leftEdge + 2, bottom + 71, controlsWidth - volumeWidth - 72, 15);
         move(transport.elapsed, leftEdge + 2, bottom + 88, 32, 22);
         move(transport.position, leftEdge + 34, bottom + 88, controlsWidth - 68, 22);
         move(transport.durationLabel, leftEdge + controlsWidth - 34, bottom + 88, 34, 22);
-        move(controls.coverView, leftEdge + 2, bottom + 114, 50, 50, hasCover);
+        move(controls.coverView, leftEdge + buttonRowWidth + 4, bottom + 3, coverSize, coverSize, hasCover);
         finish();
         return;
     }
@@ -324,19 +328,20 @@ void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, Ca
     }
     int info = leftEdge + buttonsWidth + 12, right = playback.right - 5;
     if (hasCover) {
-        move(controls.coverView, right - 50, bottom + 5, 50, 50);
-        right -= 55;
+        move(controls.coverView, info, bottom + 5, 50, 50);
+        info += 55;
     }
     else {
         move(controls.coverView, right, bottom, 0, 0, false);
     }
     const int volumeWidth = std::clamp((right - info) / 3, 24, 76);
     const int volumeLeft = right - volumeWidth - 38;
-    move(transport.volumeLabel, volumeLeft - 28, bottom + 5, 24, 16);
-    move(transport.volume, volumeLeft, bottom + 3, volumeWidth, 20);
-    move(transport.volumePercent, volumeLeft + volumeWidth + 4, bottom + 5, 34, 16);
+    const int volumeCenter = bottom + 20;
+    move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
+    move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
+    move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
     move(transport.nowPlaying, info, bottom + 5, volumeLeft - info - 32, 16);
-    move(transport.credits, info, bottom + 21, right - info, 15);
+    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15);
     move(transport.elapsed, info, bottom + 35, 34, 22);
     move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
     move(transport.durationLabel, right - 37, bottom + 35, 37, 22);
