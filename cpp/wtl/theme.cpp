@@ -186,8 +186,10 @@ namespace Theme {
                     SetDCBrushColor(dc, palette.foreground);
                     Polygon(dc, arrow, 3);
                     if (GetFocus() == window && !(SendMessageW(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
-                        InflateRect(&text, -1, -2);
-                        DrawFocusRect(dc, &text);
+                        RECT focus = bounds;
+                        InflateRect(&focus, -2, -2);
+                        focus.right -= buttonWidth;
+                        DrawFocusRect(dc, &focus);
                     }
                 });
                 if (message == WM_PAINT) EndPaint(window, &paint);

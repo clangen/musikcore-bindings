@@ -2,6 +2,7 @@
 #include "theme.h"
 #include "buffered-paint.h"
 #include "text.h"
+#include "localization.h"
 #include <algorithm>
 
 namespace api = musik::core::api;
@@ -84,19 +85,19 @@ namespace {
     }
 
     struct Column {
-        const wchar_t* label;
+        const wchar_t* labelKey;
         int width;
         mc_track_search_order order;
     };
-    constexpr Column columns[] = { { L"#", 6, MC_TRACK_SEARCH_ALBUM }, { L"Title", 30, MC_TRACK_SEARCH_TITLE },
-        { L"Artist", 19, MC_TRACK_SEARCH_ARTIST }, { L"Album", 19, MC_TRACK_SEARCH_ALBUM },
-        { L"Genre", 10, MC_TRACK_SEARCH_GENRE }, { L"Time", 7, MC_TRACK_SEARCH_DURATION },
-        { L"Rating", 9, MC_TRACK_SEARCH_RATING_ASC } };
+    constexpr Column columns[] = { { L"track_number_column", 6, MC_TRACK_SEARCH_ALBUM }, { L"title", 30, MC_TRACK_SEARCH_TITLE },
+        { L"artist", 19, MC_TRACK_SEARCH_ARTIST }, { L"album", 19, MC_TRACK_SEARCH_ALBUM },
+        { L"genre", 10, MC_TRACK_SEARCH_GENRE }, { L"time", 7, MC_TRACK_SEARCH_DURATION },
+        { L"rating", 9, MC_TRACK_SEARCH_RATING_ASC } };
 }
 
 void TrackList::InsertColumns() {
     for (int i = 0; i < std::size(columns); ++i) {
-        control.InsertColumn(i, columns[i].label, LVCFMT_LEFT, columns[i].width);
+        control.InsertColumn(i, Localize(columns[i].labelKey).c_str(), LVCFMT_LEFT, columns[i].width);
     }
     SetWindowSubclass(control, PaintInput, 1, reinterpret_cast<DWORD_PTR>(this));
     SetWindowSubclass(control.GetHeader(), HeaderPaint, 1, 0);

@@ -3,6 +3,7 @@
 #include <atlapp.h>
 #include "window.h"
 #include "theme.h"
+#include "localization.h"
 #include <shellapi.h>
 #include <gdiplus.h>
 
@@ -21,6 +22,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     InitCommonControlsEx(&controls);
     _Module.Init(nullptr, instance);
     Theme::Initialize();
+    InitializeLocalization();
     int count = 0;
     auto args = CommandLineToArgvW(GetCommandLineW(), &count);
     std::wstring mode = count > 1 ? args[1] : L"";

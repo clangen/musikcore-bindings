@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "localization.h"
 #include "dialogs.h"
 #include "resources.h"
 #include "text.h"
@@ -10,6 +11,7 @@ namespace api = musik::core::api;
 namespace {
     INT_PTR CALLBACK NameProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (msg == WM_INITDIALOG) {
+            LocalizeDialog(h);
             ApplyCaptionTheme(h);
             SetWindowLongPtr(h, DWLP_USER, l);
             SetDlgItemTextW(h, IDC_NAME, reinterpret_cast<std::wstring*>(l)->c_str());
@@ -65,6 +67,7 @@ namespace {
         try {
             mc_result result = MC_OK;
             if (msg == WM_INITDIALOG) {
+                LocalizeDialog(h);
                 ApplyCaptionTheme(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 a = reinterpret_cast<Audio*>(l);
@@ -83,10 +86,6 @@ namespace {
                 wchar_t preamp[32] {};
                 swprintf_s(preamp, L"%.2f", settings.preamp_db);
                 SetDlgItemTextW(h, 2503, preamp);
-                for (auto& name : api::ListVisualizers()) {
-                    SendDlgItemMessageW(h, IDC_VISUAL, CB_ADDSTRING, 0, (LPARAM) Wide(name).c_str());
-                }
-                SendDlgItemMessage(h, IDC_VISUAL, CB_SETCURSEL, 0, 0);
             }
             else if (msg == WM_COMMAND && a) {
                 int id = LOWORD(w);
@@ -105,12 +104,6 @@ namespace {
                 }
                 else if (id == IDC_ENABLE) {
                     EqualizerSettings(h);
-                }
-                else if (id == IDC_SHOW && selection(IDC_VISUAL) >= 0) {
-                    result = api::ShowVisualizer(selection(IDC_VISUAL));
-                }
-                else if (id == IDC_HIDE) {
-                    result = api::HideVisualizer();
                 }
                 else if (HIWORD(w) == CBN_SELCHANGE && selection(id) >= 0) {
                     int i = selection(id);

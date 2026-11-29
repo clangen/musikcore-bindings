@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "localization.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <atlbase.h>
@@ -21,6 +22,7 @@ namespace {
         auto* f = reinterpret_cast<Folders*>(GetWindowLongPtr(h, DWLP_USER));
         try {
             if (msg == WM_INITDIALOG) {
+                LocalizeDialog(h);
                 ApplyCaptionTheme(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 Reload(h, *reinterpret_cast<Folders*>(l));

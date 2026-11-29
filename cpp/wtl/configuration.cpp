@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "localization.h"
 #include <windows.h>
 #include <musikcore/musikcore.hpp>
 #include <algorithm>
@@ -103,6 +104,7 @@ namespace {
         RECT desired = Units(h, 0, 0, 332, footer + 23);
         SetWindowPos(h, nullptr, 0, 0, outer.right - outer.left,
             desired.bottom + outer.bottom - outer.top - client.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ApplyCaptionTheme(h);
     }
     void Load(HWND h, Configuration& c) {
         c.plugin = int(SendDlgItemMessageW(h, 2505, CB_GETCURSEL, 0, 0));
@@ -171,6 +173,7 @@ namespace {
         auto* c = reinterpret_cast<Configuration*>(GetWindowLongPtrW(h, DWLP_USER));
         try {
             if (msg == WM_INITDIALOG) {
+                LocalizeDialog(h);
                 ApplyCaptionTheme(h);
                 c = reinterpret_cast<Configuration*>(l);
                 SetWindowLongPtrW(h, DWLP_USER, l);

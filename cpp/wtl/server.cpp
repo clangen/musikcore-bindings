@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "localization.h"
 #include "server.h"
 namespace {
     std::wstring ReadText(HWND h, int id) {
@@ -8,6 +9,7 @@ namespace {
     }
     INT_PTR CALLBACK Edit(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (msg == WM_INITDIALOG) {
+            LocalizeDialog(h);
             ApplyCaptionTheme(h);
             auto& s = *reinterpret_cast<Server*>(l);
             SetDlgItemTextW(h, 2301, s.host.c_str());

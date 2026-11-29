@@ -1,4 +1,6 @@
 #include "caption-theme.h"
+#include "localization.h"
+#include "transport-bar.h"
 #include <windows.h>
 #include <commctrl.h>
 #include <filesystem>
@@ -39,6 +41,7 @@ namespace {
                 h);
             SetDlgItemTextW(h, 2901, source.c_str());
             SendDlgItemMessage(h, 2906, TBM_SETRANGE, TRUE, MAKELONG(0, 1000));
+            ConfigureTransportBar(GetDlgItem(h, 2906));
             auto result = player->Play(Utf8(source));
             if (result != MC_OK) {
                 throw api::Error(result);
@@ -49,6 +52,7 @@ namespace {
         auto* state = reinterpret_cast<PlayerDialog*>(GetWindowLongPtr(h, DWLP_USER));
         try {
             if (msg == WM_INITDIALOG) {
+                LocalizeDialog(h);
                 ApplyCaptionTheme(h);
                 SetWindowLongPtr(h, DWLP_USER, l);
                 reinterpret_cast<PlayerDialog*>(l)->Init(h);
@@ -60,6 +64,14 @@ namespace {
             mc_result r = MC_OK;
             if (msg == WM_APP + 1) {
                 r = state->context->Dispatch();
+            }
+            else if (msg == WM_NOTIFY) {
+                auto* header = reinterpret_cast<NMHDR*>(l);
+                if (header->idFrom == 2906 && header->code == NM_CUSTOMDRAW) {
+                    SetWindowLongPtrW(h, DWLP_MSGRESULT, DrawTransportBar(*reinterpret_cast<NMCUSTOMDRAW*>(l)));
+                    return TRUE;
+                }
+                return FALSE;
             }
             else if (msg == WM_HSCROLL) {
                 auto snapshot = state->player->Snapshot();

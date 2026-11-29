@@ -1,3 +1,4 @@
+#include "localization.h"
 #include "category-browser.h"
 #include "text.h"
 #include <algorithm>
@@ -414,10 +415,10 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
                     if (invalidRestore) {
                         ResetSelection(field);
                     }
-                    const wchar_t* title = field == CategoryField::Genre ? L"Genres"
-                        : field == CategoryField::Artist                 ? L"Artists"
-                                                                         : L"Albums";
-                    auto heading = L" " + std::wstring(title) + L" (" + std::to_wstring(page.total) + L" visible)";
+                    const wchar_t* title = field == CategoryField::Genre ? L"genres"
+                        : field == CategoryField::Artist                 ? L"artists"
+                                                                         : L"albums";
+                    auto heading = L" " + Localize(title) + L" (" + std::to_wstring(page.total) + L" " + Localize(L"visible") + L")";
                     if (!current.nameFilter.empty()) heading += L" (filter: '" + current.nameFilter + L"')";
                     Heading(field).SetWindowText(heading.c_str());
                     list.Invalidate(FALSE);

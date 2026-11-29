@@ -9,7 +9,7 @@ endif()
 if(NOT EXISTS "${WTL_ROOT}/Include/atlapp.h")
     message(FATAL_ERROR "Set WTL_ROOT to a WTL checkout")
 endif()
-add_executable(musikcube-wtl WIN32 main.cpp dock-tree.cpp frame-layout.cpp source-pane.cpp playback-panel.cpp category-browser.cpp activity-log.cpp window.cpp result-summary.cpp summary-bar.cpp track-sort.cpp track-list.cpp spectrum.cpp transport-bar.cpp sidebar.cpp theme.cpp theme-menu.cpp app-icons.cpp button-icons.cpp dialogs.cpp equalizer.cpp server.cpp server-store.cpp artwork.cpp configuration.cpp folders.cpp uri.cpp text.cpp app.rc)
+add_executable(musikcube-wtl WIN32 main.cpp dock-tree.cpp frame-layout.cpp source-pane.cpp playback-panel.cpp category-browser.cpp activity-log.cpp window.cpp result-summary.cpp summary-bar.cpp track-sort.cpp track-list.cpp spectrum.cpp transport-bar.cpp sidebar.cpp localization.cpp theme.cpp theme-menu.cpp app-icons.cpp button-icons.cpp dialogs.cpp equalizer.cpp server.cpp server-store.cpp artwork.cpp configuration.cpp folders.cpp uri.cpp text.cpp app.rc)
 target_compile_features(musikcube-wtl PRIVATE cxx_std_17)
 target_compile_definitions(musikcube-wtl PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_include_directories(musikcube-wtl PRIVATE "${WTL_ROOT}/Include" "${MUSIKCORE_SDK}/include")
@@ -37,6 +37,8 @@ add_custom_target(stage-musikcore ALL
         "${MUSIKCORE_SDK}/bin" "$<TARGET_FILE_DIR:musikcube-wtl>"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/icons/fluent" "$<TARGET_FILE_DIR:musikcube-wtl>/icons/fluent"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/locales" "$<TARGET_FILE_DIR:musikcube-wtl>/locales/wtl"
     DEPENDS musikcube-wtl
     COMMENT "Staging musikcore runtime and plugins")
 

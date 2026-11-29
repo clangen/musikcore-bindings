@@ -19,6 +19,7 @@ extern CAppModule _Module;
 namespace api = musik::core::api;
 
 #include "text.h"
+#include "localization.h"
 #include "sidebar.h"
 #include "button-icons.h"
 #include "app-icons.h"
@@ -82,6 +83,7 @@ public:
         MESSAGE_HANDLER(WM_APP + 60, OnFloatingMove)
         MESSAGE_HANDLER(WM_APP + 61, OnFloatingMoveEnd)
         COMMAND_ID_HANDLER(2422, OnLog)
+        COMMAND_RANGE_HANDLER(2850, 2879, OnLanguage)
         MESSAGE_HANDLER(WM_GETMINMAXINFO, OnMinimum)
         MESSAGE_HANDLER(WM_DPICHANGED, OnDpi)
         MESSAGE_HANDLER(WM_SETTINGCHANGE, OnTheme)
@@ -242,8 +244,8 @@ public:
         libraryChoice.Create(m_hWnd, CWindow::rcDefault, nullptr,
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_FIXEDWIDTH, 0, 2600);
         SetWindowSubclass(libraryChoice, LibraryTabsInput, 1, reinterpret_cast<DWORD_PTR>(this));
-        libraryChoice.InsertItem(0, L"Local");
-        libraryChoice.InsertItem(1, L"Remote");
+        libraryChoice.InsertItem(0, Localize(L"local").c_str());
+        libraryChoice.InsertItem(1, Localize(L"remote").c_str());
         UpdateLibraryToggle();
         search.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | ES_MULTILINE | ES_AUTOHSCROLL, 0, Search);
         search.SetParent(sidebar);
@@ -2005,7 +2007,7 @@ public:
             else {
                 equalizer = CreateDockedEqualizer(m_hWnd);
                 if (equalizer) {
-                    frameLayout.tree.Move(DockItem::Equalizer, DockItem::Tracks, DockEdge::Top);
+                    frameLayout.tree.Move(DockItem::Equalizer, DockItem::Tracks, DockEdge::Bottom);
                 }
             }
             CommitDocking();
@@ -2015,39 +2017,57 @@ public:
         auto button = id == 2620 ? settingsButton.m_hWnd : visualsButton.m_hWnd;
         try {
             if (id == 2620) {
-                AppendMenuW(menu, MF_STRING, IDM_AUDIO_SETTINGS, L"Audio settings...");
-                AppendMenuW(menu, MF_STRING, 2500, L"Plugins...");
-                AppendMenuW(menu, MF_STRING, 2251, L"Configure remote library...");
+                AppendMenuW(menu, MF_STRING, IDM_AUDIO_SETTINGS, Localize(L"audio_settings_action").c_str());
+                AppendMenuW(menu, MF_STRING, 2500, Localize(L"plugins_action").c_str());
+                AppendMenuW(menu, MF_STRING, 2251, Localize(L"configure_remote_library_action").c_str());
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 UINT flags = MF_STRING | (remote ? MF_GRAYED : MF_ENABLED);
-                AppendMenuW(menu, flags, Folders, L"Music folders...");
-                AppendMenuW(menu, flags, Scan, L"Scan library");
-                AppendMenuW(menu, flags, CancelScan, L"Stop scan");
+                AppendMenuW(menu, flags, Folders, Localize(L"music_folders_action").c_str());
+                AppendMenuW(menu, flags, Scan, Localize(L"scan_library").c_str());
+                AppendMenuW(menu, flags, CancelScan, Localize(L"stop_scan").c_str());
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                AppendMenuW(menu, MF_STRING | (showGenres ? MF_CHECKED : 0), 2420, L"Genre pane");
-                const wchar_t* paneNames[] { L"Show genres", L"Show artists", L"Show albums" };
+                HMENU layout = CreatePopupMenu();
+                AppendMenuW(layout, MF_STRING | (showGenres ? MF_CHECKED : 0), 2420, Localize(L"genre_pane").c_str());
+                const wchar_t* paneNames[] { L"show_genres", L"show_artists", L"show_albums" };
                 for (int i = 0; i < 3; ++i) {
                     if (frameLayout.flexible && !frameLayout.tree.Contains(PaneItem(i)) && !floating[i]) {
-                        AppendMenuW(menu, MF_STRING, 2700 + i, paneNames[i]);
+                        AppendMenuW(layout, MF_STRING, 2700 + i, Localize(paneNames[i]).c_str());
                     }
                 }
-                AppendMenuW(menu, MF_STRING | (frameLayout.sourcesRight ? MF_CHECKED : 0), IDM_DOCK_SOURCES,
-                    L"Dock sources on right");
-                AppendMenuW(menu, MF_STRING | (frameLayout.playbackTop ? MF_CHECKED : 0), IDM_DOCK_PLAYBACK,
-                    L"Dock playback at top");
+                AppendMenuW(layout, MF_STRING | (frameLayout.sourcesRight ? MF_CHECKED : 0), IDM_DOCK_SOURCES,
+                    Localize(L"dock_sources_on_right").c_str());
+                AppendMenuW(layout, MF_STRING | (frameLayout.playbackTop ? MF_CHECKED : 0), IDM_DOCK_PLAYBACK,
+                    Localize(L"dock_playback_at_top").c_str());
+                AppendMenuW(layout, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(layout, MF_STRING, IDM_RESET_LAYOUT, Localize(L"reset_layout").c_str());
+                AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(layout), Localize(L"layout").c_str());
                 HMENU appearance = CreatePopupMenu();
                 const auto mode = Theme::GetMode();
                 AppendMenuW(appearance, MF_STRING | (mode == Theme::Mode::System ? MF_CHECKED : 0),
-                    IDM_THEME_SYSTEM, L"Use Windows setting");
+                    IDM_THEME_SYSTEM, Localize(L"use_windows_setting").c_str());
                 AppendMenuW(appearance, MF_STRING | (mode == Theme::Mode::Light ? MF_CHECKED : 0),
-                    IDM_THEME_LIGHT, L"Light");
+                    IDM_THEME_LIGHT, Localize(L"light").c_str());
                 AppendMenuW(appearance, MF_STRING | (mode == Theme::Mode::Dark ? MF_CHECKED : 0),
-                    IDM_THEME_DARK, L"Dark");
+                    IDM_THEME_DARK, Localize(L"dark").c_str());
                 AppendMenuW(appearance, MF_STRING | (mode == Theme::Mode::GruvboxDarkMedium ? MF_CHECKED : 0),
-                    IDM_THEME_GRUVBOX, L"Gruvbox Dark Medium");
-                AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(appearance), L"Appearance");
-                AppendMenuW(menu, MF_STRING, IDM_RESET_LAYOUT, L"Reset layout");
-                AppendMenuW(menu, MF_STRING, 2422, L"Activity log");
+                    IDM_THEME_GRUVBOX, Localize(L"gruvbox_dark_medium").c_str());
+                AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(appearance), Localize(L"appearance").c_str());
+                HMENU languages = CreatePopupMenu();
+                this->availableLocales = api::ReadLocales();
+                std::sort(this->availableLocales.begin(), this->availableLocales.end());
+                const auto selectedLocale = api::ReadSelectedLocale();
+                for (size_t i = 0; i < this->availableLocales.size() && i < 30; ++i) {
+                    auto localeName = Wide(this->availableLocales[i]);
+                    std::replace(localeName.begin(), localeName.end(), L'_', L'-');
+                    wchar_t nativeName[LOCALE_NAME_MAX_LENGTH * 4] {};
+                    if (!GetLocaleInfoEx(localeName.c_str(), LOCALE_SNATIVEDISPLAYNAME, nativeName, std::size(nativeName))) {
+                        wcsncpy_s(nativeName, localeName.c_str(), _TRUNCATE);
+                    }
+                    AppendMenuW(languages, MF_STRING | (this->availableLocales[i] == selectedLocale ? MF_CHECKED : 0),
+                        2850 + i, nativeName);
+                }
+                AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(languages), Localize(L"language").c_str());
+                AppendMenuW(menu, MF_STRING, 2422, Localize(L"activity_log").c_str());
             }
             else {
                 int index = 0;
@@ -2072,6 +2092,18 @@ public:
             Report(error.Result());
         }
         DestroyMenu(menu);
+        return 0;
+    }
+    LRESULT OnLanguage(WORD, WORD id, HWND, BOOL&) {
+        const size_t index = id - 2850;
+        if (index >= this->availableLocales.size()) return 0;
+        auto result = api::SelectLocale(this->availableLocales[index]);
+        if (result != MC_OK) {
+            this->Report(result);
+            return 0;
+        }
+        ::MessageBoxW(this->m_hWnd, Localize(L"restart_to_apply_language").c_str(),
+            L"musikcube", MB_OK | MB_ICONINFORMATION);
         return 0;
     }
     LRESULT OnSettings(WORD, WORD id, HWND, BOOL&) {
@@ -2418,7 +2450,7 @@ public:
             ::InvalidateRect(hwnd, nullptr, FALSE);
             if (activate) {
                 HMENU menu = CreatePopupMenu();
-                AppendMenuW(menu, MF_STRING, 1, L"Hide");
+                AppendMenuW(menu, MF_STRING, 1, Localize(L"hide").c_str());
                 POINT point { bounds.right, bounds.bottom };
                 ::ClientToScreen(hwnd, &point);
                 int command = Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, point.x, point.y, self);
@@ -2941,18 +2973,24 @@ public:
             nextRows.push_back(row);
             labels.push_back(label);
         };
-        add(L"Library", { -1, -1, true });
-        add(L"All tracks", {});
-        add(L"Now Playing", {});
+        add(Localize(L"library"), { -1, -1, true });
+        add(Localize(L"all_tracks"), {});
+        add(Localize(L"now_playing"), {});
         int searchLength = search.GetWindowTextLength();
         std::wstring searchText(searchLength + 1, L'\0');
         search.GetWindowText(searchText.data(), searchLength + 1);
         searchText.resize(searchLength);
-        add(searchText.empty() ? L"Search..." : L"Search: " + searchText, {});
-        add(L"Browse by source", { -1, -1, true });
+        add(searchText.empty() ? Localize(L"search_prompt") : Localize(L"active_search_prefix") + searchText, {});
+        add(Localize(L"browse_by_source"), { -1, -1, true });
         auto selectedSource = selectedSources[remote ? 1 : 0];
         for (size_t i = 0; i < sourceEntries.size(); ++i) {
-            add(sourceEntries[i].second, { (int) i, -1, false });
+            const auto& sourceLabel = sourceEntries[i].second;
+            const wchar_t* sourceKey = sourceLabel == L"Music files" ? L"music_files"
+                : sourceLabel == L"Audio CDs" ? L"audio_cds"
+                : sourceLabel == L"Audio CD" ? L"audio_cd"
+                : sourceLabel == L"Tracker modules" ? L"tracker_modules"
+                : sourceLabel == L"Game music" ? L"game_music" : nullptr;
+            add(sourceKey ? Localize(sourceKey) : sourceLabel, { (int) i, -1, false });
             if (selectedSource && *selectedSource == sourceEntries[i].first) {
                 for (size_t j = 0; j < playlists.size(); ++j) {
                     if (playlists[j].sourceId == selectedSource) {
@@ -2962,7 +3000,7 @@ public:
             }
         }
         globalPlaylistRow = static_cast<int>(nextRows.size());
-        add(L"Playlists", { -1, -1, true });
+        add(Localize(L"playlists"), { -1, -1, true });
         for (size_t i = 0; i < playlists.size(); ++i) {
             if (!selectedSource || !playlists[i].sourceId) {
                 add(Wide(playlists[i].name), { -1, (int) i, false });
@@ -3194,10 +3232,10 @@ public:
             int index = PlaylistIndex(row);
             int64_t target = index >= 0 && (size_t) index < playlists.size() ? playlists[index].id : 0;
             HMENU popup = CreatePopupMenu();
-            AppendMenuW(popup, MF_STRING, IDM_CREATE_PLAYLIST, L"New playlist...");
+            AppendMenuW(popup, MF_STRING, IDM_CREATE_PLAYLIST, Localize(L"new_playlist_action").c_str());
             if (target) {
-                AppendMenuW(popup, MF_STRING, IDM_RENAME_PLAYLIST, L"Rename playlist...");
-                AppendMenuW(popup, MF_STRING, IDM_DELETE_PLAYLIST, L"Delete playlist...");
+                AppendMenuW(popup, MF_STRING, IDM_RENAME_PLAYLIST, Localize(L"rename_playlist_action").c_str());
+                AppendMenuW(popup, MF_STRING, IDM_DELETE_PLAYLIST, Localize(L"delete_playlist_action").c_str());
             }
             auto ticket = collectionTicket;
             int command = Theme::TrackMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd);
@@ -3228,18 +3266,18 @@ public:
         }
         auto revision = trackList.generation;
         HMENU menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, 1, L"Play");
+        AppendMenuW(menu, MF_STRING, 1, Localize(L"play").c_str());
         {
-            AppendMenuW(menu, MF_STRING, 2, L"Play next");
-            AppendMenuW(menu, MF_STRING, 3, L"Add to queue");
+            AppendMenuW(menu, MF_STRING, 2, Localize(L"play_next").c_str());
+            AppendMenuW(menu, MF_STRING, 3, Localize(L"add_to_queue").c_str());
         }
         if (showQueue || selectedPlaylist) {
             AppendMenuW(menu, MF_STRING, 4, showQueue ? L"Remove from queue" : L"Remove from playlist");
             if (row > 0) {
-                AppendMenuW(menu, MF_STRING, 5, L"Move up");
+                AppendMenuW(menu, MF_STRING, 5, Localize(L"move_up").c_str());
             }
             if ((size_t) (row + 1) < trackList.window->Result().Size()) {
-                AppendMenuW(menu, MF_STRING, 6, L"Move down");
+                AppendMenuW(menu, MF_STRING, 6, Localize(L"move_down").c_str());
             }
         }
         auto targets = playlists;
@@ -3251,7 +3289,7 @@ public:
                 AppendMenuW(submenu, MF_STRING | (selection.Accepts(targets[i]) ? MF_ENABLED : MF_GRAYED), 1000 + i,
                     Wide(targets[i].name).c_str());
             }
-            AppendMenuW(menu, MF_POPUP, (UINT_PTR) submenu, L"Add to playlist");
+            AppendMenuW(menu, MF_POPUP, (UINT_PTR) submenu, Localize(L"add_to_playlist").c_str());
         }
         auto action = Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd);
         DestroyMenu(menu);
@@ -3416,14 +3454,13 @@ public:
                                               : CategoryField::Album;
         std::wstring label;
         if (info->item.iItem == 0) {
-            label = header->idFrom == Genres ? L"All Genres"
-                : header->idFrom == Artists  ? L"All Artists"
-                                             : L"All Albums";
+            label = Localize(header->idFrom == Genres ? L"all_genres"
+                : header->idFrom == Artists ? L"all_artists" : L"all_albums");
         }
         else if (const auto* entry = categories.Entry(field, info->item.iItem)) {
             label = Wide(entry->value);
             if (label.find_first_not_of(L" \t\n\r\f\v") == std::wstring::npos) {
-                label = L"Unknown";
+                label = Localize(L"unknown");
             }
         }
         else {
@@ -4030,6 +4067,7 @@ private:
     std::vector<SidebarRow> sidebarRows;
     CButton settingsButton, eqButton, visualsButton;
     std::array<HICON, 2> libraryTabIcons {};
+    std::vector<std::string> availableLocales;
     CTabCtrl libraryChoice;
     bool connecting = false;
     CEdit search;

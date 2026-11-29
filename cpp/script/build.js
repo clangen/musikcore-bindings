@@ -22,6 +22,7 @@ try {
         const output = join(workspace, '../bin');
         stageRuntime(sdk, output);
         cpSync(join(example, 'icons/fluent'), join(output, 'icons/fluent'), { recursive: true });
+        cpSync(join(example, 'locales'), join(output, 'locales/wtl'), { recursive: true });
         copyFileSync(join(build, 'Release', executable), join(output, executable));
         console.log(`App: ${join(output, executable)}`);
     }
