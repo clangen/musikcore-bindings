@@ -72,8 +72,11 @@ public sealed partial class MainWindow
 
     private async Task ShowSelectedLibrary()
     {
-        LocalSourceButton.IsEnabled = core!.IsRemote;
-        RemoteSourceButton.IsEnabled = !core.IsRemote;
+        var selected = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 98, 99, 46));
+        var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        LocalSourceButton.Background = core!.IsRemote ? clear : selected;
+        RemoteSourceButton.Background = core.IsRemote ? selected : clear;
+        FoldersButton.Visibility = core.IsRemote ? Visibility.Collapsed : Visibility.Visible;
         DismissFeedback();
         SetPage(Page.Library);
         ResetCategoryPages();

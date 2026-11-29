@@ -16,6 +16,47 @@
             <SolidColorBrush x:Key="SecondCategory" Color="#FABD2F" />
             <SolidColorBrush x:Key="ThirdCategory" Color="#FB4934" />
             <SolidColorBrush x:Key="PlaylistHover" Color="#508EC07C" />
+            <Style x:Key="SourceSwitchButton" TargetType="Button">
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="Foreground" Value="#EBDBB2"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="10">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal"/>
+                                        <VisualState x:Name="PointerOver">
+                                            <Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Surface" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="0.8"/></ObjectAnimationUsingKeyFrames></Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <Storyboard><ObjectAnimationUsingKeyFrames Storyboard.TargetName="Surface" Storyboard.TargetProperty="Opacity"><DiscreteObjectKeyFrame KeyTime="0" Value="0.6"/></ObjectAnimationUsingKeyFrames></Storyboard>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="TopBarButton" TargetType="Button">
+                <Setter Property="Width" Value="28"/>
+                <Setter Property="Height" Value="26"/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="CornerRadius" Value="5"/>
+            </Style>
             <Storyboard x:Key="IndexLogoAnimation">
                 <DoubleAnimation Storyboard.TargetName="LogoNote" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
                 <DoubleAnimation Storyboard.TargetName="LogoSpinner" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18"/>
@@ -81,18 +122,47 @@
             </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="84" />
         </Grid.RowDefinitions>
-        <Grid>
+        <Grid Grid.Row="0" Height="38" Padding="12,6" Background="#282828" ColumnDefinitions="170,*,Auto">
+            <Border CornerRadius="13" Background="#282828" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="3">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="2">
+                    <Button x:Name="LocalSourceButton" Content="Local" AutomationProperties.Name="Local library"
+                            Click="SwitchToLocal" Style="{StaticResource SourceSwitchButton}" Background="#62632E"/>
+                    <Button x:Name="RemoteSourceButton" Grid.Column="1" Content="Remote" AutomationProperties.Name="Remote library"
+                            Click="SwitchToRemote" Style="{StaticResource SourceSwitchButton}" Background="Transparent"/>
+                </Grid>
+            </Border>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                <Button x:Name="FoldersButton" Style="{StaticResource TopBarButton}" Click="IndexerDialog"
+                        AutomationProperties.Name="Music folders" ToolTipService.ToolTip="Music folders">
+                    <FontIcon Glyph="&#xE8B7;" FontSize="15"/>
+                </Button>
+                <Button x:Name="VisualizerButton" Style="{StaticResource TopBarButton}" Click="VisualizerDialog"
+                        AutomationProperties.Name="Visualizers" ToolTipService.ToolTip="Visualizers">
+                    <FontIcon Glyph="&#xE7F4;" FontSize="15"/>
+                </Button>
+                <Button x:Name="EqualizerButton" Style="{StaticResource TopBarButton}" Click="EqualizerDialog"
+                        AutomationProperties.Name="Equalizer" ToolTipService.ToolTip="Equalizer">
+                    <FontIcon Glyph="&#xE9E9;" FontSize="15"/>
+                </Button>
+                <Button Style="{StaticResource TopBarButton}" Click="SettingsDialog"
+                        AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings">
+                    <FontIcon Glyph="&#xE713;" FontSize="15"/>
+                </Button>
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="NavigationColumn" Width="214" />
                 <ColumnDefinition Width="8"/>
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Border Background="#8032302F" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="12,14,10,12">
-                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
-                    <StackPanel Orientation="Horizontal" Spacing="9">
+                <Grid RowDefinitions="Auto,Auto,*" RowSpacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="9" Visibility="Collapsed">
                         <Border x:Name="AppLogo" Padding="8" Background="#454521" CornerRadius="7" AutomationProperties.Name="musikcube logo">
                             <Grid Width="18" Height="18">
                                 <FontIcon x:Name="LogoNote" Glyph="&#xE8D6;" FontSize="18" Foreground="{StaticResource Accent}"/>
@@ -106,12 +176,6 @@
                     </StackPanel>
                     <StackPanel Grid.Row="1" Spacing="4">
                         <TextBlock Text="Sources" Foreground="{StaticResource Muted}" Margin="4,0"/>
-                        <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-                            <Button x:Name="LocalSourceButton" Content="Local" AutomationProperties.Name="Local library"
-                                    HorizontalAlignment="Stretch" Click="SwitchToLocal" IsEnabled="False"/>
-                            <Button x:Name="RemoteSourceButton" Grid.Column="1" Content="Remote" AutomationProperties.Name="Remote library"
-                                    HorizontalAlignment="Stretch" Click="SwitchToRemote"/>
-                        </Grid>
                         <Button x:Name="LibraryButton" Click="ShowLibrary" AutomationProperties.Name="Library" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
                             <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE8A9;" FontSize="15"/><TextBlock Text="Library"/></StackPanel>
                         </Button>
@@ -145,24 +209,6 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
-                    </Grid>
-                    <Grid Grid.Row="3" ColumnDefinitions="*,*,*,*" ColumnSpacing="4">
-                        <Button HorizontalAlignment="Stretch" MinHeight="36" Padding="6,8" Click="IndexerDialog"
-                                AutomationProperties.Name="Music folders" ToolTipService.ToolTip="Music folders">
-                            <FontIcon Glyph="&#xE8B7;" FontSize="15"/>
-                        </Button>
-                        <Button Grid.Column="1" x:Name="VisualizerButton" HorizontalAlignment="Stretch" MinHeight="36" Padding="6,8" Click="VisualizerDialog"
-                                AutomationProperties.Name="Visualizers" ToolTipService.ToolTip="Visualizers">
-                            <FontIcon Glyph="&#xE7F4;" FontSize="15"/>
-                        </Button>
-                        <Button Grid.Column="2" x:Name="EqualizerButton" HorizontalAlignment="Stretch" MinHeight="36" Padding="6,8" Click="EqualizerDialog"
-                                AutomationProperties.Name="Equalizer" ToolTipService.ToolTip="Equalizer">
-                            <FontIcon Glyph="&#xE9E9;" FontSize="15"/>
-                        </Button>
-                        <Button Grid.Column="3" HorizontalAlignment="Stretch" MinHeight="36" Padding="6,8" Click="SettingsDialog"
-                                AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings">
-                            <FontIcon Glyph="&#xE713;" FontSize="15"/>
-                        </Button>
                     </Grid>
                 </Grid>
             </Border>
@@ -336,7 +382,7 @@
 
         </Grid>
 
-        <Border Grid.Row="1" Background="#DF32302F" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,6">
+        <Border Grid.Row="2" Background="#DF32302F" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,6">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="StatusColumn" Width="350"/>
