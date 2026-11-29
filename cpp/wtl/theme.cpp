@@ -2,6 +2,8 @@
 #include "buffered-paint.h"
 #include <musikcore/settings.hpp>
 #include <dwmapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <string>
@@ -114,8 +116,6 @@ namespace Theme {
                         SetDCBrushColor(dc, palette.border);
                         FrameRect(dc, &mark, brush);
                         if (SendMessageW(button, BM_GETCHECK, 0, 0) != BST_UNCHECKED) {
-                            HPEN pen = CreatePen(PS_SOLID, std::max(1, size / 7), palette.foreground);
-                            auto previous = SelectObject(dc, pen);
                             if (radio) {
                                 RECT dot = mark;
                                 InflateRect(&dot, -size / 3, -size / 3);
@@ -123,12 +123,21 @@ namespace Theme {
                                 FillRect(dc, &dot, brush);
                             }
                             else {
-                                MoveToEx(dc, mark.left + size / 4, mark.top + size / 2, nullptr);
-                                LineTo(dc, mark.left + size / 2, mark.bottom - size / 4);
-                                LineTo(dc, mark.right - size / 5, mark.top + size / 4);
+                                Gdiplus::Graphics graphics(dc);
+                                graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                                const auto color = !IsWindowEnabled(button) ? palette.mutedForeground
+                                    : GetMode() == Mode::GruvboxDarkMedium ? SearchHighlight() : palette.foreground;
+                                Gdiplus::Pen pen(Gdiplus::Color(GetRValue(color), GetGValue(color), GetBValue(color)),
+                                    std::max(1.0f, size / 7.0f));
+                                pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+                                pen.SetLineJoin(Gdiplus::LineJoinRound);
+                                const Gdiplus::PointF points[] {
+                                    { mark.left + size * 0.23f, y + size * 0.51f },
+                                    { mark.left + size * 0.43f, y + size * 0.70f },
+                                    { mark.left + size * 0.77f, y + size * 0.31f },
+                                };
+                                graphics.DrawLines(&pen, points, static_cast<INT>(std::size(points)));
                             }
-                            SelectObject(dc, previous);
-                            DeleteObject(pen);
                         }
                         text.left += size + MulDiv(4, GetDpiForWindow(button), 96);
                     }
@@ -155,6 +164,38 @@ namespace Theme {
             if (IsDark() && (message == BM_SETCHECK || message == BM_SETSTATE || message == WM_ENABLE ||
                     message == WM_SETTEXT || message == WM_SETFOCUS || message == WM_KILLFOCUS)) {
                 InvalidateRect(button, nullptr, FALSE);
+            }
+            return result;
+        }
+
+        LRESULT CALLBACK FramedEdit(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+            if (message == WM_NCDESTROY) {
+                RemoveWindowSubclass(edit, FramedEdit, 1);
+            }
+            if (message == WM_NCPAINT && IsDark() &&
+                !(GetWindowLongPtrW(edit, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL)))
+            {
+                RECT outer {}, inner {};
+                GetWindowRect(edit, &outer);
+                GetClientRect(edit, &inner);
+                MapWindowPoints(edit, nullptr, reinterpret_cast<POINT*>(&inner), 2);
+                OffsetRect(&inner, -outer.left, -outer.top);
+                RECT frame { 0, 0, outer.right - outer.left, outer.bottom - outer.top };
+                if (HDC dc = GetWindowDC(edit)) {
+                    ExcludeClipRect(dc, inner.left, inner.top, inner.right, inner.bottom);
+                    const auto& palette = Current();
+                    auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+                    SetDCBrushColor(dc, palette.surface);
+                    FillRect(dc, &frame, brush);
+                    SetDCBrushColor(dc, GetFocus() == edit ? palette.accent : palette.border);
+                    FrameRect(dc, &frame, brush);
+                    ReleaseDC(edit, dc);
+                    return 0;
+                }
+            }
+            const auto result = DefSubclassProc(edit, message, w, l);
+            if (IsDark() && (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_ENABLE)) {
+                RedrawWindow(edit, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
             }
             return result;
         }
@@ -298,6 +339,8 @@ namespace Theme {
 
     bool IsDark() { return effectiveDark; }
 
+    COLORREF SearchHighlight() { return IsDark() ? RGB(250, 189, 47) : RGB(157, 110, 0); }
+
     const Palette& Current() {
         if (!IsDark()) return light;
         return mode == Mode::GruvboxDarkMedium ? gruvbox : dark;
@@ -308,11 +351,19 @@ namespace Theme {
         if (!GetClassNameW(control, name, static_cast<int>(std::size(name)))) {
             return;
         }
-        if (_wcsicmp(name, L"ListBox") == 0 || _wcsicmp(name, L"Edit") == 0 ||
+        const auto exStyle = GetWindowLongPtrW(control, GWL_EXSTYLE);
+        const auto style = GetWindowLongPtrW(control, GWL_STYLE);
+        const bool framedEdit = _wcsicmp(name, L"Edit") == 0 && ((exStyle & WS_EX_CLIENTEDGE) || (style & WS_BORDER));
+        if (framedEdit) {
+            SetWindowSubclass(control, FramedEdit, 1, 0);
+        }
+        const bool scrollable = (GetWindowLongPtrW(control, GWL_STYLE) & WS_VSCROLL) != 0;
+        if (scrollable || _wcsicmp(name, L"ListBox") == 0 || _wcsicmp(name, L"Edit") == 0 ||
             _wcsicmp(name, L"ComboBox") == 0 || _wcsicmp(name, L"Button") == 0 ||
             _wcsicmp(name, L"ScrollBar") == 0 || _wcsicmp(name, WC_LISTVIEWW) == 0 ||
             _wcsicmp(name, WC_HEADERW) == 0) {
-            SetWindowTheme(control, IsDark() ? L"DarkMode_Explorer" : nullptr, nullptr);
+            const wchar_t* nativeTheme = IsDark() ? (framedEdit ? L"" : L"DarkMode_Explorer") : nullptr;
+            SetWindowTheme(control, nativeTheme, nullptr);
             RedrawWindow(control, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
         }
     }

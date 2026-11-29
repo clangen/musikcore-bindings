@@ -40,7 +40,7 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
         FrameRect(item.hDC, &rect, brush);
     }
     if (searchActive) {
-        SetDCBrushColor(item.hDC, Theme::IsDark() ? RGB(250, 189, 47) : RGB(157, 110, 0));
+        SetDCBrushColor(item.hDC, Theme::SearchHighlight());
         FrameRect(item.hDC, &rect, brush);
     }
     rect.left += iconSize / 2;

@@ -18,6 +18,7 @@ namespace Theme {
     bool SetMode(Mode mode);
     bool IsDark();
     const Palette& Current();
+    COLORREF SearchHighlight();
     void ApplyCaption(HWND window);
     void ApplyNativeControl(HWND control);
     void ApplyNativeControls(HWND parent);

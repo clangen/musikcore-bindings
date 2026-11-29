@@ -30,7 +30,7 @@ if(MUSIKCUBE_WTL_TESTS)
     target_compile_features(musikcube-wtl-theme-test PRIVATE cxx_std_17)
     target_compile_definitions(musikcube-wtl-theme-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_include_directories(musikcube-wtl-theme-test PRIVATE "${MUSIKCORE_SDK}/include")
-    target_link_libraries(musikcube-wtl-theme-test PRIVATE "${MUSIKCORE_SDK}/lib/musikcore.lib" dwmapi uxtheme comctl32)
+    target_link_libraries(musikcube-wtl-theme-test PRIVATE "${MUSIKCORE_SDK}/lib/musikcore.lib" dwmapi uxtheme comctl32 gdiplus)
     add_test(NAME wtl-theme COMMAND musikcube-wtl-theme-test)
 endif()
 add_custom_target(stage-musikcore ALL
