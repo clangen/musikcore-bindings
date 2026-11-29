@@ -2,7 +2,7 @@
   <Configurations>
     <Platform Name="x64" />
   </Configurations>
-  <Project Path="bindings/Musikcore.csproj" />
-  <Project Path="example/Musikcube.WinUI.csproj" />
-  <Project Path="tests/Musikcore.Integration.csproj" />
+  <Project Path="bindings/musikcore.csproj" />
+  <Project Path="example/musikcube-winui.csproj" />
+  <Project Path="tests/musikcore-integration.csproj" />
 </Solution>

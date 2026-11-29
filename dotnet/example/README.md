@@ -7,12 +7,12 @@ A WinUI 3 app for browsing and playing local and remote musikcube libraries. It 
 From `dotnet/example`, build with the SDK staged in `../sdk/bin` as described in the [.NET guide](../README.md).
 
 ```powershell
-dotnet build ../Musikcore.slnx -c Release -p:Platform=x64
+dotnet build ../musikcore.slnx -c Release -p:Platform=x64
 ```
 
 To stage the pinned SDK for this app, run `.\Build-Core.ps1 -CoreSource C:\src\musikcube -VendorDirectory C:\src\musikcube\vendor`. The script stages the runtime in `.work/native`, which takes precedence when present. Omit `-VendorDirectory` to build the pinned checkout’s Windows dependencies. To override both locations, set `-p:MusikcoreRuntimeDir=C:\path\to\sdk\bin` on the build or publish command.
 
-Run `bin\Release\net10.0-windows10.0.19041.0\win-x64\Musikcube.WinUI.exe`. For a relocatable folder use `dotnet publish -c Release -p:Platform=x64 -o .work\publish`. The project stages the Windows App SDK and .NET runtime beside the app, with musikcore, its dependencies, and plugins under `musikcore/`.
+Run `bin\Release\net10.0-windows10.0.19041.0\win-x64\musikcube-winui.exe`. For a relocatable folder use `dotnet publish -c Release -p:Platform=x64 -o .work\publish`. The project stages the Windows App SDK and .NET runtime beside the app, with musikcore, its dependencies, and plugins under `musikcore/`.
 
 If a sibling `milkdrop2-musikcube` checkout is present, the native build includes MilkDrop, its presets, and its DirectX runtime DLLs. Use `-MilkdropSource` to point to a checkout elsewhere. The build applies the resource relocation patch in a staging checkout.
 

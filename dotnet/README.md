@@ -84,11 +84,11 @@ The WinUI sample opens the normal local catalog. Set `APPDATA` before launch
 to use a separate profile.
 
 ```powershell
-dotnet build Musikcore.slnx -c Release -p:Platform=x64
-& .\example\bin\Release\net10.0-windows10.0.19041.0\win-x64\Musikcube.WinUI.exe
+dotnet build musikcore.slnx -c Release -p:Platform=x64
+& .\example\bin\Release\net10.0-windows10.0.19041.0\win-x64\musikcube-winui.exe
 dotnet run -c Release --project tests -- sdk/bin ("build/test-" + [guid]::NewGuid().ToString("N"))
-dotnet format bindings/Musikcore.csproj --verify-no-changes
-dotnet format tests/Musikcore.Integration.csproj --verify-no-changes
+dotnet format bindings/musikcore.csproj --verify-no-changes
+dotnet format tests/musikcore-integration.csproj --verify-no-changes
 ```
 
 The integration executable uses a fresh profile and generates its own WAV
