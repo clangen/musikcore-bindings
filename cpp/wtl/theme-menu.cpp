@@ -1,5 +1,6 @@
 #include "theme-menu.h"
 #include "theme.h"
+#include <commctrl.h>
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -16,7 +17,6 @@ namespace Theme {
             UINT dpi;
             std::wstring label;
             bool separator;
-            bool submenu;
         };
 
         thread_local std::vector<std::unique_ptr<MenuEntry>>* activeEntries = nullptr;
@@ -76,7 +76,6 @@ namespace Theme {
                 entry->dpi = dpi;
                 entry->label = std::move(text);
                 entry->separator = (info.fType & MFT_SEPARATOR) != 0;
-                entry->submenu = info.hSubMenu != nullptr;
                 MENUITEMINFOW update { sizeof(update) };
                 update.fMask = MIIM_FTYPE | MIIM_DATA;
                 update.fType = info.fType | MFT_OWNERDRAW;
@@ -86,6 +85,91 @@ namespace Theme {
                     entries.pop_back();
                 }
             }
+        }
+
+        thread_local unsigned menuPaintRevision = 0;
+
+        void PaintPopupChrome(HWND window, HDC dc) {
+            RECT bounds {}, client {};
+            GetWindowRect(window, &bounds);
+            GetClientRect(window, &client);
+            MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&client), 2);
+            OffsetRect(&client, -bounds.left, -bounds.top);
+            const auto& palette = Current();
+            auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+            const int saved = SaveDC(dc);
+            ExcludeClipRect(dc, client.left, client.top, client.right, client.bottom);
+            RECT frame { 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top };
+            SetDCBrushColor(dc, palette.panel);
+            FillRect(dc, &frame, brush);
+            SetDCBrushColor(dc, palette.border);
+            FrameRect(dc, &frame, brush);
+            RestoreDC(dc, saved);
+
+            // USER32 paints its submenu arrows after WM_DRAWITEM. Replace them once it is done.
+            constexpr UINT GetPopupMenu = 0x01E1;
+            HMENU menu = reinterpret_cast<HMENU>(SendMessageW(window, GetPopupMenu, 0, 0));
+            const int dpi = GetDpiForWindow(window);
+            for (int i = 0; i < GetMenuItemCount(menu); ++i) {
+                MENUITEMINFOW info { sizeof(info) };
+                info.fMask = MIIM_SUBMENU | MIIM_STATE;
+                RECT item {};
+                if (!GetMenuItemInfoW(menu, i, TRUE, &info) || !info.hSubMenu ||
+                    !GetMenuItemRect(nullptr, menu, i, &item)) {
+                    continue;
+                }
+                OffsetRect(&item, -bounds.left, -bounds.top);
+                const bool disabled = (info.fState & MFS_DISABLED) != 0;
+                RECT gutter = item;
+                gutter.left = item.right - MulDiv(24, dpi, 96);
+                SetDCBrushColor(dc, (info.fState & MFS_HILITE) && !disabled ? palette.hover : palette.panel);
+                FillRect(dc, &gutter, brush);
+                const int x = item.right - MulDiv(10, dpi, 96);
+                const int y = (item.top + item.bottom) / 2;
+                const int size = std::max(2, MulDiv(3, dpi, 96));
+                HPEN pen = CreatePen(PS_SOLID, std::max(1, MulDiv(1, dpi, 96)),
+                    disabled ? palette.mutedForeground : palette.foreground);
+                const auto previous = SelectObject(dc, pen);
+                POINT arrow[] { { x - size, y - size }, { x, y }, { x - size - 1, y + size + 1 } };
+                Polyline(dc, arrow, static_cast<int>(std::size(arrow)));
+                SelectObject(dc, previous);
+                DeleteObject(pen);
+            }
+        }
+
+        LRESULT CALLBACK PopupInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+            if (!activeEntries && message != WM_NCDESTROY) {
+                return DefSubclassProc(window, message, w, l);
+            }
+            const auto revision = menuPaintRevision;
+            if (message == WM_NCDESTROY) {
+                RemoveWindowSubclass(window, PopupInput, 1);
+            }
+            const auto result = DefSubclassProc(window, message, w, l);
+            if (message == WM_PRINT && (l & PRF_NONCLIENT)) {
+                PaintPopupChrome(window, reinterpret_cast<HDC>(w));
+            }
+            else if (message == WM_NCPAINT || message == WM_PAINT || revision != menuPaintRevision) {
+                if (HDC dc = GetWindowDC(window)) {
+                    PaintPopupChrome(window, dc);
+                    ReleaseDC(window, dc);
+                }
+            }
+            return result;
+        }
+
+        LRESULT CALLBACK PopupHook(int code, WPARAM w, LPARAM l) {
+            if (code == HC_ACTION && activeEntries) {
+                const auto& call = *reinterpret_cast<const CWPSTRUCT*>(l);
+                if (call.message == WM_NCPAINT || call.message == WM_WINDOWPOSCHANGING) {
+                    wchar_t name[16] {};
+                    GetClassNameW(call.hwnd, name, static_cast<int>(std::size(name)));
+                    if (wcscmp(name, L"#32768") == 0) {
+                        SetWindowSubclass(call.hwnd, PopupInput, 1, 0);
+                    }
+                }
+            }
+            return CallNextHookEx(nullptr, code, w, l);
         }
 
         HFONT MenuFont() {
@@ -103,7 +187,12 @@ namespace Theme {
         }
         MenuSession session;
         PrepareMenu(menu, GetDpiForWindow(owner), session.entries);
-        return TrackPopupMenu(menu, flags, x, y, 0, owner, nullptr);
+        const auto hook = SetWindowsHookExW(WH_CALLWNDPROC, PopupHook, nullptr, GetCurrentThreadId());
+        const int command = TrackPopupMenu(menu, flags, x, y, 0, owner, nullptr);
+        if (hook) {
+            UnhookWindowsHookEx(hook);
+        }
+        return command;
     }
 
     bool MeasureMenu(MEASUREITEMSTRUCT& item) {
@@ -139,6 +228,7 @@ namespace Theme {
         const auto* found = FindEntry(item.itemData);
         if (!found) return false;
         const auto& entry = *found;
+        ++menuPaintRevision;
         const auto& palette = Current();
         const int dpi = entry.dpi ? entry.dpi : 96;
         const bool disabled = (item.itemState & (ODS_DISABLED | ODS_GRAYED)) != 0;
@@ -171,16 +261,6 @@ namespace Theme {
             RECT mark = item.rcItem;
             mark.right = mark.left + MulDiv(26, dpi, 96);
             DrawTextW(item.hDC, L"\u2713", -1, &mark, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
-        }
-        if (entry.submenu) {
-            const int center = (item.rcItem.top + item.rcItem.bottom) / 2;
-            const int right = item.rcItem.right - MulDiv(10, dpi, 96);
-            const int size = std::max(2, MulDiv(3, dpi, 96));
-            POINT arrow[] { { right - size, center - size }, { right - size, center + size }, { right, center } };
-            SelectObject(item.hDC, GetStockObject(NULL_PEN));
-            SetDCBrushColor(item.hDC, palette.foreground);
-            SelectObject(item.hDC, brush);
-            Polygon(item.hDC, arrow, 3);
         }
         RestoreDC(item.hDC, saved);
         if (font) DeleteObject(font);

@@ -2105,8 +2105,9 @@ public:
             }
             RECT rect {};
             ::GetWindowRect(button, &rect);
-            int command =
-                Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN, rect.left, rect.top, m_hWnd);
+            const int command = id == 2620
+                ? Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN, rect.right, rect.bottom, m_hWnd)
+                : Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN, rect.left, rect.top, m_hWnd);
             if (command && id == 2620) {
                 PostMessage(WM_COMMAND, command);
             }
