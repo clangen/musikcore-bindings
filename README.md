@@ -1,5 +1,8 @@
 # musikcore bindings
 
+> **HERE BE DRAGONS.** The contents of this repository were largely generated
+> with the assistance of AI to demonstrate and test musikcube's C API.
+
 Language bindings and runnable examples for musikcore's public C API. The Rust
 API is experimental, with safe wrappers, raw interoperability, and native tests.
 
