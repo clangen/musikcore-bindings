@@ -1,3 +1,6 @@
+#include "theme.h"
+#include "buffered-paint.h"
+#include <cwctype>
 #include "playback-panel.h"
 #include "text.h"
 #include <algorithm>
@@ -90,16 +93,15 @@ void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow statu
                                                           : L"Repeat");
     auto metadata = playback.CurrentTrackMetadata();
     auto label = metadata ? Wide(metadata->Title()) : L"Nothing playing";
-    std::wstring credit;
-    if (metadata && !metadata->Artist().empty()) {
-        credit = L"by " + Wide(metadata->Artist());
-    }
-    if (metadata && !metadata->Album().empty()) {
-        if (!credit.empty()) {
-            credit += L"  ";
-        }
-        credit += L"from the album " + Wide(metadata->Album());
-    }
+    auto trimCredit = [](std::wstring name) {
+        size_t first = 0;
+        size_t end = name.size();
+        while (first < end && std::iswspace(name[first])) ++first;
+        while (end > first && std::iswspace(name[end - 1])) --end;
+        return name.substr(first, end - first);
+    };
+    auto artist = metadata ? trimCredit(Wide(metadata->Artist())) : std::wstring {};
+    auto album = metadata ? trimCredit(Wide(metadata->Album())) : std::wstring {};
     if (metadata && playingId != metadata->Id()) {
         playingId = metadata->Id();
         playingArtist = metadata->Artist();
@@ -112,9 +114,22 @@ void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow statu
         playingAlbum.clear();
         playingGenre.clear();
     }
-    if (label != songLabel || credit != creditLabel) {
-        creditLabel = credit;
-        credits.SetWindowText(credit.c_str());
+    const bool creditsChanged = artist != this->creditArtist || album != this->creditAlbum;
+    if (creditsChanged) {
+        this->creditArtist = std::move(artist);
+        this->creditAlbum = std::move(album);
+        std::wstring text;
+        if (!this->creditArtist.empty()) {
+            text = L"by " + this->creditArtist;
+        }
+        if (!this->creditAlbum.empty()) {
+            if (!text.empty()) text += L"  ";
+            text += L"from the album " + this->creditAlbum;
+        }
+        this->credits.SetWindowText(text.c_str());
+        this->credits.Invalidate(FALSE);
+    }
+    if (label != songLabel || creditsChanged) {
         songLabel = label;
         nowPlaying.SetWindowText(label.c_str());
         frame.SetWindowText(metadata
@@ -147,4 +162,33 @@ void PlaybackPanel::DisplayVolume(int percent) {
         this->displayedVolume = percent;
         this->volumePercent.SetWindowText((std::to_wstring(percent) + L"%").c_str());
     }
+}
+
+void PlaybackPanel::DrawCredits(HDC dc, RECT bounds, HFONT regular, HFONT bold) const {
+    PaintBuffered(dc, bounds, [&](HDC output) {
+        const auto& palette = Theme::Current();
+        SetDCBrushColor(output, palette.background);
+        FillRect(output, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        SetBkMode(output, TRANSPARENT);
+        SetTextColor(output, palette.foreground);
+        RECT remaining = bounds;
+        auto draw = [&](std::wstring_view text, HFONT font) {
+            if (remaining.left >= remaining.right) return;
+            SelectObject(output, font);
+            const int length = static_cast<int>(text.size());
+            SIZE extent {};
+            GetTextExtentPoint32W(output, text.data(), length, &extent);
+            RECT line = remaining;
+            DrawTextW(output, text.data(), length, &line, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            remaining.left += extent.cx;
+        };
+        if (!this->creditArtist.empty()) {
+            draw(L"by ", regular);
+            draw(this->creditArtist, bold);
+        }
+        if (!this->creditAlbum.empty()) {
+            draw(this->creditArtist.empty() ? L"from the album " : L"  from the album ", regular);
+            draw(this->creditAlbum, bold);
+        }
+    });
 }

@@ -13,6 +13,7 @@ public:
     void Update(musik::core::api::Playback& playback, CWindow frame, CWindow status);
     void DisplayTime(const mc_playback_snapshot& snapshot);
     void DisplayVolume(int percent);
+    void DrawCredits(HDC dc, RECT bounds, HFONT regular, HFONT bold) const;
     static std::wstring Time(double seconds);
     CStatic elapsed, durationLabel, credits, nowPlaying, volumeLabel, volumePercent;
     CButton previous, playPause, stop, next, shuffle, repeat, mute;
@@ -25,5 +26,5 @@ public:
 
 private:
     int displayedVolume = -1;
-    std::wstring playbackLabel, songLabel, creditLabel;
+    std::wstring playbackLabel, songLabel, creditArtist, creditAlbum;
 };

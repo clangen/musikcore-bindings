@@ -330,7 +330,7 @@ public:
         ConfigureTransportBar(transport.volume);
         transport.nowPlaying.Create(m_hWnd, CWindow::rcDefault, L"Nothing playing",
             WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS | SS_NOTIFY);
-        transport.credits.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS);
+        transport.credits.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 2403);
         for (HWND child : { transport.nowPlaying.m_hWnd, transport.credits.m_hWnd, transport.elapsed.m_hWnd,
                  transport.durationLabel.m_hWnd })
         {
@@ -1609,6 +1609,10 @@ public:
                 InflateRect(&focus, -3, -3);
                 DrawFocusRect(item->hDC, &focus);
             }
+            return TRUE;
+        }
+        if (id == 2403) {
+            this->transport.DrawCredits(item->hDC, item->rcItem, this->regularFont, this->boldFont);
             return TRUE;
         }
         if (id == 2401) {
