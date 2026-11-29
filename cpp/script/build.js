@@ -14,7 +14,7 @@ try {
         const sdk = sdkFromArgs(process.argv.slice(2), join(workspace, '../build/sdk'));
         const wtl = resolve(process.env.WTL_ROOT || join(example, 'build-deps/wtl'));
         if (!existsSync(join(wtl, 'Include/atlapp.h'))) {
-            throw new Error(`WTL headers not found at ${wtl}; set WTL_ROOT to a WTL checkout.`);
+            throw new Error(`WTL headers not found at ${wtl}. Run git submodule update --init -- cpp/wtl/build-deps/wtl from the repository root, or set WTL_ROOT.`);
         }
         const build = join(example, 'build');
         run('cmake', ['-S', example, '-B', build, '-A', 'x64', `-DWTL_ROOT=${wtl}`, `-DMUSIKCORE_SDK=${sdk}`], workspace);

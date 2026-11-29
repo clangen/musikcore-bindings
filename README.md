@@ -9,7 +9,9 @@ From the repository root, run `node build.js`. This builds and stages the siblin
 `musikcube` SDK once, then builds the Rust, .NET, and C++ examples against it.
 The WinUI and WTL examples require Windows. The Windows build also requires the
 Visual Studio C++ tools with ATL, the .NET SDK, the x64 MSVC Rust toolchain,
-libclang, and a WTL checkout at `cpp/wtl/build-deps/wtl` (or `WTL_ROOT`).
+libclang, and the WTL headers. Initialize the pinned WTL submodule from the
+repository root with `git submodule update --init -- cpp/wtl/build-deps/wtl`.
+Set `WTL_ROOT` to use a different WTL checkout.
 
 To use an existing installed SDK, run `node build.js --sdk C:/path/to/sdk` or
 set `MUSIKCORE_SDK`. Each language can also be built separately with

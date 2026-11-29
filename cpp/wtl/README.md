@@ -11,7 +11,7 @@ Drag a genre, artist, or album heading onto another category pane to exchange th
 In an x64 Visual Studio Developer PowerShell with ATL installed:
 
 ```powershell
-git clone https://github.com/Win32-WTL/WTL.git build-deps/wtl
+git submodule update --init -- build-deps/wtl
 cmake -S . -B build -A x64 -DWTL_ROOT="$PWD/build-deps/wtl" -DMUSIKCORE_SDK="C:/path/to/sdk"
 cmake --build build --config Release
 .\build\Release\musikcube-wtl.exe
