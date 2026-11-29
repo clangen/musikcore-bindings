@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(musikcube_wtl LANGUAGES CXX RC)
 
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 set(MUSIKCORE_SDK "" CACHE PATH "Installed musikcore SDK")
 set(WTL_ROOT "" CACHE PATH "WTL checkout")
 if(NOT EXISTS "${MUSIKCORE_SDK}/include/musikcore/musikcore.hpp" OR NOT EXISTS "${MUSIKCORE_SDK}/lib/musikcore.lib" OR NOT EXISTS "${MUSIKCORE_SDK}/bin/musikcore.dll" OR NOT IS_DIRECTORY "${MUSIKCORE_SDK}/bin/plugins")
