@@ -428,15 +428,41 @@ impl Browser {
         {
             self.navigate(Page::Library);
         }
-        if widgets::nav(
+        let queue = widgets::nav(
             ui,
             Icon::List,
             "Play queue",
             !loading && self.catalog.browse.page == Page::Queue,
-        )
-        .clicked()
-            && !loading
+        );
+        let source = self.catalog.source_revision();
+        let allowed = |drag: &DraggedTrack| !loading && drag.source == source;
+        if let Some(drag) = queue.dnd_hover_payload::<DraggedTrack>() {
+            if allowed(&drag) {
+                ui.painter().rect_stroke(
+                    queue.rect.shrink(0.5),
+                    4,
+                    Stroke::new(2.0, DROP_TARGET),
+                    egui::StrokeKind::Inside,
+                );
+            } else {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+            }
+        }
+        if let Some(drag) = queue.dnd_release_payload::<DraggedTrack>()
+            && allowed(&drag)
         {
+            self.catalog.notice = None;
+            let result = if let Some(query) = &drag.category {
+                self.catalog.run_category(
+                    query.clone(),
+                    CategoryAction::Queue(::musikcore::InsertPosition::Append),
+                )
+            } else {
+                self.catalog.queue_ids(&drag.ids, ::musikcore::InsertPosition::Append)
+            };
+            self.catalog.action(result);
+        }
+        if queue.clicked() && !loading {
             self.navigate(Page::Queue);
         }
         if widgets::nav(ui, Icon::Indexer, "Server settings", false).clicked() && !loading {

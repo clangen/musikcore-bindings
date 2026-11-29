@@ -110,6 +110,9 @@ default.
   Backspace edits the filter and Escape clears it. Double-click a category or
   press Enter to play its matching tracks. Drag categories onto playlists to
   append their matching tracks, respecting the active search and category filters.
+- Drag tracks or categories onto **Play queue** in the sidebar to append them.
+  Track drags keep the selected order; category drags use the active search and
+  category filters. Playback continues without switching the displayed page.
 - Track menus provide Play, Play next, Add to queue, and Add to playlist.
   Drag selected queue or playlist rows to move them together. Delete removes
   selected entries from a queue or playlist.
