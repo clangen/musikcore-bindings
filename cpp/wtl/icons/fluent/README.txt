@@ -2,6 +2,8 @@ Microsoft Fluent UI System Icons (MIT, see LICENSE)
 https://github.com/microsoft/fluentui-system-icons/tree/a3de63245b4fa49c30e20d9838593a105affe774
 
 Windows ICO conversions of the following Regular SVG assets. The dock chevron uses a light foreground.
+The -dark and -gruvbox variants use the same artwork with light and Gruvbox text colors,
+rendered directly from the SVG.
 
 audio-volume-high.ico  assets/Speaker 2/SVG/ic_fluent_speaker_2_16_regular.svg
 audio-volume-muted.ico  assets/Speaker Mute/SVG/ic_fluent_speaker_mute_16_regular.svg
