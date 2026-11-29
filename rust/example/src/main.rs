@@ -68,8 +68,15 @@ impl PlayerWindow {
     }
 }
 
+fn hide_closing_viewport(ctx: &egui::Context) {
+    if ctx.input(|input| input.viewport().close_requested()) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+}
+
 impl eframe::App for PlayerWindow {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        hide_closing_viewport(ctx);
         if let Err(error) = self.musikcore.dispatch() {
             self.error = Some(error);
         }

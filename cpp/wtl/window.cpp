@@ -103,6 +103,7 @@ public:
         NOTIFY_HANDLER(Albums, LVN_BEGINDRAG, OnCategoryDrag)
         NOTIFY_HANDLER(Albums, NM_DBLCLK, OnCategoryActivate)
         NOTIFY_HANDLER(Tracks, LVN_BEGINDRAG, OnTrackDrag)
+        MESSAGE_HANDLER(WM_CLOSE, OnClose)
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
         MESSAGE_HANDLER(WM_TIMER, OnTimer)
         MESSAGE_HANDLER(WM_HSCROLL, OnScroll)
@@ -1354,6 +1355,12 @@ public:
         catch (const api::Error& error) {
             Report(error.Result());
         }
+        return 0;
+    }
+
+    LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&) {
+        this->ShowWindow(SW_HIDE);
+        this->DestroyWindow();
         return 0;
     }
 

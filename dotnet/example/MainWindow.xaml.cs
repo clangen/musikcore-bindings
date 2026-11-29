@@ -75,6 +75,7 @@ public sealed partial class MainWindow : Window
             }
         };
         Shell.Loaded += Start;
+        AppWindow.Closing += (_, _) => AppWindow.Hide();
         Closed += (_, _) =>
         {
             requestRevision++;

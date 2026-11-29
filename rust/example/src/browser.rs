@@ -1896,6 +1896,7 @@ impl Browser {
 }
 impl eframe::App for Browser {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::hide_closing_viewport(ctx);
         /* minimized windows do not draw. dispatch native commands here so
         media keys and completions are handled on the owner thread. */
         let result = self.catalog.dispatch(ctx);
