@@ -2576,7 +2576,7 @@ public:
                 ::SetCapture(hwnd);
                 return 0;
             }
-            if (row == 0 && !HIWORD(hit) && self.sidebar.GetItemRect(0, &bounds) != LB_ERR &&
+            if (heading(row) && !HIWORD(hit) && self.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
                 PtInRect(&bounds, pointer))
             {
                 ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);

@@ -65,6 +65,22 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
             iconSize, iconSize, 0, nullptr, DI_NORMAL);
         rect.right = button.left;
     }
+    if (heading) {
+        // A small grip makes the whole section heading discoverable as a docking handle.
+        const int dot = std::max(1, iconSize / 8);
+        const int gap = dot * 2;
+        const int right = rect.right - std::max(4, iconSize / 2);
+        const int top = (rect.top + rect.bottom - gap * 2 - dot) / 2;
+        SetDCBrushColor(item.hDC, Theme::Current().border);
+        for (int y = 0; y < 3; ++y) {
+            for (int x = 0; x < 2; ++x) {
+                RECT point { right - gap * (1 - x) - dot, top + gap * y,
+                    right - gap * (1 - x), top + gap * y + dot };
+                FillRect(item.hDC, &point, brush);
+            }
+        }
+        rect.right = right - gap * 2;
+    }
     const auto length = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID, 0);
     if (length >= 0 && !editing) {
         std::wstring text(size_t(length) + 1, L'\0');
