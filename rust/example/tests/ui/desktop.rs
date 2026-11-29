@@ -236,8 +236,8 @@ pub fn run(plugins: &Path) -> Result<()> {
     };
     d.until("visible library", |d| d.app.catalog.count() == 72 && d.app.catalog.row(0).is_some())?;
     d.until("source list", |d| !d.app.catalog.browse.sources_loading)?;
-    assert!(d.point("Music files")?.y > d.point("Local")?.y);
-    d.click("Music files")?;
+    assert!(d.point("All sources")?.y > d.point("Local")?.y);
+    d.click("All sources")?;
     d.until("source popup", |d| d.text("Music files").is_some())?;
     d.click("Music files")?;
     d.until("Files scope", |d| {
@@ -248,8 +248,8 @@ pub fn run(plugins: &Path) -> Result<()> {
             && d.app.catalog.row(0).is_some()
     })?;
     d.click("Music files")?;
-    d.until("source popup reset", |d| d.text("Music files").is_some())?;
-    d.click("Music files")?;
+    d.until("source popup reset", |d| d.text("All sources").is_some())?;
+    d.click("All sources")?;
     d.until("all sources scope", |d| {
         d.app.catalog.browse.source.is_none()
             && !d.app.catalog.browse.searching
@@ -581,22 +581,22 @@ pub fn run(plugins: &Path) -> Result<()> {
     /* a far-away selected category must be scrolled into view before virtualization,
     since an unrealized row cannot request ScrollIntoView for itself. */
     d.until("settle category lists", |d| !d.app.catalog.categories_loading())?;
-    let actual = std::mem::take(&mut d.app.catalog.browse.categories[1].choices);
-    let actual_selection = d.app.catalog.browse.categories[1].selected.clone();
-    d.app.catalog.browse.categories[1].choices = (0..100)
-        .map(|i| crate::model::Choice {
-            id: i + 1,
-            name: format!("Fixture artist {i:03}"),
-        })
-        .collect();
+    let actual = std::mem::take(&mut d.app.catalog.browse.categories[1]);
+    d.app.catalog.browse.categories[1].replace(
+        (0..100)
+            .map(|i| crate::model::Choice {
+                id: i + 1,
+                name: format!("Fixture artist {i:03}"),
+            })
+            .collect(),
+    );
     d.app.catalog.browse.categories[1].selected =
-        vec![d.app.catalog.browse.categories[1].choices[94].clone()];
+        vec![d.app.catalog.browse.categories[1].choices[&94].clone()];
     d.app.restore_categories = true;
     d.frame(vec![]);
     d.frame(vec![]);
     assert!(d.text("Fixture artist 094").is_some());
-    d.app.catalog.browse.categories[1].choices = actual;
-    d.app.catalog.browse.categories[1].selected = actual_selection;
+    d.app.catalog.browse.categories[1] = actual;
     println!("ok: clearing search can reveal an unrealized selected category");
 
     d.app.catalog.control(::musikcore::PlaybackCommand::Stop)?;
@@ -920,7 +920,7 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
             && d.app.catalog.count() == 24
             && d.app.catalog.browse.categories[1].choices.len() == 1
     })?;
-    assert_eq!(d.app.catalog.browse.categories[0].choices[0].name, "Jazz");
+    assert_eq!(d.app.catalog.browse.categories[0].choices[&0].name, "Jazz");
     d.key(egui::Key::Backspace);
     d.until("backspace broadens category", |d| {
         !d.app.catalog.browse.searching && d.app.catalog.count() == 72

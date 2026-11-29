@@ -105,6 +105,9 @@ default.
   A selected playing row retains an olive outline.
 - Click a metadata heading to sort or reverse. Drag any heading, including **#**, to move it to the orange insertion line. Drag the divider between headings to resize them.
   Drag the sidebar or category divider to resize its pane.
+- Category scrollbars cover the full result count. Unloaded names show skeletons;
+  scrolling directly to a distant position loads that page without fetching every
+  preceding page.
 - Category panes support Shift and Command/Ctrl multi-selection. Type while a
   category pane is focused to filter its names and the related panes/tracks;
   Backspace edits the filter and Escape clears it. Double-click a category or

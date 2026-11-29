@@ -1,11 +1,12 @@
 /* frontend state shared by the renderer and SDK adapter. identities include the
 source revision because track and category IDs only make sense in one library. */
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     time::{Duration, Instant},
 };
 
 pub const ROW_HEIGHT: f32 = 30.0;
+pub const CATEGORY_PAGE_SIZE: usize = 100;
 pub const SPECTRUM_INTERVAL: Duration = Duration::from_millis(67);
 pub const SEARCH_DELAY: Duration = Duration::from_millis(180);
 pub const REMOTE_SETTLE: Duration = Duration::from_millis(350);
@@ -136,16 +137,15 @@ pub fn move_rows<T: Clone>(
 
 #[derive(Default)]
 pub struct Category {
-    pub choices: Vec<Choice>,
+    /* only loaded rows occupy storage; their keys are server result positions. */
+    pub choices: BTreeMap<usize, Choice>,
     pub selected: Vec<Choice>,
     pub name_filter: String,
     pub matching_keys: Option<Vec<i64>>,
     pub anchor: Option<i64>,
     pub total: usize,
-    pub next_offset: usize,
-    pub page_failed: bool,
-    pub failed_offset: usize,
-    pub(crate) pinned: HashSet<i64>,
+    pub failed_pages: HashSet<usize>,
+    pub(crate) pinned: Vec<Choice>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -156,34 +156,77 @@ pub enum CategoryPageUpdate {
 }
 
 impl Category {
-    pub fn replace(&mut self, mut values: Vec<Choice>) {
-        let missing: Vec<_> = self
+    pub fn replace(&mut self, values: Vec<Choice>) {
+        self.total = values.len();
+        self.choices = values.into_iter().enumerate().collect();
+        self.pinned = self
             .selected
             .iter()
-            .filter(|choice| !values.iter().any(|value| value.id == choice.id))
+            .filter(|choice| !self.choices.values().any(|value| value.id == choice.id))
             .cloned()
             .collect();
-        self.pinned = missing.iter().map(|choice| choice.id).collect();
-        values.splice(0..0, missing);
-        self.choices = values;
+        self.failed_pages.clear();
     }
 
-    pub fn select(&mut self, choice: Choice, extend: bool, toggle: bool) {
-        let mut selection = RowSelection::default();
-        selection.rows = self
-            .choices
-            .iter()
-            .enumerate()
-            .filter_map(|(row, entry)| {
-                self.selected.iter().any(|c| c.id == entry.id).then_some(row)
-            })
-            .collect();
-        selection.anchor = self.anchor.and_then(|id| self.choices.iter().position(|c| c.id == id));
-        if let Some(row) = self.choices.iter().position(|c| c.id == choice.id) {
-            selection.select(row, extend, toggle);
-            self.selected = selection.rows.iter().map(|row| self.choices[*row].clone()).collect();
-            self.anchor = selection.anchor.map(|row| self.choices[row].id);
+    /* selected entries outside the loaded results remain reachable above the list. */
+    pub fn row_count(&self) -> usize {
+        self.total.saturating_add(self.pinned.len())
+    }
+    pub fn choice_at(&self, row: usize) -> Option<&Choice> {
+        if row < self.pinned.len() {
+            self.pinned.get(row)
+        } else {
+            self.choices.get(&(row - self.pinned.len()))
         }
+    }
+    pub fn position(&self, id: i64) -> Option<usize> {
+        self.pinned.iter().position(|choice| choice.id == id).or_else(|| {
+            self.choices
+                .iter()
+                .find(|(_, choice)| choice.id == id)
+                .map(|(row, _)| row + self.pinned.len())
+        })
+    }
+    pub fn page_offset(&self, row: usize) -> usize {
+        row.saturating_sub(self.pinned.len()) / CATEGORY_PAGE_SIZE * CATEGORY_PAGE_SIZE
+    }
+    pub fn missing_pages(&self, rows: std::ops::Range<usize>) -> Vec<usize> {
+        let start = rows.start.saturating_sub(self.pinned.len()).min(self.total);
+        let end = rows.end.saturating_sub(self.pinned.len()).min(self.total);
+        if start >= end {
+            return Vec::new();
+        }
+        (start / CATEGORY_PAGE_SIZE..=(end - 1) / CATEGORY_PAGE_SIZE)
+            .map(|page| page * CATEGORY_PAGE_SIZE)
+            .filter(|offset| !self.failed_pages.contains(offset))
+            .filter(|offset| {
+                (*offset..offset.saturating_add(CATEGORY_PAGE_SIZE).min(self.total))
+                    .any(|row| !self.choices.contains_key(&row))
+            })
+            .collect()
+    }
+
+    pub fn select(&mut self, choice: Choice, extend: bool, toggle: bool) -> bool {
+        let Some(row) = self.position(choice.id) else {
+            return false;
+        };
+        let anchor = self.anchor.and_then(|id| self.position(id));
+        /* never silently omit unknown category IDs from a shift-selected filter. */
+        if extend
+            && let Some(anchor) = anchor
+            && (anchor.min(row)..=anchor.max(row)).any(|row| self.choice_at(row).is_none())
+        {
+            return false;
+        }
+        let mut selection = RowSelection::default();
+        selection.rows =
+            self.selected.iter().filter_map(|choice| self.position(choice.id)).collect();
+        selection.anchor = anchor;
+        selection.select(row, extend, toggle);
+        self.selected =
+            selection.rows.iter().filter_map(|row| self.choice_at(*row).cloned()).collect();
+        self.anchor = selection.anchor.and_then(|row| self.choice_at(row)).map(|choice| choice.id);
+        true
     }
     pub fn active(&self) -> bool {
         !self.selected.is_empty() || !self.name_filter.is_empty()
@@ -200,39 +243,32 @@ impl Category {
         &mut self,
         offset: usize,
         total: usize,
-        mut values: Vec<Choice>,
+        values: Vec<Choice>,
     ) -> CategoryPageUpdate {
-        if offset > total || values.len() > total - offset {
-            return CategoryPageUpdate::Changed;
-        }
-        if offset > 0 && (offset != self.next_offset || total != self.total) {
+        if offset > total || values.len() > total - offset || (offset > 0 && total != self.total) {
             return CategoryPageUpdate::Changed;
         }
         if values.is_empty() && offset < total {
-            self.page_failed = true;
-            self.failed_offset = offset;
+            self.failed_pages.insert(offset);
             return CategoryPageUpdate::Empty;
         }
-        let received = values.len();
         if offset == 0 {
             self.replace(values);
         } else {
-            /* pinned selections are presentation rows, not part of page offsets.
-            merge by identity when a later page finally reaches them. */
-            if values.iter().any(|value| {
-                self.choices.iter().any(|c| c.id == value.id) && !self.pinned.contains(&value.id)
+            /* an ID moving between independently read pages means the result shifted. */
+            if values.iter().enumerate().any(|(index, value)| {
+                self.choices
+                    .iter()
+                    .any(|(row, choice)| choice.id == value.id && *row != offset + index)
             }) {
                 return CategoryPageUpdate::Changed;
             }
-            for value in &values {
-                self.pinned.remove(&value.id);
-            }
-            self.choices.retain(|c| !values.iter().any(|value| value.id == c.id));
-            self.choices.append(&mut values);
+            self.pinned.retain(|choice| !values.iter().any(|value| value.id == choice.id));
+            self.choices
+                .extend(values.into_iter().enumerate().map(|(row, choice)| (offset + row, choice)));
         }
         self.total = total;
-        self.next_offset = offset + received;
-        self.page_failed = false;
+        self.failed_pages.remove(&offset);
         CategoryPageUpdate::Applied
     }
 }

@@ -61,7 +61,7 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     until(&mut c, &ui, "latest search", |c| {
         !c.browse.searching && c.count() == 24 && c.browse.categories[1].choices.len() == 1
     })?;
-    assert_eq!(c.browse.categories[1].choices[0].name, "Artist 002");
+    assert_eq!(c.browse.categories[1].choices[&0].name, "Artist 002");
     c.viewport(0..20, &ui);
     until(&mut c, &ui, "page metadata", |c| c.row(0).is_some())?;
     assert!(c.row(0).unwrap().title.contains("Artist 002"));
@@ -81,19 +81,19 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
         !c.browse.searching && c.browse.categories[0].choices.len() == 3
     })?;
     let electronic =
-        c.browse.categories[0].choices.iter().find(|v| v.name == "Electronic").unwrap().clone();
+        c.browse.categories[0].choices.values().find(|v| v.name == "Electronic").unwrap().clone();
     c.browse.categories[0].selected = vec![electronic];
     c.refresh()?;
     until(&mut c, &ui, "contextual categories", |c| {
         !c.browse.searching && c.count() == 24 && c.browse.categories[1].choices.len() == 1
     })?;
-    assert_eq!(c.browse.categories[1].choices[0].name, "Artist 002");
-    let selected: Choice = c.browse.categories[1].choices[0].clone();
+    assert_eq!(c.browse.categories[1].choices[&0].name, "Artist 002");
+    let selected: Choice = c.browse.categories[1].choices[&0].clone();
     c.browse.categories[1].selected = vec![selected.clone()];
     c.browse.filter = "no matches".into();
     c.refresh()?;
     until(&mut c, &ui, "empty category query", |c| !c.browse.searching && c.count() == 0)?;
-    assert!(c.browse.categories[1].choices.contains(&selected));
+    assert!(c.browse.categories[1].position(selected.id).is_some());
     println!("ok: contextual categories preserve selections across empty searches");
 
     c.browse.filter.clear();

@@ -104,7 +104,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     }
     let artist = c.browse.categories[1]
         .choices
-        .iter()
+        .values()
         .find(|choice| choice.id > 0)
         .cloned()
         .ok_or("No artist to test")?;
@@ -119,7 +119,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(c.row(0).is_none_or(|row| row.artist.eq_ignore_ascii_case(&artist.name)));
     let album = c.browse.categories[2]
         .choices
-        .iter()
+        .values()
         .find(|choice| choice.id > 0)
         .cloned()
         .ok_or("No album to test")?;
@@ -134,7 +134,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         !c.browse.searching && c.count() == 0 && !c.categories_loading()
     })?;
     assert_eq!(c.browse.categories[1].selected.first().unwrap().id, artist.id);
-    assert!(c.browse.categories[1].choices.iter().any(|v| v.id == artist.id));
+    assert!(c.browse.categories[1].position(artist.id).is_some());
     c.select(false)?;
     until(&mut c, &ui, "return to local while remote stays reusable", |c| {
         !c.using_remote && !c.browse.searching

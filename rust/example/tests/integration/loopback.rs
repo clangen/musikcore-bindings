@@ -91,7 +91,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
         c.browse.categories[0].selected = vec![
             c.browse.categories[0]
                 .choices
-                .iter()
+                .values()
                 .find(|v| v.name == "Electronic")
                 .ok_or("Fixture genre missing")?
                 .clone(),
@@ -101,7 +101,7 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
             !c.browse.searching && c.count() == 24 && !c.categories_loading()
         })?;
         if c.browse.categories[1].choices.len() != 1
-            || c.browse.categories[1].choices[0].name != "Artist 002"
+            || c.browse.categories[1].choices[&0].name != "Artist 002"
         {
             return Err("Remote contextual categories did not narrow with genre.".into());
         }

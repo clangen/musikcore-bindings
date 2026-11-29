@@ -2,7 +2,7 @@
 binding layer owns native callbacks and handles; rendering never waits for
 catalog or network I/O. */
 use crate::{
-    model::{self, Category, Choice, Page as View, Row, Viewport},
+    model::{self, CATEGORY_PAGE_SIZE, Category, Choice, Page as View, Row, Viewport},
     musikcore::{Result, Runtime, Wake},
 };
 use ::musikcore::track_fields;
@@ -342,7 +342,7 @@ impl Catalog {
         choice: Option<Choice>,
         extend: bool,
         toggle: bool,
-    ) {
+    ) -> bool {
         let Some(choice) = choice else {
             self.browse.category_order.clear();
             for category in &mut self.browse.categories {
@@ -352,16 +352,20 @@ impl Catalog {
                 category.anchor = None;
             }
             self.browse.filter.clear();
-            return;
+            return true;
         };
         if !extend && !toggle && self.browse.categories[field].selected == vec![choice.clone()] {
-            return;
+            return false;
+        }
+        if !self.browse.categories[field].select(choice, extend, toggle) {
+            self.report("Some categories in that selection have not loaded yet. Scroll through the range first.", true, false);
+            return false;
         }
         self.retire_category_descendants(field);
-        self.browse.categories[field].select(choice, extend, toggle);
         if self.browse.categories[field].active() {
             self.browse.category_order.push(field);
         }
+        true
     }
     fn retire_category_descendants(&mut self, field: usize) {
         let position = self.category_rank(field).unwrap_or(self.browse.category_order.len());
@@ -582,6 +586,7 @@ impl Catalog {
                 query.name_filter = &catalog.browse.categories[field].name_filter;
                 query.anchor_key = anchor;
                 query.offset = offset;
+                query.limit = CATEGORY_PAGE_SIZE;
                 catalog.library().get_related_categories(catalog.core(), &query, done)
             },
             Payload::Choices,
@@ -589,45 +594,63 @@ impl Catalog {
         Ok(())
     }
 
-    /// Request the next bounded page only when its list is scrolled to the end.
-    pub fn load_next_category_page(&mut self, field: usize) -> Result<()> {
+    /// Load missing pages in the visible range, including jumps to distant rows.
+    pub fn category_viewport(&mut self, field: usize, rows: Range<usize>) -> Result<()> {
         if self.browse.page != View::Library || field >= self.browse.categories.len() {
             return Ok(());
         }
-        let category = &self.browse.categories[field];
-        if category.page_failed
-            || category.next_offset >= category.total
-            || self
-                .requests
-                .active
-                .values()
-                .any(|(_, kind)| matches!(kind, Kind::Category(index, _) if *index == field))
-        {
+        let pending: Vec<_> = self
+            .requests
+            .active
+            .values()
+            .filter_map(|(_, kind)| {
+                if let Kind::Category(index, offset) = kind
+                    && *index == field
+                {
+                    Some(*offset)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        /* the first page establishes the refreshed total before later pages can be admitted. */
+        if pending.contains(&0) || pending.len() >= 2 {
             return Ok(());
         }
-        let offset = category.next_offset;
+        let offsets: Vec<_> = self.browse.categories[field]
+            .missing_pages(rows)
+            .into_iter()
+            .filter(|offset| !pending.contains(offset))
+            .take(2 - pending.len())
+            .collect();
+        for offset in offsets {
+            if let Err(error) = self.request_category_page(field, offset) {
+                self.browse.categories[field].failed_pages.insert(offset);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn retry_category_page(&mut self, field: usize, offset: usize) -> Result<()> {
+        let Some(category) = self.browse.categories.get_mut(field) else {
+            return Ok(());
+        };
+        if !category.failed_pages.remove(&offset) {
+            return Ok(());
+        }
         if let Err(error) = self.request_category_page(field, offset) {
-            self.browse.categories[field].page_failed = true;
-            self.browse.categories[field].failed_offset = offset;
+            self.browse.categories[field].failed_pages.insert(offset);
             return Err(error);
         }
         Ok(())
     }
 
-    pub fn retry_category_page(&mut self, field: usize) -> Result<()> {
-        let Some(category) = self.browse.categories.get_mut(field) else {
-            return Ok(());
-        };
-        if !category.page_failed {
-            return Ok(());
-        }
-        let offset = category.failed_offset;
-        category.page_failed = false;
-        if let Err(error) = self.request_category_page(field, offset) {
-            self.browse.categories[field].page_failed = true;
-            return Err(error);
-        }
-        Ok(())
+    pub fn category_loading(&self, field: usize) -> bool {
+        self.requests
+            .active
+            .values()
+            .any(|(_, kind)| matches!(kind, Kind::Category(index, _) if *index == field))
     }
 
     fn finish_search(&mut self) -> Result<()> {
@@ -962,8 +985,7 @@ impl Catalog {
                         Err(error) => {
                             match c.kind {
                                 Kind::Category(index, offset) => {
-                                    self.browse.categories[index].page_failed = true;
-                                    self.browse.categories[index].failed_offset = offset;
+                                    self.browse.categories[index].failed_pages.insert(offset);
                                 }
                                 Kind::Page(offset) => {
                                     self.window.pending_pages.remove(&offset);

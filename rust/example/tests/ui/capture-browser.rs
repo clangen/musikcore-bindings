@@ -46,7 +46,8 @@ impl Browser {
                 for field in [0, 1, 2] {
                     let choice = self.catalog.browse.categories[field]
                         .choices
-                        .first()
+                        .values()
+                        .next()
                         .ok_or("Missing fixture category")?
                         .clone();
                     self.catalog.select_category(field, Some(choice));

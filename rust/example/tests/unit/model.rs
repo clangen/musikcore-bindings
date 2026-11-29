@@ -22,12 +22,11 @@ fn category_retains_the_active_filter_when_search_has_no_matches() {
         name: "Ambient".into(),
     };
     let mut category = Category {
-        choices: vec![],
         selected: vec![selected.clone()],
         ..Default::default()
     };
     category.replace(vec![]);
-    assert_eq!(category.choices, vec![selected.clone()]);
+    assert_eq!(category.choice_at(0), Some(&selected));
     category.replace(vec![selected]);
     assert_eq!(category.choices.len(), 1);
 }
@@ -54,14 +53,20 @@ fn category_pages_preserve_selection_and_detect_shifted_results() {
         category.apply_page(0, 3, vec![first.clone(), second.clone()]),
         CategoryPageUpdate::Applied
     );
-    assert_eq!(category.choices, vec![selected.clone(), first.clone(), second.clone()]);
-    assert_eq!(category.next_offset, 2);
+    assert_eq!(category.row_count(), 4);
+    assert_eq!(category.choice_at(0), Some(&selected));
+    assert_eq!(category.choice_at(1), Some(&first));
+    assert_eq!(category.choice_at(2), Some(&second));
+    assert!(category.choice_at(3).is_none());
     assert_eq!(category.apply_page(2, 3, vec![selected.clone()]), CategoryPageUpdate::Applied);
-    assert_eq!(category.choices, vec![first.clone(), second.clone(), selected]);
-    assert_eq!(category.next_offset, 3);
+    assert_eq!(
+        category.choices.values().cloned().collect::<Vec<_>>(),
+        vec![first.clone(), second.clone(), selected]
+    );
+    assert_eq!(category.row_count(), 3);
     assert_eq!(category.apply_page(3, 4, vec![first]), CategoryPageUpdate::Changed);
     assert_eq!(category.apply_page(0, 1, vec![]), CategoryPageUpdate::Empty);
-    assert!(category.page_failed);
+    assert!(category.failed_pages.contains(&0));
 }
 #[test]
 fn category_pages_load_large_results_and_unpin_late_selection() {
@@ -76,16 +81,83 @@ fn category_pages_load_large_results_and_unpin_late_selection() {
         ..Default::default()
     };
     assert_eq!(category.apply_page(0, 251, choices[..100].to_vec()), CategoryPageUpdate::Applied);
-    assert_eq!(category.choices[0], choices[220]);
+    assert_eq!(category.choice_at(0), Some(&choices[220]));
     assert_eq!(
         category.apply_page(100, 251, choices[100..200].to_vec()),
         CategoryPageUpdate::Applied
     );
     assert_eq!(category.apply_page(200, 251, choices[200..].to_vec()), CategoryPageUpdate::Applied);
-    assert_eq!(category.choices, choices);
-    assert_eq!(category.next_offset, 251);
+    assert_eq!(category.choices.values().cloned().collect::<Vec<_>>(), choices);
+    assert_eq!(category.row_count(), 251);
     assert_eq!(category.selected, vec![choices[220].clone()]);
 }
+#[test]
+fn category_can_load_the_visible_page_without_loading_every_preceding_page() {
+    let mut category = Category::default();
+    let page = |start| {
+        (start..start + 100)
+            .map(|id| Choice {
+                id,
+                name: format!("Artist {id:04}"),
+            })
+            .collect()
+    };
+    assert_eq!(category.apply_page(0, 1000, page(0)), CategoryPageUpdate::Applied);
+    assert_eq!(
+        category.apply_page(900, 1000, page(900)),
+        CategoryPageUpdate::Applied,
+        "jumping to the bottom must not require fetching the intervening pages",
+    );
+    assert_eq!(category.total, 1000);
+    assert_eq!(category.row_count(), 1000);
+    assert_eq!(category.choices.len(), 200, "unloaded rows must not allocate metadata");
+    assert_eq!(category.choice_at(900).unwrap().id, 900);
+    assert!(category.choice_at(500).is_none());
+    assert_eq!(category.missing_pages(450..460), vec![400]);
+    assert!(category.missing_pages(900..910).is_empty());
+    assert_eq!(category.apply_page(400, 1000, page(400)), CategoryPageUpdate::Applied);
+    assert_eq!(category.row_count(), 1000, "loading a page must not change scrollbar extent");
+    assert_eq!(category.choice_at(450).unwrap().id, 450);
+    assert_eq!(category.choice_at(900).unwrap().id, 900);
+}
+
+#[test]
+fn category_failed_pages_preserve_loaded_rows_and_can_be_retried_independently() {
+    let mut category = Category::default();
+    let first = Choice {
+        id: 1,
+        name: "First".into(),
+    };
+    category.apply_page(0, 1000, vec![first.clone()]);
+    assert_eq!(category.apply_page(900, 1000, vec![]), CategoryPageUpdate::Empty);
+    assert_eq!(category.row_count(), 1000);
+    assert_eq!(category.choice_at(0), Some(&first));
+    assert!(category.missing_pages(900..910).is_empty());
+    assert!(!category.missing_pages(500..510).is_empty());
+    category.failed_pages.remove(&900);
+    assert_eq!(category.missing_pages(900..910), vec![900]);
+}
+
+#[test]
+fn category_range_selection_cannot_silently_skip_unloaded_ids() {
+    let first = Choice {
+        id: 1,
+        name: "First".into(),
+    };
+    let last = Choice {
+        id: 1000,
+        name: "Last".into(),
+    };
+    let mut category = Category::default();
+    category.apply_page(0, 1000, vec![first.clone()]);
+    category.apply_page(999, 1000, vec![last.clone()]);
+    assert!(category.select(first.clone(), false, false));
+    assert!(!category.select(last.clone(), true, false));
+    assert_eq!(category.selected, vec![first]);
+    assert!(category.select(last, false, true));
+    assert_eq!(category.keys(), vec![1, 1000]);
+}
+
 #[test]
 fn category_intersections_preserve_search_order_and_duplicate_positions() {
     /* category order cannot replace the selected sort or collapse duplicates. */

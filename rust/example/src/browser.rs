@@ -796,25 +796,23 @@ impl Browser {
                                         return;
                                     }
                                     let selected = self.catalog.browse.categories[i].selected.clone();
-                                    let mut choices = vec![Choice {
+                                    let all = Choice {
                                         id: i64::MIN,
                                         name: ["All genres", "All artists", "All albums"][i].into(),
-                                    }];
-                                    choices
-                                        .extend(self.catalog.browse.categories[i].choices.clone());
-                                    let page_failed = self.catalog.browse.categories[i].page_failed;
-                                    let has_more = page_failed
-                                        || self.catalog.browse.categories[i].next_offset
-                                            < self.catalog.browse.categories[i].total;
+                                    };
+                                    let category = &self.catalog.browse.categories[i];
+                                    let mut count = category.row_count();
+                                    if category.total == 0 && (self.catalog.category_loading(i) || category.failed_pages.contains(&0)) {
+                                        count = count.max(((height - 28.0) / ROW_HEIGHT).ceil() as usize);
+                                    }
                                     let mut scroll = egui::ScrollArea::vertical()
                                         .id_salt(("category", i, self.catalog.source_revision()))
                                         .auto_shrink([false, false])
                                         .max_height(height - 28.0);
                                     if self.restore_categories {
-                                        let index = choices
-                                            .iter()
-                                            .position(|c| selected.iter().any(|value| value.id == c.id))
-                                            .unwrap_or(0);
+                                        let index = selected.iter().filter_map(|choice| {
+                                            self.catalog.browse.categories[i].position(choice.id)
+                                        }).next().map_or(0, |row| row + 1);
                                         scroll = scroll.vertical_scroll_offset(
                                             index.saturating_sub(1) as f32 * ROW_HEIGHT,
                                         );
@@ -822,42 +820,37 @@ impl Browser {
                                     scroll.show_rows(
                                         ui,
                                         ROW_HEIGHT,
-                                        choices.len() + usize::from(has_more),
+                                        count.saturating_add(1),
                                         |ui, range| {
+                                            let result = self.catalog.category_viewport(
+                                                i, range.start.saturating_sub(1)..range.end.saturating_sub(1),
+                                            );
+                                            self.catalog.action(result);
                                             for index in range {
-                                                if index == choices.len() {
+                                                let choice = if index == 0 {
+                                                    Some(all.clone())
+                                                } else {
+                                                    self.catalog.browse.categories[i].choice_at(index - 1).cloned()
+                                                };
+                                                let Some(choice) = choice else {
+                                                    let category = &self.catalog.browse.categories[i];
+                                                    let offset = category.page_offset(index - 1);
+                                                    let failed = category.failed_pages.contains(&offset);
                                                     let (rect, response) = ui.allocate_exact_size(
                                                         vec2(width - 4.0, ROW_HEIGHT),
-                                                        if page_failed {
-                                                            Sense::click()
-                                                        } else {
-                                                            Sense::hover()
-                                                        },
+                                                        if failed { Sense::click() } else { Sense::hover() },
                                                     );
-                                                    clipped_text(
-                                                        ui.painter(),
-                                                        rect.shrink2(vec2(8.0, 0.0)),
-                                                        if page_failed {
-                                                            "Retry loading"
-                                                        } else {
-                                                            "Loading…"
-                                                        },
-                                                        MUTED,
-                                                        13.0,
-                                                        false,
-                                                    );
-                                                    let result =
-                                                        if page_failed && response.clicked() {
-                                                            self.catalog.retry_category_page(i)
-                                                        } else if !page_failed {
-                                                            self.catalog.load_next_category_page(i)
-                                                        } else {
-                                                            Ok(())
-                                                        };
-                                                    self.catalog.action(result);
+                                                    if failed {
+                                                        clipped_text(ui.painter(), rect.shrink2(vec2(8.0, 0.0)), "Retry loading", MUTED, 13.0, false);
+                                                        if response.clicked() {
+                                                            let result = self.catalog.retry_category_page(i, offset);
+                                                            self.catalog.action(result);
+                                                        }
+                                                    } else {
+                                                        placeholder(ui, rect.shrink2(vec2(8.0, 0.0)), width * 0.55);
+                                                    }
                                                     continue;
-                                                }
-                                                let choice = &choices[index];
+                                                };
                                                 let label = model::category_label(&choice.name);
                                                 let active = if index == 0 {
                                                     selected.is_empty()
@@ -914,10 +907,9 @@ impl Browser {
                                                         self.restore_categories = true;
                                                     }
                                                     if !response.drag_started() || !active {
-                                                        self.catalog.select_category_with_modifiers(
+                                                        changed |= self.catalog.select_category_with_modifiers(
                                                             i, (index != 0).then(|| choice.clone()), modifiers.shift, modifiers.command || modifiers.ctrl,
                                                         );
-                                                        changed = true;
                                                     }
                                                 }
                                                 response.context_menu(|ui| {
