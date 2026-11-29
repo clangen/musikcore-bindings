@@ -109,6 +109,9 @@ namespace {
                     int i = selection(id);
                     if (id == 2501) {
                         result = api::SetOutputTransport(i);
+                        if (result == MC_OK) {
+                            result = a->playback.Control(MC_PLAYBACK_RELOAD_OUTPUT);
+                        }
                     }
                     if (id == 2502) {
                         result = mc_playback_set_replay_gain(i);

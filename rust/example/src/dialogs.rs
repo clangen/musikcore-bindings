@@ -738,7 +738,8 @@ impl Dialogs {
             },
         );
         ui.add_space(8.0);
-        ui.label("Transitions");
+        ui.label("Transitions (applies immediately)");
+        let previous_transport = output.transport;
         egui::ComboBox::from_id_salt("transport")
             .width(300.0)
             .selected_text(if output.transport == ::musikcore::OutputTransport::Gapless {
@@ -759,21 +760,30 @@ impl Dialogs {
                 );
             });
         ui.add_space(8.0);
-        if ui.button("Apply output settings").clicked() {
+        if output.transport != previous_transport {
+            let result = catalog
+                .core()
+                .output()
+                .set_transport(output.transport)
+                .map_err(|e| e.to_string());
+            match result {
+                Ok(()) => {
+                    self.status = catalog.control(::musikcore::PlaybackCommand::ReloadOutput).err();
+                }
+                Err(error) => {
+                    output.transport = previous_transport;
+                    self.status = Some(error);
+                }
+            }
+        }
+        if ui.button("Apply output device").clicked() {
             let result = catalog
                 .core()
                 .output()
                 .select_device(&output.driver, &output.device)
                 .map_err(|e| e.to_string())
-                .and_then(|()| {
-                    catalog
-                        .core()
-                        .output()
-                        .set_transport(output.transport)
-                        .map_err(|e| e.to_string())
-                })
                 .and_then(|()| catalog.control(::musikcore::PlaybackCommand::ReloadOutput));
-            self.status = Some(result.err().unwrap_or_else(|| "Output settings applied.".into()));
+            self.status = Some(result.err().unwrap_or_else(|| "Output device applied.".into()));
         }
     }
     fn plugins(

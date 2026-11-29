@@ -416,7 +416,7 @@ public sealed partial class MainWindow
             var panel = new StackPanel { Spacing = 12 };
             var driver = new ComboBox { Header = "Output driver (applies immediately)", ItemsSource = output.Drivers, SelectedItem = output.Driver, MinWidth = 300 };
             var devices = new ComboBox { Header = "Output device", MinWidth = 300 };
-            var transport = new ComboBox { Header = "Transitions", ItemsSource = new[] { "Gapless", "Crossfade" },
+            var transport = new ComboBox { Header = "Transitions (applies immediately)", ItemsSource = new[] { "Gapless", "Crossfade" },
                 SelectedIndex = (int)output.Transport, MinWidth = 300 };
             void SetDevices()
             {
@@ -437,9 +437,17 @@ public sealed partial class MainWindow
             });
             panel.Children.Add(driver);
             panel.Children.Add(devices);
+            transport.SelectionChanged += (_, _) => Try(() =>
+            {
+                if (transport.SelectedIndex >= 0)
+                {
+                    core.SelectTransport((OutputTransport)transport.SelectedIndex);
+                    core.Control(PlaybackCommand.ReloadOutput);
+                }
+            });
             panel.Children.Add(transport);
             var outputStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
-            var applyOutput = new Button { Content = "Apply output settings" };
+            var applyOutput = new Button { Content = "Apply output device" };
             applyOutput.Click += (_, _) =>
             {
                 if (driver.SelectedItem is not string name || devices.SelectedItem is not OutputDevice device)
@@ -449,9 +457,8 @@ public sealed partial class MainWindow
                 try
                 {
                     core.SelectDevice(name, device.Id);
-                    core.SelectTransport((OutputTransport)Math.Max(0, transport.SelectedIndex));
                     core.Control(PlaybackCommand.ReloadOutput);
-                    outputStatus.Text = "Output settings applied.";
+                    outputStatus.Text = "Output device applied.";
                 }
                 catch (Exception error)
                 {
