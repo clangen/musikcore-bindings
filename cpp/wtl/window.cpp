@@ -293,7 +293,7 @@ public:
         trackList.control.SetExtendedListViewStyle(
             LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP | LVS_EX_HEADERDRAGDROP);
         trackList.InsertColumns();
-        int columnOrder[] = { 1, 2, 3, 5, 0, 4, 6 };
+        int columnOrder[] = { 0, 1, 2, 3, 5, 4, 6 };
         trackList.control.SetColumnOrderArray(7, columnOrder);
         transport.previous.Create(m_hWnd, CWindow::rcDefault, L"Prev", toolbarStyle, 0, Previous);
         transport.playPause.Create(m_hWnd, CWindow::rcDefault, L"Play", toolbarStyle, 0, PlayPause);

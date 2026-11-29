@@ -4,20 +4,34 @@
 #include "text.h"
 #include "localization.h"
 #include <algorithm>
+#include <windowsx.h>
 
 namespace api = musik::core::api;
 
 namespace {
-    LRESULT CALLBACK HeaderPaint(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
-        if (message == WM_MOUSEMOVE) {
+    LRESULT CALLBACK HeaderPaint(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        if (message == WM_MOUSEMOVE && Theme::IsDark() && GetCapture() != window) {
             TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, window, 0 };
             TrackMouseEvent(&tracking);
-            if (Theme::IsDark()) {
+            HDHITTESTINFO hit {};
+            hit.pt = { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            const auto item = SendMessageW(window, HDM_HITTEST, 0, reinterpret_cast<LPARAM>(&hit));
+            // A pointer moving within one cell does not change its appearance.
+            const auto hot = static_cast<DWORD_PTR>(item + 1);
+            if (hot != data) {
+                SetWindowSubclass(window, HeaderPaint, 1, hot);
                 InvalidateRect(window, nullptr, FALSE);
             }
         }
-        if (message == WM_MOUSELEAVE && Theme::IsDark()) {
+        if (message == WM_MOUSELEAVE && data != 0) {
+            SetWindowSubclass(window, HeaderPaint, 1, 0);
             InvalidateRect(window, nullptr, FALSE);
+        }
+        if (message == WM_CAPTURECHANGED) {
+            const auto result = DefSubclassProc(window, message, w, l);
+            InvalidateRect(window, nullptr, FALSE);
+            InvalidateRect(GetParent(window), nullptr, FALSE);
+            return result;
         }
         if (Theme::IsDark() && message == WM_ERASEBKGND) {
             return 1;
@@ -126,7 +140,7 @@ RECT TrackList::Gutter() const {
 }
 
 LRESULT CALLBACK TrackList::PaintInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
-    if (message == WM_PAINT) {
+    if (message == WM_PAINT && GetCapture() != ListView_GetHeader(window)) {
         auto& self = *reinterpret_cast<TrackList*>(data);
         RECT gutter = self.Gutter();
         if (!IsRectEmpty(&gutter)) {
