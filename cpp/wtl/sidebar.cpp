@@ -6,7 +6,7 @@
 #include <string>
 
 static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize,
-    bool dropTarget, bool hovered, bool addPlaylist, int addState, bool editing) {
+    bool dropTarget, bool hovered, bool addPlaylist, int addState, bool editing, bool searchActive) {
     if (item.itemID == UINT(-1)) {
         return true;
     }
@@ -39,6 +39,10 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
         SetDCBrushColor(item.hDC, Theme::Current().dropBorder);
         FrameRect(item.hDC, &rect, brush);
     }
+    if (searchActive) {
+        SetDCBrushColor(item.hDC, Theme::IsDark() ? RGB(250, 189, 47) : RGB(157, 110, 0));
+        FrameRect(item.hDC, &rect, brush);
+    }
     rect.left += iconSize / 2;
     if (!heading) {
         if (icon) {
@@ -69,7 +73,7 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
     if (length >= 0 && !editing) {
         std::wstring text(size_t(length) + 1, L'\0');
         SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, (LPARAM) text.data());
-        SelectObject(item.hDC, heading || selected ? bold : (HFONT) SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
+        SelectObject(item.hDC, heading || selected || searchActive ? bold : (HFONT) SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
         SetBkMode(item.hDC, TRANSPARENT);
         SetTextColor(item.hDC, Theme::Current().foreground);
         DrawTextW(item.hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -82,19 +86,19 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
 }
 
 bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize, bool dropTarget,
-    bool hovered, bool addPlaylist, int addState, bool editing, bool buffered) {
+    bool hovered, bool addPlaylist, int addState, bool editing, bool searchActive, bool buffered) {
     int width = item.rcItem.right - item.rcItem.left;
     int height = item.rcItem.bottom - item.rcItem.top;
     if (width <= 0 || height <= 0 || item.itemID == UINT(-1)) {
         return true;
     }
     if (!buffered) {
-        return PaintSidebarItem(item, heading, bold, icon, iconSize, dropTarget, hovered, addPlaylist, addState, editing);
+        return PaintSidebarItem(item, heading, bold, icon, iconSize, dropTarget, hovered, addPlaylist, addState, editing, searchActive);
     }
     PaintBuffered(item.hDC, item.rcItem, [&](HDC dc) {
         auto buffered = item;
         buffered.hDC = dc;
-        PaintSidebarItem(buffered, heading, bold, icon, iconSize, dropTarget, hovered, addPlaylist, addState, editing);
+        PaintSidebarItem(buffered, heading, bold, icon, iconSize, dropTarget, hovered, addPlaylist, addState, editing, searchActive);
     });
     return true;
 }

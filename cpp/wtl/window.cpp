@@ -1650,7 +1650,7 @@ public:
             row == pressedAddRow && row == hoverAddRow ? 2
                 : row == hoverAddRow                   ? 1
                                                        : 0,
-            playlistEditor && row == playlistEditRow, !sidebarPrinting);
+            playlistEditor && row == playlistEditRow, row == 3 && search.GetWindowTextLength() > 0, !sidebarPrinting);
     }
 
     LRESULT OnBackground(UINT, WPARAM dc, LPARAM, BOOL&) {
@@ -1755,10 +1755,23 @@ public:
         return 0;
     }
 
+    bool ResetTrackSearch() {
+        const bool hadSearch = this->search.GetWindowTextLength() > 0;
+        if (hadSearch) {
+            this->search.SetWindowText(L"");
+        }
+        this->KillTimer(1);
+        return hadSearch;
+    }
+
     LRESULT OnSearchChanged(WORD, WORD, HWND, BOOL&) {
+        RECT row {};
+        if (this->sidebar.GetItemRect(3, &row) != LB_ERR) {
+            this->sidebar.InvalidateRect(&row, FALSE);
+        }
         if ((showQueue || selectedPlaylist) && search.GetWindowTextLength() > 0) {
             sidebar.SetCurSel(1);
-            SendMessage(WM_COMMAND, MAKEWPARAM(Sidebar, LBN_SELCHANGE), (LPARAM) sidebar.m_hWnd);
+            this->SelectSidebar(false);
         }
         SetTimer(1, 300);
         return 0;
@@ -1884,6 +1897,7 @@ public:
         if (!catalog) {
             throw std::runtime_error("Library unavailable");
         }
+        this->ResetTrackSearch();
         categories.constraints.clear();
         categories.ClearFilters();
         categorySelectionChanges = {};
@@ -2675,6 +2689,9 @@ public:
             searchVisible && sidebar.GetItemRect(3, &row) != LB_ERR && row.top >= 0 && row.bottom <= client.bottom;
         if (visible) {
             RECT edit = InlineEditBounds(row);
+            const int inset = std::max(1, Scale(1));
+            edit.top += inset;
+            edit.bottom = std::max(edit.top, edit.bottom - inset);
             RECT current {};
             search.GetWindowRect(&current);
             ::MapWindowPoints(nullptr, sidebar, reinterpret_cast<POINT*>(&current), 2);
@@ -2745,8 +2762,44 @@ public:
         }
     }
 
+    static bool HandleInlineWordDelete(HWND edit, UINT message, WPARAM key) {
+        const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (message == WM_CHAR) {
+            // TranslateMessage can queue DEL for Ctrl+Backspace even when keydown was handled.
+            return key == 0x7f || (control && key == VK_BACK);
+        }
+        if (message != WM_KEYDOWN || !control || (GetKeyState(VK_MENU) & 0x8000) ||
+            (key != VK_BACK && key != VK_DELETE))
+        {
+            return false;
+        }
+        DWORD start = 0, end = 0;
+        ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
+        if (start == end) {
+            // Let Windows find the word boundary using the edit control's own navigation rules.
+            DefSubclassProc(edit, WM_KEYDOWN, key == VK_BACK ? VK_LEFT : VK_RIGHT, 0);
+            DWORD movedStart = 0, movedEnd = 0;
+            ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&movedStart),
+                reinterpret_cast<LPARAM>(&movedEnd));
+            start = std::min(start, movedStart);
+            end = std::max(end, movedEnd);
+            ::SendMessageW(edit, EM_SETSEL, start, end);
+        }
+        if (start != end) {
+            ::SendMessageW(edit, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L""));
+        }
+        return true;
+    }
+
     static LRESULT CALLBACK SearchInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto& self = *reinterpret_cast<MainWindow*>(data);
+        if (HandleInlineWordDelete(hwnd, message, w)) {
+            return 0;
+        }
+        // TranslateMessage queues this even when the keydown commits the search.
+        if (message == WM_CHAR && (w == VK_RETURN || w == VK_ESCAPE)) {
+            return 0;
+        }
         if (message == WM_KEYDOWN && (w == VK_ESCAPE || w == VK_RETURN)) {
             if (w == VK_ESCAPE) {
                 self.search.SetWindowText(L"");
@@ -2776,6 +2829,9 @@ public:
 
     static LRESULT CALLBACK PlaylistEditInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto& self = *reinterpret_cast<MainWindow*>(data);
+        if (HandleInlineWordDelete(hwnd, message, w)) {
+            return 0;
+        }
         if (message == WM_KEYDOWN && (w == VK_RETURN || w == VK_ESCAPE)) {
             self.FinishPlaylistEdit(w == VK_RETURN);
             return 0;
@@ -3071,8 +3127,9 @@ public:
         sidebar.InvalidateRect(&changed, FALSE);
     }
 
-    LRESULT OnSidebar(WORD, WORD, HWND, BOOL&) {
+    LRESULT OnSidebar(WORD, WORD, HWND, BOOL&) { return this->SelectSidebar(); }
 
+    LRESULT SelectSidebar(bool resetSearch = true) {
         int row = sidebar.GetCurSel();
         if (row == 3) {
             searchVisible = true;
@@ -3116,6 +3173,7 @@ public:
                 categories.constraints.clear();
                 categories.ClearFilters();
                 categorySelectionChanges = {};
+                const bool searchCleared = row == 1 && resetSearch && this->ResetTrackSearch();
                 KillTimer(1);
                 ++categories.categoryGeneration;
                 ++playlistTicket;
@@ -3132,6 +3190,8 @@ public:
                             playlists.insert(playlists.end(), cached->second.begin(), cached->second.end());
                         }
                     }
+                }
+                if (sourceChanged || searchCleared) {
                     RebuildSidebar();
                 }
                 pendingSourceRefresh = true;
@@ -3659,11 +3719,9 @@ public:
                 list.SetItemState(0, LVIS_SELECTED, LVIS_SELECTED);
             }
             categories.updatingCategories = false;
-            if (search.GetWindowTextLength() > 0) {
-                search.SetWindowText(L"");
+            if (this->ResetTrackSearch()) {
                 RebuildSidebar();
             }
-            KillTimer(1);
             trackList.ResetLibrarySort();
             RefreshCategories();
             Refresh();
