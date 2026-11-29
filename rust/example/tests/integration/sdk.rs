@@ -45,7 +45,12 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
         return Err("Set an isolated XDG_CONFIG_HOME for integration checks.".into());
     }
     let ui = egui::Context::default();
-    let mut c = Catalog::new(plugins, Wake::Thread(std::thread::current()))?;
+    let runtime =
+        crate::musikcore::Runtime::catalog(plugins, Wake::Thread(std::thread::current()))?;
+    let playback = std::rc::Rc::new(std::cell::RefCell::new(
+        runtime.core().playback().map_err(|e| e.to_string())?,
+    ));
+    let mut c = Catalog::new(runtime, &playback)?;
     until(&mut c, &ui, "initial query", |c| !c.browse.searching)?;
     c.index_path(fixture.to_str().ok_or("Invalid fixture path")?, true)?;
     until(&mut c, &ui, "index fixture", |c| {
@@ -139,7 +144,10 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
         .find(|d| d.to_lowercase().contains("null"))
         .ok_or("Null output missing")?;
     c.core().output().select_driver(null).map_err(|e| e.to_string())?;
-    c.control(::musikcore::PlaybackCommand::ReloadOutput)?;
+    playback
+        .borrow_mut()
+        .control(::musikcore::PlaybackCommand::ReloadOutput)
+        .map_err(|e| e.to_string())?;
     c.play(0, c.ids()[0])?;
     until(&mut c, &ui, "start playback", |c| {
         c.snapshot.state == ::musikcore::PlaybackState::Playing
@@ -149,7 +157,10 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     let before = c.ids().to_vec();
     c.reorder(0, 3)?;
     assert_eq!(c.ids(), [before[1], before[2], before[3], before[0]]);
-    c.control(::musikcore::PlaybackCommand::TogglePause)?;
+    playback
+        .borrow_mut()
+        .control(::musikcore::PlaybackCommand::TogglePause)
+        .map_err(|e| e.to_string())?;
     until(&mut c, &ui, "pause playback", |c| {
         c.snapshot.state == ::musikcore::PlaybackState::Paused
     })?;
@@ -158,19 +169,20 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
         c.snapshot.state == ::musikcore::PlaybackState::Playing
     })?;
     crate::catalog::adapter_checks::source_scopes(&mut c, &ui)?;
-    c.control(::musikcore::PlaybackCommand::Stop)?;
+    playback.borrow_mut().control(::musikcore::PlaybackCommand::Stop).map_err(|e| e.to_string())?;
     c.delete(playlist)?;
     until(&mut c, &ui, "delete playlist", |c| {
         !c.writing() && !c.browse.playlists.iter().any(|p| p.id.as_raw() == playlist)
     })?;
     println!("ok: real decoder playback, queue reorder, pause, exact-row playback and stop");
 
-    crate::loopback_checks::run(&mut c, &ui)?;
+    crate::loopback_checks::run(&mut c, &ui, &playback)?;
 
     /* shutdown with live requests must cancel safely while callback storage lives. */
     c.navigate(Page::Library)?;
     c.browse.filter = "Artist 003".into();
     c.refresh()?;
+    drop(playback);
     drop(c);
     println!("ok: shutdown while queries are pending");
     Ok(())

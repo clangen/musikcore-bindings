@@ -36,7 +36,11 @@ fn until(
 }
 /* keep both ephemeral reservations alive until their distinct port numbers are
 known, then hand the ports to the actual server plugin. */
-pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
+pub fn run(
+    c: &mut Catalog,
+    ui: &egui::Context,
+    playback: &std::cell::RefCell<::musikcore::Playback>,
+) -> Result<()> {
     let metadata = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let audio = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let metadata_port = metadata.local_addr().map_err(|e| e.to_string())?.port();
@@ -146,7 +150,10 @@ pub fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
                 && c.artwork.texture.is_some()
                 && c.artwork_check_state().2
         })?;
-        c.control(::musikcore::PlaybackCommand::Stop)?;
+        playback
+            .borrow_mut()
+            .control(::musikcore::PlaybackCommand::Stop)
+            .map_err(|e| e.to_string())?;
         until(c, ui, "stop fixture stream", |c| {
             c.snapshot.state == ::musikcore::PlaybackState::Stopped
         })?;

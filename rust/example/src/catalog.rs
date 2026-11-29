@@ -3,7 +3,7 @@ binding layer owns native callbacks and handles; rendering never waits for
 catalog or network I/O. */
 use crate::{
     model::{self, CATEGORY_PAGE_SIZE, Category, Choice, Page as View, Row, Viewport},
-    musikcore::{Result, Runtime, Wake},
+    musikcore::{Result, Runtime},
 };
 use ::musikcore::track_fields;
 use eframe::egui;
@@ -11,8 +11,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
-    path::Path,
-    rc::Rc,
+    rc::{Rc, Weak},
     time::{Duration, Instant},
 };
 
@@ -179,7 +178,8 @@ pub struct Catalog {
     local: ::musikcore::Library,
     remote: Option<::musikcore::RemoteSession>,
     remote_library: Option<::musikcore::Library>,
-    playback: RefCell<::musikcore::Playback>,
+    // The browser owns playback. Queue views observe that same session.
+    playback: Weak<RefCell<::musikcore::Playback>>,
     events: ::musikcore::ContextEvents,
     indexer: ::musikcore::Indexer,
     saw_index_progress: bool,
@@ -202,10 +202,8 @@ pub struct Catalog {
     pub browse: Browsing,
 }
 impl Catalog {
-    pub fn new(plugins: &Path, wake: Wake) -> Result<Self> {
-        let musikcore = Runtime::catalog(plugins, wake)?;
+    pub fn new(musikcore: Runtime, playback: &Rc<RefCell<::musikcore::Playback>>) -> Result<Self> {
         let local = musikcore.core().library().map_err(|e| e.to_string())?;
-        let playback = RefCell::new(musikcore.core().playback().map_err(|e| e.to_string())?);
         let events = musikcore.core().events().map_err(|e| e.to_string())?;
         let indexer = musikcore.core().indexer().map_err(|e| e.to_string())?;
         musikcore.core().visualizers().set_spectrum_enabled(true).map_err(|e| e.to_string())?;
@@ -215,7 +213,7 @@ impl Catalog {
             local,
             remote: None,
             remote_library: None,
-            playback,
+            playback: Rc::downgrade(playback),
             events,
             indexer,
             saw_index_progress: false,
@@ -752,7 +750,7 @@ impl Catalog {
     }
 
     fn queue(&self) -> Result<Queue> {
-        self.playback.borrow().queue().map_err(|e| e.to_string())
+        self.playback()?.borrow().queue().map_err(|e| e.to_string())
     }
 
     fn refresh_queue(&mut self) -> Result<()> {
@@ -900,10 +898,10 @@ impl Catalog {
                 ::musikcore::ContextEvent::EqualizerChanged => Event::Playback,
             });
         }
-        if !self.playback.borrow().take_events().is_empty() {
+        if !self.playback()?.borrow().take_events().is_empty() {
             notifications.push(Event::Playback);
         }
-        if self.playback.borrow().take_queue_changed() {
+        if self.playback()?.borrow().take_queue_changed() {
             notifications.push(Event::Queue);
         }
         notifications.extend(self.indexer.take_events().into_iter().map(Event::Index));
@@ -1336,9 +1334,9 @@ impl Catalog {
         if self.browse.page == View::Queue {
             let queue = self.queue()?;
             self.validate_queue(&queue)?;
-            self.playback.borrow_mut().play_row(&queue, row).map_err(|e| e.to_string())?;
+            self.playback()?.borrow_mut().play_row(&queue, row).map_err(|e| e.to_string())?;
         } else {
-            self.playback
+            self.playback()?
                 .borrow_mut()
                 .play(self.window.tracks.as_ref().ok_or("No track result")?, row)
                 .map_err(|e| e.to_string())?;
@@ -1355,7 +1353,7 @@ impl Catalog {
     }
 
     fn play_result(&mut self, tracks: &Tracks) -> Result<()> {
-        self.playback.borrow_mut().play(tracks, 0).map_err(|e| e.to_string())?;
+        self.playback()?.borrow_mut().play(tracks, 0).map_err(|e| e.to_string())?;
         self.playback_key = Some(self.selected_key());
         Ok(())
     }
@@ -1365,7 +1363,7 @@ impl Catalog {
     }
     pub fn queue_ids(&mut self, ids: &[i64], position: ::musikcore::InsertPosition) -> Result<()> {
         let result = self.make_result(ids)?;
-        self.playback.borrow_mut().insert(&result, position).map_err(|e| e.to_string())?;
+        self.playback()?.borrow_mut().insert(&result, position).map_err(|e| e.to_string())?;
         self.playback_key = Some(self.selected_key());
         Ok(())
     }
@@ -1379,7 +1377,7 @@ impl Catalog {
                 for the next position; remove backwards to keep positions valid. */
                 for row in rows.iter().rev() {
                     let queue = self.queue()?;
-                    self.playback
+                    self.playback()?
                         .borrow_mut()
                         .remove_row(&queue, *row)
                         .map_err(|e| e.to_string())?;
@@ -1445,7 +1443,7 @@ impl Catalog {
                         current.iter().position(|row| *row == original).expect("selected row");
                     if from != target {
                         let queue = self.queue()?;
-                        self.playback
+                        self.playback()?
                             .borrow_mut()
                             .move_row(&queue, from, target)
                             .map_err(|e| e.to_string())?;
@@ -1556,16 +1554,18 @@ impl Catalog {
     pub fn remove(&mut self, row: usize) -> Result<()> {
         self.remove_rows(&[row])
     }
-    pub fn control(&self, command: ::musikcore::PlaybackCommand) -> Result<()> {
-        self.playback.borrow_mut().control(command).map_err(|e| e.to_string())
+    fn playback(&self) -> Result<Rc<RefCell<::musikcore::Playback>>> {
+        self.playback.upgrade().ok_or_else(|| "Playback session is closed.".into())
     }
 
     pub fn update_player(&mut self) {
-        if let Ok(snapshot) = self.playback.borrow().snapshot() {
+        let Some(playback) = self.playback.upgrade() else {
+            return;
+        };
+        if let Ok(snapshot) = playback.borrow().snapshot() {
             self.snapshot = snapshot;
         }
-        self.playing = self
-            .playback
+        self.playing = playback
             .borrow()
             .current_metadata()
             .ok()
@@ -1602,7 +1602,7 @@ impl Catalog {
         }
         /* artwork follows the playing track's catalog, even while browsing
         another source. IDs must never cross catalog generations. */
-        let Ok(track) = self.playback.borrow().current_track() else {
+        let Ok(track) = self.playback()?.borrow().current_track() else {
             return Ok(());
         };
         self.artwork.library = Some(track.library().map_err(|error| error.to_string())?);

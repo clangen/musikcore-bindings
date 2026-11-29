@@ -13,7 +13,9 @@ use eframe::egui::{
 };
 use std::{
     borrow::Cow,
+    cell::RefCell,
     path::Path,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -49,6 +51,7 @@ struct PlaylistDraft {
 }
 
 pub struct Browser {
+    pub(crate) playback: Rc<RefCell<::musikcore::Playback>>,
     pub(crate) catalog: Catalog,
     dialogs: Dialogs,
     search_at: Option<Instant>,
@@ -95,7 +98,9 @@ impl Browser {
         if reduced_motion {
             ctx.style_mut_of(egui::Theme::Dark, |style| style.animation_time = 0.0);
         }
-        let mut catalog = Catalog::new(plugins, crate::ui_wake(ctx))?;
+        let runtime = crate::musikcore::Runtime::catalog(plugins, crate::ui_wake(ctx))?;
+        let playback = Rc::new(RefCell::new(runtime.core().playback().map_err(|e| e.to_string())?));
+        let mut catalog = Catalog::new(runtime, &playback)?;
         if let Some(search) = search {
             catalog.browse.filter = search.into();
             catalog.refresh()?;
@@ -112,6 +117,7 @@ impl Browser {
         }
         let eq_enabled = catalog.core().equalizer().state().is_ok_and(|eq| eq.enabled);
         let app = Self {
+            playback,
             catalog,
             dialogs,
             search_at: None,
@@ -1812,7 +1818,11 @@ impl Browser {
                                 self.selected.focus.unwrap_or(0),
                             ));
                         } else {
-                            let result = self.catalog.control(command);
+                            let result = self
+                                .playback
+                                .borrow_mut()
+                                .control(command)
+                                .map_err(|e| e.to_string());
                             self.catalog.action(result);
                         }
                     }
@@ -1868,7 +1878,10 @@ impl Browser {
                         let result = Duration::try_from_secs_f64(position)
                             .map_err(|e| e.to_string())
                             .and_then(|position| {
-                                self.catalog.control(::musikcore::PlaybackCommand::SeekTo(position))
+                                self.playback
+                                    .borrow_mut()
+                                    .control(::musikcore::PlaybackCommand::SeekTo(position))
+                                    .map_err(|e| e.to_string())
                             });
                         self.catalog.action(result);
                     }
@@ -1902,7 +1915,11 @@ impl Browser {
             )
             .clicked()
             {
-                let result = self.catalog.control(::musikcore::PlaybackCommand::ToggleMute);
+                let result = self
+                    .playback
+                    .borrow_mut()
+                    .control(::musikcore::PlaybackCommand::ToggleMute)
+                    .map_err(|e| e.to_string());
                 self.catalog.action(result);
             }
         });
@@ -1911,7 +1928,10 @@ impl Browser {
             if widgets::slider(ui, rail.width(), &mut value, 1.0, true, "Volume").changed() {
                 let result =
                     ::musikcore::Volume::new(value).map_err(|e| e.to_string()).and_then(|volume| {
-                        self.catalog.control(::musikcore::PlaybackCommand::SetVolume(volume))
+                        self.playback
+                            .borrow_mut()
+                            .control(::musikcore::PlaybackCommand::SetVolume(volume))
+                            .map_err(|e| e.to_string())
                     });
                 self.catalog.action(result);
             }
@@ -2044,7 +2064,7 @@ impl Browser {
                 ui.add_space(5.0);
                 self.tracks(ui, loading);
             });
-        self.dialogs.show(ui.ctx(), &mut self.catalog);
+        self.dialogs.show(ui.ctx(), &mut self.catalog, &self.playback);
         #[cfg(feature = "ui-tests")]
         self.capture.tick(ui.ctx());
     }

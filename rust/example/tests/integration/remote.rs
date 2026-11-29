@@ -40,7 +40,12 @@ pub fn run(plugins: &Path) -> Result<()> {
         Server::load()?.ok_or("No saved preview connection. Connect once in the app first.")?;
     server.validate()?;
     let ui = egui::Context::default();
-    let mut c = Catalog::new(plugins, Wake::Thread(std::thread::current()))?;
+    let runtime =
+        crate::musikcore::Runtime::catalog(plugins, Wake::Thread(std::thread::current()))?;
+    let playback = std::rc::Rc::new(std::cell::RefCell::new(
+        runtime.core().playback().map_err(|e| e.to_string())?,
+    ));
+    let mut c = Catalog::new(runtime, &playback)?;
     c.connect(&server)?;
     until(&mut c, &ui, "remote connection and library", |c| {
         c.using_remote
@@ -66,7 +71,10 @@ pub fn run(plugins: &Path) -> Result<()> {
             .find(|name| name.to_lowercase().contains("null"))
             .ok_or("Null output missing")?;
         c.core().output().select_driver(null).map_err(|e| e.to_string())?;
-        c.control(::musikcore::PlaybackCommand::ReloadOutput)?;
+        playback
+            .borrow_mut()
+            .control(::musikcore::PlaybackCommand::ReloadOutput)
+            .map_err(|e| e.to_string())?;
         c.play(0, c.ids()[0])?;
         until(&mut c, &ui, "remote HTTPS playback", |c| {
             c.snapshot.state == ::musikcore::PlaybackState::Playing
@@ -83,7 +91,10 @@ pub fn run(plugins: &Path) -> Result<()> {
             std::thread::park_timeout(Duration::from_millis(5));
         }
         let has_cover = c.artwork.texture.is_some();
-        c.control(::musikcore::PlaybackCommand::Stop)?;
+        playback
+            .borrow_mut()
+            .control(::musikcore::PlaybackCommand::Stop)
+            .map_err(|e| e.to_string())?;
         until(&mut c, &ui, "stop remote playback", |c| {
             c.snapshot.state == ::musikcore::PlaybackState::Stopped && c.playing.id == 0
         })?;
@@ -92,7 +103,10 @@ pub fn run(plugins: &Path) -> Result<()> {
             until(&mut c, &ui, "remote artwork reused from disk", |c| {
                 c.artwork.texture.is_some() && c.artwork_check_state().2
             })?;
-            c.control(::musikcore::PlaybackCommand::Stop)?;
+            playback
+                .borrow_mut()
+                .control(::musikcore::PlaybackCommand::Stop)
+                .map_err(|e| e.to_string())?;
             until(&mut c, &ui, "stop cache verification stream", |c| {
                 c.snapshot.state == ::musikcore::PlaybackState::Stopped
             })?;

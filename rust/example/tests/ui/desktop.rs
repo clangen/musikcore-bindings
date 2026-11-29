@@ -636,7 +636,11 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.app.catalog.browse.categories[1] = actual;
     println!("ok: clearing search can reveal an unrealized selected category");
 
-    d.app.catalog.control(::musikcore::PlaybackCommand::Stop)?;
+    d.app
+        .playback
+        .borrow_mut()
+        .control(::musikcore::PlaybackCommand::Stop)
+        .map_err(|e| e.to_string())?;
     d.until("stop before layout checks", |d| {
         d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Stopped
     })?;
@@ -811,7 +815,11 @@ fn playlist_drop_checks(d: &mut Driver) -> Result<()> {
 must be able to deliver an owner-thread playback command in that path. */
 fn hidden_playback_checks(d: &mut Driver) -> Result<()> {
     let expected = d.app.catalog.ids()[0];
-    d.app.catalog.control(::musikcore::PlaybackCommand::SeekTo(Duration::ZERO))?;
+    d.app
+        .playback
+        .borrow_mut()
+        .control(::musikcore::PlaybackCommand::SeekTo(Duration::ZERO))
+        .map_err(|e| e.to_string())?;
     let library = d.app.catalog.core().library().map_err(|e| e.to_string())?;
     let mut playback = d.app.catalog.core().playback().map_err(|e| e.to_string())?;
     let completed = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -973,7 +981,11 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         d.app.catalog.playing.artist == "Artist 002"
             && d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Playing
     })?;
-    d.app.catalog.control(::musikcore::PlaybackCommand::Stop)?;
+    d.app
+        .playback
+        .borrow_mut()
+        .control(::musikcore::PlaybackCommand::Stop)
+        .map_err(|e| e.to_string())?;
     d.until("stop category playback", |d| {
         d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Stopped
     })?;

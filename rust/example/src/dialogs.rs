@@ -194,7 +194,12 @@ impl Dialogs {
         self.server.validate()?;
         catalog.connect(&self.server)
     }
-    pub fn show(&mut self, ctx: &egui::Context, catalog: &mut Catalog) {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        catalog: &mut Catalog,
+        playback: &std::cell::RefCell<::musikcore::Playback>,
+    ) {
         if self.source_revision != catalog.source_revision() {
             self.source_revision = catalog.source_revision();
             /* playlist IDs are source-scoped. never confirm an old editor against
@@ -595,7 +600,7 @@ impl Dialogs {
                                 });
                                 ui.add_space(12.0);
                                 if settings.tab == 0 {
-                                    self.output(ui, catalog, settings);
+                                    self.output(ui, catalog.core(), playback, settings);
                                 } else {
                                     self.plugins(ui, catalog.core(), settings);
                                 }
@@ -695,7 +700,13 @@ impl Dialogs {
         }
         self.first_frame = false;
     }
-    fn output(&mut self, ui: &mut egui::Ui, catalog: &mut Catalog, settings: &mut SettingsEditor) {
+    fn output(
+        &mut self,
+        ui: &mut egui::Ui,
+        core: &::musikcore::Context,
+        playback: &std::cell::RefCell<::musikcore::Playback>,
+        settings: &mut SettingsEditor,
+    ) {
         let output = &mut settings.output;
         ui.label("Output driver (applies immediately)");
         let old = output.driver.clone();
@@ -708,14 +719,18 @@ impl Dialogs {
                 }
             });
         if old != output.driver {
-            let result = catalog
-                .core()
+            let result = core
                 .output()
                 .select_driver(&output.driver)
                 .map_err(|e| e.to_string())
-                .and_then(|()| catalog.control(::musikcore::PlaybackCommand::ReloadOutput))
                 .and_then(|()| {
-                    *output = Output::read(catalog.core())?;
+                    playback
+                        .borrow_mut()
+                        .control(::musikcore::PlaybackCommand::ReloadOutput)
+                        .map_err(|e| e.to_string())
+                })
+                .and_then(|()| {
+                    *output = Output::read(core)?;
                     Ok(())
                 });
             if let Err(error) = result {
@@ -761,14 +776,14 @@ impl Dialogs {
             });
         ui.add_space(8.0);
         if output.transport != previous_transport {
-            let result = catalog
-                .core()
-                .output()
-                .set_transport(output.transport)
-                .map_err(|e| e.to_string());
+            let result = core.output().set_transport(output.transport).map_err(|e| e.to_string());
             match result {
                 Ok(()) => {
-                    self.status = catalog.control(::musikcore::PlaybackCommand::ReloadOutput).err();
+                    self.status = playback
+                        .borrow_mut()
+                        .control(::musikcore::PlaybackCommand::ReloadOutput)
+                        .map_err(|e| e.to_string())
+                        .err();
                 }
                 Err(error) => {
                     output.transport = previous_transport;
@@ -777,12 +792,16 @@ impl Dialogs {
             }
         }
         if ui.button("Apply output device").clicked() {
-            let result = catalog
-                .core()
+            let result = core
                 .output()
                 .select_device(&output.driver, &output.device)
                 .map_err(|e| e.to_string())
-                .and_then(|()| catalog.control(::musikcore::PlaybackCommand::ReloadOutput));
+                .and_then(|()| {
+                    playback
+                        .borrow_mut()
+                        .control(::musikcore::PlaybackCommand::ReloadOutput)
+                        .map_err(|e| e.to_string())
+                });
             self.status = Some(result.err().unwrap_or_else(|| "Output device applied.".into()));
         }
     }

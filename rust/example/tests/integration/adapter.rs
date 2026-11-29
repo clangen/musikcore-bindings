@@ -147,7 +147,7 @@ pub(crate) fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     })?;
 
     let tracks = c.make_result(&fixture)?;
-    c.playback.borrow_mut().replace_queue(&tracks).map_err(|e| e.to_string())?;
+    c.playback()?.borrow_mut().replace_queue(&tracks).map_err(|e| e.to_string())?;
     c.navigate(View::Queue)?;
     until(c, ui, |c| !c.browse.searching && c.count() == 4)?;
     c.reorder_rows(&[0, 2], 4)?;
@@ -158,7 +158,7 @@ pub(crate) fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     until(c, ui, |c| c.ids() == [original[1], original[2], original[0], original[0]])?;
     c.remove_rows(&[1, 3])?;
     until(c, ui, |c| c.ids() == [original[1], original[0]])?;
-    c.playback.borrow_mut().clear_queue().map_err(|e| e.to_string())?;
+    c.playback()?.borrow_mut().clear_queue().map_err(|e| e.to_string())?;
     c.navigate(View::Library)?;
     until(c, ui, |c| !c.browse.searching && !c.categories_loading() && c.count() == 72)?;
     println!(
