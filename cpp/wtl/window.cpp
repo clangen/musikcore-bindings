@@ -176,6 +176,10 @@ public:
         this->ApplyCaptionTheme();
         const auto& palette = Theme::Current();
         const wchar_t* controlTheme = Theme::IsDark() ? L"DarkMode_Explorer" : nullptr;
+        if (this->sidebar.IsWindow()) {
+            SetWindowTheme(this->sidebar, controlTheme, nullptr);
+            this->sidebar.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
+        }
         for (HWND list : { categories.genres.m_hWnd, categories.artists.m_hWnd,
                  categories.albums.m_hWnd, trackList.control.m_hWnd }) {
             if (!::IsWindow(list)) {
