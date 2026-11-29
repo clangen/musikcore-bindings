@@ -1,6 +1,9 @@
 #include "caption-theme.h"
+#include "window-placement.h"
 #include "localization.h"
 #include <windows.h>
+#include <commctrl.h>
+#include <windowsx.h>
 #include <musikcore/musikcore.hpp>
 #include <algorithm>
 #include <charconv>
@@ -11,13 +14,19 @@
 
 namespace api = musik::core::api;
 namespace {
-    constexpr int PageSize = 7;
-    constexpr int Editor = 3000, SetValue = 3100;
+    constexpr int Editor = 3000, Viewport = 2512, Scrollbar = 2513;
     struct Configuration {
         std::vector<api::PluginInfo> plugins;
         std::vector<api::SettingField> fields;
         std::vector<HWND> controls;
-        size_t first = 0;
+        HWND viewport = nullptr;
+        HWND content = nullptr;
+        HWND scrollbar = nullptr;
+        HWND pluginPicker = nullptr;
+        int scrollPosition = 0;
+        int scrollLimit = 0;
+        int rowHeight = 0;
+        int wheelDelta = 0;
         int plugin = -1;
     };
 
@@ -30,16 +39,94 @@ namespace {
         RECT r = Units(dialog, x, y, w, h);
         MoveWindow(control, r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
     }
+    void ScrollSettings(Configuration& c, int position) {
+        if (c.scrollLimit == 0) {
+            return;
+        }
+        SCROLLINFO info { sizeof(info), SIF_POS };
+        info.nPos = std::clamp(position, 0, c.scrollLimit);
+        const int next = SetScrollInfo(c.scrollbar, SB_CTL, &info, TRUE);
+        if (c.scrollPosition != next) {
+            c.scrollPosition = next;
+            SetWindowPos(c.content, nullptr, 0, -next, 0, 0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
+    bool ScrollWheel(Configuration& c, WPARAM wheel, LPARAM point) {
+        RECT viewport {}, scrollbar {};
+        GetWindowRect(c.viewport, &viewport);
+        GetWindowRect(c.scrollbar, &scrollbar);
+        const POINT pointer { GET_X_LPARAM(point), GET_Y_LPARAM(point) };
+        if (!c.scrollLimit || (!PtInRect(&viewport, pointer) && !PtInRect(&scrollbar, pointer))) {
+            return false;
+        }
+        c.wheelDelta += GET_WHEEL_DELTA_WPARAM(wheel);
+        const int steps = c.wheelDelta / WHEEL_DELTA;
+        c.wheelDelta %= WHEEL_DELTA;
+        UINT lines = 3;
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        RECT client {};
+        GetClientRect(c.viewport, &client);
+        const int distance = lines == WHEEL_PAGESCROLL ? client.bottom : c.rowHeight * static_cast<int>(lines);
+        ScrollSettings(c, c.scrollPosition - steps * distance);
+        return true;
+    }
+
+    void ScrollbarCommand(Configuration& c, WPARAM command) {
+        SCROLLINFO info { sizeof(info), SIF_PAGE | SIF_TRACKPOS };
+        GetScrollInfo(c.scrollbar, SB_CTL, &info);
+        int next = c.scrollPosition;
+        switch (LOWORD(command)) {
+            case SB_LINEUP: next -= c.rowHeight; break;
+            case SB_LINEDOWN: next += c.rowHeight; break;
+            case SB_PAGEUP: next -= static_cast<int>(info.nPage); break;
+            case SB_PAGEDOWN: next += static_cast<int>(info.nPage); break;
+            case SB_THUMBTRACK:
+            case SB_THUMBPOSITION: next = info.nTrackPos; break;
+            case SB_TOP: next = 0; break;
+            case SB_BOTTOM: next = c.scrollLimit; break;
+        }
+        ScrollSettings(c, next);
+    }
+
+    LRESULT CALLBACK SettingsInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto& c = *reinterpret_cast<Configuration*>(data);
+        if (message == WM_MOUSEWHEEL && !SendMessageW(window, CB_GETDROPPEDSTATE, 0, 0) && ScrollWheel(c, w, l)) {
+            return 0;
+        }
+        if (message == WM_SETFOCUS && GetParent(window) == c.content) {
+            RECT rect {}, client {};
+            GetWindowRect(window, &rect);
+            MapWindowPoints(nullptr, c.viewport, reinterpret_cast<POINT*>(&rect), 2);
+            GetClientRect(c.viewport, &client);
+            if (rect.top < 0) {
+                ScrollSettings(c, c.scrollPosition + rect.top);
+            }
+            else if (rect.bottom > client.bottom) {
+                ScrollSettings(c, c.scrollPosition + rect.bottom - client.bottom);
+            }
+        }
+        if ((window == c.content || window == c.viewport) &&
+            (message == WM_COMMAND || message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT ||
+                message == WM_CTLCOLORLISTBOX || message == WM_CTLCOLORBTN))
+        {
+            return SendMessageW(GetParent(window), message, w, l);
+        }
+        return DefSubclassProc(window, message, w, l);
+    }
+
     HWND Add(HWND h, Configuration& c, const wchar_t* cls, const std::wstring& text, DWORD style, int id, int x, int y,
         int w, int height, DWORD ex = 0) {
         RECT r = Units(h, x, y, w, height);
         HWND control = CreateWindowExW(ex, cls, text.c_str(), WS_CHILD | WS_VISIBLE | style, r.left, r.top,
-            r.right - r.left, r.bottom - r.top, h, (HMENU) (INT_PTR) id, GetModuleHandleW(nullptr), nullptr);
+            r.right - r.left, r.bottom - r.top, c.content, (HMENU) (INT_PTR) id, GetModuleHandleW(nullptr), nullptr);
         if (!control) {
             throw std::runtime_error("Could not create the plugin settings editor.");
         }
         SendMessageW(control, WM_SETFONT, SendMessageW(h, WM_GETFONT, 0, 0), TRUE);
         c.controls.push_back(control);
+        SetWindowSubclass(control, SettingsInput, 1, reinterpret_cast<DWORD_PTR>(&c));
         return control;
     }
     std::wstring Display(const api::SettingField& field) {
@@ -61,13 +148,35 @@ namespace {
             DestroyWindow(control);
         }
         c.controls.clear();
-        int count = int(std::min<size_t>(PageSize, c.fields.size() - c.first));
+        c.scrollPosition = c.wheelDelta = 0;
+        const int count = static_cast<int>(c.fields.size());
+        RECT client {}, outer {}, ownerBounds {};
+        GetClientRect(h, &client);
+        GetWindowRect(h, &outer);
+        const HWND owner = GetWindow(h, GW_OWNER);
+        if (owner) {
+            GetWindowRect(GetAncestor(owner, GA_ROOTOWNER), &ownerBounds);
+        }
+        MONITORINFO monitor { sizeof(monitor) };
+        GetMonitorInfoW(MonitorFromWindow(owner ? owner : h, MONITOR_DEFAULTTONEAREST), &monitor);
+        const int workHeight = monitor.rcWork.bottom - monitor.rcWork.top;
+        const int ownerHeight = ownerBounds.bottom - ownerBounds.top;
+        const int maxHeight = std::min(workHeight, (ownerHeight > 0 ? ownerHeight : workHeight) * 3 / 4);
+        const int chrome = outer.bottom - outer.top - client.bottom;
+        c.rowHeight = Units(h, 0, 0, 0, 17).bottom;
+        const int fixedHeight = Units(h, 0, 0, 0, 53).bottom + chrome;
+        int visible = std::clamp((maxHeight - fixedHeight) / std::max(1, c.rowHeight), 1, std::max(1, count));
+        while (visible > 1 && Units(h, 0, 0, 0, 53 + visible * 17).bottom + chrome > maxHeight) {
+            --visible;
+        }
+        const bool scrolling = count > visible;
+        const int editorInset = scrolling ? 12 : 0;
         for (int i = 0; i < count; ++i) {
-            auto& f = c.fields[c.first + i];
-            int y = 26 + i * 17;
+            auto& f = c.fields[i];
+            int y = 3 + i * 17;
             auto name = Wide(f.key);
             if (std::holds_alternative<bool>(f.value)) {
-                HWND box = Add(h, c, L"BUTTON", name, WS_TABSTOP | BS_AUTOCHECKBOX, Editor + i, 7, y, 316, 15);
+                HWND box = Add(h, c, L"BUTTON", name, WS_TABSTOP | BS_AUTOCHECKBOX, Editor + i * 2, 7, y, 316 - editorInset, 15);
                 SendMessageW(box, BM_SETCHECK, std::get<bool>(f.value), 0);
                 continue;
             }
@@ -75,7 +184,7 @@ namespace {
             auto value = Display(f);
             if (!f.choices.empty()) {
                 HWND combo = Add(
-                    h, c, L"COMBOBOX", L"", WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWNLIST, Editor + i, 148, y, 177, 120);
+                    h, c, L"COMBOBOX", L"", WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWNLIST, Editor + i * 2, 148, y, 177 - editorInset, 120);
                 for (auto& choice : f.choices) {
                     SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM) Wide(choice).c_str());
                 }
@@ -83,32 +192,35 @@ namespace {
                     combo, CB_SETCURSEL, SendMessageW(combo, CB_FINDSTRINGEXACT, -1, (LPARAM) value.c_str()), 0);
             }
             else {
-                Add(h, c, L"EDIT", value, WS_TABSTOP | ES_AUTOHSCROLL, Editor + i, 148, y, 137, 14, WS_EX_CLIENTEDGE);
-                Add(h, c, L"BUTTON", L"Set", WS_TABSTOP, SetValue + i, 288, y - 1, 37, 16);
+                Add(h, c, L"EDIT", value, WS_TABSTOP | ES_AUTOHSCROLL, Editor + i * 2, 148, y, 137 - editorInset, 14, WS_EX_CLIENTEDGE);
+                Add(h, c, L"BUTTON", L"Set", WS_TABSTOP, Editor + i * 2 + 1, 288 - editorInset, y - 1, 37, 16);
             }
         }
         if (!count) {
-            Add(h, c, L"STATIC", L"No settings available.", 0, -1, 7, 29, 318, 13);
+            Add(h, c, L"STATIC", Localize(L"no_settings_available"), 0, -1, 7, 6, 318, 13);
         }
-        int footer = 28 + std::max(1, count) * 17;
-        for (int id : { 2510, 2511 }) {
-            HWND button = GetDlgItem(h, id);
-            Place(h, button, id == 2510 ? 7 : 60, footer, 50, 16);
-            ShowWindow(button, c.fields.size() > PageSize ? SW_SHOW : SW_HIDE);
-            EnableWindow(button, id == 2510 ? c.first > 0 : c.first + count < c.fields.size());
-        }
+        const int visibleHeight = 5 + visible * 17;
+        Place(h, c.viewport, 0, 23, 332 - editorInset, visibleHeight);
+        Place(h, c.scrollbar, 332 - editorInset, 23, editorInset, visibleHeight);
+        SCROLLINFO info { sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS };
+        RECT viewportClient {};
+        GetClientRect(c.viewport, &viewportClient);
+        info.nPage = viewportClient.bottom;
+        const int contentHeight = Units(h, 0, 0, 0, 5 + std::max(1, count) * 17).bottom;
+        SetWindowPos(c.content, nullptr, 0, 0, viewportClient.right, contentHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+        c.scrollLimit = std::max(0, contentHeight - static_cast<int>(viewportClient.bottom));
+        info.nMax = c.scrollLimit ? contentHeight - 1 : std::max(0L, viewportClient.bottom - 1);
+        SetScrollInfo(c.scrollbar, SB_CTL, &info, TRUE);
+        const int footer = 25 + visibleHeight;
         Place(h, GetDlgItem(h, IDOK), 275, footer, 50, 16);
-        RECT client {}, outer {};
-        GetClientRect(h, &client);
-        GetWindowRect(h, &outer);
         RECT desired = Units(h, 0, 0, 332, footer + 23);
         SetWindowPos(h, nullptr, 0, 0, outer.right - outer.left,
-            desired.bottom + outer.bottom - outer.top - client.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            desired.bottom + chrome, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         ApplyCaptionTheme(h);
+        ShowWindow(c.scrollbar, c.scrollLimit > 0 ? SW_SHOWNA : SW_HIDE);
     }
     void Load(HWND h, Configuration& c) {
         c.plugin = int(SendDlgItemMessageW(h, 2505, CB_GETCURSEL, 0, 0));
-        c.first = 0;
         c.fields.clear();
         if (c.plugin >= 0) {
             auto& p = c.plugins.at(c.plugin);
@@ -119,6 +231,7 @@ namespace {
         }
         EnableWindow(GetDlgItem(h, 2506), c.plugin >= 0);
         Render(h, c);
+        CenterDialog(h);
     }
     template<class T> T Number(const std::string& text) {
         T value {};
@@ -129,15 +242,15 @@ namespace {
         }
         return value;
     }
-    void Apply(HWND h, Configuration& c, int row) {
-        auto& field = c.fields.at(c.first + row);
-        int id = Editor + row;
+    void Apply(Configuration& c, int row) {
+        auto& field = c.fields.at(row);
+        int id = Editor + row * 2;
         auto value = field.value;
         if (std::holds_alternative<bool>(value)) {
-            value = IsDlgButtonChecked(h, id) == BST_CHECKED;
+            value = IsDlgButtonChecked(c.content, id) == BST_CHECKED;
         }
         else {
-            HWND editor = GetDlgItem(h, id);
+            HWND editor = GetDlgItem(c.content, id);
             std::wstring buffer(GetWindowTextLengthW(editor) + 1, 0);
             buffer.resize(GetWindowTextW(editor, buffer.data(), int(buffer.size())));
             auto text = Utf8(buffer);
@@ -176,6 +289,21 @@ namespace {
                 LocalizeDialog(h);
                 ApplyCaptionTheme(h);
                 c = reinterpret_cast<Configuration*>(l);
+                c->viewport = GetDlgItem(h, Viewport);
+                SetWindowLongPtrW(c->viewport, GWL_EXSTYLE,
+                    GetWindowLongPtrW(c->viewport, GWL_EXSTYLE) | WS_EX_COMPOSITED);
+                c->content = CreateWindowExW(WS_EX_CONTROLPARENT, L"Static", nullptr,
+                    WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, 0, 0, c->viewport,
+                    reinterpret_cast<HMENU>(2514), GetModuleHandleW(nullptr), nullptr);
+                if (!c->content) {
+                    EndDialog(h, IDCANCEL);
+                    return TRUE;
+                }
+                c->scrollbar = GetDlgItem(h, Scrollbar);
+                c->pluginPicker = GetDlgItem(h, 2505);
+                for (HWND control : { c->viewport, c->content, c->scrollbar, c->pluginPicker }) {
+                    SetWindowSubclass(control, SettingsInput, 1, reinterpret_cast<DWORD_PTR>(c));
+                }
                 SetWindowLongPtrW(h, DWLP_USER, l);
                 c->plugins = api::ListPlugins();
                 for (auto& p : c->plugins) {
@@ -183,6 +311,13 @@ namespace {
                 }
                 SendDlgItemMessageW(h, 2505, CB_SETCURSEL, 0, 0);
                 Load(h, *c);
+                return TRUE;
+            }
+            if (c && msg == WM_VSCROLL && reinterpret_cast<HWND>(l) == c->scrollbar) {
+                ScrollbarCommand(*c, w);
+                return TRUE;
+            }
+            if (c && msg == WM_MOUSEWHEEL && ScrollWheel(*c, w, l)) {
                 return TRUE;
             }
             if (msg != WM_COMMAND || !c) {
@@ -207,20 +342,13 @@ namespace {
                     throw api::Error(status);
                 }
             }
-            else if (id == 2510 || id == 2511) {
-                if (id == 2510 && c->first >= PageSize) {
-                    c->first -= PageSize;
+            else if (id >= Editor && static_cast<size_t>((id - Editor) / 2) < c->fields.size()) {
+                const bool setButton = (id - Editor) % 2 != 0;
+                const int row = (id - Editor) / 2;
+                if ((setButton && event == BN_CLICKED) ||
+                    (!setButton && (event == CBN_SELCHANGE || event == BN_CLICKED))) {
+                    Apply(*c, row);
                 }
-                if (id == 2511 && c->first + PageSize < c->fields.size()) {
-                    c->first += PageSize;
-                }
-                Render(h, *c);
-            }
-            else if (id >= SetValue && id < SetValue + PageSize && event == BN_CLICKED) {
-                Apply(h, *c, id - SetValue);
-            }
-            else if (id >= Editor && id < Editor + PageSize && (event == CBN_SELCHANGE || event == BN_CLICKED)) {
-                Apply(h, *c, id - Editor);
             }
             else {
                 return FALSE;
