@@ -83,27 +83,41 @@ static LRESULT PaintTransportBar(const NMCUSTOMDRAW& draw, bool centered) {
     InflateRect(&channel, -1, -1);
     int value = int(SendMessageW(bar, TBM_GETPOS, 0, 0));
     int maximum = int(SendMessageW(bar, TBM_GETRANGEMAX, 0, 0));
-    if (centered) {
-        int middle = (channel.top + channel.bottom - 1) / 2;
-        int marker = channel.top + MulDiv(channel.bottom - channel.top - 1, value, maximum);
-        RECT fill { channel.left, std::min(middle, marker), channel.right, std::max(middle, marker) + 1 };
-        SetDCBrushColor(draw.hdc, Theme::Current().accent);
-        FillRect(draw.hdc, &fill, brush);
-        RECT thumb { channel.left - 2, marker, channel.right + 2, marker + 1 };
-        FillRect(draw.hdc, &thumb, brush);
-        if (GetFocus() == bar && !(SendMessageW(bar, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
-            DrawFocusRect(draw.hdc, &client);
-        }
+    const bool vertical = Vertical(bar);
+    const int length = vertical ? channel.bottom - channel.top : channel.right - channel.left;
+    if (length <= 0 || maximum <= 0 || IsRectEmpty(&channel)) {
         return CDRF_SKIPDEFAULT;
     }
-    if (Vertical(bar)) {
-        channel.top += MulDiv(channel.bottom - channel.top, value, maximum);
+
+    const int offset = MulDiv(length - 1, value, maximum);
+    const int marker = (vertical ? channel.top : channel.left) + offset;
+    RECT fill = channel;
+    if (centered && vertical) {
+        const int middle = channel.top + (length - 1) / 2;
+        fill.top = std::min(middle, marker);
+        fill.bottom = std::max(middle, marker) + 1;
+    }
+    else if (vertical) {
+        fill.top = channel.top + MulDiv(length, value, maximum);
     }
     else {
-        channel.right = channel.left + MulDiv(channel.right - channel.left, value, maximum);
+        fill.right = channel.left + MulDiv(length, value, maximum);
     }
     SetDCBrushColor(draw.hdc, Theme::Current().accent);
-    FillRect(draw.hdc, &channel, brush);
+    FillRect(draw.hdc, &fill, brush);
+
+    const int dpi = GetDpiForWindow(bar);
+    const int thumbSize = std::min(length, MulDiv(9, dpi, 96));
+    const int outset = MulDiv(2, dpi, 96);
+    const int start = vertical ? channel.top : channel.left;
+    const int leading = std::clamp(marker - thumbSize / 2, start, start + length - thumbSize);
+    RECT thumb = vertical
+        ? RECT { channel.left - outset, leading, channel.right + outset, leading + thumbSize }
+        : RECT { leading, channel.top - outset, leading + thumbSize, channel.bottom + outset };
+    SetDCBrushColor(draw.hdc, Theme::Current().surface);
+    FillRect(draw.hdc, &thumb, brush);
+    SetDCBrushColor(draw.hdc, Theme::Current().border);
+    FrameRect(draw.hdc, &thumb, brush);
     if (GetFocus() == bar && !(SendMessageW(bar, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
         DrawFocusRect(draw.hdc, &client);
     }

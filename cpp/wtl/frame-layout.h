@@ -11,7 +11,7 @@ class CategoryBrowser;
 class PlaybackPanel;
 
 struct FrameControls {
-    HWND sourcePane, status, coverView, equalizer, equalizerHeading;
+    HWND sourcePane, status, coverView, equalizer, equalizerHeading, visualizer;
 };
 
 class FrameLayout {

@@ -12,8 +12,9 @@ public:
     Spectrum spectrum;
     void Update(musik::core::api::Playback& playback, CWindow frame, CWindow status);
     void DisplayTime(const mc_playback_snapshot& snapshot);
+    void DisplayVolume(int percent);
     static std::wstring Time(double seconds);
-    CStatic elapsed, durationLabel, credits, nowPlaying;
+    CStatic elapsed, durationLabel, credits, nowPlaying, volumeLabel, volumePercent;
     CButton previous, playPause, stop, next, shuffle, repeat, mute;
     CTrackBarCtrl position, volume;
     ButtonIcons toolIcons;
@@ -23,5 +24,6 @@ public:
     bool shuffleActive = false, repeatActive = false, muteActive = false;
 
 private:
+    int displayedVolume = -1;
     std::wstring playbackLabel, songLabel, creditLabel;
 };

@@ -312,7 +312,11 @@ public:
         transport.position.Create(m_hWnd, CWindow::rcDefault, nullptr,
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, 0, Position);
         transport.volume.Create(m_hWnd, CWindow::rcDefault, nullptr,
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_VERT | TBS_NOTICKS, 0, Volume);
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, 0, Volume);
+        transport.volumeLabel.Create(m_hWnd, CWindow::rcDefault, Localize(L"volume_label").c_str(),
+            WS_CHILD | WS_VISIBLE | SS_RIGHT | SS_CENTERIMAGE);
+        transport.volumePercent.Create(m_hWnd, CWindow::rcDefault, L"",
+            WS_CHILD | WS_VISIBLE | SS_RIGHT | SS_CENTERIMAGE);
         coverView.Create(m_hWnd, CWindow::rcDefault, nullptr, WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 2401);
         transport.elapsed.Create(m_hWnd, CWindow::rcDefault, L"0:00", WS_VISIBLE | WS_CHILD | SS_LEFT | SS_CENTERIMAGE);
         transport.durationLabel.Create(
@@ -431,7 +435,7 @@ public:
         face.lfWeight = FW_BOLD;
         boldFont = CreateFontIndirectW(&face);
         for (HWND control : { settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd, libraryChoice.m_hWnd,
-                 transport.elapsed.m_hWnd, transport.durationLabel.m_hWnd, sidebar.m_hWnd, search.m_hWnd,
+                 transport.elapsed.m_hWnd, transport.durationLabel.m_hWnd, transport.volumeLabel.m_hWnd, transport.volumePercent.m_hWnd, sidebar.m_hWnd, search.m_hWnd,
                  trackList.control.m_hWnd, transport.previous.m_hWnd, transport.playPause.m_hWnd, transport.stop.m_hWnd,
                  transport.next.m_hWnd, folders.m_hWnd, scan.m_hWnd, cancelScan.m_hWnd, transport.shuffle.m_hWnd,
                  transport.repeat.m_hWnd, transport.mute.m_hWnd, transport.nowPlaying.m_hWnd, transport.credits.m_hWnd,
@@ -498,12 +502,12 @@ public:
         int buttonWidth = Scale(23);
         int buttonTop = (TabPaneEdge() - buttonWidth) / 2;
         folders.EnableWindow(!remote && !connecting);
-        HWND tools[] { settingsButton, eqButton, visualsButton, folders };
-        for (int i = 0; i < 4; ++i) {
+        HWND tools[] { settingsButton, eqButton, folders };
+        for (int i = 0; i < 3; ++i) {
             int x = client.right - margin - buttonWidth * (i + 1) - margin * i;
             ::SetWindowPos(tools[i], HWND_TOP, x, buttonTop, buttonWidth, buttonWidth, SWP_NOACTIVATE);
         }
-        frameLayout.Arrange(m_hWnd, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading }, categories,
+        frameLayout.Arrange(m_hWnd, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading, visualsButton }, categories,
             trackList, transport, BrowseVisible(), showGenres, cover.Available());
         RequestVisible();
     }
@@ -1119,9 +1123,9 @@ public:
             case 4:
                 return { sourcePane.Window() };
             default:
-                return { transport.shuffle, transport.repeat, transport.mute, transport.previous, transport.playPause,
+                return { transport.shuffle, transport.repeat, transport.mute, visualsButton, transport.previous, transport.playPause,
                     transport.stop, transport.next, transport.nowPlaying, transport.credits, transport.elapsed,
-                    transport.position, transport.durationLabel, transport.volume, coverView };
+                    transport.position, transport.durationLabel, transport.volumeLabel, transport.volume, transport.volumePercent, coverView };
         }
     }
 
@@ -2075,8 +2079,6 @@ public:
                 for (const auto& name : api::ListVisualizers()) {
                     AppendMenuW(menu, MF_STRING, ++index, Wide(name).c_str());
                 }
-                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                AppendMenuW(menu, MF_STRING, 0xfffe, L"Hide visualizer");
             }
             RECT rect {};
             ::GetWindowRect(button, &rect);
@@ -2086,7 +2088,7 @@ public:
                 PostMessage(WM_COMMAND, command);
             }
             else if (command) {
-                Report(command == 0xfffe ? api::HideVisualizer() : api::ShowVisualizer(command - 1));
+                Report(api::ShowVisualizer(command - 1));
             }
         }
         catch (const api::Error& error) {
@@ -3204,7 +3206,9 @@ public:
             }
         }
         else if ((HWND) control == transport.volume.m_hWnd) {
-            Report(playback->Control(MC_PLAYBACK_SET_VOLUME, (100 - transport.volume.GetPos()) / 100.0));
+            const int percent = this->transport.volume.GetPos();
+            this->transport.DisplayVolume(percent);
+            this->Report(this->playback->Control(MC_PLAYBACK_SET_VOLUME, percent / 100.0));
         }
         return 0;
     }

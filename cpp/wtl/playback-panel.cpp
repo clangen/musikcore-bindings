@@ -64,7 +64,9 @@ void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow statu
     }
     DisplayTime(*snapshot);
     if (GetCapture() != volume.m_hWnd) {
-        volume.SetPos(100 - (int) std::lround(snapshot->volume * 100));
+        const int percent = (int) std::lround(snapshot->volume * 100);
+        this->volume.SetPos(percent);
+        this->DisplayVolume(percent);
     }
     toolIcons.PlaybackState(playing, snapshot->muted, snapshot->repeat == MC_PLAYBACK_REPEAT_TRACK);
     if (shuffleActive != !!snapshot->shuffled) {
@@ -137,5 +139,12 @@ void PlaybackPanel::StopTimers(CWindow frame) {
     frame.KillTimer(SpectrumTimer);
     if (spectrumActive) {
         mc_visualizer_set_spectrum_enabled(false);
+    }
+}
+
+void PlaybackPanel::DisplayVolume(int percent) {
+    if (this->displayedVolume != percent) {
+        this->displayedVolume = percent;
+        this->volumePercent.SetWindowText((std::to_wstring(percent) + L"%").c_str());
     }
 }
