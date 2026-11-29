@@ -1,14 +1,13 @@
 #include "activity-log.h"
 #include "theme.h"
 #include "localization.h"
-#include <uxtheme.h>
 
 void ActivityLog::ApplyTheme() {
     if (!this->m_hWnd) {
         return;
     }
     Theme::ApplyCaption(this->m_hWnd);
-    SetWindowTheme(this->view, Theme::IsDark() ? L"DarkMode_Explorer" : nullptr, nullptr);
+    Theme::ApplyNativeControl(this->view);
     RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 

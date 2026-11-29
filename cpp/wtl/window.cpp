@@ -175,11 +175,7 @@ public:
     void ApplyTheme() {
         this->ApplyCaptionTheme();
         const auto& palette = Theme::Current();
-        const wchar_t* controlTheme = Theme::IsDark() ? L"DarkMode_Explorer" : nullptr;
-        if (this->sidebar.IsWindow()) {
-            SetWindowTheme(this->sidebar, controlTheme, nullptr);
-            this->sidebar.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
-        }
+        Theme::ApplyNativeControls(this->m_hWnd);
         for (HWND list : { categories.genres.m_hWnd, categories.artists.m_hWnd,
                  categories.albums.m_hWnd, trackList.control.m_hWnd }) {
             if (!::IsWindow(list)) {
@@ -188,12 +184,6 @@ public:
             ListView_SetBkColor(list, palette.surface);
             ListView_SetTextBkColor(list, palette.surface);
             ListView_SetTextColor(list, palette.foreground);
-            SetWindowTheme(list, controlTheme, nullptr);
-            HWND header = ListView_GetHeader(list);
-            if (header) {
-                SetWindowTheme(header, controlTheme, nullptr);
-                ::InvalidateRect(header, nullptr, TRUE);
-            }
         }
         if (libraryChoice.IsWindow()) {
             const int iconSize = Scale(16);
@@ -207,6 +197,7 @@ public:
         for (auto& pane : this->floating) {
             if (pane && ::IsWindow(pane->window)) {
                 Theme::ApplyCaption(pane->window);
+                Theme::ApplyNativeControls(pane->window);
                 ::RedrawWindow(pane->window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             }
         }
@@ -2926,6 +2917,7 @@ public:
         if (sidebar.GetItemRect(row, &rowBounds) != LB_ERR) {
             ::InvalidateRect(sidebar, &rowBounds, FALSE);
         }
+        Theme::ApplyNativeControl(this->playlistEditor);
         HFONT editFont = row == sidebar.GetCurSel() ? boldFont : regularFont;
         ::SendMessageW(playlistEditor, WM_SETFONT, (WPARAM) editFont, TRUE);
         AlignInlineEdit(playlistEditor, bounds);

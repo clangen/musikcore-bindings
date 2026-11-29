@@ -227,10 +227,7 @@ namespace Theme {
             if (_wcsicmp(name, L"Button") == 0) {
                 SetWindowSubclass(child, DialogButton, 1, 0);
             }
-            if (_wcsicmp(name, L"Button") == 0 || _wcsicmp(name, L"ComboBox") == 0 ||
-                _wcsicmp(name, L"Edit") == 0 || _wcsicmp(name, WC_LISTVIEWW) == 0) {
-                SetWindowTheme(child, IsDark() ? L"DarkMode_Explorer" : nullptr, nullptr);
-            }
+            ApplyNativeControl(child);
             return TRUE;
         }
 
@@ -297,6 +294,27 @@ namespace Theme {
     const Palette& Current() {
         if (!IsDark()) return light;
         return mode == Mode::GruvboxDarkMedium ? gruvbox : dark;
+    }
+
+    void ApplyNativeControl(HWND control) {
+        wchar_t name[64] {};
+        if (!GetClassNameW(control, name, static_cast<int>(std::size(name)))) {
+            return;
+        }
+        if (_wcsicmp(name, L"ListBox") == 0 || _wcsicmp(name, L"Edit") == 0 ||
+            _wcsicmp(name, L"ComboBox") == 0 || _wcsicmp(name, L"Button") == 0 ||
+            _wcsicmp(name, L"ScrollBar") == 0 || _wcsicmp(name, WC_LISTVIEWW) == 0 ||
+            _wcsicmp(name, WC_HEADERW) == 0) {
+            SetWindowTheme(control, IsDark() ? L"DarkMode_Explorer" : nullptr, nullptr);
+            RedrawWindow(control, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
+        }
+    }
+
+    void ApplyNativeControls(HWND parent) {
+        EnumChildWindows(parent, [](HWND child, LPARAM) -> BOOL {
+            ApplyNativeControl(child);
+            return TRUE;
+        }, 0);
     }
 
     void ApplyCaption(HWND window) {

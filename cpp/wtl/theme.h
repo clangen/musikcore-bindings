@@ -19,4 +19,6 @@ namespace Theme {
     bool IsDark();
     const Palette& Current();
     void ApplyCaption(HWND window);
+    void ApplyNativeControl(HWND control);
+    void ApplyNativeControls(HWND parent);
 }
