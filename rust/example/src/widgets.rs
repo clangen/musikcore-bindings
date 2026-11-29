@@ -278,9 +278,9 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(channel(a.r(), b.r()), channel(a.g(), b.g()), channel(a.b(), b.b()))
 }
 pub fn source_switcher(ui: &mut Ui, using_remote: bool, reduced_motion: bool) -> Option<bool> {
-    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect(track, 16, BASE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+    painter.rect(track, 13, BASE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
     let inner = track.shrink(3.0);
     let midpoint = inner.center().x;
     let local = inner.with_max_x(midpoint - 1.0);
@@ -298,7 +298,7 @@ pub fn source_switcher(ui: &mut Ui, using_remote: bool, reduced_motion: bool) ->
                 )
             });
             if !selected && response.hovered() {
-                painter.rect_filled(segment, 13, TILE);
+                painter.rect_filled(segment, 10, TILE);
             }
             (remote, label, segment, response)
         });
@@ -312,7 +312,7 @@ pub fn source_switcher(ui: &mut Ui, using_remote: bool, reduced_motion: bool) ->
         ui.ctx().animate_bool_with_time(ui.scope_id().with("source-pill"), using_remote, 0.18)
     };
     let offset = (remote.left() - local.left()) * progress;
-    painter.rect_filled(local.translate(vec2(offset, 0.0)), 13, SELECTED);
+    painter.rect_filled(local.translate(vec2(offset, 0.0)), 10, SELECTED);
 
     let mut change = None;
     for (remote, label, segment, response) in segments {
@@ -329,7 +329,7 @@ pub fn source_switcher(ui: &mut Ui, using_remote: bool, reduced_motion: bool) ->
             mix(MUTED, TEXT, emphasis),
         );
         if response.has_focus() {
-            painter.rect_stroke(segment, 13, Stroke::new(1.0, TEXT), egui::StrokeKind::Inside);
+            painter.rect_stroke(segment, 10, Stroke::new(1.0, TEXT), egui::StrokeKind::Inside);
         }
         if response.clicked() && using_remote != remote {
             change = Some(remote);

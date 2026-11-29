@@ -1379,6 +1379,63 @@ impl Library {
             },
         )
     }
+
+    /// Move playlist rows to a gap in their original order.
+    /// Reread the playlist before retrying an unknown outcome.
+    pub fn move_playlist_rows(
+        &self,
+        context: &Context,
+        playlist: &PlaylistId,
+        rows: &[usize],
+        destination: usize,
+        done: impl FnOnce(Result<()>) + 'static,
+    ) -> Result<Request> {
+        let playlist = playlist.in_scope(&self.scope)?;
+        context.submit(
+            "move playlist rows",
+            move |result: Result<i64>| done(result.map(|_| ())),
+            |data, id| unsafe {
+                ffi::mc_library_move_playlist_rows_async(
+                    context.as_raw(),
+                    self.raw,
+                    playlist,
+                    rows.as_ptr(),
+                    rows.len(),
+                    destination,
+                    Some(write_done),
+                    data,
+                    id,
+                )
+            },
+        )
+    }
+
+    /// Remove distinct playlist rows in one operation.
+    pub fn remove_playlist_rows(
+        &self,
+        context: &Context,
+        playlist: &PlaylistId,
+        rows: &[usize],
+        done: impl FnOnce(Result<()>) + 'static,
+    ) -> Result<Request> {
+        let playlist = playlist.in_scope(&self.scope)?;
+        context.submit(
+            "remove playlist rows",
+            move |result: Result<i64>| done(result.map(|_| ())),
+            |data, id| unsafe {
+                ffi::mc_library_remove_playlist_rows_async(
+                    context.as_raw(),
+                    self.raw,
+                    playlist,
+                    rows.as_ptr(),
+                    rows.len(),
+                    Some(write_done),
+                    data,
+                    id,
+                )
+            },
+        )
+    }
 }
 
 impl TrackResult {

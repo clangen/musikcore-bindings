@@ -65,8 +65,6 @@ pub struct Browser {
     spectrum: Spectrum,
     spectrum_at: Instant,
     player_at: Instant,
-    index_started: Instant,
-    was_indexing: bool,
     visualizer_active: bool,
     visualizer_at: Instant,
     eq_enabled: bool,
@@ -75,7 +73,6 @@ pub struct Browser {
     pending_play: Option<(u64, usize)>,
     sidebar_chosen: bool,
     artwork_texture: Option<egui::TextureId>,
-    logo: egui::TextureHandle,
     artwork_appeared: Instant,
     restore_categories: bool,
     #[cfg(feature = "ui-tests")]
@@ -137,8 +134,6 @@ impl Browser {
             spectrum: Spectrum::default(),
             spectrum_at: Instant::now(),
             player_at: Instant::now(),
-            index_started: Instant::now(),
-            was_indexing: false,
             visualizer_active: false,
             visualizer_at: Instant::now(),
             eq_enabled,
@@ -147,7 +142,6 @@ impl Browser {
             pending_play: None,
             sidebar_chosen: false,
             artwork_texture: None,
-            logo: crate::app_icon::texture(ctx),
             artwork_appeared: Instant::now(),
             restore_categories: false,
             #[cfg(feature = "ui-tests")]
@@ -316,79 +310,82 @@ impl Browser {
             ui.ctx().request_repaint_after(SEARCH_DELAY);
         }
     }
-    fn sidebar(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        ui.horizontal(|ui| {
-            let (rect, response) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-            ui.painter().rect_filled(rect, 7, Color32::from_rgb(69, 69, 33));
-            let indexing = self.catalog.index_state == ::musikcore::IndexerState::Indexing
-                || self.catalog.index_state == ::musikcore::IndexerState::Stopping;
-            if indexing != self.was_indexing {
-                self.index_started = Instant::now();
-                self.was_indexing = indexing;
-            }
-            let transition = if self.reduced_motion {
-                if indexing {
-                    1.0
-                } else {
-                    0.0
-                }
-            } else {
-                ui.ctx().animate_bool_with_time(Id::unique("index-logo"), indexing, 0.18)
-            };
-            if transition < 1.0 {
-                ui.painter().image(
-                    self.logo.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                    Color32::WHITE.gamma_multiply(1.0 - transition),
-                );
-            }
-            if transition > 0.0 {
-                let step = if self.reduced_motion {
-                    0
-                } else {
-                    (self.index_started.elapsed().as_millis() / 100 % 8) as usize
-                };
-                let frames = [0x0b_u8, 0x19, 0x39, 0x38, 0x34, 0x26, 0x27, 0x0f];
-                let dots = [
-                    (-3.0, -6.0),
-                    (-3.0, -2.0),
-                    (-3.0, 2.0),
-                    (3.0, -6.0),
-                    (3.0, -2.0),
-                    (3.0, 2.0),
-                    (-3.0, 6.0),
-                    (3.0, 6.0),
-                ];
-                for (i, (x, y)) in dots.into_iter().enumerate() {
-                    if frames[step] & (1 << i) != 0 {
-                        ui.painter().circle_filled(
-                            rect.center() + vec2(x, y),
-                            1.4,
-                            ACCENT.gamma_multiply(transition),
-                        );
-                    }
-                }
-                if !self.reduced_motion {
-                    ui.ctx().request_repaint_after(Duration::from_millis(100));
-                }
-            }
-            response.on_hover_text(if indexing {
-                format!("Indexing · {} processed", self.catalog.index_updates)
-            } else {
-                "musikcube".into()
-            });
-            ui.add_space(4.0);
-            ui.label(RichText::new("musikcube").color(TEXT).size(19.0).strong());
-        });
-        ui.add_space(8.0);
-        ui.label(RichText::new("Sources").color(MUTED));
+    fn top_bar(&mut self, ui: &mut Ui) {
         let remote_selected =
             self.catalog.using_remote || self.catalog.connecting || self.choosing_remote;
-        if let Some(remote) = widgets::source_switcher(ui, remote_selected, self.reduced_motion) {
-            self.source(remote);
-            ui.ctx().request_repaint();
+        let loading = self.catalog.remote_loading();
+        ui.horizontal_centered(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(170.0, 26.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(remote) =
+                        widgets::source_switcher(ui, remote_selected, self.reduced_motion)
+                    {
+                        self.source(remote);
+                    }
+                },
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icon_button_size(ui, Icon::Settings, "Settings", false, false, vec2(28.0, 26.0))
+                    .clicked()
+                {
+                    let result = self.dialogs.settings(self.catalog.core());
+                    self.catalog.action(result);
+                }
+                if icon_button_size(
+                    ui,
+                    Icon::Equalizer,
+                    "Equalizer",
+                    self.eq_enabled,
+                    false,
+                    vec2(28.0, 26.0),
+                )
+                .clicked()
+                {
+                    let result = self.dialogs.equalizer(self.catalog.core());
+                    self.catalog.action(result);
+                }
+                if icon_button_size(
+                    ui,
+                    Icon::Monitor,
+                    "Visualizers",
+                    self.visualizer_active,
+                    false,
+                    vec2(28.0, 26.0),
+                )
+                .clicked()
+                {
+                    let result = self.dialogs.visualizers(self.catalog.core());
+                    self.catalog.action(result);
+                }
+                if !loading
+                    && !self.catalog.using_remote
+                    && icon_button_size(
+                        ui,
+                        Icon::Folder,
+                        "Music folders",
+                        false,
+                        false,
+                        vec2(28.0, 26.0),
+                    )
+                    .clicked()
+                {
+                    self.dialogs.folders();
+                }
+            });
+        });
+    }
+    fn sidebar(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        ui.label(RichText::new("Sources").color(MUTED));
+        if matches!(
+            self.catalog.index_state,
+            ::musikcore::IndexerState::Indexing | ::musikcore::IndexerState::Stopping
+        ) {
+            ui.label(
+                RichText::new(format!("Indexing · {}", self.catalog.index_updates)).color(MUTED),
+            );
         }
         let loading = self.catalog.remote_loading();
         let mut source = self.catalog.browse.source.clone();
@@ -465,12 +462,7 @@ impl Browser {
                 }
             });
         });
-        let bottom = ui.max_rect().bottom();
-        let tools = Rect::from_min_max(
-            pos2(ui.min_rect().left(), bottom - 36.0),
-            pos2(ui.max_rect().right(), bottom),
-        );
-        let playlist_height = (tools.top() - ui.cursor().top() - 12.0).max(20.0);
+        let playlist_height = ui.available_height().max(20.0);
         let playlists = if loading {
             Vec::new()
         } else {
@@ -570,63 +562,6 @@ impl Browser {
                         };
                         self.catalog.action(result);
                     }
-                }
-            },
-        );
-        ui.scope_builder(
-            UiBuilder::new().max_rect(tools).layout(Layout::left_to_right(Align::Center)),
-            |ui| {
-                let count = if self.catalog.using_remote || loading {
-                    3.0
-                } else {
-                    4.0
-                };
-                let width = ((tools.width() - (count - 1.0) * 4.0) / count).max(24.0);
-                if !loading
-                    && !self.catalog.using_remote
-                    && icon_button_size(
-                        ui,
-                        Icon::Folder,
-                        "Music folders",
-                        false,
-                        false,
-                        vec2(width, 36.0),
-                    )
-                    .clicked()
-                {
-                    self.dialogs.folders();
-                }
-                if icon_button_size(
-                    ui,
-                    Icon::Monitor,
-                    "Visualizers",
-                    self.visualizer_active,
-                    false,
-                    vec2(width, 36.0),
-                )
-                .clicked()
-                {
-                    let result = self.dialogs.visualizers(self.catalog.core());
-                    self.catalog.action(result);
-                }
-                if icon_button_size(
-                    ui,
-                    Icon::Equalizer,
-                    "Equalizer",
-                    self.eq_enabled,
-                    false,
-                    vec2(width, 36.0),
-                )
-                .clicked()
-                {
-                    let result = self.dialogs.equalizer(self.catalog.core());
-                    self.catalog.action(result);
-                }
-                if icon_button_size(ui, Icon::Settings, "Settings", false, false, vec2(width, 36.0))
-                    .clicked()
-                {
-                    let result = self.dialogs.settings(self.catalog.core());
-                    self.catalog.action(result);
                 }
             },
         );
@@ -1649,6 +1584,9 @@ impl Browser {
         {
             let rows = self.selected.rows.iter().copied().collect::<Vec<_>>();
             let result = self.catalog.remove_rows(&rows);
+            if result.is_ok() {
+                self.selected.clear();
+            }
             self.catalog.action(result);
         }
         if let Some((row, id)) = play {
@@ -2007,6 +1945,10 @@ impl Browser {
             .exact_size(crate::geometry::TRANSPORT_HEIGHT)
             .frame(Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(14, 6)))
             .show(ui, |ui| self.transport(ui));
+        egui::Panel::top("library-tabs")
+            .exact_size(38.0)
+            .frame(Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(6, 6)))
+            .show(ui, |ui| self.top_bar(ui));
         let narrow = available.width() < 820.0;
         if !self.sidebar_chosen {
             self.sidebar_width = if narrow {

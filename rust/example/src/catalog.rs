@@ -52,12 +52,6 @@ enum Kind {
     Connect,
     CoverId(u64),
     Thumbnail(i64, u64),
-    VerifyEdit {
-        playlist: i64,
-        expected: Vec<i64>,
-        updated: Vec<i64>,
-        message: String,
-    },
 }
 enum Payload {
     Tracks(Tracks),
@@ -1151,26 +1145,6 @@ impl Catalog {
                                 );
                             }
                         }
-                        (
-                            Kind::VerifyEdit {
-                                playlist,
-                                expected,
-                                updated,
-                                message,
-                            },
-                            Payload::Tracks(tracks),
-                        ) => {
-                            if !tracks.ids().eq(expected.iter().copied()) {
-                                self.report(
-                                    "The playlist changed. Try the action again.",
-                                    true,
-                                    false,
-                                );
-                                self.refresh()?;
-                            } else {
-                                self.replace_playlist_tracks(playlist, &updated, &message)?;
-                            }
-                        }
                         _ => {}
                     }
                 }
@@ -1384,11 +1358,16 @@ impl Catalog {
                 Ok(())
             }
             View::Playlist(id) => {
-                let mut ids = self.window.ids.clone();
-                for row in rows.iter().rev() {
-                    ids.remove(*row);
+                if self.writing() {
+                    return Err("Wait for the current playlist edit to finish.".into());
                 }
-                self.edit_playlist(id, ids, "Tracks removed.")
+                let playlist = self.playlist_id(id)?;
+                self.request(
+                    Kind::Write("Tracks removed.".into()),
+                    |c, done| c.library().remove_playlist_rows(c.core(), &playlist, rows, done),
+                    |_| Payload::Written,
+                )?;
+                Ok(())
             }
             _ => Ok(()),
         }
@@ -1408,7 +1387,19 @@ impl Catalog {
         let positions =
             model::move_rows(&mut ids, rows, insertion).ok_or("Invalid drop position")?;
         match self.browse.page {
-            View::Playlist(id) => self.edit_playlist(id, ids, "")?,
+            View::Playlist(id) => {
+                if self.writing() {
+                    return Err("Wait for the current playlist edit to finish.".into());
+                }
+                let playlist = self.playlist_id(id)?;
+                self.request(
+                    Kind::Write(String::new()),
+                    |c, done| {
+                        c.library().move_playlist_rows(c.core(), &playlist, rows, insertion, done)
+                    },
+                    |_| Payload::Written,
+                )?;
+            }
             View::Queue => {
                 let queue = self.queue()?;
                 self.validate_queue(&queue)?;
@@ -1444,10 +1435,7 @@ impl Catalog {
         self.reorder_rows(&[from], to + usize::from(to > from)).map(|_| ())
     }
     pub fn writing(&self) -> bool {
-        self.requests
-            .active
-            .values()
-            .any(|(_, kind)| matches!(kind, Kind::Write(_) | Kind::VerifyEdit { .. }))
+        self.requests.active.values().any(|(_, kind)| matches!(kind, Kind::Write(_)))
     }
     pub fn playlist_name(&self, id: i64) -> String {
         self.browse
@@ -1471,24 +1459,6 @@ impl Catalog {
             .collect()
     }
 
-    fn edit_playlist(&mut self, playlist: i64, updated: Vec<i64>, message: &str) -> Result<()> {
-        if self.writing() {
-            return Err("Wait for the current playlist edit to finish.".into());
-        }
-        let kind = Kind::VerifyEdit {
-            playlist,
-            expected: self.window.ids.clone(),
-            updated,
-            message: message.into(),
-        };
-        let playlist = self.playlist_id(playlist)?;
-        self.request(
-            kind,
-            |c, done| c.library().playlist(c.core(), &playlist, done),
-            Payload::Tracks,
-        )?;
-        Ok(())
-    }
     pub fn create_playlist(&mut self, name: &str, ids: &[i64], message: &str) -> Result<()> {
         if self.writing() {
             return Err("Wait for the current playlist edit to finish.".into());
@@ -1503,19 +1473,6 @@ impl Catalog {
                     c.library().create_playlist(c.core(), name, &tracks, done)
                 }
             },
-            |_| Payload::Written,
-        )?;
-        Ok(())
-    }
-    fn replace_playlist_tracks(&mut self, playlist: i64, ids: &[i64], message: &str) -> Result<()> {
-        if self.writing() {
-            return Err("Wait for the current playlist edit to finish.".into());
-        }
-        let playlist = self.playlist_id(playlist)?;
-        let tracks = self.track_ids_for_edit(ids)?;
-        self.request(
-            Kind::Write(message.into()),
-            |c, done| c.library().replace_playlist_tracks(c.core(), &playlist, &tracks, done),
             |_| Payload::Written,
         )?;
         Ok(())

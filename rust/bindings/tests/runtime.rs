@@ -482,6 +482,16 @@ fn exercise(profile: &Path) {
     })
     .unwrap();
     receive(&context, |done| {
+        library.move_playlist_rows(&context, &playlist, &[0, 2], 3, done)
+    })
+    .unwrap();
+    receive(&context, |done| library.remove_playlist_rows(&context, &playlist, &[0, 2], done))
+        .unwrap();
+    assert_eq!(
+        receive(&context, |done| library.playlist(&context, &playlist, done)).unwrap().len(),
+        1
+    );
+    receive(&context, |done| {
         library.replace_playlist_tracks(&context, &playlist, std::slice::from_ref(&track_id), done)
     })
     .unwrap();
@@ -689,7 +699,7 @@ fn source_scopes(context: &Context, library: &Library) {
     let sources = receive(context, |done| library.sources(context, done)).unwrap();
     let files = sources.iter().find(|source| source.id.as_raw() == 0).unwrap();
     let empty = sources.iter().find(|source| source.id.as_raw() == 7).unwrap();
-    assert_eq!(files.label, "Music files");
+    assert_eq!(files.label, "All sources");
     assert_eq!(library.scope().unwrap(), LibraryScope::default());
 
     let stale = Rc::new(RefCell::new(None));
