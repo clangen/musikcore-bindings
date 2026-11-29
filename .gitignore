@@ -7,3 +7,7 @@
 
 # Cargo output when a caller overrides the workspace target directory
 **/target/
+
+# Shared staged SDK and sample applications
+/bin/
+/build/

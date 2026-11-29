@@ -13,7 +13,7 @@ else if (args.length) {
 
 try {
     run(process.execPath, [join(root, 'rust/script/build.js'), ...(sdk ? ['--sdk', sdk] : [])], root);
-    sdk ||= join(root, 'rust/sdk');
+    sdk ||= join(root, 'build/sdk');
     for (const binding of ['dotnet', 'cpp']) {
         run(process.execPath, [join(root, binding, 'script/build.js'), '--sdk', sdk], root);
     }

@@ -14,9 +14,9 @@ libclang, and a WTL checkout at `cpp/wtl/build-deps/wtl` (or `WTL_ROOT`).
 To use an existing installed SDK, run `node build.js --sdk C:/path/to/sdk` or
 set `MUSIKCORE_SDK`. Each language can also be built separately with
 `node rust/script/build.js`, `node dotnet/script/build.js`, or
-`node cpp/script/build.js`. The .NET and C++ scripts use `rust/sdk` by default;
+`node cpp/script/build.js`. The .NET and C++ scripts use `build/sdk` by default;
 pass `--sdk <path>` or set `MUSIKCORE_SDK` to choose another SDK. The Rust
-script builds the sibling core when no SDK is specified.
+script builds the sibling core when no SDK is specified. On Windows, the shared `bin/` directory contains `musikcube-rust.exe`, `musikcube-wtl.exe`, `musikcube-winui.exe`, and their runtime files.
 
 ```text
 rust/
