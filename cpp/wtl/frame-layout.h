@@ -28,6 +28,7 @@ public:
     void Arrange(CWindow frame, const FrameControls& controls, CategoryBrowser& categories, TrackList& trackList,
         PlaybackPanel& transport, bool browseVisible, bool showGenres, bool hasCover);
     void PrepareDocking(CWindow frame, bool showGenres, bool browseVisible);
+    void ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenres, bool browseVisible) const;
     void ArrangeDocked(CWindow frame, const FrameControls& controls, CategoryBrowser& categories, TrackList& trackList,
         PlaybackPanel& transport, bool browseVisible, bool showGenres, bool hasCover);
     DockTree tree;

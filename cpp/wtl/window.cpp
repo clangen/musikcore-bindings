@@ -157,6 +157,7 @@ public:
         NOTIFY_HANDLER(Albums, LVN_ODCACHEHINT, OnCategoryCacheHint)
         NOTIFY_HANDLER(Genres, LVN_ODCACHEHINT, OnCategoryCacheHint)
         NOTIFY_HANDLER(Tracks, LVN_ODCACHEHINT, OnCacheHint)
+        NOTIFY_HANDLER(Tracks, NM_CLICK, OnTrackClick)
         NOTIFY_HANDLER(Tracks, NM_DBLCLK, OnActivate)
         NOTIFY_HANDLER(Artists, LVN_ODSTATECHANGED, OnCategoryChanged)
         NOTIFY_HANDLER(Genres, LVN_ODSTATECHANGED, OnCategoryChanged)
@@ -288,7 +289,7 @@ public:
         trackList.control.SetExtendedListViewStyle(
             LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP | LVS_EX_HEADERDRAGDROP);
         trackList.InsertColumns();
-        int columnOrder[] = { 0, 1, 2, 3, 5, 4, 6 };
+        int columnOrder[] = { 0, 1, 3, 2, 4, 6, 5 };
         trackList.control.SetColumnOrderArray(7, columnOrder);
         transport.previous.Create(m_hWnd, CWindow::rcDefault, L"Prev", toolbarStyle, 0, Previous);
         transport.playPause.Create(m_hWnd, CWindow::rcDefault, L"Play", toolbarStyle, 0, PlayPause);
@@ -1156,9 +1157,42 @@ public:
         if (!floating[index]) {
             return;
         }
+        const SIZE originalSize = this->DockPaneSize(index);
         UnhostPane(index);
-        frameLayout.tree.Move(PaneItem(index), DockItem::Tracks, index == 5 ? DockEdge::Bottom : DockEdge::Left);
+        frameLayout.tree.Move(PaneItem(index), DockItem::Tracks,
+            index == 5 ? DockEdge::Bottom : DockEdge::Left, originalSize);
         CommitDocking();
+    }
+
+    RECT DockPaneBounds(int index) {
+        RECT bounds {};
+        for (HWND child : this->PaneChildren(index)) {
+            if (!child || !::IsWindowVisible(child)) {
+                continue;
+            }
+            RECT r {};
+            ::GetWindowRect(child, &r);
+            UnionRect(&bounds, &bounds, &r);
+        }
+        return bounds;
+    }
+
+    SIZE DockPaneSize(int index) {
+        if (!this->floating[index] && this->frameLayout.flexible) {
+            const RECT bounds = this->frameLayout.tree.Bounds(PaneItem(index));
+            if (!IsRectEmpty(&bounds)) {
+                return { bounds.right - bounds.left, bounds.bottom - bounds.top };
+            }
+        }
+        RECT bounds = this->DockPaneBounds(index);
+        if (const auto& pane = this->floating[index]) {
+            ::GetClientRect(pane->window, &bounds);
+            if (pane->heading) {
+                bounds.bottom = std::max(bounds.top, bounds.bottom - this->Scale(20));
+            }
+        }
+        return { this->frameLayout.Logical(m_hWnd, bounds.right - bounds.left),
+            this->frameLayout.Logical(m_hWnd, bounds.bottom - bounds.top) };
     }
 
     void FloatPane(int index, POINT point) {
@@ -1166,19 +1200,8 @@ public:
             return;
         }
         auto children = PaneChildren(index);
-        RECT bounds { LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN };
-        for (HWND child : children) {
-            if (!child || !::IsWindowVisible(child)) {
-                continue;
-            }
-            RECT r {};
-            ::GetWindowRect(child, &r);
-            bounds.left = std::min(bounds.left, r.left);
-            bounds.top = std::min(bounds.top, r.top);
-            bounds.right = std::max(bounds.right, r.right);
-            bounds.bottom = std::max(bounds.bottom, r.bottom);
-        }
-        if (bounds.left == LONG_MAX) {
+        const RECT bounds = this->DockPaneBounds(index);
+        if (IsRectEmpty(&bounds)) {
             return;
         }
         auto pane = std::make_unique<FloatingPane>();
@@ -1247,12 +1270,13 @@ public:
         BOOL handled = FALSE;
         OnLostCapture(0, 0, 0, handled);
         if (index < floating.size() && floating[index] && edge && (target || root)) {
+            const SIZE originalSize = this->DockPaneSize(static_cast<int>(index));
             UnhostPane(static_cast<int>(index));
             if (root) {
-                frameLayout.tree.MoveToRoot(PaneItem(static_cast<int>(index)), *edge);
+                frameLayout.tree.MoveToRoot(PaneItem(static_cast<int>(index)), *edge, originalSize);
             }
             else {
-                frameLayout.tree.Move(PaneItem(static_cast<int>(index)), *target, *edge);
+                frameLayout.tree.Move(PaneItem(static_cast<int>(index)), *target, *edge, originalSize);
             }
             CommitDocking();
         }
@@ -1278,15 +1302,15 @@ public:
             bool root = dockRootHover;
             ReleaseCapture();
             if (edge && (target || root)) {
+                const SIZE originalSize = this->DockPaneSize(from);
                 UnhostPane(from);
-                const DockItem items[] { DockItem::Genres, DockItem::Artists, DockItem::Albums, DockItem::Equalizer,
-                    DockItem::Sources, DockItem::Playback };
+                const auto item = PaneItem(from);
                 frameLayout.flexible = true;
                 if (root) {
-                    frameLayout.tree.MoveToRoot(items[from], *edge);
+                    frameLayout.tree.MoveToRoot(item, *edge, originalSize);
                 }
                 else {
-                    frameLayout.tree.Move(items[from], *target, *edge);
+                    frameLayout.tree.Move(item, *target, *edge, originalSize);
                 }
                 CommitDocking();
             }
@@ -1309,7 +1333,8 @@ public:
                     frameLayout.sourcesRight = *target;
                     if (frameLayout.flexible) {
                         frameLayout.tree.Move(
-                            DockItem::Sources, DockItem::Tracks, *target ? DockEdge::Right : DockEdge::Left);
+                            DockItem::Sources, DockItem::Tracks, *target ? DockEdge::Right : DockEdge::Left,
+                            this->DockPaneSize(4));
                     }
                 }
                 else {
@@ -2359,23 +2384,33 @@ public:
             }
         }
         if (edge) {
-            int x = Scale(target.left), y = Scale(target.top);
-            int w = Scale(target.right - target.left), h = Scale(target.bottom - target.top);
-            int thickness = Scale(4);
-            if (*edge == DockEdge::Left || *edge == DockEdge::Right) {
-                int split = root ? (*edge == DockEdge::Left ? w * 3 / 10 : w * 7 / 10) : w / 2;
-                dividerGuide.SetWindowPos(
-                    HWND_TOP, x + split - thickness / 2, y, thickness, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            }
-            else {
-                int split = root ? (*edge == DockEdge::Top ? h * 3 / 10 : h * 7 / 10) : h / 2;
-                dividerGuide.SetWindowPos(
-                    HWND_TOP, x, y + split - thickness / 2, w, thickness, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            }
+            this->PreviewDockSplit(*edge, root);
         }
         else {
             dividerGuide.ShowWindow(SW_HIDE);
         }
+    }
+
+    void PreviewDockSplit(DockEdge edge, bool root) {
+        DockTree preview;
+        const auto item = PaneItem(this->categoryDrag);
+        const auto size = this->DockPaneSize(this->categoryDrag);
+        if (!preview.Deserialize(this->frameLayout.tree.Serialize()) ||
+            !(root ? preview.MoveToRoot(item, edge, size) : preview.Move(item, *this->dockItemHover, edge, size))) {
+            this->dividerGuide.ShowWindow(SW_HIDE);
+            return;
+        }
+        this->frameLayout.ArrangeDockTree(preview, m_hWnd, this->showGenres, this->BrowseVisible());
+        const RECT bounds = preview.Bounds(item);
+        const int thickness = this->Scale(4);
+        const bool horizontal = edge == DockEdge::Left || edge == DockEdge::Right;
+        const int x = this->Scale(edge == DockEdge::Left ? bounds.right : bounds.left) -
+            (edge == DockEdge::Right ? thickness : 0);
+        const int y = this->Scale(edge == DockEdge::Top ? bounds.bottom : bounds.top) -
+            (edge == DockEdge::Bottom ? thickness : 0);
+        const int width = horizontal ? thickness : this->Scale(bounds.right) - this->Scale(bounds.left);
+        const int height = horizontal ? this->Scale(bounds.bottom) - this->Scale(bounds.top) : thickness;
+        this->dividerGuide.SetWindowPos(HWND_TOP, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
     int CategoryTarget(POINT point) {
@@ -3495,6 +3530,19 @@ public:
                 cell.bottom = line.bottom;
                 cell.left += 4;
                 cell.right -= 3;
+                if (hdr->idFrom == Tracks && column == RatingColumn && this->trackList.window) {
+                    if (auto track = this->trackList.DisplayRow(row)) {
+                        const auto rating = track->Rating().value_or(0);
+                        const int width = this->RatingSlotPixels(cell.right - cell.left);
+                        for (int star = 0; star < 5 && width > 0; ++star) {
+                            RECT slot { cell.left, cell.top, cell.left + width, cell.bottom };
+                            DrawTextW(dc, star < rating ? L"\u2605" : L"\u00b7", 1, &slot,
+                                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                            cell.left += width;
+                        }
+                        continue;
+                    }
+                }
                 wchar_t label[1024] {};
                 if (hdr->idFrom == Tracks) {
                     list.GetItemText(row, column, label, 1024);
@@ -3605,7 +3653,65 @@ public:
         return 0;
     }
 
-    LRESULT OnActivate(int, LPNMHDR, BOOL&) {
+    static constexpr int RatingColumn = 6;
+    static constexpr int RatingSlotWidth = 14;
+
+    int RatingSlotPixels(int available) const {
+        return std::clamp(available / 5, 0, this->Scale(RatingSlotWidth));
+    }
+
+    LRESULT OnTrackClick(int, LPNMHDR header, BOOL&) {
+        const auto& click = *reinterpret_cast<NMITEMACTIVATE*>(header);
+        if (click.iItem < 0 || click.iSubItem != RatingColumn || !this->trackList.window) {
+            return 0;
+        }
+        const auto row = this->trackList.DisplayRow(click.iItem);
+        if (!row) {
+            return 0;
+        }
+        auto columnHeader = this->trackList.control.GetHeader();
+        RECT cell {};
+        if (!columnHeader.GetItemRect(RatingColumn, &cell)) {
+            return 0;
+        }
+        ::MapWindowPoints(columnHeader, this->trackList.control, reinterpret_cast<POINT*>(&cell), 2);
+        const int width = this->RatingSlotPixels(cell.right - cell.left - 7);
+        const int offset = click.ptAction.x - cell.left - 4;
+        if (offset < 0 || offset >= width * 5) {
+            return 0;
+        }
+        const uint32_t slot = offset / width + 1;
+        const uint32_t rating = row->Rating().value_or(0) == slot ? 0 : slot;
+        try {
+            auto track = this->trackList.window->Result().Track(this->trackList.SourceRow(click.iItem));
+            api::SetTrackRating(*this->musikcore, track, rating, [this](mc_result result, std::string_view) {
+                if (this->closing) {
+                    return;
+                }
+                if (result != MC_OK) {
+                    this->Report(result);
+                }
+                else if (this->showQueue) {
+                    this->RefreshQueue(true);
+                }
+                else if (this->selectedPlaylist) {
+                    this->OpenSelectedPlaylist();
+                }
+                else {
+                    this->Refresh();
+                }
+            });
+        }
+        catch (const api::Error& error) {
+            this->Report(error.Result());
+        }
+        return 0;
+    }
+
+    LRESULT OnActivate(int, LPNMHDR header, BOOL&) {
+        if (reinterpret_cast<NMITEMACTIVATE*>(header)->iSubItem == RatingColumn) {
+            return 0;
+        }
         PlaySelection();
         return 0;
     }
@@ -3973,11 +4079,11 @@ private:
         }
     }
 
-    void RefreshQueue() {
+    void RefreshQueue(bool reloadMetadata = false) {
         try {
             auto queue = playback->Queue();
             if (queue) {
-                if (visibleQueue && trackList.window && visibleQueue->SameRows(*queue)) {
+                if (!reloadMetadata && visibleQueue && trackList.window && visibleQueue->SameRows(*queue)) {
                     visibleQueue = std::move(queue);
                     return;
                 }

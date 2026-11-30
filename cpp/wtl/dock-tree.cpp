@@ -64,6 +64,15 @@ void DockTree::ArrangeNode(Node& node, RECT bounds, bool showGenres, bool browse
     const int gap = 4;
     int extent = node.horizontal ? bounds.right - bounds.left : bounds.bottom - bounds.top;
     int available = std::max(0, extent - gap);
+    if (node.dropSize && available > 0) {
+        // Resolve the size after removing the old pane, when the target's final bounds are known.
+        const auto drop = *node.dropSize;
+        const int desired = std::min(drop.extent, available);
+        const int firstExtent = drop.first ? desired : available - desired;
+        const auto ratio = (10000LL * firstExtent + available - 1) / available;
+        node.ratio = static_cast<int>(std::clamp(ratio, 1000LL, 9000LL));
+        node.dropSize.reset();
+    }
     int position = available * node.ratio / 10000;
     if (node.horizontal) {
         first.right = first.left + position;
@@ -135,25 +144,36 @@ std::unique_ptr<DockTree::Node> DockTree::Take(std::unique_ptr<Node>& node, Dock
     return result;
 }
 
-bool DockTree::Insert(std::unique_ptr<Node>& node, DockItem target, DockEdge edge, std::unique_ptr<Node>& leaf) {
+std::unique_ptr<DockTree::Node> DockTree::SplitForDrop(DockEdge edge, SIZE originalSize, int defaultShare,
+    std::unique_ptr<Node> leaf, std::unique_ptr<Node> target) {
+    const bool horizontal = edge == DockEdge::Left || edge == DockEdge::Right;
+    const bool before = edge == DockEdge::Left || edge == DockEdge::Top;
+    const int extent = horizontal ? originalSize.cx : originalSize.cy;
+    auto split = before ? Split(horizontal, defaultShare, std::move(leaf), std::move(target))
+                        : Split(horizontal, 10000 - defaultShare, std::move(target), std::move(leaf));
+    if (extent > 0) {
+        split->dropSize = DropSize { extent, before };
+    }
+    return split;
+}
+
+bool DockTree::Insert(std::unique_ptr<Node>& node, DockItem target, DockEdge edge, SIZE originalSize,
+    std::unique_ptr<Node>& leaf) {
     if (!node) {
         return false;
     }
     if (node->split) {
-        return Insert(node->first, target, edge, leaf) || Insert(node->second, target, edge, leaf);
+        return Insert(node->first, target, edge, originalSize, leaf) ||
+            Insert(node->second, target, edge, originalSize, leaf);
     }
     if (node->item != target) {
         return false;
     }
-    bool horizontal = edge == DockEdge::Left || edge == DockEdge::Right;
-    bool before = edge == DockEdge::Left || edge == DockEdge::Top;
-    auto prior = std::move(node);
-    node = before ? Split(horizontal, 5000, std::move(leaf), std::move(prior))
-                  : Split(horizontal, 5000, std::move(prior), std::move(leaf));
+    node = SplitForDrop(edge, originalSize, 5000, std::move(leaf), std::move(node));
     return true;
 }
 
-bool DockTree::Move(DockItem item, DockItem target, DockEdge edge) {
+bool DockTree::Move(DockItem item, DockItem target, DockEdge edge, SIZE originalSize) {
     if (item == target || !Contains(target)) {
         return false;
     }
@@ -161,10 +181,10 @@ bool DockTree::Move(DockItem item, DockItem target, DockEdge edge) {
     if (!leaf) {
         leaf = Leaf(item);
     }
-    return Insert(root, target, edge, leaf);
+    return Insert(root, target, edge, originalSize, leaf);
 }
 
-bool DockTree::MoveToRoot(DockItem item, DockEdge edge) {
+bool DockTree::MoveToRoot(DockItem item, DockEdge edge, SIZE originalSize) {
     if (item == DockItem::Tracks) {
         return false;
     }
@@ -172,10 +192,7 @@ bool DockTree::MoveToRoot(DockItem item, DockEdge edge) {
     if (!leaf) {
         leaf = Leaf(item);
     }
-    bool horizontal = edge == DockEdge::Left || edge == DockEdge::Right;
-    bool before = edge == DockEdge::Left || edge == DockEdge::Top;
-    root = before ? Split(horizontal, 3000, std::move(leaf), std::move(root))
-                  : Split(horizontal, 7000, std::move(root), std::move(leaf));
+    root = SplitForDrop(edge, originalSize, 3000, std::move(leaf), std::move(root));
     return true;
 }
 

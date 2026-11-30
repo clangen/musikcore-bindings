@@ -177,13 +177,17 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
 }
 
 void FrameLayout::PrepareDocking(CWindow frame, bool showGenres, bool browseVisible) {
+    this->ArrangeDockTree(this->tree, frame, showGenres, browseVisible);
+}
+
+void FrameLayout::ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenres, bool browseVisible) const {
     RECT client {};
     frame.GetClientRect(&client);
     int width = Logical(frame, client.right);
     int height = Logical(frame, client.bottom);
-    bool dockedPlayback = playbackFloating || tree.Contains(DockItem::Playback);
-    tree.Arrange({ 4, ToolbarHeight + (dockedPlayback || !playbackTop ? 3L : 65L), std::max(4, width - 4),
-                     std::max(3, height - (dockedPlayback || playbackTop ? 3 : 65)) },
+    bool dockedPlayback = this->playbackFloating || layout.Contains(DockItem::Playback);
+    layout.Arrange({ 4, ToolbarHeight + (dockedPlayback || !this->playbackTop ? 3L : 65L), std::max(4, width - 4),
+                     std::max(3, height - (dockedPlayback || this->playbackTop ? 3 : 65)) },
         showGenres, browseVisible);
 }
 

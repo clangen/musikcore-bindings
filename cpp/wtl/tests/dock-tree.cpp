@@ -38,4 +38,23 @@ int main() {
     assert(restored.Deserialize(restored.Serialize()));
     assert(!restored.Contains(DockItem::Artists));
     assert(restored.Move(DockItem::Artists, DockItem::Tracks, DockEdge::Top));
+
+    DockTree sized;
+    const RECT bounds { 0, 0, 1000, 700 };
+    sized.Arrange(bounds, true, true);
+    const RECT original = sized.Bounds(DockItem::Sources);
+    const SIZE originalSize { original.right - original.left, original.bottom - original.top };
+    assert(sized.Move(DockItem::Sources, DockItem::Tracks, DockEdge::Right, originalSize));
+    sized.Arrange(bounds, true, true);
+    const RECT moved = sized.Bounds(DockItem::Sources);
+    assert(moved.right - moved.left == originalSize.cx);
+
+    assert(sized.MoveToRoot(DockItem::Equalizer, DockEdge::Bottom, { 450, 120 }));
+    sized.Arrange(bounds, true, true);
+    const RECT docked = sized.Bounds(DockItem::Equalizer);
+    assert(docked.bottom - docked.top == 120);
+    assert(sized.Deserialize(sized.Serialize()));
+    sized.Arrange(bounds, true, true);
+    const RECT reloaded = sized.Bounds(DockItem::Equalizer);
+    assert(EqualRect(&docked, &reloaded));
 }

@@ -17,8 +17,8 @@ public:
     RECT Bounds(DockItem item) const;
     RECT RootBounds() const;
     std::optional<DockItem> Hit(POINT point) const;
-    bool Move(DockItem item, DockItem target, DockEdge edge);
-    bool MoveToRoot(DockItem item, DockEdge edge);
+    bool Move(DockItem item, DockItem target, DockEdge edge, SIZE originalSize = {});
+    bool MoveToRoot(DockItem item, DockEdge edge, SIZE originalSize = {});
     bool Contains(DockItem item) const;
     bool Remove(DockItem item);
     bool ResizeAt(POINT point, POINT delta);
@@ -27,10 +27,15 @@ public:
     bool Deserialize(const std::wstring& text);
 
 private:
+    struct DropSize {
+        int extent;
+        bool first;
+    };
     struct Node {
         DockItem item = DockItem::Tracks;
         bool split = false, horizontal = true;
         int ratio = 5000;
+        std::optional<DropSize> dropSize;
         RECT bounds {};
         std::unique_ptr<Node> first, second;
     };
@@ -42,7 +47,10 @@ private:
     static Node* Find(Node* node, DockItem item);
     static const Node* Find(const Node* node, DockItem item);
     static std::unique_ptr<Node> Take(std::unique_ptr<Node>& node, DockItem item);
-    static bool Insert(std::unique_ptr<Node>& node, DockItem target, DockEdge edge, std::unique_ptr<Node>& leaf);
+    static std::unique_ptr<Node> SplitForDrop(DockEdge edge, SIZE originalSize, int defaultShare,
+        std::unique_ptr<Node> leaf, std::unique_ptr<Node> target);
+    static bool Insert(std::unique_ptr<Node>& node, DockItem target, DockEdge edge, SIZE originalSize,
+        std::unique_ptr<Node>& leaf);
     static bool Resize(Node& node, POINT point, POINT delta);
     static void Write(const Node& node, std::wstring& output);
     static std::unique_ptr<Node> Read(const std::wstring& text, size_t& offset, std::array<bool, 7>& seen, int depth);
