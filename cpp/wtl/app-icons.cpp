@@ -17,7 +17,7 @@ namespace {
 
     struct IconCache {
         std::filesystem::path directory = IconDirectory();
-        std::map<std::tuple<std::wstring, int, int>, HICON> handles;
+        std::map<std::tuple<std::wstring, int, std::wstring>, HICON> handles;
 
         ~IconCache() {
             for (const auto& entry : this->handles) {
@@ -29,20 +29,23 @@ namespace {
     };
 }
 
-HICON AppIcon(const wchar_t* name, int size) {
+HICON AppIcon(const wchar_t* name, int size, bool selectedTab) {
     static IconCache cache;
     if (size <= 0 || cache.directory.empty()) {
         return nullptr;
     }
-    const bool dark = Theme::IsDark();
-    const int variant = !dark ? 0 : Theme::GetMode() == Theme::Mode::GruvboxDarkMedium ? 2 : 1;
-    auto [entry, inserted] = cache.handles.try_emplace(std::make_tuple(std::wstring(name), size, variant), nullptr);
+    const auto& palette = Theme::Current();
+    const std::wstring suffix = selectedTab ? palette.selectedTabIconSuffix : palette.iconSuffix;
+    auto [entry, inserted] = cache.handles.try_emplace(std::make_tuple(std::wstring(name), size, suffix), nullptr);
     if (inserted) {
-        auto filename = std::get<0>(entry->first) +
-            (variant == 2 ? L"-gruvbox.ico" : variant == 1 ? L"-dark.ico" : L".ico");
+        auto filename = std::get<0>(entry->first) + suffix + L".ico";
         auto path = cache.directory / filename;
         HICON icon = static_cast<HICON>(LoadImageW(nullptr, path.c_str(), IMAGE_ICON, size, size, LR_LOADFROMFILE));
-        if (!icon && dark) {
+        if (!icon && suffix != palette.iconSuffix) {
+            path = cache.directory / (std::get<0>(entry->first) + palette.iconSuffix + L".ico");
+            icon = static_cast<HICON>(LoadImageW(nullptr, path.c_str(), IMAGE_ICON, size, size, LR_LOADFROMFILE));
+        }
+        if (!icon && !suffix.empty()) {
             path = cache.directory / (std::get<0>(entry->first) + L".ico");
             icon = static_cast<HICON>(LoadImageW(nullptr, path.c_str(), IMAGE_ICON, size, size, LR_LOADFROMFILE));
         }

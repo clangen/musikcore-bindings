@@ -12,6 +12,7 @@ class CategoryBrowser {
 public:
     bool Select(CategoryField field, int row);
     bool TypeFilter(CategoryField field, wchar_t character);
+    bool HasNameFilter(CategoryField field) const { return !this->State(field).nameFilter.empty(); }
     void ClearFilters();
     void ResolveFilter(CategoryField field, std::function<void()> complete);
     std::vector<musik::core::api::CategorySelection> EffectiveSelections(

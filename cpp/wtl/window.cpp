@@ -188,8 +188,6 @@ public:
             ListView_SetTextColor(list, palette.foreground);
         }
         if (libraryChoice.IsWindow()) {
-            const int iconSize = Scale(16);
-            this->libraryTabIcons = { AppIcon(L"computer", iconSize), AppIcon(L"network-server", iconSize) };
             this->transport.toolIcons.Refresh();
         }
         if (::IsWindow(equalizer)) {
@@ -455,8 +453,6 @@ public:
         categories.genres.SetFont(regularFont);
         categories.genreHeading.SetFont(regularFont);
         equalizerHeading.SetFont(regularFont);
-        const int iconSize = Scale(16);
-        this->libraryTabIcons = { AppIcon(L"computer", iconSize), AppIcon(L"network-server", iconSize) };
         TabCtrl_SetItemSize(libraryChoice, Scale(88), Scale(27));
         transport.toolIcons.Resize(Scale(16));
         sidebar.SetItemHeight(0, Scale(26));
@@ -505,6 +501,8 @@ public:
         int margin = Scale(3);
         libraryChoice.SetWindowPos(HWND_BOTTOM, 0, 0, client.right, topHeight, SWP_NOACTIVATE);
         int buttonWidth = Scale(23);
+        // Match the gutter's parity so the toolbar has equal space above and below.
+        buttonWidth += (TabPaneEdge() - buttonWidth) & 1;
         int buttonTop = (TabPaneEdge() - buttonWidth) / 2;
         folders.EnableWindow(!remote && !connecting);
         HWND tools[] { settingsButton, eqButton, folders };
@@ -1542,13 +1540,13 @@ public:
                     TabCtrl_GetItem(hwnd, i, &item);
                     UINT textFlags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
                     RECT textRect = rect;
-                    if (i < static_cast<int>(self.libraryTabIcons.size()) && self.libraryTabIcons[i]) {
+                    const int size = self.Scale(16);
+                    if (HICON icon = AppIcon(i == 0 ? L"computer" : L"network-server", size, active)) {
                         SIZE textSize {};
                         GetTextExtentPoint32W(dc, label, lstrlenW(label), &textSize);
-                        const int size = self.Scale(16);
                         const int gap = self.Scale(4);
                         const int x = (rect.left + rect.right - size - gap - textSize.cx) / 2;
-                        DrawIconEx(dc, x, (rect.top + rect.bottom - size) / 2, self.libraryTabIcons[i],
+                        DrawIconEx(dc, x, (rect.top + rect.bottom - size) / 2, icon,
                             size, size, 0, nullptr, DI_NORMAL);
                         textRect.left = x + size + gap;
                         textFlags = (textFlags & ~DT_CENTER) | DT_LEFT;
@@ -1610,8 +1608,12 @@ public:
             }
             HICON icon = (HICON) SendMessageW(item->hwndItem, BM_GETIMAGE, IMAGE_ICON, 0);
             int size = Scale(16);
-            DrawIconEx(item->hDC, (item->rcItem.right - size) / 2 + (pressed ? 1 : 0),
-                (item->rcItem.bottom - size) / 2 + (pressed ? 1 : 0), icon, size, size, 0, nullptr, DI_NORMAL);
+            const RECT& bounds = item->rcItem;
+            if (id == Folders || id == 2620 || id == 2621) {
+                size += (bounds.right - bounds.left - size) & 1;
+            }
+            DrawIconEx(item->hDC, (bounds.left + bounds.right - size) / 2 + (pressed ? 1 : 0),
+                (bounds.top + bounds.bottom - size) / 2 + (pressed ? 1 : 0), icon, size, size, 0, nullptr, DI_NORMAL);
             if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT)) {
                 SetDCBrushColor(item->hDC, palette.accent);
                 FrameRect(item->hDC, &item->rcItem, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
@@ -2423,10 +2425,14 @@ public:
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
             PaintBuffered(output, bounds, [&](HDC dc) {
-                SetDCBrushColor(dc, Theme::Current().heading);
+                const auto& palette = Theme::Current();
+                const bool categoryHeading = category < 3;
+                SetDCBrushColor(dc, categoryHeading ? palette.categoryHeading : palette.heading);
                 FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
                 SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, Theme::Current().headingText);
+                const bool filtered = categoryHeading &&
+                    self.categories.HasNameFilter(static_cast<CategoryField>(category));
+                SetTextColor(dc, filtered ? palette.categoryFilterText : palette.headingText);
                 SelectObject(dc, (HFONT)::SendMessageW(hwnd, WM_GETFONT, 0, 0));
                 wchar_t title[80] {};
                 ::GetWindowTextW(hwnd, title, 80);
@@ -4147,7 +4153,6 @@ private:
     std::vector<std::pair<int32_t, std::wstring>> sourceEntries;
     std::vector<SidebarRow> sidebarRows;
     CButton settingsButton, eqButton, visualsButton;
-    std::array<HICON, 2> libraryTabIcons {};
     std::vector<std::string> availableLocales;
     CTabCtrl libraryChoice;
     bool connecting = false;

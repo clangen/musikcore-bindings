@@ -21,9 +21,7 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
     FillRect(item.hDC, &rect, brush);
     if (selected || dropTarget) {
         const auto& palette = Theme::Current();
-        const bool gruvboxSelection = selected && Theme::IsDark() &&
-            Theme::GetMode() == Theme::Mode::GruvboxDarkMedium;
-        SetDCBrushColor(item.hDC, gruvboxSelection ? palette.accent : palette.border);
+        SetDCBrushColor(item.hDC, palette.sidebarSelectionBorder);
         FrameRect(item.hDC, &rect, brush);
         RECT stripe = rect;
         stripe.right = stripe.left + std::max(2, iconSize / 4);
@@ -62,7 +60,8 @@ static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bol
             const int left = (button.left + button.right - side) / 2;
             const int top = (button.top + button.bottom - side) / 2;
             RECT highlight { left, top, left + side, top + side };
-            SetDCBrushColor(item.hDC, addState == 2 ? Theme::Current().controlPressed : Theme::Current().controlHover);
+            const auto& palette = Theme::Current();
+            SetDCBrushColor(item.hDC, addState == 2 ? palette.sidebarAddPressed : palette.sidebarAddHover);
             FillRect(item.hDC, &highlight, brush);
             SetDCBrushColor(item.hDC, Theme::Current().border);
             FrameRect(item.hDC, &highlight, brush);

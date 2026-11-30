@@ -8,6 +8,7 @@ rendered directly from the SVG.
 audio-volume-high.ico  assets/Speaker 2/SVG/ic_fluent_speaker_2_16_regular.svg
 audio-volume-muted.ico  assets/Speaker Mute/SVG/ic_fluent_speaker_mute_16_regular.svg
 computer.ico  assets/Desktop/SVG/ic_fluent_desktop_16_regular.svg
+computer-active-gruvbox.ico  Purple recolor of computer-gruvbox.ico for the selected Local tab.
 configure.ico  assets/Settings/SVG/ic_fluent_settings_16_regular.svg
 edit-find.ico  assets/Search/SVG/ic_fluent_search_16_regular.svg
 equalizer.ico  assets/Options/SVG/ic_fluent_options_16_regular.svg
@@ -24,6 +25,7 @@ media-playlist-shuffle.ico  assets/Arrow Shuffle/SVG/ic_fluent_arrow_shuffle_16_
 media-skip-backward.ico  assets/Previous/SVG/ic_fluent_previous_16_regular.svg
 media-skip-forward.ico  assets/Next/SVG/ic_fluent_next_16_regular.svg
 network-server.ico  assets/Server/SVG/ic_fluent_server_16_regular.svg
+network-server-active-gruvbox.ico  Purple recolor of network-server-gruvbox.ico for the selected Remote tab.
 pan-down.ico  assets/Chevron Down/SVG/ic_fluent_chevron_down_16_regular.svg
 view-media-playlist.ico  assets/Text Bullet List Square/SVG/ic_fluent_text_bullet_list_square_16_regular.svg
 view-media-queue.ico  assets/Apps List/SVG/ic_fluent_apps_list_20_regular.svg

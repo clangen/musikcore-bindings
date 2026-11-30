@@ -37,7 +37,10 @@ namespace Theme {
             RGB(214, 220, 215), RGB(243, 245, 243), RGB(201, 207, 202),
             RGB(228, 233, 229), RGB(186, 193, 187), RGB(216, 221, 217),
             RGB(204, 218, 237), RGB(37, 72, 122), RGB(53, 68, 87), RGB(45, 112, 181),
-            RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255)
+            RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255),
+            RGB(162, 158, 149), RGB(234, 231, 223), RGB(174, 171, 163),
+            RGB(20, 40, 84), RGB(255, 255, 255), RGB(25, 25, 25), RGB(157, 110, 0),
+            L"", L""
         };
         const Palette dark {
             RGB(32, 32, 32), RGB(235, 235, 235), RGB(39, 39, 39), RGB(28, 28, 28),
@@ -48,7 +51,10 @@ namespace Theme {
             RGB(17, 20, 18), RGB(32, 35, 33), RGB(51, 54, 52),
             RGB(43, 47, 44), RGB(59, 62, 60), RGB(52, 55, 53),
             RGB(47, 74, 101), RGB(117, 170, 220), RGB(53, 68, 87), RGB(45, 112, 181),
-            RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255)
+            RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255),
+            RGB(71, 71, 71), RGB(60, 60, 60), RGB(75, 75, 75),
+            RGB(43, 43, 43), RGB(245, 245, 245), RGB(235, 235, 235), RGB(250, 189, 47),
+            L"-dark", L"-dark"
         };
         // Gruvbox Dark Medium colors mirror the Rust client's palette.
         const Palette gruvbox {
@@ -59,8 +65,11 @@ namespace Theme {
             RGB(98, 99, 46), RGB(80, 73, 69),
             RGB(40, 40, 40), RGB(60, 56, 54), RGB(80, 73, 69),
             RGB(80, 73, 69), RGB(102, 92, 84), RGB(102, 92, 84),
-            RGB(104, 47, 36), RGB(254, 128, 25), RGB(60, 56, 54), RGB(98, 99, 46),
-            RGB(80, 73, 69), RGB(98, 99, 46), RGB(40, 40, 40), RGB(189, 174, 147), RGB(235, 219, 178)
+            RGB(104, 47, 36), RGB(254, 128, 25), RGB(52, 67, 53), RGB(76, 104, 67),
+            RGB(102, 79, 63), RGB(125, 89, 65), RGB(40, 40, 40), RGB(189, 174, 147), RGB(235, 219, 178),
+            RGB(184, 187, 38), RGB(102, 79, 63), RGB(125, 89, 65),
+            RGB(51, 68, 60), RGB(142, 192, 124), RGB(250, 189, 47), RGB(250, 189, 47),
+            L"-gruvbox", L"-active-gruvbox"
         };
         LRESULT CALLBACK DialogButton(HWND button, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
             if (!IsDark() && message == WM_UPDATEUISTATE) {
@@ -126,7 +135,7 @@ namespace Theme {
                                 Gdiplus::Graphics graphics(dc);
                                 graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
                                 const auto color = !IsWindowEnabled(button) ? palette.mutedForeground
-                                    : GetMode() == Mode::GruvboxDarkMedium ? SearchHighlight() : palette.foreground;
+                                    : palette.checkmark;
                                 Gdiplus::Pen pen(Gdiplus::Color(GetRValue(color), GetGValue(color), GetBValue(color)),
                                     std::max(1.0f, size / 7.0f));
                                 pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
@@ -339,7 +348,7 @@ namespace Theme {
 
     bool IsDark() { return effectiveDark; }
 
-    COLORREF SearchHighlight() { return IsDark() ? RGB(250, 189, 47) : RGB(157, 110, 0); }
+    COLORREF SearchHighlight() { return Current().searchHighlight; }
 
     const Palette& Current() {
         if (!IsDark()) return light;

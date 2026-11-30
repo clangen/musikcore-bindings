@@ -10,6 +10,10 @@ namespace Theme {
         COLORREF control, controlHover, controlPressed, spectrumBackground;
         COLORREF tabStrip, tabSurface, tabEdge, tabHover, tabOutline, tabHighlight;
         COLORREF dropTarget, dropBorder, dockTarget, dockActive, dockHover, dockPressed, playingText, mutedForeground, dockText;
+        COLORREF sidebarSelectionBorder, sidebarAddHover, sidebarAddPressed;
+        COLORREF categoryHeading, categoryFilterText, checkmark, searchHighlight;
+        const wchar_t* iconSuffix;
+        const wchar_t* selectedTabIconSuffix;
     };
 
     void Initialize();
