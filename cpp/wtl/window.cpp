@@ -1522,19 +1522,24 @@ public:
                         continue;
                     }
                     OffsetRect(&rect, 0, offset);
-                    bool hot = PtInRect(&rect, cursor) != FALSE;
                     const bool active = i == selected;
+                    const bool hot = cursor.y < seam.top && PtInRect(&rect, cursor) != FALSE;
                     if (active || hot) {
                         SetDCBrushColor(dc, active ? page : hover);
                         RECT body = rect;
                         InflateRect(&body, -self.Scale(1), 0);
                         const int radius = self.Scale(10);
                         const int foot = self.Scale(4);
-                        const int base = surface.top;
+                        const int base = active ? surface.top : seam.top;
                         // Draw the filled outline with antialiasing, including the outward lower corners.
                         {
                             Gdiplus::Graphics graphics(dc);
                             graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                            if (!active) {
+                                // Keep the antialiased hover edge above the track.
+                                graphics.SetClip(Gdiplus::Rect(bounds.left, bounds.top,
+                                    bounds.right - bounds.left, seam.top - bounds.top));
+                            }
                             Gdiplus::GraphicsPath path;
                             path.StartFigure();
                             path.AddBezier(body.left - foot, base, body.left, base,
