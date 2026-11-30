@@ -1,4 +1,6 @@
 #include "../theme.h"
+#include "../app-icons.h"
+#include <objbase.h>
 #include <windows.h>
 #include <musikcore/settings.hpp>
 #include <filesystem>
@@ -6,6 +8,7 @@
 
 
 int wmain() {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
     wchar_t temp[MAX_PATH] {};
     if (!GetTempPathW(MAX_PATH, temp)) return 1;
     auto directory = std::filesystem::path(temp) / (L"musikcube-theme-test-" + std::to_wstring(GetCurrentProcessId()));

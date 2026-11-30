@@ -9,6 +9,8 @@
 #include <string>
 #include <algorithm>
 #include <iterator>
+#include <fstream>
+#include <winrt/Windows.Data.Json.h>
 
 namespace Theme {
     namespace {
@@ -28,7 +30,7 @@ namespace Theme {
 
         Mode mode = Mode::System;
         bool effectiveDark = false;
-        const Palette light {
+        Palette light {
             RGB(214, 211, 203), RGB(25, 25, 25), RGB(194, 190, 181), RGB(255, 255, 255),
             RGB(244, 244, 244), RGB(162, 158, 149), RGB(238, 236, 230),
             RGB(0, 120, 215), RGB(255, 255, 255), RGB(40, 160, 255), RGB(20, 40, 84),
@@ -40,9 +42,9 @@ namespace Theme {
             RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255),
             RGB(162, 158, 149), RGB(234, 231, 223), RGB(174, 171, 163),
             RGB(20, 40, 84), RGB(255, 255, 255), RGB(25, 25, 25), RGB(157, 110, 0),
-            RGB(25, 25, 25)
+            {}, {}
         };
-        const Palette dark {
+        Palette dark {
             RGB(32, 32, 32), RGB(235, 235, 235), RGB(39, 39, 39), RGB(28, 28, 28),
             RGB(34, 34, 34), RGB(71, 71, 71), RGB(51, 51, 51),
             RGB(45, 83, 118), RGB(255, 255, 255), RGB(58, 105, 146), RGB(130, 180, 235),
@@ -54,10 +56,10 @@ namespace Theme {
             RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255),
             RGB(71, 71, 71), RGB(60, 60, 60), RGB(75, 75, 75),
             RGB(43, 43, 43), RGB(245, 245, 245), RGB(235, 235, 235), RGB(250, 189, 47),
-            RGB(235, 235, 235)
+            {}, {}
         };
         // Gruvbox Dark Medium colors mirror the Rust client's palette.
-        const Palette gruvbox {
+        Palette gruvbox {
             RGB(40, 40, 40), RGB(235, 219, 178), RGB(50, 48, 47), RGB(50, 48, 47),
             RGB(56, 53, 51), RGB(80, 73, 69), RGB(60, 56, 54),
             RGB(98, 99, 46), RGB(235, 219, 178), RGB(250, 189, 47), RGB(184, 187, 38),
@@ -69,8 +71,99 @@ namespace Theme {
             RGB(102, 79, 63), RGB(125, 89, 65), RGB(40, 40, 40), RGB(189, 174, 147), RGB(235, 219, 178),
             RGB(184, 187, 38), RGB(102, 79, 63), RGB(125, 89, 65),
             RGB(51, 68, 60), RGB(142, 192, 124), RGB(250, 189, 47), RGB(250, 189, 47),
-            RGB(211, 134, 155)
+            {}, {}
         };
+
+        void LoadTheme(Palette& palette, const std::filesystem::path& directory) {
+            static constexpr std::pair<const wchar_t*, COLORREF Palette::*> colors[] {
+                { L"background", &Palette::background },
+                { L"foreground", &Palette::foreground },
+                { L"panel", &Palette::panel },
+                { L"surface", &Palette::surface },
+                { L"surfaceAlt", &Palette::surfaceAlt },
+                { L"border", &Palette::border },
+                { L"hover", &Palette::hover },
+                { L"selection", &Palette::selection },
+                { L"selectionText", &Palette::selectionText },
+                { L"playing", &Palette::playing },
+                { L"accent", &Palette::accent },
+                { L"heading", &Palette::heading },
+                { L"headingText", &Palette::headingText },
+                { L"control", &Palette::control },
+                { L"controlHover", &Palette::controlHover },
+                { L"controlPressed", &Palette::controlPressed },
+                { L"spectrumBackground", &Palette::spectrumBackground },
+                { L"tabStrip", &Palette::tabStrip },
+                { L"tabSurface", &Palette::tabSurface },
+                { L"tabEdge", &Palette::tabEdge },
+                { L"tabHover", &Palette::tabHover },
+                { L"tabOutline", &Palette::tabOutline },
+                { L"tabHighlight", &Palette::tabHighlight },
+                { L"dropTarget", &Palette::dropTarget },
+                { L"dropBorder", &Palette::dropBorder },
+                { L"dockTarget", &Palette::dockTarget },
+                { L"dockActive", &Palette::dockActive },
+                { L"dockHover", &Palette::dockHover },
+                { L"dockPressed", &Palette::dockPressed },
+                { L"playingText", &Palette::playingText },
+                { L"mutedForeground", &Palette::mutedForeground },
+                { L"dockText", &Palette::dockText },
+                { L"sidebarSelectionBorder", &Palette::sidebarSelectionBorder },
+                { L"sidebarAddHover", &Palette::sidebarAddHover },
+                { L"sidebarAddPressed", &Palette::sidebarAddPressed },
+                { L"categoryHeading", &Palette::categoryHeading },
+                { L"categoryFilterText", &Palette::categoryFilterText },
+                { L"checkmark", &Palette::checkmark },
+                { L"searchHighlight", &Palette::searchHighlight },
+            };
+            palette.icons = directory / L"icons";
+            std::ifstream input(directory / L"theme.json", std::ios::binary);
+            if (!input) {
+                return;
+            }
+            try {
+                using namespace winrt::Windows::Data::Json;
+                const std::string contents(std::istreambuf_iterator<char>(input), {});
+                JsonObject definition { nullptr };
+                if (!JsonObject::TryParse(winrt::to_hstring(contents), definition)) {
+                    return;
+                }
+
+                const auto iconPath = [&](const wchar_t* key) {
+                    const std::filesystem::path relative(definition.GetNamedString(key, L"").c_str());
+                    if (relative.empty() || relative.has_root_path() ||
+                        std::find(relative.begin(), relative.end(), std::filesystem::path(L"..")) != relative.end()) {
+                        return std::filesystem::path {};
+                    }
+                    return directory / relative;
+                };
+                if (auto icons = iconPath(L"icons"); !icons.empty()) {
+                    palette.icons = std::move(icons);
+                }
+                const auto suffix = definition.GetNamedString(L"selectedTabIconSuffix", L"");
+                if (std::wstring_view(suffix).find_first_not_of(L"-_abcdefghijklmnopqrstuvwxyz0123456789") ==
+                        std::wstring_view::npos) {
+                    palette.selectedTabIconSuffix = suffix.c_str();
+                }
+
+                const auto values = definition.GetNamedObject(L"colors", nullptr);
+                if (!values) {
+                    return;
+                }
+                for (const auto& [name, member] : colors) {
+                    const auto value = values.GetNamedString(name, L"");
+                    if (value.size() == 7 && value[0] == L'#' &&
+                        std::wstring_view(value).find_first_not_of(L"0123456789abcdefABCDEF", 1) == std::wstring_view::npos) {
+                        const auto rgb = std::wcstoul(value.c_str() + 1, nullptr, 16);
+                        palette.*member = RGB(rgb >> 16, rgb >> 8, rgb);
+                    }
+                }
+            }
+            catch (const winrt::hresult_error&) {
+                // Keep the built-in defaults if the theme file cannot be read.
+            }
+        }
+
         LRESULT CALLBACK DialogButton(HWND button, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
             if (!IsDark() && message == WM_UPDATEUISTATE) {
                 w = MAKEWPARAM(UIS_SET, HIWORD(w) | UISF_HIDEFOCUS);
@@ -319,6 +412,15 @@ namespace Theme {
     }
 
     void Initialize() {
+        wchar_t executable[32768];
+        const DWORD length = GetModuleFileNameW(nullptr, executable, _countof(executable));
+        if (length && length < _countof(executable)) {
+            const auto directory = std::filesystem::path(executable).parent_path() / L"resources/wtl/themes";
+            LoadTheme(light, directory / L"light");
+            LoadTheme(dark, directory / L"dark");
+            LoadTheme(gruvbox, directory / L"gruvbox");
+        }
+
         int saved = 0;
         try {
             const api::Settings settings(MC_SETTINGS_APPLICATION);
@@ -349,6 +451,8 @@ namespace Theme {
     bool IsDark() { return effectiveDark; }
 
     COLORREF SearchHighlight() { return Current().searchHighlight; }
+
+    const std::filesystem::path& FallbackIcons() { return light.icons; }
 
     const Palette& Current() {
         if (!IsDark()) return light;

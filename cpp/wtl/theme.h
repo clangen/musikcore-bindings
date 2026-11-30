@@ -1,5 +1,7 @@
 #pragma once
 #include <windows.h>
+#include <filesystem>
+#include <string>
 
 namespace Theme {
     enum class Mode { System, Light, Dark, GruvboxDarkMedium };
@@ -12,7 +14,8 @@ namespace Theme {
         COLORREF dropTarget, dropBorder, dockTarget, dockActive, dockHover, dockPressed, playingText, mutedForeground, dockText;
         COLORREF sidebarSelectionBorder, sidebarAddHover, sidebarAddPressed;
         COLORREF categoryHeading, categoryFilterText, checkmark, searchHighlight;
-        COLORREF selectedTabIcon;
+        std::filesystem::path icons;
+        std::wstring selectedTabIconSuffix;
     };
 
     void Initialize();
@@ -22,6 +25,7 @@ namespace Theme {
     bool IsDark();
     const Palette& Current();
     COLORREF SearchHighlight();
+    const std::filesystem::path& FallbackIcons();
     void ApplyCaption(HWND window);
     void ApplyNativeControl(HWND control);
     void ApplyNativeControls(HWND parent);

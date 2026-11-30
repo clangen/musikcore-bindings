@@ -1588,8 +1588,7 @@ public:
                     UINT textFlags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
                     RECT textRect = rect;
                     const int size = self.Scale(16);
-                    const auto iconColor = active ? palette.selectedTabIcon : palette.foreground;
-                    if (HICON icon = AppIcon(i == 0 ? L"computer" : L"network-server", size, iconColor)) {
+                    if (HICON icon = AppIcon(i == 0 ? L"computer" : L"network-server", size, active)) {
                         SIZE textSize {};
                         GetTextExtentPoint32W(dc, label, lstrlenW(label), &textSize);
                         const int gap = self.Scale(4);
@@ -2581,7 +2580,7 @@ public:
                 int cx = (button.left + button.right) / 2;
                 int cy = (button.top + button.bottom) / 2;
                 const int size = self.Scale(12);
-                DrawIconEx(dc, cx - size / 2, cy - size / 2, AppIcon(L"pan-down", size, palette.headingText),
+                DrawIconEx(dc, cx - size / 2, cy - size / 2, AppIcon(L"pan-down", size),
                     size, size, 0, nullptr, DI_NORMAL);
             });
             ::EndPaint(hwnd, &paint);
