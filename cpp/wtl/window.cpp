@@ -392,7 +392,12 @@ public:
                     self->status.SetWindowText(text.c_str());
                     if (event == MC_INDEXER_FINISHED || event == MC_INDEXER_CANCELLED) {
                         self->RefreshCategories();
-                        self->Refresh();
+                        if (self->selectedPlaylist && !self->remote) {
+                            self->OpenSelectedPlaylist();
+                        }
+                        else {
+                            self->Refresh();
+                        }
                     }
                 },
                 this);

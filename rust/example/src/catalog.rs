@@ -1200,7 +1200,8 @@ impl Catalog {
             self.index_dirty = false;
             self.next_index_refresh = now + Duration::from_secs(3);
             self.refresh_lists()?;
-            if self.browse.page == View::Library {
+            // Indexing changes which playlist entries are visible when media comes and goes.
+            if self.browse.page != View::Queue {
                 self.refresh()?;
             }
         }
