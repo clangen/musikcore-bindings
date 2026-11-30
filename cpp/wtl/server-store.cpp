@@ -1,30 +1,42 @@
 ﻿#include "server.h"
 #include "text.h"
-#include "config-path.h"
+#include <musikcore/settings.hpp>
 #include <wincrypt.h>
-#include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <vector>
 namespace {
-    std::filesystem::path Location() {
-        return GuiConfigDirectory() / L"server.dat";
-    }
+    namespace api = musik::core::api;
+    constexpr auto ServerKey = "WtlProtectedServer";
+    constexpr DWORD MaxProtectedSize = 65536;
     struct OwnedBytes {
         DATA_BLOB bytes {};
         ~OwnedBytes() { LocalFree(bytes.pbData); }
     };
 }
 Server LoadServer() {
-    std::ifstream file(Location(), std::ios::binary);
-    if (!file) {
+    std::string encoded;
+    try {
+        const api::Settings settings(MC_SETTINGS_APPLICATION);
+        encoded = settings.GetString(ServerKey);
+    }
+    catch (const api::Error&) {
         return {};
     }
-    std::string bytes((std::istreambuf_iterator<char>(file)), {});
-    if (bytes.empty() || bytes.size() > 65536) {
+    if (encoded.empty() || encoded.size() > 4 * ((MaxProtectedSize + 2) / 3)) {
         return {};
     }
-    DATA_BLOB input { (DWORD) bytes.size(), (BYTE*) bytes.data() };
+    DWORD length = 0;
+    if (!CryptStringToBinaryA(encoded.c_str(), static_cast<DWORD>(encoded.size()), CRYPT_STRING_BASE64,
+            nullptr, &length, nullptr, nullptr) || !length || length > MaxProtectedSize) {
+        return {};
+    }
+    std::vector<BYTE> bytes(length);
+    if (!CryptStringToBinaryA(encoded.c_str(), static_cast<DWORD>(encoded.size()), CRYPT_STRING_BASE64,
+            bytes.data(), &length, nullptr, nullptr)) {
+        return {};
+    }
+    DATA_BLOB input { length, bytes.data() };
     OwnedBytes plain;
     if (!CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &plain.bytes)) {
         return {};
@@ -51,16 +63,19 @@ void SaveServer(const Server& s) {
     {
         throw std::runtime_error("Could not protect server settings.");
     }
-    auto destination = Location();
-    std::filesystem::create_directories(destination.parent_path());
-    auto temporary = destination;
-    temporary += std::to_wstring(GetCurrentProcessId()) + L".tmp";
-    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-    file.write((const char*) encrypted.bytes.pbData, encrypted.bytes.cbData);
-    file.close();
-    if (!file ||
-        !MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    {
+    constexpr DWORD encoding = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+    DWORD length = 0;
+    if (encrypted.bytes.cbData > MaxProtectedSize ||
+        !CryptBinaryToStringA(encrypted.bytes.pbData, encrypted.bytes.cbData, encoding, nullptr, &length)) {
+        throw std::runtime_error("Could not encode server settings.");
+    }
+    std::string encoded(length, '\0');
+    if (!CryptBinaryToStringA(encrypted.bytes.pbData, encrypted.bytes.cbData, encoding, encoded.data(), &length)) {
+        throw std::runtime_error("Could not encode server settings.");
+    }
+    api::Settings settings(MC_SETTINGS_APPLICATION);
+    settings.SetString(ServerKey, encoded.c_str());
+    if (settings.Save() != MC_OK) {
         throw std::runtime_error("Could not save server settings.");
     }
 }

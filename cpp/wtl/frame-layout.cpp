@@ -4,9 +4,9 @@
 #include "playback-panel.h"
 #include <windowsx.h>
 #include <algorithm>
-#include <filesystem>
 #include <vector>
-#include "config-path.h"
+#include "text.h"
+#include <musikcore/settings.hpp>
 
 int FrameLayout::Pixels(HWND frame, int logical) const {
     return MulDiv(logical, GetDpiForWindow(frame) * zoomPercent, 9600);
@@ -181,10 +181,6 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
 }
 
 void FrameLayout::PrepareDocking(CWindow frame, bool showGenres, bool browseVisible) {
-    this->ArrangeDockTree(this->tree, frame, showGenres, browseVisible);
-}
-
-void FrameLayout::ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenres, bool browseVisible) const {
     if (!this->flexible) {
         RECT client {};
         frame.GetClientRect(&client);
@@ -196,6 +192,10 @@ void FrameLayout::ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenr
             std::max(50, height / 2));
         this->tree.Reset(this->sourcesRight, this->categoryOrder, { source, category });
     }
+    this->ArrangeDockTree(this->tree, frame, showGenres, browseVisible);
+}
+
+void FrameLayout::ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenres, bool browseVisible) const {
     RECT client {};
     frame.GetClientRect(&client);
     int width = Logical(frame, client.right);
@@ -432,38 +432,56 @@ void FrameLayout::ResetDocking() {
     flexible = false;
 }
 
+namespace {
+    namespace api = musik::core::api;
+    constexpr auto SourcesRightKey = "WtlDockSourcesRight";
+    constexpr auto PlaybackTopKey = "WtlDockPlaybackTop";
+    constexpr auto CategoryOrderKeys = std::array { "WtlDockCategoryFirst", "WtlDockCategorySecond", "WtlDockCategoryThird" };
+    constexpr auto PanesKey = "WtlDockPanes";
+}
+
 void FrameLayout::LoadDocking() {
-    auto file = GuiConfigDirectory() / L"layout.ini";
-    sourcesRight = GetPrivateProfileIntW(L"Dock", L"SourcesRight", 0, file.c_str()) != 0;
-    playbackTop = GetPrivateProfileIntW(L"Dock", L"PlaybackTop", 0, file.c_str()) != 0;
-    int first = GetPrivateProfileIntW(L"Dock", L"CategoryFirst", 0, file.c_str());
-    int second = GetPrivateProfileIntW(L"Dock", L"CategorySecond", 1, file.c_str());
-    int third = GetPrivateProfileIntW(L"Dock", L"CategoryThird", 2, file.c_str());
-    if (first >= 0 && first < 3 && second >= 0 && second < 3 && third >= 0 && third < 3 && first != second &&
-        first != third && second != third)
-    {
-        categoryOrder = { first, second, third };
+    this->ResetDocking();
+    try {
+        const api::Settings settings(MC_SETTINGS_APPLICATION);
+        const std::array order { settings.GetInt(CategoryOrderKeys[0], 0),
+            settings.GetInt(CategoryOrderKeys[1], 1), settings.GetInt(CategoryOrderKeys[2], 2) };
+        const bool sourcesRight = settings.GetBool(SourcesRightKey);
+        const bool playbackTop = settings.GetBool(PlaybackTopKey);
+        const auto saved = settings.GetString(PanesKey);
+
+        this->sourcesRight = sourcesRight;
+        this->playbackTop = playbackTop;
+        auto sorted = order;
+        std::sort(sorted.begin(), sorted.end());
+        if (sorted == std::array { 0, 1, 2 }) {
+            this->categoryOrder = order;
+        }
+        this->tree.Reset(this->sourcesRight, this->categoryOrder);
+        this->flexible = !saved.empty() && this->tree.Deserialize(Wide(saved));
     }
-    tree.Reset(sourcesRight, categoryOrder);
-    wchar_t saved[1024] {};
-    GetPrivateProfileStringW(L"Dock", L"Panes", L"", saved, 1024, file.c_str());
-    flexible = saved[0] && tree.Deserialize(saved);
+    catch (const api::Error&) {
+        // Keep the stock layout if the settings provider is unavailable.
+    }
 }
 
 bool FrameLayout::SaveDocking() const {
-    auto dir = GuiConfigDirectory();
-    std::error_code error;
-    std::filesystem::create_directories(dir, error);
-    auto file = dir / L"layout.ini";
-    return !error && WritePrivateProfileStringW(L"Dock", L"SourcesRight", sourcesRight ? L"1" : L"0", file.c_str()) &&
-        WritePrivateProfileStringW(L"Dock", L"PlaybackTop", playbackTop ? L"1" : L"0", file.c_str()) &&
-        WritePrivateProfileStringW(
-            L"Dock", L"CategoryFirst", std::to_wstring(categoryOrder[0]).c_str(), file.c_str()) &&
-        WritePrivateProfileStringW(
-            L"Dock", L"CategorySecond", std::to_wstring(categoryOrder[1]).c_str(), file.c_str()) &&
-        WritePrivateProfileStringW(
-            L"Dock", L"CategoryThird", std::to_wstring(categoryOrder[2]).c_str(), file.c_str()) &&
-        WritePrivateProfileStringW(L"Dock", L"Panes", flexible ? tree.Serialize().c_str() : L"", file.c_str());
+    try {
+        api::Settings settings(MC_SETTINGS_APPLICATION);
+        const auto panes = this->flexible ? Utf8(this->tree.Serialize()) : std::string {};
+        settings.Write({
+            api::Setting(SourcesRightKey, this->sourcesRight),
+            api::Setting(PlaybackTopKey, this->playbackTop),
+            api::Setting(CategoryOrderKeys[0], this->categoryOrder[0]),
+            api::Setting(CategoryOrderKeys[1], this->categoryOrder[1]),
+            api::Setting(CategoryOrderKeys[2], this->categoryOrder[2]),
+            api::Setting(PanesKey, std::string_view(panes)),
+        });
+        return settings.Save() == MC_OK;
+    }
+    catch (const api::Error&) {
+        return false;
+    }
 }
 
 std::optional<bool> FrameLayout::DockTarget(CWindow frame, CWindow guide, DockPane pane, POINT point) const {
