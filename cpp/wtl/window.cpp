@@ -339,6 +339,13 @@ public:
             target.Create(m_hWnd, rcDefault, L"", WS_CHILD | SS_CENTER | SS_CENTERIMAGE | WS_BORDER);
         }
         dockDragLabel.Create(m_hWnd, rcDefault, L"", WS_CHILD | SS_CENTER | SS_CENTERIMAGE | WS_BORDER);
+        // Let Windows composite the drag visuals above the owner-drawn lists.
+        for (auto* overlay : { &this->dividerGuide, &this->dockDragLabel }) {
+            ConfigureDockOverlay(*overlay);
+        }
+        for (auto& target : this->dockTargets) {
+            ConfigureDockOverlay(target);
+        }
         for (HWND child = ::GetWindow(m_hWnd, GW_CHILD); child; child = ::GetWindow(child, GW_HWNDNEXT)) {
             CWindow(child).ModifyStyle(0, WS_CLIPSIBLINGS);
         }
@@ -654,21 +661,19 @@ public:
             UpdatePaneDrop(point);
             dockDragLabel.SetWindowPos(HWND_TOP, point.x + Scale(12), point.y + Scale(16), Scale(90), Scale(26),
                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            for (HWND heading :
-                { categories.genreHeading.m_hWnd, categories.artistHeading.m_hWnd, categories.albumHeading.m_hWnd })
-            {
-                ::InvalidateRect(heading, nullptr, FALSE);
-            }
             SetCursor(LoadCursor(nullptr, IDC_SIZEALL));
             return 0;
         }
         if (docking != DockPane::None) {
             POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            const auto previousHover = this->dockHover;
             dockHover = frameLayout.DockTarget(m_hWnd, dividerGuide, docking, pointer);
             dockDragLabel.SetWindowPos(HWND_TOP, pointer.x + Scale(12), pointer.y + Scale(16), Scale(90), Scale(26),
                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            for (auto& target : dockTargets) {
-                target.Invalidate();
+            if (previousHover != this->dockHover) {
+                for (int i = 0; i < 2; ++i) {
+                    this->dockTargets[i].Invalidate(FALSE);
+                }
             }
             return 0;
         }
@@ -2284,6 +2289,26 @@ public:
         }
     }
 
+    static void ConfigureDockOverlay(CWindow overlay) {
+        overlay.ModifyStyleEx(0, WS_EX_LAYERED);
+        if (!SetLayeredWindowAttributes(overlay, 0, 255, LWA_ALPHA)) {
+            overlay.ModifyStyleEx(WS_EX_LAYERED, 0);
+        }
+    }
+
+    void PlaceDockOverlay(CWindow overlay, int x, int y, int width, int height) {
+        if (overlay.IsWindowVisible()) {
+            RECT bounds {};
+            overlay.GetWindowRect(&bounds);
+            ::MapWindowPoints(nullptr, m_hWnd, reinterpret_cast<POINT*>(&bounds), 2);
+            const RECT next { x, y, x + width, y + height };
+            if (EqualRect(&bounds, &next)) {
+                return;
+            }
+        }
+        overlay.SetWindowPos(HWND_TOP, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
     void ShowDockTargets() {
         RECT bounds {};
         GetClientRect(&bounds);
@@ -2342,6 +2367,7 @@ public:
                 dockItemHover.reset();
             }
         }
+        const bool highlightChanged = this->dockEdgeHover != edge || this->dockRootHover != root;
         dockEdgeHover = edge;
         dockRootHover = root;
         RECT client {};
@@ -2352,11 +2378,15 @@ public:
             { client.right - size - margin, (client.bottom - size) / 2 }, { (client.right - size) / 2, margin },
             { (client.right - size) / 2, client.bottom - size - margin } };
         for (int i = 0; i < 4; ++i) {
-            dockTargets[i + 4].SetWindowText(labels[i]);
-            dockTargets[i + 4].SetFont(boldFont);
-            dockTargets[i + 4].SetWindowPos(
-                HWND_TOP, outer[i].x, outer[i].y, size, size, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            dockTargets[i + 4].Invalidate(FALSE);
+            auto& target = this->dockTargets[i + 4];
+            if (!target.IsWindowVisible()) {
+                target.SetWindowText(labels[i]);
+                target.SetFont(boldFont);
+            }
+            this->PlaceDockOverlay(target, outer[i].x, outer[i].y, size, size);
+            if (highlightChanged) {
+                target.Invalidate(FALSE);
+            }
         }
         if (!dockItemHover && !root) {
             for (int i = 0; i < 4; ++i) {
@@ -2372,11 +2402,15 @@ public:
             { centerX + size / 2 + gap, centerY - size / 2 }, { centerX - size / 2, centerY - 3 * size / 2 - gap },
             { centerX - size / 2, centerY + size / 2 + gap } };
         for (int i = 0; i < 4 && !root; ++i) {
-            dockTargets[i].SetWindowText(labels[i]);
-            dockTargets[i].SetFont(boldFont);
-            dockTargets[i].SetWindowPos(
-                HWND_TOP, positions[i].x, positions[i].y, size, size, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            dockTargets[i].Invalidate(FALSE);
+            auto& target = this->dockTargets[i];
+            if (!target.IsWindowVisible()) {
+                target.SetWindowText(labels[i]);
+                target.SetFont(boldFont);
+            }
+            this->PlaceDockOverlay(target, positions[i].x, positions[i].y, size, size);
+            if (highlightChanged) {
+                target.Invalidate(FALSE);
+            }
         }
         if (root) {
             for (int i = 0; i < 4; ++i) {
@@ -2410,7 +2444,7 @@ public:
             (edge == DockEdge::Bottom ? thickness : 0);
         const int width = horizontal ? thickness : this->Scale(bounds.right) - this->Scale(bounds.left);
         const int height = horizontal ? this->Scale(bounds.bottom) - this->Scale(bounds.top) : thickness;
-        this->dividerGuide.SetWindowPos(HWND_TOP, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        this->PlaceDockOverlay(this->dividerGuide, x, y, width, height);
     }
 
     int CategoryTarget(POINT point) {
