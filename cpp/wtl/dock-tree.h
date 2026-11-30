@@ -11,12 +11,14 @@ enum class DockEdge { Left, Right, Top, Bottom };
 /* A pane is a leaf; each internal node splits its rectangle between two children. */
 class DockTree {
 public:
+    static constexpr int SplitterGap = 4;
     DockTree();
-    void Reset(bool sourcesRight, const std::array<int, 3>& order);
+    void Reset(bool sourcesRight, const std::array<int, 3>& order, SIZE stockExtents = {});
     void Arrange(RECT bounds, bool showGenres, bool browseVisible);
     RECT Bounds(DockItem item) const;
     RECT RootBounds() const;
     std::optional<DockItem> Hit(POINT point) const;
+    static std::optional<DockEdge> EdgeAt(RECT bounds, POINT point);
     bool Move(DockItem item, DockItem target, DockEdge edge, SIZE originalSize = {});
     bool MoveToRoot(DockItem item, DockEdge edge, SIZE originalSize = {});
     bool Contains(DockItem item) const;
@@ -51,6 +53,7 @@ private:
         std::unique_ptr<Node> leaf, std::unique_ptr<Node> target);
     static bool Insert(std::unique_ptr<Node>& node, DockItem target, DockEdge edge, SIZE originalSize,
         std::unique_ptr<Node>& leaf);
+    static bool ReorderSplit(Node& node, DockItem item, DockItem target, DockEdge edge);
     static bool Resize(Node& node, POINT point, POINT delta);
     static void Write(const Node& node, std::wstring& output);
     static std::unique_ptr<Node> Read(const std::wstring& text, size_t& offset, std::array<bool, 7>& seen, int depth);

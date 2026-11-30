@@ -57,4 +57,56 @@ int main() {
     sized.Arrange(bounds, true, true);
     const RECT reloaded = sized.Bounds(DockItem::Equalizer);
     assert(EqualRect(&docked, &reloaded));
+
+    DockTree categories;
+    categories.Reset(false, { 0, 1, 2 }, { 240, 120 });
+    categories.Arrange(bounds, true, true);
+    const RECT sidebar = categories.Bounds(DockItem::Sources);
+    const RECT album = categories.Bounds(DockItem::Albums);
+    assert(sidebar.right - sidebar.left == 240);
+    assert(album.bottom - album.top == 120);
+    assert(DockTree::EdgeAt(album, { album.left + 2, (album.top + album.bottom) / 2 }) == DockEdge::Left);
+    assert(DockTree::EdgeAt(album, { (album.left + album.right) / 2, album.bottom - 2 }) == DockEdge::Bottom);
+    assert(!DockTree::EdgeAt(album, { (album.left + album.right) / 2, (album.top + album.bottom) / 2 }));
+
+    assert(categories.Move(DockItem::Artists, DockItem::Albums, DockEdge::Top, { 180, 120 }));
+    categories.Arrange(bounds, true, true);
+    const RECT stackedArtist = categories.Bounds(DockItem::Artists);
+    const RECT stackedAlbum = categories.Bounds(DockItem::Albums);
+    assert(stackedArtist.bottom - stackedArtist.top >= 48);
+    assert(stackedAlbum.bottom - stackedAlbum.top >= 48);
+
+    DockTree reordered;
+    reordered.Arrange(bounds, true, true);
+    auto width = [&](DockItem item) {
+        const auto rect = reordered.Bounds(item);
+        return rect.right - rect.left;
+    };
+    const auto genreWidth = width(DockItem::Genres);
+    const auto artistWidth = width(DockItem::Artists);
+    const auto albumWidth = width(DockItem::Albums);
+    assert(reordered.Move(DockItem::Artists, DockItem::Genres, DockEdge::Left, { artistWidth, 120 }));
+    reordered.Arrange(bounds, true, true);
+    assert(reordered.Bounds(DockItem::Artists).right < reordered.Bounds(DockItem::Genres).left);
+    assert(width(DockItem::Genres) == genreWidth);
+    assert(width(DockItem::Artists) == artistWidth);
+    assert(width(DockItem::Albums) == albumWidth);
+
+    reordered.Arrange(bounds, false, true);
+    const auto wideArtist = width(DockItem::Artists);
+    const auto wideAlbum = width(DockItem::Albums);
+    assert(reordered.Move(DockItem::Albums, DockItem::Artists, DockEdge::Left, { wideAlbum, 120 }));
+    reordered.Arrange(bounds, false, true);
+    assert(reordered.Bounds(DockItem::Albums).right < reordered.Bounds(DockItem::Artists).left);
+    assert(width(DockItem::Artists) == wideArtist);
+    assert(width(DockItem::Albums) == wideAlbum);
+
+    assert(reordered.Move(DockItem::Equalizer, DockItem::Tracks, DockEdge::Bottom, { 320, 160 }));
+    reordered.Arrange(bounds, false, true);
+    const auto before = reordered.Bounds(DockItem::Equalizer);
+    assert(reordered.Move(DockItem::Equalizer, DockItem::Tracks, DockEdge::Top));
+    reordered.Arrange(bounds, false, true);
+    const auto after = reordered.Bounds(DockItem::Equalizer);
+    assert(after.bottom < reordered.Bounds(DockItem::Tracks).top);
+    assert(after.bottom - after.top == before.bottom - before.top);
 }

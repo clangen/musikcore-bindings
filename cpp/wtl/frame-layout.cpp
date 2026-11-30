@@ -181,6 +181,17 @@ void FrameLayout::PrepareDocking(CWindow frame, bool showGenres, bool browseVisi
 }
 
 void FrameLayout::ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenres, bool browseVisible) const {
+    if (!this->flexible) {
+        RECT client {};
+        frame.GetClientRect(&client);
+        const int width = this->Logical(frame, client.right);
+        const int height = this->Logical(frame, client.bottom) - ToolbarHeight;
+        const int source = std::clamp(this->sideWidth ? this->sideWidth : width * 17 / 100, 158,
+            std::max(158, width / 2)) - 2;
+        const int category = std::clamp(this->categoryHeight ? this->categoryHeight : height / 5, 50,
+            std::max(50, height / 2));
+        this->tree.Reset(this->sourcesRight, this->categoryOrder, { source, category });
+    }
     RECT client {};
     frame.GetClientRect(&client);
     int width = Logical(frame, client.right);

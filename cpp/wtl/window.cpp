@@ -642,7 +642,7 @@ public:
             }
             if (pendingCategory >= 0) {
                 if (!frameLayout.flexible) {
-                    frameLayout.tree.Reset(frameLayout.sourcesRight, frameLayout.categoryOrder);
+                    this->frameLayout.PrepareDocking(m_hWnd, this->showGenres, this->BrowseVisible());
                 }
                 categoryDrag = pendingCategory;
                 pendingCategory = -1;
@@ -2342,9 +2342,8 @@ public:
     }
 
     void UpdatePaneDrop(POINT point) {
-        const DockItem items[] { DockItem::Genres, DockItem::Artists, DockItem::Albums, DockItem::Equalizer,
-            DockItem::Sources, DockItem::Playback };
-        frameLayout.PrepareDocking(m_hWnd, showGenres, BrowseVisible());
+        const auto dragged = PaneItem(this->categoryDrag);
+        this->frameLayout.ArrangeDockTree(this->frameLayout.tree, m_hWnd, this->showGenres, this->BrowseVisible());
         std::optional<DockEdge> edge;
         bool root = false;
         for (int i = 7; i >= 0; --i) {
@@ -2363,7 +2362,7 @@ public:
         if (!edge) {
             POINT logical { frameLayout.Logical(m_hWnd, point.x), frameLayout.Logical(m_hWnd, point.y) };
             dockItemHover = frameLayout.tree.Hit(logical);
-            if (dockItemHover && *dockItemHover == items[categoryDrag]) {
+            if (dockItemHover == dragged) {
                 dockItemHover.reset();
             }
         }
@@ -2398,16 +2397,22 @@ public:
         RECT target = root ? frameLayout.tree.RootBounds() : frameLayout.tree.Bounds(*dockItemHover);
         int centerX = Scale((target.left + target.right) / 2);
         int centerY = Scale((target.top + target.bottom) / 2);
-        const POINT positions[] { { centerX - 3 * size / 2 - gap, centerY - size / 2 },
-            { centerX + size / 2 + gap, centerY - size / 2 }, { centerX - size / 2, centerY - 3 * size / 2 - gap },
-            { centerX - size / 2, centerY + size / 2 + gap } };
+        const int paneExtent = Scale(std::min(target.right - target.left, target.bottom - target.top));
+        const int innerSize = std::min(size, std::max(0, (paneExtent - 2 * gap) / 3));
+        const POINT positions[] { { centerX - 3 * innerSize / 2 - gap, centerY - innerSize / 2 },
+            { centerX + innerSize / 2 + gap, centerY - innerSize / 2 },
+            { centerX - innerSize / 2, centerY - 3 * innerSize / 2 - gap },
+            { centerX - innerSize / 2, centerY + innerSize / 2 + gap } };
         for (int i = 0; i < 4 && !root; ++i) {
             auto& target = this->dockTargets[i];
             if (!target.IsWindowVisible()) {
                 target.SetWindowText(labels[i]);
                 target.SetFont(boldFont);
             }
-            this->PlaceDockOverlay(target, positions[i].x, positions[i].y, size, size);
+            this->PlaceDockOverlay(target, positions[i].x, positions[i].y, innerSize, innerSize);
+            if (dockItemHover) {
+                edge = DockTree::EdgeAt(this->frameLayout.tree.Bounds(*dockItemHover), logical);
+            }
             if (highlightChanged) {
                 target.Invalidate(FALSE);
             }
@@ -2429,14 +2434,18 @@ public:
         DockTree preview;
         const auto item = PaneItem(this->categoryDrag);
         const auto size = this->DockPaneSize(this->categoryDrag);
-        if (!preview.Deserialize(this->frameLayout.tree.Serialize()) ||
-            !(root ? preview.MoveToRoot(item, edge, size) : preview.Move(item, *this->dockItemHover, edge, size))) {
+        if (!preview.Deserialize(this->frameLayout.tree.Serialize())) {
+            this->dividerGuide.ShowWindow(SW_HIDE);
+            return;
+        }
+        this->frameLayout.ArrangeDockTree(preview, m_hWnd, this->showGenres, this->BrowseVisible());
+        if (!(root ? preview.MoveToRoot(item, edge, size) : preview.Move(item, *this->dockItemHover, edge, size))) {
             this->dividerGuide.ShowWindow(SW_HIDE);
             return;
         }
         this->frameLayout.ArrangeDockTree(preview, m_hWnd, this->showGenres, this->BrowseVisible());
         const RECT bounds = preview.Bounds(item);
-        const int thickness = this->Scale(4);
+        const int thickness = this->Scale(DockTree::SplitterGap);
         const bool horizontal = edge == DockEdge::Left || edge == DockEdge::Right;
         const int x = this->Scale(edge == DockEdge::Left ? bounds.right : bounds.left) -
             (edge == DockEdge::Right ? thickness : 0);
@@ -2445,6 +2454,10 @@ public:
         const int width = horizontal ? thickness : this->Scale(bounds.right) - this->Scale(bounds.left);
         const int height = horizontal ? this->Scale(bounds.bottom) - this->Scale(bounds.top) : thickness;
         this->PlaceDockOverlay(this->dividerGuide, x, y, width, height);
+            if (innerSize < Scale(16)) {
+                target.ShowWindow(SW_HIDE);
+                continue;
+            }
     }
 
     int CategoryTarget(POINT point) {
