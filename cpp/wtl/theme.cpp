@@ -40,7 +40,7 @@ namespace Theme {
             RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255),
             RGB(162, 158, 149), RGB(234, 231, 223), RGB(174, 171, 163),
             RGB(20, 40, 84), RGB(255, 255, 255), RGB(25, 25, 25), RGB(157, 110, 0),
-            L"", L""
+            RGB(25, 25, 25)
         };
         const Palette dark {
             RGB(32, 32, 32), RGB(235, 235, 235), RGB(39, 39, 39), RGB(28, 28, 28),
@@ -54,7 +54,7 @@ namespace Theme {
             RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255),
             RGB(71, 71, 71), RGB(60, 60, 60), RGB(75, 75, 75),
             RGB(43, 43, 43), RGB(245, 245, 245), RGB(235, 235, 235), RGB(250, 189, 47),
-            L"-dark", L"-dark"
+            RGB(235, 235, 235)
         };
         // Gruvbox Dark Medium colors mirror the Rust client's palette.
         const Palette gruvbox {
@@ -69,7 +69,7 @@ namespace Theme {
             RGB(102, 79, 63), RGB(125, 89, 65), RGB(40, 40, 40), RGB(189, 174, 147), RGB(235, 219, 178),
             RGB(184, 187, 38), RGB(102, 79, 63), RGB(125, 89, 65),
             RGB(51, 68, 60), RGB(142, 192, 124), RGB(250, 189, 47), RGB(250, 189, 47),
-            L"-gruvbox", L"-active-gruvbox"
+            RGB(211, 134, 155)
         };
         LRESULT CALLBACK DialogButton(HWND button, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
             if (!IsDark() && message == WM_UPDATEUISTATE) {

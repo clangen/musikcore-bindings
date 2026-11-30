@@ -41,9 +41,9 @@ add_custom_target(stage-musikcore ALL
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
         "${MUSIKCORE_SDK}/bin" "$<TARGET_FILE_DIR:musikcube-wtl>"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/icons/fluent" "$<TARGET_FILE_DIR:musikcube-wtl>/icons/fluent"
+        "${CMAKE_CURRENT_SOURCE_DIR}/icons/fluent" "$<TARGET_FILE_DIR:musikcube-wtl>/resources/wtl/icons/fluent"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/locales" "$<TARGET_FILE_DIR:musikcube-wtl>/locales/wtl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/locales" "$<TARGET_FILE_DIR:musikcube-wtl>/resources/wtl/locale"
     DEPENDS musikcube-wtl
     COMMENT "Staging musikcore runtime and plugins")
 

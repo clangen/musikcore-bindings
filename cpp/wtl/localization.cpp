@@ -36,7 +36,7 @@ void InitializeLocalization() {
     if (!length || length >= std::size(executable)) {
         return;
     }
-    auto directory = std::filesystem::path(executable).parent_path() / L"locales" / L"wtl";
+    auto directory = std::filesystem::path(executable).parent_path() / L"resources" / L"wtl" / L"locale";
     std::error_code error;
     if (std::filesystem::is_directory(directory, error)) {
         musik::core::api::LoadLocales(Utf8(directory.wstring()));

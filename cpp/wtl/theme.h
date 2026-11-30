@@ -12,8 +12,7 @@ namespace Theme {
         COLORREF dropTarget, dropBorder, dockTarget, dockActive, dockHover, dockPressed, playingText, mutedForeground, dockText;
         COLORREF sidebarSelectionBorder, sidebarAddHover, sidebarAddPressed;
         COLORREF categoryHeading, categoryFilterText, checkmark, searchHighlight;
-        const wchar_t* iconSuffix;
-        const wchar_t* selectedTabIconSuffix;
+        COLORREF selectedTabIcon;
     };
 
     void Initialize();
