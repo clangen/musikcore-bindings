@@ -281,7 +281,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     let albums = d.point("Albums")?;
     assert!(genres.x < artists.x && artists.x < albums.x);
     assert!((genres.y - artists.y).abs() < 2.0 && (artists.y - albums.y).abs() < 2.0);
-    assert!(d.point("Library")?.x < genres.x + 80.0);
+    assert!(d.point("Browse")?.x < genres.x + 80.0);
     println!("ok: three vertical categories beside library navigation");
 
     /* header labels use the full control width. the hover background must
@@ -397,7 +397,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         "ok: Remote segment opens connection settings with focus isolation and Escape dismissal"
     );
 
-    d.click("Library")?;
+    d.click("Browse")?;
     // Switching to a connected catalog clears notices from the previous source.
     d.app.catalog.notice = None;
     d.frame(vec![]);
@@ -423,7 +423,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(d.text("Connecting…").is_none());
     println!("ok: pending connection selects Remote, hides local rows, and can be canceled");
 
-    d.click("Library")?;
+    d.click("Browse")?;
     d.until("restore library", |d| {
         d.app.catalog.browse.page == Page::Library && !d.app.catalog.browse.searching
     })?;
@@ -508,7 +508,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.frame(vec![Event::Text("keep on queue".into())]);
     d.click("Play queue")?;
     assert_eq!(d.app.catalog.browse.filter, "keep on queue");
-    d.click("Library")?;
+    d.click("Browse")?;
     assert!(d.app.catalog.browse.filter.is_empty());
     d.until("library reset", |d| {
         !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
@@ -939,7 +939,7 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
     d.key(egui::Key::Escape);
     assert!(d.app.playlist_draft.is_none());
     assert!(!d.app.catalog.browse.playlists.iter().any(|p| p.name == "Cancelled draft"));
-    d.click("Library")?;
+    d.click("Browse")?;
     d.until("category action library", |d| {
         !d.app.catalog.browse.searching
             && !d.app.catalog.categories_loading()
@@ -1003,7 +1003,7 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         !d.app.catalog.writing()
             && !d.app.catalog.browse.playlists.iter().any(|p| p.id.as_raw() == playlist)
     })?;
-    d.click("Library")?;
+    d.click("Browse")?;
     d.until("clear category action filters", |d| {
         !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
     })?;

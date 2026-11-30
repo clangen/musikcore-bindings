@@ -437,7 +437,7 @@ impl Browser {
         if widgets::nav(
             ui,
             Icon::Albums,
-            "Library",
+            "Browse",
             loading || self.catalog.browse.page == Page::Library,
         )
         .clicked()
@@ -564,6 +564,14 @@ impl Browser {
                             Color32::TRANSPARENT
                         },
                     );
+                    if selected && drag.is_none() {
+                        ui.painter().rect_stroke(
+                            rect.shrink(0.5),
+                            0,
+                            Stroke::new(1.0, widgets::ACCENT),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     clipped_text(
                         ui.painter(),
                         rect.shrink2(vec2(16.0, 0.0)),
