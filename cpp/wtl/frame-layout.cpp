@@ -87,6 +87,10 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
         const int usable = Scale(side - 2) - (count - 1) * spacing;
         int index = 0;
         for (HWND button : buttons) {
+            if (::GetParent(button) != frame.m_hWnd) {
+                ++index;
+                continue;
+            }
             int start = usable * index / count;
             int end = usable * (index + 1) / count;
             RECT current {};

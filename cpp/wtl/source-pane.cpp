@@ -34,7 +34,12 @@ void SourcePane::Layout() {
     GetClientRect(window, &bounds);
     int width = std::max(0L, bounds.right);
     int height = std::max(0L, bounds.bottom);
-    SetWindowPos(sidebar, nullptr, 0, 0, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT current {};
+    GetWindowRect(sidebar, &current);
+    MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&current), 2);
+    if (!EqualRect(&current, &bounds)) {
+        SetWindowPos(sidebar, nullptr, 0, 0, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 }
 
 LRESULT CALLBACK SourcePane::WindowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {

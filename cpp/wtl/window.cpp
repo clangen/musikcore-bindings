@@ -298,7 +298,7 @@ public:
         folders.Create(m_hWnd, CWindow::rcDefault, L"Folders", toolbarStyle, 0, Folders);
         for (HWND button : { settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd, folders.m_hWnd,
                  transport.previous.m_hWnd, transport.playPause.m_hWnd, transport.stop.m_hWnd, transport.next.m_hWnd }) {
-            SetWindowSubclass(button, ToolbarButtonInput, 1, 0);
+            SetWindowSubclass(button, ToolbarButtonInput, 1, reinterpret_cast<DWORD_PTR>(this));
         }
         scan.Create(m_hWnd, CWindow::rcDefault, L"Scan", WS_CHILD, 0, Scan);
         cancelScan.Create(m_hWnd, CWindow::rcDefault, L"Stop scan", WS_CHILD, 0, CancelScan);
@@ -306,7 +306,7 @@ public:
         transport.repeat.Create(m_hWnd, CWindow::rcDefault, L"Repeat", toolbarStyle, 0, Repeat);
         transport.mute.Create(m_hWnd, CWindow::rcDefault, L"Mute", toolbarStyle, 0, Mute);
         for (HWND button : { transport.shuffle.m_hWnd, transport.repeat.m_hWnd, transport.mute.m_hWnd }) {
-            SetWindowSubclass(button, ToolbarButtonInput, 1, 0);
+            SetWindowSubclass(button, ToolbarButtonInput, 1, reinterpret_cast<DWORD_PTR>(this));
         }
         transport.position.Create(m_hWnd, CWindow::rcDefault, nullptr,
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, 0, Position);
@@ -507,16 +507,28 @@ public:
         GetClientRect(&client);
         int topHeight = Scale(FrameLayout::ToolbarHeight);
         int margin = Scale(3);
-        libraryChoice.SetWindowPos(HWND_BOTTOM, 0, 0, client.right, topHeight, SWP_NOACTIVATE);
+        auto place = [this](HWND child, HWND after, const RECT& bounds) {
+            RECT current {};
+            ::GetWindowRect(child, &current);
+            ::MapWindowPoints(nullptr, this->m_hWnd, reinterpret_cast<POINT*>(&current), 2);
+            if (!EqualRect(&current, &bounds)) {
+                ::SetWindowPos(child, after, bounds.left, bounds.top, bounds.right - bounds.left,
+                    bounds.bottom - bounds.top, SWP_NOACTIVATE);
+            }
+        };
+        place(libraryChoice, HWND_BOTTOM, { 0, 0, client.right, topHeight });
         int buttonWidth = Scale(23);
         // Match the gutter's parity so the toolbar has equal space above and below.
         buttonWidth += (TabPaneEdge() - buttonWidth) & 1;
         int buttonTop = (TabPaneEdge() - buttonWidth) / 2;
-        folders.EnableWindow(!remote && !connecting);
+        const bool foldersEnabled = !this->remote && !this->connecting;
+        if (bool(this->folders.IsWindowEnabled()) != foldersEnabled) {
+            this->folders.EnableWindow(foldersEnabled);
+        }
         HWND tools[] { settingsButton, eqButton, folders };
         for (int i = 0; i < 3; ++i) {
             int x = client.right - margin - buttonWidth * (i + 1) - margin * i;
-            ::SetWindowPos(tools[i], HWND_TOP, x, buttonTop, buttonWidth, buttonWidth, SWP_NOACTIVATE);
+            place(tools[i], HWND_TOP, { x, buttonTop, x + buttonWidth, buttonTop + buttonWidth });
         }
         frameLayout.Arrange(m_hWnd, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading, visualsButton }, categories,
             trackList, transport, BrowseVisible(), showGenres, cover.Available());
@@ -1598,7 +1610,29 @@ public:
         return DefSubclassProc(hwnd, message, w, l);
     }
 
-    static LRESULT CALLBACK ToolbarButtonInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    static LRESULT CALLBACK ToolbarButtonInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        if (message == WM_ERASEBKGND) {
+            return 1;
+        }
+        if (message == WM_PAINT || message == WM_PRINTCLIENT) {
+            auto& self = *reinterpret_cast<MainWindow*>(data);
+            PAINTSTRUCT paint {};
+            const HDC dc = message == WM_PAINT ? ::BeginPaint(hwnd, &paint) : reinterpret_cast<HDC>(w);
+            RECT bounds {};
+            ::GetClientRect(hwnd, &bounds);
+            UINT state = (::SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) ? ODS_SELECTED : 0;
+            if (::GetFocus() == hwnd) {
+                state |= ODS_FOCUS;
+            }
+            if (::SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) {
+                state |= ODS_NOFOCUSRECT;
+            }
+            self.DrawToolbarButton(hwnd, dc, bounds, state);
+            if (message == WM_PAINT) {
+                ::EndPaint(hwnd, &paint);
+            }
+            return 0;
+        }
         if (message == WM_MOUSEMOVE) {
             TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tracking);
@@ -1610,6 +1644,40 @@ public:
         return DefSubclassProc(hwnd, message, w, l);
     }
 
+    void DrawToolbarButton(HWND button, HDC dc, const RECT& bounds, UINT state) {
+        const auto id = ::GetDlgCtrlID(button);
+        POINT cursor {};
+        GetCursorPos(&cursor);
+        ::ScreenToClient(button, &cursor);
+        bool hover = PtInRect(&bounds, cursor);
+        bool pressed = (state & ODS_SELECTED) != 0 ||
+            (id == Shuffle && transport.shuffleActive) || (id == Repeat && transport.repeatActive) ||
+            (id == Mute && transport.muteActive);
+        const auto& palette = Theme::Current();
+        COLORREF fill = pressed ? palette.controlPressed : hover ? palette.controlHover : palette.control;
+        SetDCBrushColor(dc, fill);
+        FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, palette.border);
+        FrameRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+        if (pressed) {
+            RECT inner = bounds;
+            InflateRect(&inner, -1, -1);
+            SetDCBrushColor(dc, palette.controlHover);
+            FrameRect(dc, &inner, (HBRUSH) GetStockObject(DC_BRUSH));
+        }
+        HICON icon = (HICON) SendMessageW(button, BM_GETIMAGE, IMAGE_ICON, 0);
+        int size = Scale(16);
+        if (id == Folders || id == 2620 || id == 2621) {
+            size += (bounds.right - bounds.left - size) & 1;
+        }
+        DrawIconEx(dc, (bounds.left + bounds.right - size) / 2 + (pressed ? 1 : 0),
+            (bounds.top + bounds.bottom - size) / 2 + (pressed ? 1 : 0), icon, size, size, 0, nullptr, DI_NORMAL);
+        if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
+            SetDCBrushColor(dc, palette.accent);
+            FrameRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        }
+    }
+
     LRESULT OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(value);
         if (Theme::DrawMenu(*item)) {
@@ -1617,37 +1685,7 @@ public:
         }
         if (id == Folders || (id >= 2620 && id <= 2622) || (id >= Previous && id <= Next) ||
             id == Shuffle || id == Repeat || id == Mute) {
-            POINT cursor {};
-            GetCursorPos(&cursor);
-            ::ScreenToClient(item->hwndItem, &cursor);
-            bool hover = PtInRect(&item->rcItem, cursor);
-            bool pressed = (item->itemState & ODS_SELECTED) != 0 ||
-                (id == Shuffle && transport.shuffleActive) || (id == Repeat && transport.repeatActive) ||
-                (id == Mute && transport.muteActive);
-            const auto& palette = Theme::Current();
-            COLORREF fill = pressed ? palette.controlPressed : hover ? palette.controlHover : palette.control;
-            SetDCBrushColor(item->hDC, fill);
-            FillRect(item->hDC, &item->rcItem, (HBRUSH) GetStockObject(DC_BRUSH));
-            SetDCBrushColor(item->hDC, palette.border);
-            FrameRect(item->hDC, &item->rcItem, (HBRUSH) GetStockObject(DC_BRUSH));
-            if (pressed) {
-                RECT inner = item->rcItem;
-                InflateRect(&inner, -1, -1);
-                SetDCBrushColor(item->hDC, palette.controlHover);
-                FrameRect(item->hDC, &inner, (HBRUSH) GetStockObject(DC_BRUSH));
-            }
-            HICON icon = (HICON) SendMessageW(item->hwndItem, BM_GETIMAGE, IMAGE_ICON, 0);
-            int size = Scale(16);
-            const RECT& bounds = item->rcItem;
-            if (id == Folders || id == 2620 || id == 2621) {
-                size += (bounds.right - bounds.left - size) & 1;
-            }
-            DrawIconEx(item->hDC, (bounds.left + bounds.right - size) / 2 + (pressed ? 1 : 0),
-                (bounds.top + bounds.bottom - size) / 2 + (pressed ? 1 : 0), icon, size, size, 0, nullptr, DI_NORMAL);
-            if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT)) {
-                SetDCBrushColor(item->hDC, palette.accent);
-                FrameRect(item->hDC, &item->rcItem, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-            }
+            this->DrawToolbarButton(item->hwndItem, item->hDC, item->rcItem, item->itemState);
             return TRUE;
         }
         if (id == 2403) {
@@ -1670,6 +1708,10 @@ public:
         if (id != Sidebar) {
             handled = FALSE;
             return 0;
+        }
+        // Native size handling can draw rows before their siblings have finished moving.
+        if (this->sidebarSizing && !this->sidebarPrinting) {
+            return TRUE;
         }
         const int row = static_cast<int>(item->itemID);
         const bool heading = IsSidebarHeading(row);
@@ -2365,6 +2407,9 @@ public:
             if (dockItemHover == dragged) {
                 dockItemHover.reset();
             }
+            if (dockItemHover) {
+                edge = DockTree::EdgeAt(this->frameLayout.tree.Bounds(*dockItemHover), logical);
+            }
         }
         const bool highlightChanged = this->dockEdgeHover != edge || this->dockRootHover != root;
         dockEdgeHover = edge;
@@ -2405,14 +2450,15 @@ public:
             { centerX - innerSize / 2, centerY + innerSize / 2 + gap } };
         for (int i = 0; i < 4 && !root; ++i) {
             auto& target = this->dockTargets[i];
+            if (innerSize < Scale(16)) {
+                target.ShowWindow(SW_HIDE);
+                continue;
+            }
             if (!target.IsWindowVisible()) {
                 target.SetWindowText(labels[i]);
                 target.SetFont(boldFont);
             }
             this->PlaceDockOverlay(target, positions[i].x, positions[i].y, innerSize, innerSize);
-            if (dockItemHover) {
-                edge = DockTree::EdgeAt(this->frameLayout.tree.Bounds(*dockItemHover), logical);
-            }
             if (highlightChanged) {
                 target.Invalidate(FALSE);
             }
@@ -2454,10 +2500,6 @@ public:
         const int width = horizontal ? thickness : this->Scale(bounds.right) - this->Scale(bounds.left);
         const int height = horizontal ? this->Scale(bounds.bottom) - this->Scale(bounds.top) : thickness;
         this->PlaceDockOverlay(this->dividerGuide, x, y, width, height);
-            if (innerSize < Scale(16)) {
-                target.ShowWindow(SW_HIDE);
-                continue;
-            }
     }
 
     int CategoryTarget(POINT point) {
@@ -2649,15 +2691,21 @@ public:
             return (LRESULT) GetStockObject(DC_BRUSH);
         }
         if (message == WM_SIZE || message == WM_VSCROLL || message == WM_MOUSEWHEEL) {
+            const bool wasSizing = self.sidebarSizing;
+            self.sidebarSizing = wasSizing || message == WM_SIZE;
             LRESULT result = DefSubclassProc(hwnd, message, w, l);
             self.PositionSearch();
             self.PositionPlaylistEditor();
+            self.sidebarSizing = wasSizing;
             if (message == WM_SIZE) {
                 ::InvalidateRect(hwnd, nullptr, FALSE);
             }
             return result;
         }
         if (message == WM_ERASEBKGND) {
+            if (self.sidebarSizing) {
+                return 1;
+            }
             RECT area {}, last {};
             ::GetClientRect(hwnd, &area);
             int count = self.sidebar.GetCount();
@@ -4298,6 +4346,7 @@ private:
     int hoverSidebarRow = -1, hoverAddRow = -1, pressedAddRow = -1;
     CListBox sidebar;
     bool sidebarPrinting = false;
+    bool sidebarSizing = false;
     HWND playlistEditor = nullptr;
     bool searchVisible = false;
     int playlistEditRow = -1, globalPlaylistRow = -1;
