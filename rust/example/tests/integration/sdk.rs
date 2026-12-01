@@ -144,10 +144,7 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
         .find(|d| d.to_lowercase().contains("null"))
         .ok_or("Null output missing")?;
     c.core().output().select_driver(null).map_err(|e| e.to_string())?;
-    playback
-        .borrow_mut()
-        .control(::musikcore::PlaybackCommand::ReloadOutput)
-        .map_err(|e| e.to_string())?;
+    c.core().output().reload().map_err(|e| e.to_string())?;
     c.play(0, c.ids()[0])?;
     until(&mut c, &ui, "start playback", |c| {
         c.snapshot.state == ::musikcore::PlaybackState::Playing

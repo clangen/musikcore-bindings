@@ -4,7 +4,7 @@
 #include <string>
 std::optional<std::wstring> PlaylistName(HWND parent, std::wstring initial);
 #include <musikcore/playback.hpp>
-void AudioSettings(HWND parent, musik::core::api::Playback& playback);
+void AudioSettings(HWND parent);
 
 void EqualizerSettings(HWND parent);
 HWND CreateDockedEqualizer(HWND parent);

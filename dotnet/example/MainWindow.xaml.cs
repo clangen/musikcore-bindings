@@ -27,7 +27,7 @@ public sealed partial class MainWindow : Window
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer positionTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer playlistNoticeTimer;
     private Core? core;
-    private TrackResult? shown;
+    private TrackList? shown;
     private NowPlaying? nowPlaying;
     private readonly Dictionary<ListView, CategoryPages> categoryPages = [];
     private readonly List<ListView> categorySelectionOrder = [];
@@ -607,7 +607,7 @@ public sealed partial class MainWindow : Window
         var runtime = core!;
         var revision = ++requestRevision;
         var selectedPage = page;
-        TrackResult? candidate = null;
+        TrackList? candidate = null;
         try
         {
             candidate = selectedPage switch
@@ -653,7 +653,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task<TrackResult> OpenBrowse(Core runtime, int revision)
+    private async Task<TrackList> OpenBrowse(Core runtime, int revision)
     {
         var selected = new[] { Selected(Genres), Selected(Artists), Selected(Albums) };
         TrackField[] fields = [TrackFields.Genre, TrackFields.Artist, TrackFields.Album];
@@ -847,7 +847,7 @@ public sealed partial class MainWindow : Window
         {
             if (page == Page.Queue)
             {
-                core.PlayQueueRow(row.Track.Row, row.Track.Id);
+                core.PlayQueueEntry(row.Track.Row, row.Track.Id);
             }
             else
             {

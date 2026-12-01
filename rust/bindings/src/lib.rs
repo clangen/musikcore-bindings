@@ -36,15 +36,16 @@ pub use indexer::{Indexer, IndexerEvent, IndexerState, Scan};
 pub use library::{
     Album, Category, CategoryNameQuery, CategoryPage, CategorySelection, Library, LibraryFilter,
     LibraryKind, LibraryScope, LibrarySource, MAX_FILTER_SELECTIONS, Playlist, PlaylistId,
-    RelatedCategoriesQuery, Search, SearchMode, Sort, SourceId, TrackId, TrackPage, TrackRange,
-    TrackRef, TrackResult, TrackRow,
+    RelatedCategoriesQuery, Search, SearchMode, Sort, SourceId, TrackId, TrackList, TrackPage,
+    TrackRange, TrackRef, TrackRow,
 };
 pub use logging::{LogEntry, LogLevel};
 pub use online::LastfmLink;
 pub use output::{Output, OutputConfiguration, OutputDevice, OutputTransport};
 pub use playback::{
-    GainSettings, InsertPosition, PlayQueue, Playback, PlaybackCommand, PlaybackEvent,
-    PlaybackSnapshot, PlaybackState, RepeatMode, ReplayGain, StreamState, TrackAction, Volume,
+    GainSettings, InsertPosition, PlayQueue, Playback, PlaybackAvailability, PlaybackCommand,
+    PlaybackDestination, PlaybackEvent, PlaybackSnapshot, PlaybackState, PlaybackStatus,
+    RepeatMode, ReplayGain, StreamState, TrackAction, Volume,
 };
 pub use player::{Player, PlayerSnapshot, PlayerState};
 pub use plugins::{PluginInfo, PluginSetting, Plugins};

@@ -7,7 +7,7 @@
 class ResultSummary {
 public:
     void Reset(musik::core::api::Context& context);
-    void Read(musik::core::api::Context& context, const musik::core::api::TrackResult& result,
+    void Read(musik::core::api::Context& context, const musik::core::api::TrackList& result,
         std::function<void(bool complete)> ready);
     std::wstring Caption(size_t count) const;
 

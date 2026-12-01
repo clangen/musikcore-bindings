@@ -17,7 +17,7 @@ void ResultSummary::Reset(api::Context& context) {
     haveDuration = false;
 }
 
-void ResultSummary::Read(api::Context& context, const api::TrackResult& result, std::function<void(bool)> ready) {
+void ResultSummary::Read(api::Context& context, const api::TrackList& result, std::function<void(bool)> ready) {
     const auto count = result.Size();
     if (pending || offset >= count) {
         return;

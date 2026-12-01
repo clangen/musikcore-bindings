@@ -1,8 +1,3 @@
-using System.Runtime.ExceptionServices;
-using System.Runtime.InteropServices;
-using static Musikcore.Interop;
-using static Musikcore.MusikcoreException;
-
 namespace Musikcore;
 
 /// <summary>Configuration for the local metadata and audio listeners.</summary>
@@ -41,90 +36,43 @@ public sealed record ServerConfiguration
 
 public sealed unsafe partial class Context
 {
+    private const string ServerPluginId = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
+
     /// <summary>Copies the local server plugin's configuration on the owner thread.</summary>
     public ServerConfiguration GetServerConfiguration()
     {
-        _ = DangerousGetHandle();
-        ServerConfiguration? result = null;
-        ExceptionDispatchInfo? failure = null;
-        ThrowIfFailed(mc_server_read_configuration((_, native) =>
+        var values = GetPluginSettings(ServerPluginId).ToDictionary(setting => setting.Key, setting => setting.Value);
+        return new ServerConfiguration
         {
-            try
-            {
-                result = new ServerConfiguration
-                {
-                    MetadataEnabled = native->MetadataEnabled != 0,
-                    AudioEnabled = native->AudioEnabled != 0,
-                    UseIpv6 = native->Ipv6 != 0,
-                    SynchronousTranscoding = native->SynchronousTranscoding != 0,
-                    MetadataPort = native->MetadataPort,
-                    AudioPort = native->AudioPort,
-                    CacheCount = native->CacheCount,
-                    ActiveTranscodeLimit = native->ActiveTranscodeLimit,
-                    Password = native->Password.Decode() ?? string.Empty
-                };
-            }
-            catch (Exception error)
-            {
-                failure = ExceptionDispatchInfo.Capture(error);
-            }
-        }, 0));
-        failure?.Throw();
-        return result ?? throw new InvalidOperationException("musikcore did not return the server configuration.");
+            MetadataEnabled = ((SettingValue.Boolean)values["websocket_server_enabled"]).Value,
+            AudioEnabled = ((SettingValue.Boolean)values["http_server_enabled"]).Value,
+            UseIpv6 = ((SettingValue.Boolean)values["use_ipv6"]).Value,
+            SynchronousTranscoding = ((SettingValue.Boolean)values["transcoder_synchronous"]).Value,
+            MetadataPort = checked((ushort)((SettingValue.Integer)values["websocket_server_port"]).Value),
+            AudioPort = checked((ushort)((SettingValue.Integer)values["http_server_port"]).Value),
+            CacheCount = ((SettingValue.Integer)values["transcoder_cache_count"]).Value,
+            ActiveTranscodeLimit = ((SettingValue.Integer)values["transcoder_max_active_count"]).Value,
+            Password = ((SettingValue.Text)values["password"]).Value,
+        };
     }
 
     /// <summary>Persists the configuration and reloads the local server plugin.</summary>
     public void ConfigureServer(ServerConfiguration configuration)
     {
-        _ = DangerousGetHandle();
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(configuration.Password);
-        var password = AllocateUtf8(configuration.Password);
-        try
+        SetPluginSettings(ServerPluginId, new Dictionary<string, SettingValue>
         {
-            var native = new NativeServer
-            {
-                MetadataEnabled = configuration.MetadataEnabled ? (byte)1 : (byte)0,
-                AudioEnabled = configuration.AudioEnabled ? (byte)1 : (byte)0,
-                Ipv6 = configuration.UseIpv6 ? (byte)1 : (byte)0,
-                SynchronousTranscoding = configuration.SynchronousTranscoding ? (byte)1 : (byte)0,
-                MetadataPort = configuration.MetadataPort,
-                AudioPort = configuration.AudioPort,
-                CacheCount = configuration.CacheCount,
-                ActiveTranscodeLimit = configuration.ActiveTranscodeLimit,
-                Password = password
-            };
-            ThrowIfFailed(mc_server_configure(in native));
-        }
-        finally
-        {
-            Marshal.ZeroFreeCoTaskMemUTF8(password.Data);
-        }
+            ["websocket_server_enabled"] = new SettingValue.Boolean(configuration.MetadataEnabled),
+            ["http_server_enabled"] = new SettingValue.Boolean(configuration.AudioEnabled),
+            ["use_ipv6"] = new SettingValue.Boolean(configuration.UseIpv6),
+            ["transcoder_synchronous"] = new SettingValue.Boolean(configuration.SynchronousTranscoding),
+            ["websocket_server_port"] = new SettingValue.Integer(configuration.MetadataPort),
+            ["http_server_port"] = new SettingValue.Integer(configuration.AudioPort),
+            ["transcoder_cache_count"] = new SettingValue.Integer(configuration.CacheCount),
+            ["transcoder_max_active_count"] = new SettingValue.Integer(configuration.ActiveTranscodeLimit),
+            ["password"] = new SettingValue.Text(configuration.Password),
+        });
+        ApplyPluginSettings(ServerPluginId);
     }
-}
-
-internal static unsafe partial class Interop
-{
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct NativeServer
-    {
-        internal byte MetadataEnabled;
-        internal byte AudioEnabled;
-        internal byte Ipv6;
-        internal byte SynchronousTranscoding;
-        internal ushort MetadataPort;
-        internal ushort AudioPort;
-        internal int CacheCount;
-        internal int ActiveTranscodeLimit;
-        internal StringView Password;
-    }
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void ReadServer(nint data, NativeServer* settings);
-
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_server_read_configuration(ReadServer read, nint data);
-
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_server_configure(in NativeServer settings);
 }

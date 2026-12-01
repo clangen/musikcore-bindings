@@ -511,9 +511,12 @@ fn exercise(profile: &Path) {
 
     /* row revisions protect queue edits even when IDs happen to be identical. */
     let mut playback = context.playback().unwrap();
+    context.configure_playback_destination(PlaybackDestination::Local).unwrap();
+    assert_eq!(playback.status().unwrap().availability, PlaybackAvailability::Ready);
     let duplicate = library.make_tracks(&[id, id, id]).unwrap();
     playback.replace_queue(&duplicate).unwrap();
     let queue = playback.queue().unwrap();
+    assert_eq!(queue.len(), 3);
     assert_eq!(queue.ids(), [id, id, id]);
     playback.move_row(&queue, 0, 2).unwrap();
     assert_eq!(playback.remove_row(&queue, 0).unwrap_err().kind, ErrorKind::StaleSnapshot);

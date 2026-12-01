@@ -62,6 +62,10 @@ pub mod setting_keys {
     pub const PLAYBACK_TRACK_QUERY_TIMEOUT_MS: SettingKey<i32> =
         SettingKey::integer(key(ffi::MC_SETTING_KEY_PLAYBACK_TRACK_QUERY_TIMEOUT_MS));
 
+    /// Connect to the locally configured server.
+    pub const REMOTE_LIBRARY_CONNECT_LOCAL: SettingKey<bool> =
+        SettingKey::boolean(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_CONNECT_LOCAL));
+
     /// Key for remote library hostname.
     pub const REMOTE_LIBRARY_HOSTNAME: SettingKey<String> =
         SettingKey::text(key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_HOSTNAME));

@@ -62,7 +62,7 @@ size_t TrackSortRows::SourceRow(size_t displayRow) const {
     return displayRow < rows.size() ? rows[displayRow].source : displayRow;
 }
 
-std::optional<musik::core::api::TrackView> TrackSortRows::Track(size_t displayRow) const {
+std::optional<musik::core::api::Track> TrackSortRows::Track(size_t displayRow) const {
     if (displayRow < rows.size()) {
         return rows[displayRow].track;
     }

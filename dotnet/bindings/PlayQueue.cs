@@ -18,11 +18,17 @@ public sealed unsafe class PlayQueue : SafeHandleZeroOrMinusOneIsInvalid
 {
     internal PlayQueue(nint value) : base(ownsHandle: true) => SetHandle(value);
 
+    /// <summary>Number of captured entries, including tracks without accessible library IDs.</summary>
+    public int Count => checked((int)mc_play_queue_get_count(this));
+
+    /// <summary>Revision of the captured entries.</summary>
+    public ulong Revision => mc_play_queue_get_revision(this);
+
     /// <summary>The actively playing row, or null when no row is active.</summary>
-    public int? CurrentRow => RowOrNull(mc_play_queue_get_current_row(this));
+    public int? CurrentRow => RowOrNull(mc_play_queue_get_current_index(this));
 
     /// <summary>The retained position, including after playback stops.</summary>
-    public int? RetainedRow => RowOrNull(mc_play_queue_get_retained_row(this));
+    public int? RetainedRow => RowOrNull(mc_play_queue_get_retained_index(this));
 
     /// <summary>Whether the captured queue is shuffled.</summary>
     public bool IsShuffled => mc_play_queue_is_shuffled(this) != 0;
@@ -47,24 +53,24 @@ public sealed unsafe class PlayQueue : SafeHandleZeroOrMinusOneIsInvalid
     }
 
     /// <summary>Checks whether the queue membership and row order have the same revision.</summary>
-    public bool HasSameRows(PlayQueue other)
+    public bool HasSameEntries(PlayQueue other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        return mc_play_queue_same_rows(this, other) != 0;
+        return mc_play_queue_same_entries(this, other) != 0;
     }
 
     /// <summary>Opens the captured tracks through the catalog associated with this snapshot.</summary>
-    public TrackResult OpenTracks()
+    public TrackList OpenTracks()
     {
         nint result = 0;
         try
         {
             ThrowIfFailed(mc_play_queue_get_tracks(this, ref result));
-            return TrackResult.DangerousAdopt(ref result);
+            return TrackList.DangerousAdopt(ref result);
         }
         finally
         {
-            mc_track_result_destroy(ref result);
+            mc_track_list_destroy(ref result);
         }
     }
 
@@ -98,11 +104,11 @@ public sealed partial class Playback
     }
 
     /// <summary>Plays the row if the supplied snapshot is still current.</summary>
-    public void PlayQueueRow(PlayQueue queue, int row)
+    public void PlayQueueEntry(PlayQueue queue, int row)
     {
         ArgumentNullException.ThrowIfNull(queue);
         ArgumentOutOfRangeException.ThrowIfNegative(row);
-        ThrowIfFailed(mc_playback_play_queue_row(DangerousGetHandle(), queue, (nuint)row));
+        ThrowIfFailed(mc_playback_play_queue_entry(DangerousGetHandle(), queue, (nuint)row));
     }
 
     /// <summary>Moves a row if the supplied snapshot is still current.</summary>
@@ -126,14 +132,14 @@ public sealed partial class Playback
     public void ClearQueue() => ThrowIfFailed(mc_playback_queue_clear(DangerousGetHandle()));
 
     /// <summary>Replaces the queue with the supplied tracks without starting playback.</summary>
-    public void ReplaceQueue(TrackResult tracks)
+    public void ReplaceQueue(TrackList tracks)
     {
         ArgumentNullException.ThrowIfNull(tracks);
         ThrowIfFailed(mc_playback_replace_queue(DangerousGetHandle(), tracks));
     }
 
     /// <summary>Replaces the queue while retaining playback, using the given row as a lookup hint.</summary>
-    public void HotSwapQueue(TrackResult tracks, int row)
+    public void HotSwapQueue(TrackList tracks, int row)
     {
         ArgumentNullException.ThrowIfNull(tracks);
         ArgumentOutOfRangeException.ThrowIfNegative(row);
@@ -141,7 +147,7 @@ public sealed partial class Playback
     }
 
     /// <summary>Inserts tracks into the current queue in retained order.</summary>
-    public void InsertTracks(TrackResult tracks, QueueInsertion position)
+    public void InsertTracks(TrackList tracks, QueueInsertion position)
     {
         ArgumentNullException.ThrowIfNull(tracks);
         ThrowIfFailed(mc_playback_insert_result(DangerousGetHandle(), tracks, position));
@@ -160,22 +166,22 @@ internal static unsafe partial class Interop
     internal static extern long* mc_play_queue_get_ids(nint queue, out nuint count);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern nuint mc_play_queue_get_current_row(PlayQueue queue);
+    internal static extern nuint mc_play_queue_get_current_index(PlayQueue queue);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern nuint mc_play_queue_get_retained_row(PlayQueue queue);
+    internal static extern nuint mc_play_queue_get_retained_index(PlayQueue queue);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern byte mc_play_queue_is_shuffled(PlayQueue queue);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte mc_play_queue_same_rows(PlayQueue queue, PlayQueue other);
+    internal static extern byte mc_play_queue_same_entries(PlayQueue queue, PlayQueue other);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_play_queue_get_tracks(PlayQueue queue, ref nint result);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playback_play_queue_row(nint playback, PlayQueue queue, nuint row);
+    internal static extern Status mc_playback_play_queue_entry(nint playback, PlayQueue queue, nuint row);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_playback_queue_move(nint playback, PlayQueue queue, nuint from, nuint to);
@@ -187,11 +193,11 @@ internal static unsafe partial class Interop
     internal static extern Status mc_playback_queue_clear(nint playback);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playback_replace_queue(nint playback, TrackResult result);
+    internal static extern Status mc_playback_replace_queue(nint playback, TrackList result);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playback_hot_swap_queue(nint playback, TrackResult result, nuint row);
+    internal static extern Status mc_playback_hot_swap_queue(nint playback, TrackList result, nuint row);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playback_insert_result(nint playback, TrackResult result, QueueInsertion position);
+    internal static extern Status mc_playback_insert_result(nint playback, TrackList result, QueueInsertion position);
 }

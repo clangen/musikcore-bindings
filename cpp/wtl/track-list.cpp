@@ -260,11 +260,11 @@ size_t TrackList::SourceRow(size_t row) const {
     return sortedRows.SourceRow(row);
 }
 
-std::optional<api::TrackView> TrackList::DisplayRow(size_t row) const {
+std::optional<api::Track> TrackList::DisplayRow(size_t row) const {
     if (auto track = sortedRows.Track(row)) {
         return track;
     }
-    return window->CachedRow(row);
+    return window->CachedTrack(row);
 }
 
 void TrackList::UpdateSortHeader(int column, bool descending) {
@@ -344,9 +344,9 @@ mc_result TrackList::LoadVisible() {
     return MC_OK;
 }
 
-void TrackList::Install(api::Context& context, api::TrackResult found, std::function<void(mc_result)> report) {
+void TrackList::Install(api::Context& context, api::TrackList found, std::function<void(mc_result)> report) {
     auto count = found.Size();
-    window = std::make_unique<api::TrackResultWindow>(context, std::move(found),
+    window = std::make_unique<api::TrackListWindow>(context, std::move(found),
         std::vector<std::string> { MC_TRACK_FIELD_TRACK, MC_TRACK_FIELD_TITLE, MC_TRACK_FIELD_ARTIST,
             MC_TRACK_FIELD_ALBUM, MC_TRACK_FIELD_GENRE, MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING,
             MC_TRACK_FIELD_SOURCE_ID },

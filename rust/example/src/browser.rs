@@ -2072,7 +2072,7 @@ impl Browser {
                 ui.add_space(5.0);
                 self.tracks(ui, loading);
             });
-        self.dialogs.show(ui.ctx(), &mut self.catalog, &self.playback);
+        self.dialogs.show(ui.ctx(), &mut self.catalog);
         #[cfg(feature = "ui-tests")]
         self.capture.tick(ui.ctx());
     }

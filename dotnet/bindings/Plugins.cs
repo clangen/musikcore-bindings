@@ -90,6 +90,49 @@ public sealed unsafe partial class Context
         }
     }
 
+    /// <summary>Validates and persists a group of plugin settings together.</summary>
+    public void SetPluginSettings(string pluginId, IReadOnlyDictionary<string, SettingValue> settings)
+    {
+        _ = DangerousGetHandle();
+        ArgumentException.ThrowIfNullOrEmpty(pluginId);
+        ArgumentNullException.ThrowIfNull(settings);
+        var entries = new NativeSettingEntry[settings.Count];
+        var id = AllocateUtf8(pluginId);
+        try
+        {
+            int i = 0;
+            foreach (var (key, value) in settings)
+            {
+                entries[i].Key = AllocateUtf8(key);
+                entries[i].Value = EncodeSetting(value);
+                ++i;
+            }
+            fixed (NativeSettingEntry* data = entries)
+            {
+                ThrowIfFailed(mc_plugin_write_settings(id, data, (nuint)entries.Length));
+            }
+        }
+        finally
+        {
+            foreach (var entry in entries)
+            {
+                FreeSetting(entry.Value);
+                Marshal.FreeCoTaskMem(entry.Key.Data);
+            }
+            Marshal.FreeCoTaskMem(id.Data);
+        }
+    }
+
+    /// <summary>Asks a running plugin to apply its saved settings.</summary>
+    public void ApplyPluginSettings(string pluginId)
+    {
+        _ = DangerousGetHandle();
+        ArgumentException.ThrowIfNullOrEmpty(pluginId);
+        var id = AllocateUtf8(pluginId);
+        try { ThrowIfFailed(mc_plugin_apply_settings(id)); }
+        finally { Marshal.FreeCoTaskMem(id.Data); }
+    }
+
     /// <summary>Validates and persists a setting declared by the plugin.</summary>
     public void SetPluginSetting(string pluginId, string key, SettingValue value)
     {
@@ -155,4 +198,10 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_plugin_write_setting(StringView id, in NativeSettingEntry entry);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_plugin_write_settings(StringView id, NativeSettingEntry* entries, nuint count);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_plugin_apply_settings(StringView id);
 }

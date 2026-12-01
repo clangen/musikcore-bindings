@@ -93,6 +93,28 @@ public sealed unsafe partial class Context
         }
     }
 
+    /// <summary>Replaces playlist entries with a snapshot from the same library.</summary>
+    public Task<long> ReplacePlaylistTracksAsync(long playlistId, TrackList tracks,
+        Library? library = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(playlistId);
+        ArgumentNullException.ThrowIfNull(tracks);
+        return SubmitPlaylistWrite(cancellationToken, library,
+            (nint context, nint catalog, nint callback, nint data, out ulong id) =>
+                mc_library_save_playlist_from_tracks_async(context, catalog, playlistId, default, tracks, callback, data, out id));
+    }
+
+    /// <summary>Appends an ordered snapshot from the same library.</summary>
+    public Task<long> AppendPlaylistAsync(long playlistId, TrackList tracks,
+        Library? library = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(playlistId);
+        ArgumentNullException.ThrowIfNull(tracks);
+        return SubmitPlaylistWrite(cancellationToken, library,
+            (nint context, nint catalog, nint callback, nint data, out ulong id) =>
+                mc_library_append_tracks_to_playlist_async(context, catalog, playlistId, tracks, callback, data, out id));
+    }
+
     private delegate Status PlaylistWrite(nint context, nint library, nint callback, nint data, out ulong id);
 
     private Task<long> SubmitPlaylistWrite(CancellationToken token, Library? library, PlaylistWrite submit)
@@ -145,4 +167,12 @@ internal static unsafe partial class Interop
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_append_playlist_async(
         nint context, nint library, long playlistId, nint ids, nuint count, nint callback, nint data, out ulong request);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_library_save_playlist_from_tracks_async(
+        nint context, nint library, long playlistId, StringView name, TrackList tracks, nint callback, nint data, out ulong request);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_library_append_tracks_to_playlist_async(
+        nint context, nint library, long playlistId, TrackList tracks, nint callback, nint data, out ulong request);
 }

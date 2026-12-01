@@ -166,7 +166,7 @@ internal sealed class Core : IDisposable
 
     internal void Scan() => musikcore.ScheduleScan();
 
-    internal Task<TrackResult> Search(string text, TrackSort order = TrackSort.Album,
+    internal Task<TrackList> Search(string text, TrackSort order = TrackSort.Album,
         IReadOnlyList<CategorySelection>? selections = null) =>
         musikcore.SearchTracksAsync(text, order, filter: new LibraryFilter
         {
@@ -174,10 +174,10 @@ internal sealed class Core : IDisposable
             Selections = selections ?? []
         });
 
-    internal Task<TrackResult> OpenCategory(TrackField field, long id, TrackSort order = TrackSort.Album) =>
+    internal Task<TrackList> OpenCategory(TrackField field, long id, TrackSort order = TrackSort.Album) =>
         musikcore.OpenCategoryAsync(field, id, order);
 
-    internal Task<TrackResult> OpenPlaylist(long id) => musikcore.OpenPlaylistAsync(id);
+    internal Task<TrackList> OpenPlaylist(long id) => musikcore.OpenPlaylistAsync(id);
 
     internal Task<CategoryPage> Categories(RelatedCategoriesQuery query, CancellationToken token) =>
         musikcore.GetRelatedCategoriesAsync(query, cancellationToken: token);
@@ -200,9 +200,9 @@ internal sealed class Core : IDisposable
 
     internal Task<long> AppendPlaylist(long id, long trackId) => musikcore.AppendPlaylistAsync(id, [trackId]);
 
-    internal TrackResult MakeResult(long[] ids) => musikcore.CreateTrackResult(ids);
+    internal TrackList MakeResult(long[] ids) => musikcore.CreateTrackList(ids);
 
-    internal async Task<Track[]> Read(TrackResult result, int offset, int limit, CancellationToken cancellationToken = default)
+    internal async Task<Track[]> Read(TrackList result, int offset, int limit, CancellationToken cancellationToken = default)
     {
         var page = await musikcore.ReadTracksAsync(result,
             new[] { TrackFields.Title, TrackFields.Artist, TrackFields.Album, TrackFields.Duration },
@@ -212,13 +212,13 @@ internal sealed class Core : IDisposable
             First(page, index, TrackFields.Album), First(page, index, TrackFields.Duration))).ToArray();
     }
 
-    internal TrackResult Queue()
+    internal TrackList Queue()
     {
         using var queue = playbackSession!.GetQueue();
         return queue.OpenTracks();
     }
 
-    internal void Play(TrackResult result, int row, long expectedId)
+    internal void Play(TrackList result, int row, long expectedId)
     {
         if (result.GetId(row) != expectedId)
         {
@@ -226,7 +226,7 @@ internal sealed class Core : IDisposable
         }
         playbackSession!.Play(result, row);
     }
-    internal void PlayQueueRow(int row, long expectedId)
+    internal void PlayQueueEntry(int row, long expectedId)
     {
         using var queue = playbackSession!.GetQueue();
         var tracks = queue.GetIds();
@@ -235,7 +235,7 @@ internal sealed class Core : IDisposable
             throw new MusikcoreException(Status.StaleSnapshot, "The queue changed. Select the track again.");
         }
 
-        playbackSession.PlayQueueRow(queue, row);
+        playbackSession.PlayQueueEntry(queue, row);
     }
 
     internal void MoveQueueTrack(long[] expected, int from, int to)
@@ -254,6 +254,8 @@ internal sealed class Core : IDisposable
         using var result = MakeResult([trackId]);
         playbackSession!.InsertTracks(result, QueueInsertion.Next);
     }
+
+    internal void ReloadOutput() => musikcore.ReloadOutput();
 
     internal void Control(PlaybackCommand command) => playbackSession!.Control(command);
 

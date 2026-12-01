@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Tracks = ::musikcore::TrackResult;
+type Tracks = ::musikcore::TrackList;
 type TrackPage = ::musikcore::TrackPage;
 type Queue = ::musikcore::PlayQueue;
 type Done<T> = Box<dyn FnOnce(::musikcore::Result<T>)>;

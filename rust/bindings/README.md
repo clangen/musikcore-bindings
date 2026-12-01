@@ -91,7 +91,7 @@ remote write may have applied, so reread before retrying it.
 
 - `Context` and native handle owners are move-only and stay on their creating
   thread. They do not implement `Clone`, `Copy`, `Send`, or `Sync`.
-- `TrackResult` preserves membership, order, and duplicates. Reading it fetches
+- `TrackList` preserves membership, order, and duplicates. Reading it fetches
   current metadata, including missing values for removed tracks.
 - `TrackPage` owns its strings independently of its context. `TrackRow` and
   returned `&str` values cannot outlive the page. Missing text is `None`;

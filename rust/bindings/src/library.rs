@@ -55,9 +55,9 @@ handle!(
     scope
 );
 handle!(
-    TrackResult,
-    mc_track_result,
-    mc_track_result_destroy,
+    TrackList,
+    mc_track_list,
+    mc_track_list_destroy,
     "An ordered track selection. Membership and order stay fixed while metadata can change.",
     scope
 );
@@ -504,19 +504,19 @@ adopt handles before inspecting status so either branch releases them; copy
 callback-scoped values before invoking the Rust closure through Pending. */
 unsafe extern "C" fn result_done(
     code: i32,
-    raw: *mut ffi::mc_track_result,
+    raw: *mut ffi::mc_track_list,
     error: *const ffi::mc_error,
     data: *mut c_void,
 ) {
     let handle = if raw.is_null() {
         None
     } else {
-        Some(unsafe { TrackResult::adopt(raw) })
+        Some(unsafe { TrackList::adopt(raw) })
     };
     unsafe {
         Pending::finish(data, || {
             status(code, error, "open tracks", || {
-                handle.unwrap_or_else(|| TrackResult::adopt(ptr::null_mut()))
+                handle.unwrap_or_else(|| TrackList::adopt(ptr::null_mut()))
             })
         });
     }
@@ -850,7 +850,7 @@ impl Library {
     }
 
     /// Bind a numeric track ID known to belong to this library.
-    /// Prefer `TrackResult::track_id` or `TrackRef::track_id` for IDs obtained from a result.
+    /// Prefer `TrackList::track_id` or `TrackRef::track_id` for IDs obtained from a result.
     pub fn track_id_from_raw(&self, id: i64) -> Result<TrackId> {
         TrackId::new(id, &self.scope)
     }
@@ -865,13 +865,13 @@ impl Library {
         &self,
         context: &Context,
         operation: &'static str,
-        done: impl FnOnce(Result<TrackResult>) + 'static,
+        done: impl FnOnce(Result<TrackList>) + 'static,
         call: impl FnOnce(*mut c_void, *mut ffi::mc_request_id) -> i32,
     ) -> Result<Request> {
         let scope = Rc::clone(&self.scope);
         context.submit(
             operation,
-            move |result: Result<TrackResult>| {
+            move |result: Result<TrackList>| {
                 done(result.map(|mut tracks| {
                     tracks.scope = scope;
                     tracks
@@ -897,12 +897,12 @@ impl Library {
         unsafe { Self::adopt(raw) }
     }
     /// Build a selection without a query. Order and duplicate IDs are preserved.
-    pub fn make_tracks(&self, ids: &[i64]) -> Result<TrackResult> {
+    pub fn make_tracks(&self, ids: &[i64]) -> Result<TrackList> {
         let mut raw = ptr::null_mut();
         check("make tracks", unsafe {
-            ffi::mc_library_make_track_result(self.raw, ids.as_ptr(), ids.len(), &mut raw)
+            ffi::mc_library_make_track_list(self.raw, ids.as_ptr(), ids.len(), &mut raw)
         })?;
-        let mut tracks = unsafe { TrackResult::adopt(raw)? };
+        let mut tracks = unsafe { TrackList::adopt(raw)? };
         tracks.scope = Rc::clone(&self.scope);
         Ok(tracks)
     }
@@ -912,7 +912,7 @@ impl Library {
         &self,
         context: &Context,
         search: Search<'_>,
-        done: impl FnOnce(Result<TrackResult>) + 'static,
+        done: impl FnOnce(Result<TrackList>) + 'static,
     ) -> Result<Request> {
         let selections = native_selections(search.filter.selections)?;
         let filter = native_filter(search.filter, &selections)?;
@@ -971,7 +971,7 @@ impl Library {
         &self,
         context: &Context,
         playlist: &PlaylistId,
-        done: impl FnOnce(Result<TrackResult>) + 'static,
+        done: impl FnOnce(Result<TrackList>) + 'static,
     ) -> Result<Request> {
         let playlist = playlist.in_scope(&self.scope)?;
         self.submit_tracks(context, "playlist", done, |data, id| unsafe {
@@ -993,7 +993,7 @@ impl Library {
         field: TrackField<'_>,
         category: i64,
         sort: Sort,
-        done: impl FnOnce(Result<TrackResult>) + 'static,
+        done: impl FnOnce(Result<TrackList>) + 'static,
     ) -> Result<Request> {
         let field = text(field.as_str())?;
         self.submit_tracks(context, "category", done, |data, id| unsafe {
@@ -1015,7 +1015,7 @@ impl Library {
         &self,
         context: &Context,
         directory: &str,
-        done: impl FnOnce(Result<TrackResult>) + 'static,
+        done: impl FnOnce(Result<TrackList>) + 'static,
     ) -> Result<Request> {
         let directory = text(directory)?;
         self.submit_tracks(context, "directory", done, |data, id| unsafe {
@@ -1380,6 +1380,59 @@ impl Library {
         )
     }
 
+    /// Replace a playlist with tracks from a snapshot, validating their library of origin.
+    pub fn replace_playlist_from_tracks(
+        &self,
+        context: &Context,
+        playlist: &PlaylistId,
+        tracks: &TrackList,
+        done: impl FnOnce(Result<()>) + 'static,
+    ) -> Result<Request> {
+        let playlist = playlist.in_scope(&self.scope)?;
+        context.submit(
+            "replace playlist tracks",
+            move |result: Result<i64>| done(result.map(|_| ())),
+            |data, id| unsafe {
+                ffi::mc_library_save_playlist_from_tracks_async(
+                    context.as_raw(),
+                    self.raw,
+                    playlist,
+                    Default::default(),
+                    tracks.raw,
+                    Some(write_done),
+                    data,
+                    id,
+                )
+            },
+        )
+    }
+
+    /// Append an ordered snapshot, validating its library of origin.
+    pub fn append_tracks_to_playlist(
+        &self,
+        context: &Context,
+        playlist: &PlaylistId,
+        tracks: &TrackList,
+        done: impl FnOnce(Result<()>) + 'static,
+    ) -> Result<Request> {
+        let playlist = playlist.in_scope(&self.scope)?;
+        context.submit(
+            "append playlist tracks",
+            move |result: Result<i64>| done(result.map(|_| ())),
+            |data, id| unsafe {
+                ffi::mc_library_append_tracks_to_playlist_async(
+                    context.as_raw(),
+                    self.raw,
+                    playlist,
+                    tracks.raw,
+                    Some(write_done),
+                    data,
+                    id,
+                )
+            },
+        )
+    }
+
     /// Move playlist rows to a gap in their original order.
     /// Reread the playlist before retrying an unknown outcome.
     pub fn move_playlist_rows(
@@ -1438,7 +1491,7 @@ impl Library {
     }
 }
 
-impl TrackResult {
+impl TrackList {
     /// A typed track ID that can only be submitted to its originating library handle.
     pub fn track_id(&self, row: usize) -> Option<TrackId> {
         self.id(row).and_then(|id| TrackId::new(id, &self.scope).ok())
@@ -1446,7 +1499,7 @@ impl TrackResult {
 
     /// Number of tracks, including repeated IDs.
     pub fn len(&self) -> usize {
-        unsafe { ffi::mc_track_result_get_count(self.raw) }
+        unsafe { ffi::mc_track_list_get_count(self.raw) }
     }
     /// Whether the selection has no tracks.
     pub fn is_empty(&self) -> bool {
@@ -1454,26 +1507,26 @@ impl TrackResult {
     }
     /// Track ID at a row, or None if the row is out of bounds.
     pub fn id(&self, row: usize) -> Option<i64> {
-        (row < self.len()).then(|| unsafe { ffi::mc_track_result_get_id(self.raw, row) })
+        (row < self.len()).then(|| unsafe { ffi::mc_track_list_get_id(self.raw, row) })
     }
     /// Iterate in selection order without allocating an ID vector.
     pub fn ids(&self) -> impl ExactSizeIterator<Item = i64> + '_ {
-        (0..self.len()).map(|i| unsafe { ffi::mc_track_result_get_id(self.raw, i) })
+        (0..self.len()).map(|i| unsafe { ffi::mc_track_list_get_id(self.raw, i) })
     }
     /// Whether a grouped sort starts a new album at this row.
     pub fn starts_album(&self, row: usize) -> bool {
-        unsafe { ffi::mc_track_result_starts_album(self.raw, row) }
+        unsafe { ffi::mc_track_list_starts_album(self.raw, row) }
     }
     /// Album group duration; zero for rows that do not begin a group.
     pub fn album_duration(&self, row: usize) -> std::time::Duration {
         std::time::Duration::from_secs(unsafe {
-            ffi::mc_track_result_get_album_duration(self.raw, row)
+            ffi::mc_track_list_get_album_duration(self.raw, row)
         })
     }
     /// Retain a track identity independently of this selection.
     pub fn track(&self, row: usize) -> Result<TrackRef> {
         let mut raw = ptr::null_mut();
-        check("get track", unsafe { ffi::mc_track_result_get_ref(self.raw, row, &mut raw) })?;
+        check("get track", unsafe { ffi::mc_track_list_get_ref(self.raw, row, &mut raw) })?;
         let mut track = unsafe { TrackRef::adopt(raw)? };
         track.scope = Rc::clone(&self.scope);
         Ok(track)
@@ -1496,7 +1549,7 @@ impl TrackResult {
             field_count: keys.len(),
         };
         context.submit("read tracks", done, |data, id| unsafe {
-            ffi::mc_track_result_read_async(
+            ffi::mc_track_list_read_async(
                 context.as_raw(),
                 self.raw,
                 &range,

@@ -9,7 +9,7 @@ namespace Musikcube.WinUI;
 
 public sealed partial class MainWindow
 {
-    private sealed record DraggedTrack(UIElement Source, Track Track, Page Page, TrackResult Result, string Catalog, Choice? Playlist);
+    private sealed record DraggedTrack(UIElement Source, Track Track, Page Page, TrackList Result, string Catalog, Choice? Playlist);
     private BitmapImage? trackDragIcon;
     private DraggedTrack? draggedTrack;
     private Grid? highlightedPlaylist;

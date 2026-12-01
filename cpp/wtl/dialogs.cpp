@@ -40,7 +40,6 @@ namespace {
     }
 
     struct Audio {
-        api::Playback& playback;
         api::OutputConfiguration output;
         void PopulateOutput(HWND h) {
             output = api::ReadOutputConfiguration();
@@ -113,7 +112,7 @@ namespace {
                     if (id == 2501) {
                         result = api::SetOutputTransport(i);
                         if (result == MC_OK) {
-                            result = a->playback.Control(MC_PLAYBACK_RELOAD_OUTPUT);
+                            result = api::ReloadOutput();
                         }
                     }
                     if (id == 2502) {
@@ -122,14 +121,14 @@ namespace {
                     if (id == IDC_DRIVER) {
                         result = api::SelectOutputDriver(a->output.drivers.at(i));
                         if (result == MC_OK) {
-                            result = a->playback.Control(MC_PLAYBACK_RELOAD_OUTPUT);
+                            result = api::ReloadOutput();
                         }
                         a->PopulateOutput(h);
                     }
                     if (id == IDC_DEVICE) {
                         result = api::SelectOutputDevice(a->output.selectedDriver, a->output.devices.at(i).id);
                         if (result == MC_OK) {
-                            result = a->playback.Control(MC_PLAYBACK_RELOAD_OUTPUT);
+                            result = api::ReloadOutput();
                         }
                         a->PopulateOutput(h);
                     }
@@ -158,7 +157,7 @@ std::optional<std::wstring> PlaylistName(HWND parent, std::wstring initial) {
     return {};
 }
 
-void AudioSettings(HWND parent, api::Playback& playback) {
-    Audio audio { playback };
+void AudioSettings(HWND parent) {
+    Audio audio {};
     DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_AUDIO), parent, AudioProc, (LPARAM) &audio);
 }

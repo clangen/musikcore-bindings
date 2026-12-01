@@ -1,5 +1,5 @@
 use crate::{
-    Context, Error, ErrorKind, Result, TrackPage, TrackRef, TrackResult,
+    Context, Error, ErrorKind, Result, TrackList, TrackPage, TrackRef,
     error::check,
     ffi,
     library::{handle, slice},
@@ -168,6 +168,8 @@ pub enum PlaybackEvent {
     Volume,
     /// Repeat or shuffle mode changed.
     Mode,
+    /// The playback destination or its availability changed.
+    Target,
     /// An unrecognized native value, retained for diagnostics and forward compatibility.
     Unknown(u32),
 }
@@ -180,6 +182,7 @@ impl PlaybackEvent {
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_STREAM => Self::Stream,
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_POSITION => Self::Position,
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_VOLUME => Self::Volume,
+            ffi::mc_playback_event_MC_PLAYBACK_CHANGED_TARGET => Self::Target,
             ffi::mc_playback_event_MC_PLAYBACK_CHANGED_MODE => Self::Mode,
             other => Self::Unknown(u32::from_ne_bytes(other.to_ne_bytes())),
         }
@@ -262,8 +265,10 @@ pub enum PlaybackCommand {
     ToggleRepeat,
     /// Toggle queue shuffle.
     ToggleShuffle,
-    /// Reload audio output with the configured settings.
-    ReloadOutput,
+    /// Pause playback.
+    Pause,
+    /// Resume paused playback.
+    Resume,
     /// Seek to the supplied offset from the start of the track.
     SeekTo(std::time::Duration),
     /// Set output volume to the supplied fraction from zero to one.
@@ -286,7 +291,8 @@ impl PlaybackCommand {
             Self::ToggleMute => (ffi::MC_PLAYBACK_TOGGLE_MUTE, 0.0),
             Self::ToggleRepeat => (ffi::MC_PLAYBACK_TOGGLE_REPEAT, 0.0),
             Self::ToggleShuffle => (ffi::MC_PLAYBACK_TOGGLE_SHUFFLE, 0.0),
-            Self::ReloadOutput => (ffi::MC_PLAYBACK_RELOAD_OUTPUT, 0.0),
+            Self::Pause => (ffi::MC_PLAYBACK_PAUSE, 0.0),
+            Self::Resume => (ffi::MC_PLAYBACK_RESUME, 0.0),
             Self::SeekTo(position) => (ffi::MC_PLAYBACK_SET_POSITION, position.as_secs_f64()),
             Self::SetVolume(volume) => (ffi::MC_PLAYBACK_SET_VOLUME, volume.fraction()),
         }
@@ -317,7 +323,57 @@ pub struct Playback {
     notifications: Box<Notifications>,
 }
 
+/// Select where the application plays audio.
+pub enum PlaybackDestination<'a> {
+    /// Play on this device.
+    Local,
+    /// Control the chosen server, or the configured server when omitted.
+    Remote(Option<&'a crate::Library>),
+}
+
+/// Reachability of the selected playback destination.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaybackAvailability {
+    /// No player is available.
+    Unavailable,
+    /// Connecting to the server.
+    Connecting,
+    /// The player accepts commands.
+    Ready,
+    /// A value from a newer SDK.
+    Unknown(u32),
+}
+
+/// Current playback destination, connectivity and last native result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlaybackStatus {
+    /// Whether commands target the remote server.
+    pub remote: bool,
+    /// Current connectivity.
+    pub availability: PlaybackAvailability,
+    /// Native status explaining availability.
+    pub result: i32,
+}
+
 impl Context {
+    /// Select the destination for existing and future playback handles.
+    pub fn configure_playback_destination(
+        &self,
+        destination: PlaybackDestination<'_>,
+    ) -> Result<()> {
+        self.ensure_running()?;
+        let (kind, library) = match destination {
+            PlaybackDestination::Local => (ffi::MC_PLAYBACK_DESTINATION_LOCAL, ptr::null_mut()),
+            PlaybackDestination::Remote(server) => (
+                ffi::MC_PLAYBACK_DESTINATION_REMOTE,
+                server.map_or(ptr::null_mut(), |lib| lib.as_raw()),
+            ),
+        };
+        check("configure playback destination", unsafe {
+            ffi::mc_context_configure_playback_destination(self.as_raw(), kind, library)
+        })
+    }
+
     /// Open the catalog player. Requires playback services.
     pub fn playback(&self) -> Result<Playback> {
         let mut raw = ptr::null_mut();
@@ -342,6 +398,27 @@ impl Context {
 }
 
 impl Playback {
+    /// Sample the destination and its availability without waiting for network I/O.
+    pub fn status(&self) -> Result<PlaybackStatus> {
+        let mut native = ffi::mc_playback_status {
+            struct_size: size_of::<ffi::mc_playback_status>() as u32,
+            ..Default::default()
+        };
+        check("read playback status", unsafe {
+            ffi::mc_playback_get_status(self.handle.raw, &mut native)
+        })?;
+        Ok(PlaybackStatus {
+            remote: native.destination == ffi::MC_PLAYBACK_DESTINATION_REMOTE,
+            availability: match native.availability {
+                ffi::MC_PLAYBACK_UNAVAILABLE => PlaybackAvailability::Unavailable,
+                ffi::MC_PLAYBACK_CONNECTING => PlaybackAvailability::Connecting,
+                ffi::MC_PLAYBACK_READY => PlaybackAvailability::Ready,
+                value => PlaybackAvailability::Unknown(value),
+            },
+            result: native.result,
+        })
+    }
+
     /// Read current transport state without querying the catalog.
     pub fn snapshot(&self) -> Result<PlaybackSnapshot> {
         let mut value = ffi::mc_playback_snapshot {
@@ -401,7 +478,7 @@ impl Playback {
         unsafe { TrackPage::adopt(raw) }
     }
     /// Replace the queue and play the requested result row.
-    pub fn play(&mut self, tracks: &TrackResult, row: usize) -> Result<()> {
+    pub fn play(&mut self, tracks: &TrackList, row: usize) -> Result<()> {
         check("play", unsafe { ffi::mc_playback_play_result(self.handle.raw, tracks.raw, row) })
     }
     /// Play or insert a track in its originating catalog.
@@ -411,19 +488,19 @@ impl Playback {
         })
     }
     /// Replace queue rows without starting playback.
-    pub fn replace_queue(&mut self, tracks: &TrackResult) -> Result<()> {
+    pub fn replace_queue(&mut self, tracks: &TrackList) -> Result<()> {
         check("replace queue", unsafe {
             ffi::mc_playback_replace_queue(self.handle.raw, tracks.raw)
         })
     }
     /// Replace rows while retaining playback; row hints at the playing track.
-    pub fn hot_swap_queue(&mut self, tracks: &TrackResult, row: usize) -> Result<()> {
+    pub fn hot_swap_queue(&mut self, tracks: &TrackList, row: usize) -> Result<()> {
         check("hot swap queue", unsafe {
             ffi::mc_playback_hot_swap_queue(self.handle.raw, tracks.raw, row)
         })
     }
     /// Insert ordered tracks without replacing the queue or starting playback.
-    pub fn insert(&mut self, tracks: &TrackResult, position: InsertPosition) -> Result<()> {
+    pub fn insert(&mut self, tracks: &TrackList, position: InsertPosition) -> Result<()> {
         check("insert", unsafe {
             ffi::mc_playback_insert_result(self.handle.raw, tracks.raw, position.raw())
         })
@@ -431,7 +508,7 @@ impl Playback {
     /// Play a row in this snapshot. Stale snapshots return StaleSnapshot.
     pub fn play_row(&mut self, queue: &PlayQueue, row: usize) -> Result<()> {
         check("play row", unsafe {
-            ffi::mc_playback_play_queue_row(self.handle.raw, queue.raw, row)
+            ffi::mc_playback_play_queue_entry(self.handle.raw, queue.raw, row)
         })
     }
     /// Move a row using a current snapshot; stale snapshots are rejected.
@@ -465,6 +542,19 @@ impl Drop for Playback {
 }
 
 impl PlayQueue {
+    /// Number of entries, including tracks whose library IDs are unavailable.
+    pub fn len(&self) -> usize {
+        unsafe { ffi::mc_play_queue_get_count(self.raw) }
+    }
+    /// Whether the snapshot contains any entries.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Revision of the captured queue entries.
+    pub fn revision(&self) -> u64 {
+        unsafe { ffi::mc_play_queue_get_revision(self.raw) }
+    }
+
     /// View IDs in queue order without copying. Duplicates are preserved.
     pub fn ids(&self) -> &[i64] {
         let mut count = 0;
@@ -474,22 +564,22 @@ impl PlayQueue {
     }
     /// Compare row revisions; position-only changes do not change the rows.
     pub fn same_rows(&self, previous: &Self) -> bool {
-        unsafe { ffi::mc_play_queue_same_rows(self.raw, previous.raw) }
+        unsafe { ffi::mc_play_queue_same_entries(self.raw, previous.raw) }
     }
     /// Retain this snapshot's ordered selection and catalog.
-    pub fn tracks(&self) -> Result<TrackResult> {
+    pub fn tracks(&self) -> Result<TrackList> {
         let mut raw = ptr::null_mut();
         check("read queue tracks", unsafe { ffi::mc_play_queue_get_tracks(self.raw, &mut raw) })?;
-        unsafe { TrackResult::adopt(raw) }
+        unsafe { TrackList::adopt(raw) }
     }
     /// Current row, or None if no track is active.
     pub fn current_row(&self) -> Option<usize> {
-        let row = unsafe { ffi::mc_play_queue_get_current_row(self.raw) };
+        let row = unsafe { ffi::mc_play_queue_get_current_index(self.raw) };
         (row != usize::MAX).then_some(row)
     }
     /// Remembered row, including after Stop.
     pub fn retained_row(&self) -> Option<usize> {
-        let row = unsafe { ffi::mc_play_queue_get_retained_row(self.raw) };
+        let row = unsafe { ffi::mc_play_queue_get_retained_index(self.raw) };
         (row != usize::MAX).then_some(row)
     }
     /// Whether the captured queue order is shuffled.

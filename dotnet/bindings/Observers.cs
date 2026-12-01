@@ -13,7 +13,8 @@ public enum PlaybackEvent
     Stream,
     Position,
     Volume,
-    Mode
+    Mode,
+    Target
 }
 
 /// <summary>An indexer's progress or terminal scan event.</summary>

@@ -14,7 +14,7 @@ public sealed partial class MainWindow
     private TrackSort sortOrder;
     private bool descending;
 
-    private TrackResult MakeBrowseResult(Core runtime, long[] ids)
+    private TrackList MakeBrowseResult(Core runtime, long[] ids)
     {
         if (descending)
         {

@@ -106,13 +106,37 @@ internal static unsafe partial class Interop
     internal static extern Status mc_playback_get_current_track_metadata(nint playback, ref nint page);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playback_play_result(nint playback, TrackResult result, nuint row);
+    internal static extern Status mc_playback_play_result(nint playback, TrackList result, nuint row);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_library_make_track_result(nint library, long* ids, nuint count, ref nint result);
+    internal static extern Status mc_library_make_track_list(nint library, long* ids, nuint count, ref nint result);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern void mc_track_result_destroy(ref nint result);
+    internal static extern void mc_track_list_destroy(ref nint result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern nuint mc_play_queue_get_count(PlayQueue queue);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern ulong mc_play_queue_get_revision(PlayQueue queue);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_context_configure_playback_destination(nint context, PlaybackDestination destination, nint library);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_playback_get_status(nint playback, ref NativePlaybackStatus status);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_output_reload();
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativePlaybackStatus
+    {
+        internal uint Size;
+        internal PlaybackDestination Destination;
+        internal PlaybackAvailability Availability;
+        internal Status Result;
+    }
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_output_select_driver(StringView driver);
@@ -165,14 +189,14 @@ internal static unsafe partial class Interop
         nint context, nint library, StringView directory, nint completion, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_track_result_read_async(
-        nint context, TrackResult result, in TrackRange range, nint completion, nint data, out ulong request);
+    internal static extern Status mc_track_list_read_async(
+        nint context, TrackList result, in TrackRange range, nint completion, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern nuint mc_track_result_get_count(TrackResult result);
+    internal static extern nuint mc_track_list_get_count(TrackList result);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern long mc_track_result_get_id(TrackResult result, nuint row);
+    internal static extern long mc_track_list_get_id(TrackList result, nuint row);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern nuint mc_track_page_get_count(nint page);

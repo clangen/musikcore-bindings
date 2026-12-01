@@ -20,12 +20,12 @@ public sealed partial class MainWindow
         realizedTracks.Clear();
     }
 
-    private sealed class PagedTracks(Core runtime, TrackResult initialResult, SemaphoreSlim readSlots, bool remote)
+    private sealed class PagedTracks(Core runtime, TrackList initialResult, SemaphoreSlim readSlots, bool remote)
         : IList, INotifyCollectionChanged
     {
         private static readonly TimeSpan RemoteSettleTime = TimeSpan.FromMilliseconds(350);
         private readonly int pageSize = remote ? 48 : 128;
-        private TrackResult result = initialResult;
+        private TrackList result = initialResult;
         private CancellationTokenSource? pageLifetime = new();
         private readonly Dictionary<long, Track> reorderedCache = [];
         private long lastViewportChange;
@@ -93,7 +93,7 @@ public sealed partial class MainWindow
             set => throw new NotSupportedException();
         }
 
-        internal void AdoptOrder(TrackResult updated, IEnumerable<TrackRow> realized)
+        internal void AdoptOrder(TrackList updated, IEnumerable<TrackRow> realized)
         {
             var rows = realized.Distinct().ToArray();
             reorderedCache.Clear();
@@ -165,7 +165,7 @@ public sealed partial class MainWindow
             }
         }
 
-        private async Task<Track[]?> LoadPage(TrackResult source, int start, PageRequest request, CancellationToken token)
+        private async Task<Track[]?> LoadPage(TrackList source, int start, PageRequest request, CancellationToken token)
         {
             bool ownsSlot = false;
             try
@@ -262,7 +262,7 @@ public sealed partial class MainWindow
         public void RemoveAt(int index) => throw new NotSupportedException();
     }
 
-    private sealed class TrackRow(int index, TrackResult result, PagedTracks owner) : INotifyPropertyChanged
+    private sealed class TrackRow(int index, TrackList result, PagedTracks owner) : INotifyPropertyChanged
     {
         private Track? track;
         private long playingId;
@@ -271,7 +271,7 @@ public sealed partial class MainWindow
         internal PagedTracks Owner { get; } = owner;
         internal bool IsLoaded => track is not null;
         internal Track Track => track!;
-        internal TrackResult Result { get; private set; } = result;
+        internal TrackList Result { get; private set; } = result;
         private bool Playing => playingId != 0 && track?.Id == playingId;
         public Microsoft.UI.Xaml.Media.Brush? PlayingBrush => Playing ? PlayingRowBrush : null;
         public Microsoft.UI.Xaml.Media.Brush Foreground => Playing ? PlayingTextBrush : RowTextBrush;
@@ -307,7 +307,7 @@ public sealed partial class MainWindow
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
         }
 
-        internal void AdoptResult(TrackResult source, Track? value)
+        internal void AdoptResult(TrackList source, Track? value)
         {
             Result = source;
             if (track == value && !failed)

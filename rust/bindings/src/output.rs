@@ -91,6 +91,12 @@ impl Context {
 }
 
 impl Output<'_> {
+    /// Apply the current output configuration.
+    pub fn reload(&self) -> Result<()> {
+        self.context.ensure_running()?;
+        check("reload output", unsafe { ffi::mc_output_reload() })
+    }
+
     /// Read available drivers/devices and the effective fallback selection.
     pub fn configuration(&self) -> Result<OutputConfiguration> {
         self.context.ensure_running()?;

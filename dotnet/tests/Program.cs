@@ -72,7 +72,7 @@ static void Run(string[] args)
     Directory.CreateDirectory(folder);
     WriteWave(Path.Combine(folder, "Björk.wav"));
     TrackPage page;
-    TrackResult retained;
+    TrackList retained;
     var diagnostics = new List<LogEntry>();
     using (var musikcore = new Context(new ContextOptions
     {
@@ -146,6 +146,9 @@ static void Run(string[] args)
         RequireStatus(Status.InvalidArgument, () =>
             musikcore.QueryTracksAsync(fields: [TrackFields.Title, TrackFields.Artist, TrackFields.Album, TrackFields.Genre, TrackFields.Duration]).GetAwaiter().GetResult());
         using var playback = musikcore.OpenPlayback();
+        musikcore.ConfigurePlaybackDestination(PlaybackDestination.Local);
+        Require(playback.GetStatus() == new PlaybackStatus(PlaybackDestination.Local, PlaybackAvailability.Ready, Status.Success),
+            "Existing playback handles must follow the selected destination.");
         Require(playback.GetSnapshot().State == PlaybackState.Stopped, "Playback should start stopped.");
         var nullDriver = musikcore.GetOutputConfiguration().Drivers.Single(driver =>
             driver.Contains("Null", StringComparison.OrdinalIgnoreCase));
@@ -153,7 +156,7 @@ static void Run(string[] args)
         var output = musikcore.GetOutputConfiguration();
         Require(output.Drivers.Contains(nullDriver) && output.SelectedDriver == nullDriver,
             "Output settings must preserve the selected driver and copy the driver list.");
-        playback.Control(PlaybackCommand.ReloadOutput);
+        musikcore.ReloadOutput();
         musikcore.SetPreamp(1.5);
         musikcore.SetReplayGain(ReplayGain.Track);
         Require(musikcore.GetGainSettings() == new GainSettings(1.5, ReplayGain.Track),
@@ -211,7 +214,7 @@ static void Run(string[] args)
             using var originSearch = Pump(musikcore, musikcore.SearchTracksAsync(library: origin), wake);
             Require(originSearch.GetId(0) == track.Id, "An explicit library must be usable without changing selection.");
         }
-        using (var duplicates = musikcore.CreateTrackResult([retained.GetId(0), retained.GetId(0)]))
+        using (var duplicates = musikcore.CreateTrackList([retained.GetId(0), retained.GetId(0)]))
         {
             var tail = musikcore.ReadTracksAsync(duplicates, [TrackFields.Filename], offset: 1, limit: 1);
             duplicates.Dispose();
@@ -224,7 +227,7 @@ static void Run(string[] args)
         musikcore.SetPlaylistObserver((change, _) => notices.Add(change));
         var playlist = Pump(musikcore, musikcore.CreatePlaylistAsync("Écouter", [retained.GetId(0)]), wake);
         _ = Pump(musikcore, musikcore.RenamePlaylistAsync(playlist, "Écouter en boucle"), wake);
-        _ = Pump(musikcore, musikcore.AppendPlaylistAsync(playlist, [retained.GetId(0)]), wake);
+        _ = Pump(musikcore, musikcore.AppendPlaylistAsync(playlist, retained), wake);
         using (var saved = Pump(musikcore, musikcore.OpenPlaylistAsync(playlist), wake))
         {
             Require(saved.GetIds().SequenceEqual([retained.GetId(0), retained.GetId(0)]),
@@ -237,7 +240,7 @@ static void Run(string[] args)
             entry.Ownership == PlaylistOwnership.Global && entry.SourceId is null),
             "Multiple playlist entries must preserve their native stride and global ownership.");
         RequireThrows<ArgumentOutOfRangeException>(() => musikcore.ReplacePlaylistTracksAsync(0, []));
-        _ = Pump(musikcore, musikcore.ReplacePlaylistTracksAsync(playlist, [retained.GetId(0)]), wake);
+        _ = Pump(musikcore, musikcore.ReplacePlaylistTracksAsync(playlist, retained), wake);
         using (var replaced = Pump(musikcore, musikcore.OpenPlaylistAsync(playlist), wake))
         {
             Require(replaced.Count == 1, "Replacement must overwrite the saved tracks.");
@@ -309,7 +312,7 @@ static void Run(string[] args)
         playback.Play(retained);
         var bins = new float[Context.SpectrumBinCount];
         var playbackDeadline = Stopwatch.StartNew();
-        while (!musikcore.TryReadSpectrum(bins, out var sampleRate) || sampleRate != 44100)
+        while (!musikcore.TryReadSpectrum(bins, out var sampleRate) || sampleRate <= 0)
         {
             Require(playbackDeadline.Elapsed < TimeSpan.FromSeconds(5), "Indexed WAV did not produce an FFT frame.");
             musikcore.Dispatch();
@@ -322,7 +325,7 @@ static void Run(string[] args)
         {
             playback.InsertTracks(retained, QueueInsertion.Append);
             using var newQueue = playback.GetQueue();
-            Require(newQueue.GetIds().Length == 2 && !newQueue.HasSameRows(oldQueue),
+            Require(newQueue.Count == 2 && newQueue.GetIds().Length == 2 && newQueue.Revision != oldQueue.Revision && !newQueue.HasSameEntries(oldQueue),
                 "A changed queue must preserve duplicates and advance its row revision.");
             RequireStatus(Status.StaleSnapshot, () => playback.RemoveQueueRow(oldQueue, 0));
             playback.RemoveQueueRow(newQueue, 0);

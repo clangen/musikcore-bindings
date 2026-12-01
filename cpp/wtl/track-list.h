@@ -2,7 +2,7 @@
 #include "wtl-controls.h"
 #include "track-sort.h"
 #include <array>
-#include <musikcore/track-result-window.hpp>
+#include <musikcore/track-list-window.hpp>
 
 class TrackList {
 public:
@@ -16,14 +16,14 @@ public:
     void FitColumns(int available);
     void PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness,
         const std::function<bool(int)>& isPlaying) const;
-    void Install(musik::core::api::Context&, musik::core::api::TrackResult, std::function<void(mc_result)>);
+    void Install(musik::core::api::Context&, musik::core::api::TrackList, std::function<void(mc_result)>);
     mc_result LoadVisible();
     std::wstring CellText(int index, int column) const;
     size_t SourceRow(size_t row) const;
-    std::optional<musik::core::api::TrackView> DisplayRow(size_t row) const;
+    std::optional<musik::core::api::Track> DisplayRow(size_t row) const;
     void UpdateSortHeader(int column, bool descending);
     CListViewCtrl control;
-    std::unique_ptr<musik::core::api::TrackResultWindow> window;
+    std::unique_ptr<musik::core::api::TrackListWindow> window;
     mc_track_search_order order = MC_TRACK_SEARCH_ALBUM;
     bool reverseOrder = false;
     int sortColumn = -1;

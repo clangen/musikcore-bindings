@@ -31,6 +31,13 @@ public sealed unsafe partial class Context
     /// <summary>The number of bands supported by the native equalizer.</summary>
     public const int EqualizerBandCount = 18;
 
+    /// <summary>Applies the current output configuration.</summary>
+    public void ReloadOutput()
+    {
+        _ = DangerousGetHandle();
+        ThrowIfFailed(mc_output_reload());
+    }
+
     /// <summary>Copies the output configuration on the context owner thread.</summary>
     public OutputConfiguration GetOutputConfiguration()
     {

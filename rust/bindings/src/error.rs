@@ -32,6 +32,8 @@ pub enum ErrorKind {
     OutcomeUnknown,
     /// The operation was called outside its owner thread.
     WrongThread,
+    /// The remote request exceeds the server limit.
+    RequestTooLarge,
     /// The Rust owner has stopped or closed its native runtime.
     Closed,
     /// Native text or an input path could not be represented as UTF-8.
@@ -91,6 +93,7 @@ impl Error {
             ffi::MC_ERROR_STALE_SNAPSHOT => ErrorKind::StaleSnapshot,
             ffi::MC_ERROR_IN_FLIGHT => ErrorKind::InFlight,
             ffi::MC_ERROR_OUTCOME_UNKNOWN => ErrorKind::OutcomeUnknown,
+            ffi::MC_ERROR_REQUEST_TOO_LARGE => ErrorKind::RequestTooLarge,
             ffi::MC_ERROR_WRONG_THREAD => ErrorKind::WrongThread,
             _ => ErrorKind::Unknown(code),
         };
@@ -181,6 +184,7 @@ mod tests {
             ErrorKind::InFlight,
             ErrorKind::OutcomeUnknown,
             ErrorKind::WrongThread,
+            ErrorKind::RequestTooLarge,
         ];
         for (index, kind) in expected.into_iter().enumerate() {
             let error = unsafe { Error::native("operation", index as i32 + 1, std::ptr::null()) };

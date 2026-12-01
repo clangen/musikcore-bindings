@@ -432,7 +432,7 @@ public sealed partial class MainWindow
                 {
                     core.SelectDriver(selected);
                     SetDevices();
-                    core.Control(PlaybackCommand.ReloadOutput);
+                    core.ReloadOutput();
                 }
             });
             panel.Children.Add(driver);
@@ -442,7 +442,7 @@ public sealed partial class MainWindow
                 if (transport.SelectedIndex >= 0)
                 {
                     core.SelectTransport((OutputTransport)transport.SelectedIndex);
-                    core.Control(PlaybackCommand.ReloadOutput);
+                    core.ReloadOutput();
                 }
             });
             panel.Children.Add(transport);
@@ -457,7 +457,7 @@ public sealed partial class MainWindow
                 try
                 {
                     core.SelectDevice(name, device.Id);
-                    core.Control(PlaybackCommand.ReloadOutput);
+                    core.ReloadOutput();
                     outputStatus.Text = "Output device applied.";
                 }
                 catch (Exception error)

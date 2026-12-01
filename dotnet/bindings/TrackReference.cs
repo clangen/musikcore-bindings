@@ -116,13 +116,13 @@ public sealed unsafe partial class Context
 internal static unsafe partial class Interop
 {
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern byte mc_track_result_starts_album(TrackResult result, nuint row);
+    internal static extern byte mc_track_list_starts_album(TrackList result, nuint row);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern ulong mc_track_result_get_album_duration(TrackResult result, nuint row);
+    internal static extern ulong mc_track_list_get_album_duration(TrackList result, nuint row);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_track_result_get_ref(TrackResult result, nuint row, ref nint track);
+    internal static extern Status mc_track_list_get_ref(TrackList result, nuint row, ref nint track);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern long mc_track_ref_get_id(TrackReference track);

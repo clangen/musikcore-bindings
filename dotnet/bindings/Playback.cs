@@ -4,6 +4,24 @@ using static Musikcore.MusikcoreException;
 
 namespace Musikcore;
 
+public enum PlaybackDestination : uint { Local, Remote }
+public enum PlaybackAvailability : uint { Unavailable, Connecting, Ready }
+public readonly record struct PlaybackStatus(PlaybackDestination Destination, PlaybackAvailability Availability, Status Result);
+
+public sealed partial class Context
+{
+    /// <summary>Selects where existing and future playback handles send commands.</summary>
+    public void ConfigurePlaybackDestination(PlaybackDestination destination, Library? server = null)
+    {
+        if (!Enum.IsDefined(destination) || (server != null && destination == PlaybackDestination.Local))
+        {
+            throw new ArgumentException("Only a remote destination accepts a server library.");
+        }
+        using var borrowed = new LibraryBorrow(server);
+        ThrowIfFailed(mc_context_configure_playback_destination(DangerousGetHandle(), destination, borrowed.Handle));
+    }
+}
+
 /// <summary>A command for the playback session's transport.</summary>
 public enum PlaybackCommand : uint
 {
@@ -20,7 +38,8 @@ public enum PlaybackCommand : uint
     ToggleMute,
     ToggleRepeat,
     ToggleShuffle,
-    ReloadOutput = 16
+    Pause = 17,
+    Resume = 18
 }
 
 /// <summary>The transport's current state.</summary>
@@ -97,6 +116,14 @@ public sealed unsafe partial class Playback : IDisposable
 
     internal Playback(Context context) => this.context = context;
 
+    /// <summary>Reads the selected destination and its availability.</summary>
+    public PlaybackStatus GetStatus()
+    {
+        var native = new NativePlaybackStatus { Size = (uint)sizeof(NativePlaybackStatus) };
+        ThrowIfFailed(mc_playback_get_status(DangerousGetHandle(), ref native));
+        return new(native.Destination, native.Availability, native.Result);
+    }
+
     /// <summary>Samples transport, stream, volume, and queue mode state.</summary>
     public PlaybackSnapshot GetSnapshot()
     {
@@ -169,12 +196,12 @@ public sealed unsafe partial class Playback : IDisposable
     /// </summary>
     public void PlayTracks(ReadOnlySpan<long> trackIds, int startIndex = 0)
     {
-        using var result = context.CreateTrackResult(trackIds);
+        using var result = context.CreateTrackList(trackIds);
         Play(result, startIndex);
     }
 
     /// <summary>Replaces the queue with a retained result and plays the track at the given index.</summary>
-    public void Play(TrackResult result, int startIndex = 0)
+    public void Play(TrackList result, int startIndex = 0)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentOutOfRangeException.ThrowIfNegative(startIndex);

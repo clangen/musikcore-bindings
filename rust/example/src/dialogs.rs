@@ -194,12 +194,7 @@ impl Dialogs {
         self.server.validate()?;
         catalog.connect(&self.server)
     }
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        catalog: &mut Catalog,
-        playback: &std::cell::RefCell<::musikcore::Playback>,
-    ) {
+    pub fn show(&mut self, ctx: &egui::Context, catalog: &mut Catalog) {
         if self.source_revision != catalog.source_revision() {
             self.source_revision = catalog.source_revision();
             /* playlist IDs are source-scoped. never confirm an old editor against
@@ -600,7 +595,7 @@ impl Dialogs {
                                 });
                                 ui.add_space(12.0);
                                 if settings.tab == 0 {
-                                    self.output(ui, catalog.core(), playback, settings);
+                                    self.output(ui, catalog.core(), settings);
                                 } else {
                                     self.plugins(ui, catalog.core(), settings);
                                 }
@@ -704,7 +699,6 @@ impl Dialogs {
         &mut self,
         ui: &mut egui::Ui,
         core: &::musikcore::Context,
-        playback: &std::cell::RefCell<::musikcore::Playback>,
         settings: &mut SettingsEditor,
     ) {
         let output = &mut settings.output;
@@ -723,12 +717,7 @@ impl Dialogs {
                 .output()
                 .select_driver(&output.driver)
                 .map_err(|e| e.to_string())
-                .and_then(|()| {
-                    playback
-                        .borrow_mut()
-                        .control(::musikcore::PlaybackCommand::ReloadOutput)
-                        .map_err(|e| e.to_string())
-                })
+                .and_then(|()| core.output().reload().map_err(|e| e.to_string()))
                 .and_then(|()| {
                     *output = Output::read(core)?;
                     Ok(())
@@ -779,11 +768,7 @@ impl Dialogs {
             let result = core.output().set_transport(output.transport).map_err(|e| e.to_string());
             match result {
                 Ok(()) => {
-                    self.status = playback
-                        .borrow_mut()
-                        .control(::musikcore::PlaybackCommand::ReloadOutput)
-                        .map_err(|e| e.to_string())
-                        .err();
+                    self.status = core.output().reload().map_err(|e| e.to_string()).err();
                 }
                 Err(error) => {
                     output.transport = previous_transport;
@@ -796,12 +781,7 @@ impl Dialogs {
                 .output()
                 .select_device(&output.driver, &output.device)
                 .map_err(|e| e.to_string())
-                .and_then(|()| {
-                    playback
-                        .borrow_mut()
-                        .control(::musikcore::PlaybackCommand::ReloadOutput)
-                        .map_err(|e| e.to_string())
-                });
+                .and_then(|()| core.output().reload().map_err(|e| e.to_string()));
             self.status = Some(result.err().unwrap_or_else(|| "Output device applied.".into()));
         }
     }

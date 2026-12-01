@@ -68,6 +68,7 @@ public static class SettingKeys
     public static SettingKey<int> IndexerThreadCount { get; } = Integer("IndexerThreadCount");
     public static SettingKey<int> IndexerTransactionInterval { get; } = Integer("IndexerTransactionInterval");
     public static SettingKey<int> PlaybackTrackQueryTimeoutMs { get; } = Integer("PlaybackTrackQueryTimeoutMs");
+    public static SettingKey<bool> RemoteLibraryConnectLocal { get; } = Boolean("RemoteLibraryConnectLocal");
     public static SettingKey<string> RemoteLibraryHostname { get; } = Text("RemoteLibraryHostname");
     public static SettingKey<int> RemoteLibraryHttpPort { get; } = Integer("RemoteLibraryHttpPort");
     public static SettingKey<bool> RemoteLibraryHttpTls { get; } = Boolean("RemoteLibraryHttpTls");
