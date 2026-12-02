@@ -184,6 +184,7 @@ pub struct Catalog {
     indexer: ::musikcore::Indexer,
     saw_index_progress: bool,
     remote_key: String,
+    control_playback_on_server: bool,
     playback_key: Option<String>,
     pub using_remote: bool,
     pub connecting: bool,
@@ -218,6 +219,7 @@ impl Catalog {
             indexer,
             saw_index_progress: false,
             remote_key: String::new(),
+            control_playback_on_server: false,
             playback_key: None,
             using_remote: false,
             connecting: false,
@@ -776,6 +778,14 @@ impl Catalog {
         } else {
             &self.local
         };
+        if self.control_playback_on_server {
+            let destination = if remote {
+                ::musikcore::PlaybackDestination::Remote(Some(library))
+            } else {
+                ::musikcore::PlaybackDestination::Local
+            };
+            self.core().configure_playback_destination(destination).map_err(|e| e.to_string())?;
+        }
         self.core().set_library(Some(library)).map_err(|e| e.to_string())?;
         self.requests.source_revision += 1;
         self.using_remote = remote;
@@ -823,16 +833,18 @@ impl Catalog {
             || (self.using_remote && self.browse.searching && self.window.tracks.is_none())
     }
     pub fn connect(&mut self, settings: &crate::settings::Server) -> Result<()> {
+        let endpoint = settings.endpoint(self.core())?;
         self.disconnect()?;
-        self.remote_key = format!("remote:{}:{}", settings.identity(), settings.allow_untrusted);
+        self.control_playback_on_server = settings.control_playback_on_server;
+        self.remote_key = format!("remote:{}:{}", endpoint.identity(), endpoint.allow_untrusted);
         let mut remote = ::musikcore::RemoteSession::new(::musikcore::RemoteOptions {
-            host: settings.host.trim(),
-            password: &settings.password,
-            websocket_port: settings.metadata_port,
-            http_port: settings.audio_port,
-            websocket_tls: settings.tls,
-            http_tls: settings.tls,
-            allow_untrusted_http_certificate: settings.tls && settings.allow_untrusted,
+            host: endpoint.host.trim(),
+            password: &endpoint.password,
+            websocket_port: endpoint.metadata_port,
+            http_port: endpoint.audio_port,
+            websocket_tls: endpoint.tls,
+            http_tls: endpoint.tls,
+            allow_untrusted_http_certificate: endpoint.tls && endpoint.allow_untrusted,
             ..Default::default()
         })
         .map_err(|error| error.to_string())?;
@@ -863,7 +875,7 @@ impl Catalog {
         self.requests.active.insert(ticket, (request, Kind::Connect));
         self.remote = Some(remote);
         self.connecting = true;
-        self.report(format!("Connecting to {}…", settings.host), false, false);
+        self.report(format!("Connecting to {}…", endpoint.host), false, false);
         Ok(())
     }
     pub fn disconnect(&mut self) -> Result<()> {

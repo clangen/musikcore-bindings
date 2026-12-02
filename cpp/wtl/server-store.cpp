@@ -49,12 +49,13 @@ Server LoadServer() {
     }
     s.host = Wide(host);
     s.password = Wide(password);
+    data >> s.connectLocal >> s.controlPlaybackOnServer;
     return s;
 }
 void SaveServer(const Server& s) {
     std::ostringstream data;
     data << std::quoted(Utf8(s.host)) << ' ' << s.metadata << ' ' << s.audio << ' ' << s.tls << ' ' << s.allowUntrusted
-         << ' ' << std::quoted(Utf8(s.password));
+         << ' ' << std::quoted(Utf8(s.password)) << ' ' << s.connectLocal << ' ' << s.controlPlaybackOnServer;
     auto bytes = data.str();
     DATA_BLOB input { (DWORD) bytes.size(), (BYTE*) bytes.data() };
     OwnedBytes encrypted;

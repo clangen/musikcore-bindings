@@ -110,6 +110,11 @@ public sealed partial class MainWindow
             ports.Children.Add(metadata);
             ports.Children.Add(audio);
             var tls = new CheckBox { Content = "Use TLS", IsChecked = saved?.Tls ?? false };
+            var local = new CheckBox { Content = "Connect to local server / daemon", IsChecked = saved?.ConnectLocal ?? false };
+            var playback = new ComboBox { Header = "Playback mode", SelectedIndex = -1 };
+            playback.Items.Add("Streaming audio");
+            playback.Items.Add("Control playback on the server");
+            playback.SelectedIndex = saved?.ControlPlaybackOnServer == true ? 1 : 0;
             var certificate = new CheckBox { Content = "Allow an untrusted or expired audio certificate",
                 IsEnabled = saved?.Tls ?? false, IsChecked = saved is { Tls: true, AllowUntrustedCertificate: true } };
             tls.Checked += (_, _) => certificate.IsEnabled = true;
@@ -136,25 +141,35 @@ public sealed partial class MainWindow
             tls.Checked += (_, _) => ResetSavedAuthentication();
             tls.Unchecked += (_, _) => ResetSavedAuthentication();
 
+            var endpoint = new StackPanel { Spacing = 12 };
+            foreach (var control in new UIElement[] { host, password, ports, tls, certificate })
+            {
+                endpoint.Children.Add(control);
+            }
+            void UpdateEndpointVisibility() =>
+                endpoint.Visibility = local.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
+            local.Checked += (_, _) => UpdateEndpointVisibility();
+            local.Unchecked += (_, _) => UpdateEndpointVisibility();
+            UpdateEndpointVisibility();
             var panel = new StackPanel { Spacing = 12 };
-            panel.Children.Add(host);
-            panel.Children.Add(password);
-            panel.Children.Add(ports);
-            panel.Children.Add(tls);
-            panel.Children.Add(certificate);
+            panel.Children.Add(local);
+            panel.Children.Add(endpoint);
+            panel.Children.Add(playback);
 
             if (await Dialog("Connect to a library", panel, "Connect") != ContentDialogResult.Primary)
             {
                 return;
             }
-            if (host.Text.Trim().Length == 0 || !ushort.TryParse(metadata.Text, out var metadataPort) ||
-                !ushort.TryParse(audio.Text, out var audioPort) || metadataPort == 0 || audioPort == 0)
+            ushort.TryParse(metadata.Text, out var metadataPort);
+            ushort.TryParse(audio.Text, out var audioPort);
+            if (local.IsChecked != true && (host.Text.Trim().Length == 0 || metadataPort == 0 || audioPort == 0))
             {
                 Report("Enter a host and valid port numbers.");
                 return;
             }
             await ConnectRemote(new ServerSettings(host.Text.Trim(), password.Password, metadataPort, audioPort,
-                tls.IsChecked == true, certificate.IsChecked == true), remember: true);
+                tls.IsChecked == true, certificate.IsChecked == true, local.IsChecked == true,
+                playback.SelectedIndex == 1), remember: true);
         });
     }
 
@@ -167,10 +182,10 @@ public sealed partial class MainWindow
         connectingRemote = true;
         try
         {
-            Report($"Connecting to {settings.Host}?", InfoBarSeverity.Informational);
+            Report(settings.ConnectLocal ? "Connecting to the local server…" : $"Connecting to {settings.Host}…",
+                InfoBarSeverity.Informational);
             requestRevision++;
-            await runtime.Connect(settings.Host, settings.Password, settings.MetadataPort, settings.AudioPort,
-                settings.Tls, settings.AllowUntrustedCertificate);
+            await runtime.Connect(settings);
             Exception? saveError = null;
             if (remember)
             {

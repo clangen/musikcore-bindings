@@ -1875,7 +1875,7 @@ public:
             }
         }
         else if (choice == 1 && !remote && !connecting) {
-            if (server.host.empty() || connectionDraft) {
+            if ((!server.connectLocal && server.host.empty()) || connectionDraft) {
                 SendMessage(WM_COMMAND, 2251);
             }
             else {
@@ -1891,7 +1891,11 @@ public:
                 ++connectionTicket;
                 connecting = false;
                 UpdateLibraryToggle();
-                auto result = musikcore->SelectLibrary(MC_LIBRARY_LOCAL);
+                auto result = remote && server.controlPlaybackOnServer
+                    ? musikcore->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL) : MC_OK;
+                if (result == MC_OK) {
+                    result = musikcore->SelectLibrary(MC_LIBRARY_LOCAL);
+                }
                 if (result != MC_OK) {
                     Report(result);
                     return 0;
@@ -1914,32 +1918,65 @@ public:
 
     void StartRemote(Server settings) {
         connectionDraft = settings;
+        Server endpoint = settings;
+        if (settings.connectLocal) {
+            const auto fields = api::ReadPluginSettings("9fc897a3-dfd5-4524-a0fc-b02f46aea4a9");
+            if (!fields) {
+                status.SetWindowText(L"The local server plugin is unavailable.");
+                return;
+            }
+            endpoint = Server{};
+            endpoint.host = L"127.0.0.1";
+            for (const auto& field : *fields) {
+                if (field.key == "use_ipv6" && std::get<bool>(field.value)) {
+                    endpoint.host = L"localhost";
+                }
+                else if (field.key == "password") {
+                    endpoint.password = Wide(std::get<std::string>(field.value));
+                }
+                else if (field.key == "websocket_server_port") {
+                    const auto port = std::get<int32_t>(field.value);
+                    if (port > 0 && port <= UINT16_MAX) endpoint.metadata = port;
+                }
+                else if (field.key == "http_server_port") {
+                    const auto port = std::get<int32_t>(field.value);
+                    if (port > 0 && port <= UINT16_MAX) endpoint.audio = port;
+                }
+            }
+        }
         const auto ticket = ++connectionTicket;
         connecting = true;
         UpdateLibraryToggle();
-        auto notice = L"Connecting to " + settings.host + L"...";
+        auto notice = L"Connecting to " + endpoint.host + L"...";
         status.SetWindowText(notice.c_str());
         try {
-            auto host = Utf8(settings.host), password = Utf8(settings.password);
+            auto host = Utf8(endpoint.host), password = Utf8(endpoint.password);
             mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
             options.host = { host.data(), host.size() };
             options.password = { password.data(), password.size() };
-            options.websocket_port = (uint16_t) settings.metadata;
-            options.http_port = (uint16_t) settings.audio;
-            options.websocket_tls = options.http_tls = settings.tls;
-            options.http_tls_allow_untrusted_certificate = settings.allowUntrusted;
+            options.websocket_port = (uint16_t) endpoint.metadata;
+            options.http_port = (uint16_t) endpoint.audio;
+            options.websocket_tls = options.http_tls = endpoint.tls;
+            options.http_tls_allow_untrusted_certificate = endpoint.allowUntrusted;
             auto candidate = std::make_shared<api::RemoteSession>(options);
             candidate->Connect(
-                *musikcore, [this, candidate, ticket, settings](mc_result r, mc_remote_state, std::string_view detail) {
+                *musikcore, [this, candidate, ticket, settings, endpoint](mc_result r, mc_remote_state, std::string_view detail) {
                     if (closing || ticket != connectionTicket) {
                         return;
                     }
                     if (r != MC_OK) {
-                        ConnectionFailed(settings, r, detail);
+                        ConnectionFailed(endpoint, r, detail);
                         return;
                     }
                     try {
                         auto library = candidate->OpenLibrary();
+                        const auto destination = settings.controlPlaybackOnServer
+                            ? musikcore->ConfigurePlaybackDestination(library)
+                            : musikcore->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
+                        if (destination != MC_OK) {
+                            ConnectionFailed(endpoint, destination, "Could not select the playback destination.");
+                            return;
+                        }
                         musikcore->SetLibrary(library);
                         remote = candidate;
                         server = settings;
@@ -1953,12 +1990,12 @@ public:
                         }
                     }
                     catch (const api::Error& error) {
-                        ConnectionFailed(settings, error.Result(), error.what());
+                        ConnectionFailed(endpoint, error.Result(), error.what());
                     }
                 });
         }
         catch (const api::Error& error) {
-            ConnectionFailed(settings, error.Result(), error.what());
+            ConnectionFailed(endpoint, error.Result(), error.what());
         }
     }
     void ConnectionFailed(const Server& endpoint, mc_result result, std::string_view detail) {

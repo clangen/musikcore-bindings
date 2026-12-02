@@ -268,51 +268,65 @@ impl Dialogs {
                                 draft,
                                 identity,
                             } => {
-                                ui.label("Host");
-                                let response = ui.add(
-                                    egui::TextEdit::singleline(&mut draft.host)
-                                        .hint_text("music.example.net")
-                                        .desired_width(f32::INFINITY),
+                                let local = ui.checkbox(
+                                    &mut draft.connect_local,
+                                    "Connect to local server / daemon",
                                 );
-                                if first {
-                                    response.request_focus();
+                                if first && draft.connect_local {
+                                    local.request_focus();
+                                }
+                                if !draft.connect_local {
+                                    ui.label("Host");
+                                    let response = ui.add(
+                                        egui::TextEdit::singleline(&mut draft.host)
+                                            .hint_text("music.example.net")
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    if first {
+                                        response.request_focus();
+                                    }
+                                    ui.add_space(8.0);
+                                    ui.label("Password");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut draft.password)
+                                            .password(true)
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.columns(2, |columns| {
+                                        columns[0].label("Metadata port");
+                                        let width = columns[0].available_width();
+                                        columns[0].add_sized(
+                                            vec2(width, 32.0),
+                                            egui::DragValue::new(&mut draft.metadata_port)
+                                                .range(1..=65535),
+                                        );
+                                        columns[1].label("Audio port");
+                                        let width = columns[1].available_width();
+                                        columns[1].add_sized(
+                                            vec2(width, 32.0),
+                                            egui::DragValue::new(&mut draft.audio_port)
+                                                .range(1..=65535),
+                                        );
+                                    });
+                                    ui.add_space(8.0);
+                                    ui.checkbox(&mut draft.tls, "Use TLS");
+                                    ui.add_enabled_ui(draft.tls, |ui| {
+                                        ui.checkbox(
+                                            &mut draft.allow_untrusted,
+                                            "Allow an untrusted or expired audio certificate",
+                                        );
+                                    });
+                                    if !draft.tls {
+                                        draft.allow_untrusted = false;
+                                    }
+                                    draft.reset_trust_if_identity_changed(identity);
                                 }
                                 ui.add_space(8.0);
-                                ui.label("Password");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut draft.password)
-                                        .password(true)
-                                        .desired_width(f32::INFINITY),
+                                ui.checkbox(
+                                    &mut draft.control_playback_on_server,
+                                    "Control playback on the server",
                                 );
-                                ui.add_space(8.0);
-                                ui.columns(2, |columns| {
-                                    columns[0].label("Metadata port");
-                                    let width = columns[0].available_width();
-                                    columns[0].add_sized(
-                                        vec2(width, 32.0),
-                                        egui::DragValue::new(&mut draft.metadata_port)
-                                            .range(1..=65535),
-                                    );
-                                    columns[1].label("Audio port");
-                                    let width = columns[1].available_width();
-                                    columns[1].add_sized(
-                                        vec2(width, 32.0),
-                                        egui::DragValue::new(&mut draft.audio_port)
-                                            .range(1..=65535),
-                                    );
-                                });
-                                ui.add_space(8.0);
-                                ui.checkbox(&mut draft.tls, "Use TLS");
-                                ui.add_enabled_ui(draft.tls, |ui| {
-                                    ui.checkbox(
-                                        &mut draft.allow_untrusted,
-                                        "Allow an untrusted or expired audio certificate",
-                                    );
-                                });
-                                if !draft.tls {
-                                    draft.allow_untrusted = false;
-                                }
-                                draft.reset_trust_if_identity_changed(identity);
                             }
                             Editor::Delete(_, name) => {
                                 ui.label(format!("Remove “{name}” from your library?"));

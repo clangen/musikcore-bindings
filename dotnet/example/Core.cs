@@ -28,6 +28,7 @@ internal sealed class Core : IDisposable
     private int scheduled;
     private bool disposed;
     private string remoteCatalogKey = "";
+    private bool controlPlaybackOnServer;
     internal bool IsRemote { get; private set; }
     internal string RemoteHost { get; private set; } = "";
     internal bool CanUseRemote => remote?.State == RemoteState.Connected;
@@ -98,6 +99,10 @@ internal sealed class Core : IDisposable
 
     internal void UseLocal()
     {
+        if (controlPlaybackOnServer)
+        {
+            musikcore.ConfigurePlaybackDestination(PlaybackDestination.Local);
+        }
         musikcore.SelectLocalLibrary();
         IsRemote = false;
         CatalogKey = "local";
@@ -105,18 +110,37 @@ internal sealed class Core : IDisposable
 
     internal void UseRemote()
     {
-        SelectRemote(remote ?? throw new MusikcoreException(Status.NotFound, "Connect to a server first."));
+        SelectRemote(remote ?? throw new MusikcoreException(Status.NotFound, "Connect to a server first."),
+            controlPlaybackOnServer);
         CatalogKey = remoteCatalogKey;
     }
 
-    private void SelectRemote(RemoteSession session)
+    private void SelectRemote(RemoteSession session, bool serverPlayback)
     {
-        musikcore.SelectRemoteLibrary(session);
+        using var library = session.OpenLibrary();
+        musikcore.ConfigurePlaybackDestination(serverPlayback ? PlaybackDestination.Remote : PlaybackDestination.Local,
+            serverPlayback ? library : null);
+        musikcore.SetLibrary(library);
         IsRemote = true;
     }
 
-    internal async Task Connect(string host, string password, ushort websocketPort, ushort audioPort, bool tls, bool allowUntrustedCertificate)
+    internal async Task Connect(ServerSettings settings)
     {
+        var host = settings.Host;
+        var password = settings.Password;
+        var websocketPort = settings.MetadataPort;
+        var audioPort = settings.AudioPort;
+        var tls = settings.Tls;
+        var allowUntrustedCertificate = settings.AllowUntrustedCertificate;
+        if (settings.ConnectLocal)
+        {
+            var local = musikcore.GetServerConfiguration();
+            host = local.UseIpv6 ? "localhost" : "127.0.0.1";
+            password = local.Password;
+            websocketPort = local.MetadataPort;
+            audioPort = local.AudioPort;
+            tls = allowUntrustedCertificate = false;
+        }
         var candidate = musikcore.CreateRemoteSession(new RemoteOptions(host)
         {
             Password = password,
@@ -129,10 +153,11 @@ internal sealed class Core : IDisposable
         try
         {
             await candidate.ConnectAsync();
-            SelectRemote(candidate);
+            SelectRemote(candidate, settings.ControlPlaybackOnServer);
+            controlPlaybackOnServer = settings.ControlPlaybackOnServer;
             remote?.Dispose();
             remote = candidate;
-            RemoteHost = host;
+            RemoteHost = settings.Host;
             remoteCatalogKey = $"remote:{host.ToLowerInvariant()}:{websocketPort}:{audioPort}:{tls}:{allowUntrustedCertificate}";
             CatalogKey = remoteCatalogKey;
         }

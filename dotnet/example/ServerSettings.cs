@@ -5,7 +5,7 @@ using Windows.Security.Cryptography.DataProtection;
 namespace Musikcube.WinUI;
 
 internal sealed record ServerSettings(string Host, string Password, ushort MetadataPort, ushort AudioPort,
-    bool Tls, bool AllowUntrustedCertificate)
+    bool Tls, bool AllowUntrustedCertificate, bool ConnectLocal = false, bool ControlPlaybackOnServer = false)
 {
     private static string FilePath => Path.Combine(
         Environment.GetEnvironmentVariable("APPDATA") ??

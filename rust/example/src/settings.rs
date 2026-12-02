@@ -9,6 +9,8 @@ pub struct Server {
     pub audio_port: u16,
     pub tls: bool,
     pub allow_untrusted: bool,
+    pub connect_local: bool,
+    pub control_playback_on_server: bool,
 }
 impl Default for Server {
     fn default() -> Self {
@@ -19,6 +21,8 @@ impl Default for Server {
             audio_port: 7906,
             tls: false,
             allow_untrusted: false,
+            connect_local: false,
+            control_playback_on_server: false,
         }
     }
 }
@@ -40,14 +44,43 @@ impl Server {
         )
     }
     pub fn validate(&self) -> Result<()> {
-        if self.host.trim().is_empty()
-            || self.host.contains(['\n', '\r', '\0'])
-            || self.metadata_port == 0
-            || self.audio_port == 0
+        if self.host.contains(['\n', '\r', '\0'])
+            || (!self.connect_local
+                && (self.host.trim().is_empty() || self.metadata_port == 0 || self.audio_port == 0))
         {
             return Err("Enter a host and valid port numbers.".into());
         }
         Ok(())
+    }
+    pub fn endpoint(&self, context: &::musikcore::Context) -> Result<Self> {
+        if !self.connect_local {
+            return Ok(self.clone());
+        }
+        use ::musikcore::SettingValue;
+        let fields = context
+            .plugins()
+            .settings("9fc897a3-dfd5-4524-a0fc-b02f46aea4a9")
+            .map_err(|error| format!("Could not read the local server settings: {error}"))?;
+        let mut endpoint = Self {
+            host: "127.0.0.1".into(),
+            ..Self::default()
+        };
+        for field in fields {
+            match (field.key.as_str(), field.value) {
+                ("use_ipv6", SettingValue::Boolean(true)) => endpoint.host = "localhost".into(),
+                ("password", SettingValue::Text(value)) => endpoint.password = value,
+                ("websocket_server_port", SettingValue::Integer(value)) => {
+                    endpoint.metadata_port =
+                        u16::try_from(value).ok().filter(|port| *port != 0).unwrap_or(7905);
+                }
+                ("http_server_port", SettingValue::Integer(value)) => {
+                    endpoint.audio_port =
+                        u16::try_from(value).ok().filter(|port| *port != 0).unwrap_or(7906);
+                }
+                _ => {}
+            }
+        }
+        Ok(endpoint)
     }
     fn path() -> PathBuf {
         let base = std::env::var_os("MUSIKCUBE_GUI_CONFIG")
@@ -77,14 +110,30 @@ impl Server {
     }
     pub fn decode(data: &str) -> Result<Self> {
         // The password is the entire remainder, including any line breaks.
-        let mut parts = data.splitn(7, '\n');
-        let version = parts.next().unwrap_or_default().trim_end_matches('\r');
+        let (version, data) = data.split_once('\n').ok_or("Invalid saved server settings.")?;
+        let version = version.trim_end_matches('\r');
+        let mut parts = data.splitn(
+            if version == "musikcube-server-v3" {
+                8
+            } else {
+                6
+            },
+            '\n',
+        );
         let fields: Vec<_> =
             parts.by_ref().take(5).map(|line| line.trim_end_matches('\r')).collect();
+        let (connect_local, control_playback_on_server) = if version == "musikcube-server-v3" {
+            (
+                parts.next().is_some_and(|value| value.trim_end_matches('\r') == "true"),
+                parts.next().is_some_and(|value| value.trim_end_matches('\r') == "true"),
+            )
+        } else {
+            (false, false)
+        };
         let remainder = parts.next();
         let password = match (version, remainder) {
             ("musikcube-server-v1", None | Some("")) => "",
-            ("musikcube-server-v2", Some(password)) => password,
+            ("musikcube-server-v2" | "musikcube-server-v3", Some(password)) => password,
             _ => return Err("Invalid saved server settings.".into()),
         };
         let [host, metadata_port, audio_port, tls, allow_untrusted] = fields.as_slice() else {
@@ -97,18 +146,22 @@ impl Server {
             audio_port: audio_port.parse().map_err(|_| "Invalid audio port")?,
             tls: *tls == "true",
             allow_untrusted: *allow_untrusted == "true",
+            connect_local,
+            control_playback_on_server,
         };
         server.validate()?;
         Ok(server)
     }
     pub fn encode(&self) -> String {
         format!(
-            "musikcube-server-v2\n{}\n{}\n{}\n{}\n{}\n{}",
+            "musikcube-server-v3\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             self.host.trim(),
             self.metadata_port,
             self.audio_port,
             self.tls,
             self.tls && self.allow_untrusted,
+            self.connect_local,
+            self.control_playback_on_server,
             self.password
         )
     }
@@ -172,6 +225,17 @@ mod persistence_tests {
     }
 
     #[test]
+    fn old_profiles_keep_custom_endpoint_and_streaming_defaults() {
+        let saved = Server::decode(
+            "musikcube-server-v2\nmusic.example\n7905\n7906\nfalse\nfalse\nsecret\nline",
+        )
+        .unwrap();
+        assert!(!saved.connect_local);
+        assert!(!saved.control_playback_on_server);
+        assert_eq!(saved.password, "secret\nline");
+    }
+
+    #[test]
     fn save_replaces_previous_connection_with_plaintext_password() {
         let directory = std::env::temp_dir().join(format!(
             "musikcube-settings-{}-{}",
@@ -203,6 +267,8 @@ mod persistence_tests {
             audio_port: 8906,
             tls: true,
             allow_untrusted: true,
+            connect_local: true,
+            control_playback_on_server: true,
         };
         server.save_to(&path).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
