@@ -5,7 +5,35 @@ using Musikcore;
 
 try
 {
-    Run(args);
+    if (args.Length != 2)
+    {
+        throw new ArgumentException("Pass the SDK runtime directory and a new isolated test directory.");
+    }
+
+    var profile = Path.GetFullPath(args[1]);
+    var runtime = Path.GetFullPath(args[0]);
+    string[] profileVariables = ["APPDATA", "XDG_CONFIG_HOME", "HOME", "USERPROFILE"];
+    if (profileVariables.Any(name => Environment.GetEnvironmentVariable(name) != profile))
+    {
+        // Native libraries read the environment inherited at process startup.
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Missing test executable.");
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            start.ArgumentList.Add(typeof(Program).Assembly.Location);
+        }
+        start.ArgumentList.Add(runtime);
+        start.ArgumentList.Add(profile);
+        foreach (var name in profileVariables)
+        {
+            start.Environment[name] = profile;
+        }
+        using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start isolated test.");
+        child.WaitForExit();
+        return child.ExitCode;
+    }
+
+    Run(runtime, profile);
     return 0;
 }
 catch (Exception error)
@@ -14,23 +42,13 @@ catch (Exception error)
     return 1;
 }
 
-static void Run(string[] args)
+static void Run(string runtime, string profile)
 {
-    if (args.Length != 2)
-    {
-        throw new ArgumentException("Pass the SDK runtime directory and a new isolated test directory.");
-    }
-
-    var profile = Path.GetFullPath(args[1]);
     Require(!Directory.Exists(profile), "Use a new directory for an isolated native profile.");
     Directory.CreateDirectory(profile);
     // A mounted audio CD is outside the isolated test library.
     Directory.CreateDirectory(Path.Combine(profile, "musikcube"));
     File.WriteAllText(Path.Combine(profile, "musikcube", "plugins.json"), "{\"cddadecoder.dll\":false}");
-    Environment.SetEnvironmentVariable("APPDATA", profile);
-    Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", profile);
-    Environment.SetEnvironmentVariable("HOME", profile);
-    var runtime = Path.GetFullPath(args[0]);
     RequireThrows<DllNotFoundException>(() => NativeRuntime.LoadFromDirectory(Path.Combine(profile, "missing-runtime")));
     NativeRuntime.LoadFromDirectory(runtime);
     if (OperatingSystem.IsWindows())
@@ -43,6 +61,8 @@ static void Run(string[] args)
     using var wake = new AutoResetEvent(false);
     using (var musikcore = new Context(new ContextOptions { Services = Services.None }, () => wake.Set()))
     {
+        Require(Path.TrimEndingDirectorySeparator(Path.GetFullPath(musikcore.GetPath(PathKind.Data))) ==
+            Path.Combine(profile, "musikcube"), "Native settings must resolve inside the test profile.");
         RequireStatus(Status.NotFound, () => musikcore.QueryTracksAsync().GetAwaiter().GetResult());
         RequireStatus(Status.Unsupported, () => musikcore.GetMusicFolders());
         RequireStatus(Status.Unsupported, () => musikcore.OpenPlayback());
@@ -139,7 +159,6 @@ static void Run(string[] args)
         Require(musikcore.GetSetting(SettingScope.Settings, SettingKeys.RemoteLibraryHttpPort, 0) == 12345,
             "The built-in setting key must select the native integer type.");
         musikcore.SaveSettings(SettingScope.Session);
-        Require(Directory.Exists(musikcore.GetPath(PathKind.Data)), "Native data path must resolve in the test profile.");
         Require(musikcore.Translate("dotnet_missing_translation") == "dotnet_missing_translation",
             "Missing translations should fall back to their key.");
         Require(musikcore.GetLastFmAccount() is null, "The isolated profile must start without a linked account.");
