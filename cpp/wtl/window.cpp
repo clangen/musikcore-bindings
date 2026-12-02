@@ -357,7 +357,7 @@ public:
 
         try {
             mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
-            options.flags = MC_CONTEXT_START_LOCAL;
+            options.flags = MC_CONTEXT_START_LOCAL | MC_CONTEXT_ENABLE_LOGGING;
             wchar_t dllPath[32768];
             auto module = GetModuleHandleW(L"musikcore.dll");
             auto length = module ? GetModuleFileNameW(module, dllPath, 32768) : 0;
@@ -370,6 +370,20 @@ public:
                 ::PostMessage(static_cast<MainWindow*>(user)->m_hWnd, Wake, 0, 0);
             };
             options.wakeup_user_data = this;
+            options.log = [](void* user, mc_log_level level, mc_string_view tag, mc_string_view message) {
+                if (level >= MC_LOG_WARNING) {
+                    auto* self = static_cast<MainWindow*>(user);
+                    std::wstring text;
+                    if (tag.length) {
+                        text = Wide({ tag.data, tag.length }) + L" ? ";
+                    }
+                    if (message.length) {
+                        text += Wide({ message.data, message.length });
+                    }
+                    self->activityLog.Append(text);
+                }
+            };
+            options.log_user_data = this;
             server = LoadServer();
             musikcore = std::make_unique<api::Context>(options);
             playback = std::make_unique<api::Playback>(musikcore->GetPlayback());
