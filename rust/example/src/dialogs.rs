@@ -810,13 +810,20 @@ impl Dialogs {
             ui.label("No plugins found.");
             return;
         }
+        fn label(plugin: &::musikcore::PluginInfo) -> &str {
+            if plugin.name.is_empty() {
+                &plugin.filename
+            } else {
+                &plugin.name
+            }
+        }
         let old = settings.plugin;
         egui::ComboBox::from_id_salt("plugin")
             .width(ui.available_width())
-            .selected_text(&settings.plugins[settings.plugin].name)
+            .selected_text(label(&settings.plugins[settings.plugin]))
             .show_ui(ui, |ui| {
                 for (i, plugin) in settings.plugins.iter().enumerate() {
-                    ui.selectable_value(&mut settings.plugin, i, &plugin.name);
+                    ui.selectable_value(&mut settings.plugin, i, label(plugin));
                 }
             });
         if old != settings.plugin {
@@ -833,9 +840,13 @@ impl Dialogs {
         ui.add_space(8.0);
         ui.checkbox(&mut settings.enabled, "Enabled");
         let plugin = &settings.plugins[settings.plugin];
-        ui.label(
-            RichText::new(format!("{} · {}", plugin.version, plugin.filename)).small().color(MUTED),
-        );
+        if !plugin.version.is_empty() {
+            ui.label(
+                RichText::new(format!("{} · {}", plugin.version, plugin.filename))
+                    .small()
+                    .color(MUTED),
+            );
+        }
         ui.add_space(8.0);
         for setting in &mut settings.settings {
             ui.push_id(&setting.key, |ui| {

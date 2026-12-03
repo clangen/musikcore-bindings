@@ -17,7 +17,7 @@ internal sealed record OutputDevice(string Id, string Name)
 internal sealed record OutputSettings(string[] Drivers, string Driver, OutputDevice[] Devices, string Device, OutputTransport Transport);
 internal sealed record Plugin(string Id, string Name, string Version, string Filename, bool Enabled)
 {
-    public override string ToString() => Name;
+    public override string ToString() => Name.Length == 0 ? Filename : Name;
 }
 internal sealed class Core : IDisposable
 {
@@ -325,7 +325,7 @@ internal sealed class Core : IDisposable
 
     internal void SelectTransport(OutputTransport transport) => musikcore.SetOutputTransport(transport);
 
-    internal Plugin[] Plugins() => musikcore.GetPlugins().OrderBy(plugin => plugin.Name)
+    internal Plugin[] Plugins() => musikcore.GetPlugins().OrderBy(plugin => plugin.Name.Length == 0 ? plugin.Filename : plugin.Name)
         .Select(plugin => new Plugin(plugin.Id, plugin.Name, plugin.Version, plugin.Filename, plugin.Enabled)).ToArray();
 
     internal void EnablePlugin(string file, bool enabled) => musikcore.SetPluginEnabled(file, enabled);

@@ -285,7 +285,7 @@ fn exercise(profile: &Path) {
     let plugins = context.plugins().list().unwrap();
     assert!(!plugins.is_empty());
     let mut schemas = 0;
-    for plugin in plugins {
+    for plugin in plugins.iter().filter(|p| !p.id.is_empty()) {
         match context.plugins().settings(&plugin.id) {
             Ok(settings) => {
                 schemas += 1;

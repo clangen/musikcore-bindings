@@ -225,8 +225,10 @@ namespace {
         if (c.plugin >= 0) {
             auto& p = c.plugins.at(c.plugin);
             CheckDlgButton(h, 2506, p.enabled);
-            if (auto schema = api::ReadPluginSettings(p.id)) {
-                c.fields = std::move(*schema);
+            if (!p.id.empty()) {
+                if (auto schema = api::ReadPluginSettings(p.id)) {
+                    c.fields = std::move(*schema);
+                }
             }
         }
         EnableWindow(GetDlgItem(h, 2506), c.plugin >= 0);
@@ -307,7 +309,7 @@ namespace {
                 SetWindowLongPtrW(h, DWLP_USER, l);
                 c->plugins = api::ListPlugins();
                 for (auto& p : c->plugins) {
-                    SendDlgItemMessageW(h, 2505, CB_ADDSTRING, 0, (LPARAM) Wide(p.name).c_str());
+                    SendDlgItemMessageW(h, 2505, CB_ADDSTRING, 0, (LPARAM) Wide(p.name.empty() ? p.filename : p.name).c_str());
                 }
                 SendDlgItemMessageW(h, 2505, CB_SETCURSEL, 0, 0);
                 Load(h, *c);

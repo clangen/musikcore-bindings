@@ -328,6 +328,9 @@ pub struct Setting {
     pub allow_empty: bool,
 }
 pub fn plugin_settings(musikcore: &::musikcore::Context, id: &str) -> Result<Vec<Setting>> {
+    if id.is_empty() {
+        return Ok(Vec::new());
+    }
     match musikcore.plugins().settings(id) {
         Ok(values) => Ok(values
             .into_iter()

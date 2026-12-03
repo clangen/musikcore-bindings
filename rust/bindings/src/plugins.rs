@@ -5,7 +5,8 @@ use crate::{
     library::slice,
 };
 use std::{ffi::c_void, ptr};
-/// Information about an installed plugin, including disabled plugins.
+/// Information about an installed plugin. Skipped binaries have empty id, name and version.
+/// Use the filename to re-enable one for the next session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PluginInfo {
     /// Identifier scoped to the originating catalog, driver, or plugin.

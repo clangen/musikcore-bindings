@@ -5,7 +5,7 @@ using static Musikcore.MusikcoreException;
 
 namespace Musikcore;
 
-/// <summary>Information about an installed plugin, including whether it is enabled in settings.</summary>
+/// <summary>Information about an installed plugin, including saved enablement. A skipped binary has empty Id, Name, and Version. Use Filename to re-enable it.</summary>
 public sealed record PluginInfo(string Id, string Name, string Version, string Filename, bool Enabled);
 
 /// <summary>A plugin setting and the editing constraints declared by its schema.</summary>

@@ -494,7 +494,7 @@ public sealed partial class MainWindow
             {
                 if (pluginPicker.SelectedItem is Plugin selected)
                 {
-                    var current = core.Plugins().FirstOrDefault(item => item.Id == selected.Id) ?? selected;
+                    var current = core.Plugins().FirstOrDefault(item => item.Filename == selected.Filename) ?? selected;
                     try
                     {
                         settingsHost.Content = BuildPluginSettings(current);
@@ -523,7 +523,7 @@ public sealed partial class MainWindow
         var enabled = new ToggleSwitch { Header = "Enabled", IsOn = plugin.Enabled };
         panel.Children.Add(enabled);
         var entries = new List<(PluginSetting Setting, Func<SettingValue> Read)>();
-        foreach (var setting in core!.Settings(plugin.Id))
+        foreach (var setting in plugin.Id.Length == 0 ? Array.Empty<PluginSetting>() : core!.Settings(plugin.Id))
         {
             var label = setting.Key.Replace('_', ' ');
             switch (setting.Value)

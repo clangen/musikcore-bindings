@@ -117,7 +117,7 @@ static void Run(string runtime, string profile)
         Require(plugins.Any(plugin => plugin.Name == "Null Output"),
             "Installed plugin metadata should be available.");
         var schemas = 0;
-        foreach (var plugin in plugins)
+        foreach (var plugin in plugins.Where(plugin => plugin.Id.Length > 0))
         {
             try
             {
