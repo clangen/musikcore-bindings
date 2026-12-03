@@ -38,8 +38,8 @@ public enum PlaybackCommand : uint
     ToggleMute,
     ToggleRepeat,
     ToggleShuffle,
-    Pause = 17,
-    Resume = 18
+    Pause = 16,
+    Resume = 17
 }
 
 /// <summary>The transport's current state.</summary>
