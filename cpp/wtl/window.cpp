@@ -1853,6 +1853,7 @@ public:
         }
         if (id == 1) {
             KillTimer(1);
+            searchRefreshPending = false;
             RefreshCategories();
             Refresh();
         }
@@ -1865,6 +1866,7 @@ public:
             this->search.SetWindowText(L"");
         }
         this->KillTimer(1);
+        searchRefreshPending = false;
         return hadSearch;
     }
 
@@ -1878,6 +1880,7 @@ public:
             this->SelectSidebar(false);
         }
         SetTimer(1, 300);
+        searchRefreshPending = true;
         return 0;
     }
     void UpdateLibraryToggle() { libraryChoice.SetCurSel(remote || connecting ? 1 : 0); }
@@ -2052,6 +2055,7 @@ public:
         }
         ResetSummary();
         trackList.window.reset();
+        trackResultReady = false;
         trackList.control.SetItemCountEx(0, 0);
         selectedPlaylist = 0;
         showQueue = false;
@@ -3334,7 +3338,27 @@ public:
 
     LRESULT OnSidebar(WORD, WORD, HWND, BOOL&) { return this->SelectSidebar(); }
 
-    LRESULT SelectSidebar(bool resetSearch = true) {
+    void RevealPlayingTrack() {
+        CancelStartupReveal();
+        const auto id = transport.hasActiveTrack ? transport.playingId : 0;
+        if (!showQueue && !selectedPlaylist && !selectedSources[remote ? 1 : 0] &&
+            !searchRefreshPending && !search.GetWindowTextLength() && categories.constraints.empty() &&
+            !categories.HasNameFilter(CategoryField::Genre) && !categories.HasNameFilter(CategoryField::Artist) &&
+            !categories.HasNameFilter(CategoryField::Album) && trackResultReady && trackList.window &&
+            (!id || RevealTrackRow(id))) {
+            KillTimer(1);
+            if (id) {
+                categories.RevealCategories({ transport.playingGenre, transport.playingArtist, transport.playingAlbum });
+            }
+            return;
+        }
+        sidebar.SetCurSel(1);
+        SelectSidebar(true, id);
+    }
+
+    void CancelStartupReveal() { revealStartupTrack = false; }
+
+    LRESULT SelectSidebar(bool resetSearch = true, int64_t revealTrack = 0) {
         int row = sidebar.GetCurSel();
         if (row == 3) {
             searchVisible = true;
@@ -3355,6 +3379,7 @@ public:
             if (row == 2) {
                 selectedPlaylist = 0;
                 showQueue = true;
+                selectCurrentQueueRow = true;
                 RefreshQueue();
             }
             else if (PlaylistIndex(row) >= 0) {
@@ -3400,7 +3425,10 @@ public:
                     RebuildSidebar();
                 }
                 pendingSourceRefresh = true;
-                Refresh();
+                Refresh(revealTrack);
+                if (revealTrack) {
+                    FinishSourceRefresh(revealTrack);
+                }
             }
 
             LayoutBrowse();
@@ -3609,8 +3637,8 @@ public:
         ManageFolders(m_hWnd, *indexer);
         return 0;
     }
-    bool IsPlayingTrack(int row) const {
-        if (!transport.isPlaying || !trackList.window || row < 0 ||
+    bool IsActiveTrack(int row) const {
+        if (!transport.hasActiveTrack || !trackList.window || row < 0 ||
             size_t(row) >= trackList.window->Result().Size()) {
             return false;
         }
@@ -3628,7 +3656,7 @@ public:
         if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
             if (hdr->idFrom == Tracks) {
                 this->trackList.PaintGutter(draw->nmcd.hdc, this->dropTrackRow, this->dropAfter, this->Scale(2),
-                    [this](int row) { return this->IsPlayingTrack(row); });
+                    [this](int row) { return this->IsActiveTrack(row); });
             }
             else {
                 PaintEmptyListArea(hdr->hwndFrom, draw->nmcd.hdc);
@@ -3648,7 +3676,7 @@ public:
             bool selected = (list.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
             bool playing = false;
             if (hdr->idFrom == Tracks) {
-                playing = IsPlayingTrack(row);
+                playing = IsActiveTrack(row);
             }
             else if (row > 0) {
                 auto& name = hdr->idFrom == Artists ? transport.playingArtist
@@ -3658,7 +3686,7 @@ public:
                     : hdr->idFrom == Albums         ? CategoryField::Album
                                                     : CategoryField::Genre;
                 const auto* value = categories.Entry(field, row);
-                playing = transport.isPlaying && value && !name.empty() && value->value == name;
+                playing = transport.hasActiveTrack && value && !name.empty() && value->value == name;
             }
             HDC dc = draw->nmcd.hdc;
             const auto& palette = Theme::Current();
@@ -4011,7 +4039,7 @@ public:
     }
 
 private:
-    void RefreshCategories(bool selectionUpdate = false) {
+    void RefreshCategories(bool selectionUpdate = false, int64_t revealTrack = 0) {
         if (!musikcore || !catalog) {
             return;
         }
@@ -4027,7 +4055,10 @@ private:
             [this] {
                 SetTimer(CategoryRetryTimer, 250);
             },
-            [this](CategoryField field) { QueueCategorySelection(field, -1); }, selectionUpdate);
+            [this](CategoryField field) { QueueCategorySelection(field, -1); }, selectionUpdate, false,
+            revealTrack && revealTrack == transport.playingId
+                ? std::array { transport.playingGenre, transport.playingArtist, transport.playingAlbum }
+                : std::array<std::string, 3> {});
     }
 
     void Relayout() {
@@ -4081,13 +4112,14 @@ private:
         }
         try {
             auto previousId = transport.playingId;
-            auto wasPlaying = transport.isPlaying;
+            auto hadActiveTrack = transport.hasActiveTrack;
             transport.Update(*playback, m_hWnd, status);
-            if (transport.playingId != previousId || transport.isPlaying != wasPlaying) {
+            if (transport.playingId != previousId || transport.hasActiveTrack != hadActiveTrack) {
                 for (auto* list : { &trackList.control, &categories.artists, &categories.albums, &categories.genres }) {
                     list->Invalidate(FALSE);
                 }
             }
+            RevealStartupTrack();
         }
         catch (const api::Error& error) {
             Report(error.Result());
@@ -4109,10 +4141,11 @@ private:
         }
     }
 
-    void Refresh() {
+    void Refresh(int64_t revealTrack = 0) {
         if (!musikcore || showQueue || selectedPlaylist) {
             return;
         }
+        trackResultReady = false;
         int length = search.GetWindowTextLength();
         std::wstring input(length + 1, L'\0');
         search.GetWindowText(input.data(), length + 1);
@@ -4126,19 +4159,19 @@ private:
             query.filter.selections = categories.EffectiveSelections(categories.constraints);
 
             api::OpenTrackSearch(*musikcore, *catalog, query,
-                [this, version](mc_result result, api::TrackList found, std::string_view) {
+                [this, version, revealTrack](mc_result result, api::TrackList found, std::string_view) {
                     if (version != trackList.generation) {
                         return;
                     }
                     if (result != MC_OK) {
                         Report(result);
-                        FinishSourceRefresh();
+                        FinishSourceRefresh(revealTrack);
                         return;
                     }
                     const bool reverseSearch = trackList.reverseOrder && trackList.sortColumn != 0;
                     if (!reverseSearch) {
-                        SetResult(std::move(found));
-                        FinishSourceRefresh();
+                        SetResult(std::move(found), revealTrack);
+                        FinishSourceRefresh(revealTrack);
                         return;
                     }
                     std::vector<int64_t> ids;
@@ -4147,13 +4180,13 @@ private:
                         ids.push_back(found.Id(i));
                     }
                     std::reverse(ids.begin(), ids.end());
-                    SetResult(api::MakeTrackList(*catalog, ids.data(), ids.size()));
-                    FinishSourceRefresh();
+                    SetResult(api::MakeTrackList(*catalog, ids.data(), ids.size()), revealTrack);
+                    FinishSourceRefresh(revealTrack);
                 });
         }
         catch (const api::Error& error) {
             Report(error.Result());
-            FinishSourceRefresh();
+            FinishSourceRefresh(revealTrack);
         }
     }
 
@@ -4235,7 +4268,12 @@ private:
             auto queue = playback->Queue();
             if (queue) {
                 if (!reloadMetadata && visibleQueue && trackList.window && visibleQueue->SameEntries(*queue)) {
+                    const bool currentChanged = visibleQueue->CurrentIndex() != queue->CurrentIndex();
                     visibleQueue = std::move(queue);
+                    if (currentChanged) {
+                        trackList.control.Invalidate(FALSE);
+                    }
+                    SelectCurrentQueueRow();
                     return;
                 }
                 ++trackList.generation;
@@ -4244,6 +4282,7 @@ private:
             }
             else {
                 ++trackList.generation;
+                visibleQueue.reset();
                 ResetSummary();
                 trackList.window.reset();
                 trackList.sortedRows = {};
@@ -4264,6 +4303,7 @@ private:
         ++trackList.generation;
         ResetSummary();
         trackList.window.reset();
+        trackResultReady = false;
         trackList.sortedRows = {};
         trackList.control.SetItemCountEx(0, 0);
         status.SetWindowText(L"");
@@ -4275,15 +4315,15 @@ private:
             summary.Reset(*musikcore);
         }
     }
-    void FinishSourceRefresh() {
+    void FinishSourceRefresh(int64_t revealTrack = 0) {
         if (!pendingSourceRefresh) {
             return;
         }
         pendingSourceRefresh = false;
-        RefreshCategories();
+        RefreshCategories(false, revealTrack);
         RefreshPlaylists();
     }
-    void SetResult(api::TrackList found) {
+    void SetResult(api::TrackList found, int64_t revealTrack = 0) {
         InstallResult(std::move(found));
         const bool manual = showQueue || selectedPlaylist;
         trackList.ApplySort(
@@ -4294,7 +4334,66 @@ private:
             [this](mc_result error) {
                 Report(error);
             },
-            [this] { RestorePlaylistSelection(); });
+            [this, revealTrack] {
+                trackResultReady = true;
+                RestorePlaylistSelection();
+                SelectCurrentQueueRow();
+                if (revealTrack && transport.hasActiveTrack && revealTrack == transport.playingId) {
+                    RevealTrackRow(revealTrack);
+                }
+                RevealStartupTrack();
+            });
+    }
+
+    void RevealStartupTrack() {
+        if (!revealStartupTrack || !trackResultReady || !trackList.window || showQueue || selectedPlaylist ||
+            !transport.hasActiveTrack || !transport.playingId) {
+            return;
+        }
+        CancelStartupReveal();
+        if (!RevealTrackRow(transport.playingId) && selectedSources[remote ? 1 : 0]) {
+            RevealPlayingTrack();
+            return;
+        }
+        categories.RevealCategories({ transport.playingGenre, transport.playingArtist, transport.playingAlbum });
+    }
+
+    bool RevealTrackRow(int64_t id) {
+        const auto& result = trackList.window->Result();
+        for (int row = 0; row < trackList.control.GetItemCount(); ++row) {
+            if (result.Id(row) == id) {
+                trackList.control.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+                trackList.control.SetItemState(row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                trackList.control.SetSelectionMark(row);
+                trackList.control.EnsureVisible(row, FALSE);
+                RequestVisible();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void SelectCurrentQueueRow() {
+        if (!showQueue || !selectCurrentQueueRow || !visibleQueue || !trackList.window) {
+            return;
+        }
+        if (trackList.control.GetSelectedCount() > 0) {
+            selectCurrentQueueRow = false;
+            return;
+        }
+        const auto current = visibleQueue->CurrentIndex();
+        if (current >= visibleQueue->Size()) {
+            return;
+        }
+        for (int row = 0; row < trackList.control.GetItemCount(); ++row) {
+            if (trackList.SourceRow(row) == current) {
+                selectCurrentQueueRow = false;
+                trackList.control.SetItemState(row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                trackList.control.SetSelectionMark(row);
+                trackList.control.EnsureVisible(row, FALSE);
+                return;
+            }
+        }
     }
 
     void RestorePlaylistSelection() {
@@ -4321,6 +4420,7 @@ private:
     }
 
     void InstallResult(api::TrackList found) {
+        trackResultReady = false;
         trackList.sortedRows = {};
         ResetSummary();
         auto count = found.Size();
@@ -4423,8 +4523,10 @@ private:
     std::unique_ptr<api::Context> musikcore;
     std::unique_ptr<api::Playback> playback;
     std::unique_ptr<api::Indexer> indexer;
-    bool showQueue = false;
+    bool showQueue = false, selectCurrentQueueRow = false;
+    bool revealStartupTrack = true, trackResultReady = false;
     bool pendingSourceRefresh = false;
+    bool searchRefreshPending = false;
     int64_t selectedPlaylist = 0;
     std::vector<api::PlaylistEntry> playlists;
     std::unordered_map<int32_t, std::vector<api::PlaylistEntry>> sourcePlaylistCache;
@@ -4456,10 +4558,20 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
     }
     MSG message {};
     while (GetMessage(&message, nullptr, 0, 0) > 0) {
+        if (message.message == WM_KEYDOWN || message.message == WM_LBUTTONDOWN ||
+            message.message == WM_RBUTTONDOWN || message.message == WM_MBUTTONDOWN || message.message == WM_MOUSEWHEEL) {
+            window.CancelStartupReveal();
+        }
         if (message.message == WM_KEYDOWN && message.wParam == VK_ESCAPE && window.CancelDrag()) {
             continue;
         }
         if (message.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0) {
+            if (message.wParam == 'K') {
+                if (!(message.lParam & (1L << 30))) {
+                    window.RevealPlayingTrack();
+                }
+                continue;
+            }
             if (message.wParam == 'A' && window.SelectAll(message.hwnd)) {
                 continue;
             }

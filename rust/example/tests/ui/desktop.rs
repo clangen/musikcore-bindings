@@ -984,6 +984,63 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
     d.app
         .playback
         .borrow_mut()
+        .control(::musikcore::PlaybackCommand::Pause)
+        .map_err(|e| e.to_string())?;
+    d.until("pause before revealing the current track", |d| {
+        d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Paused
+    })?;
+    let playing = d.app.catalog.playing.id;
+    d.command(egui::Key::K);
+    d.until("show the paused track in the unfiltered library", |d| {
+        let catalog = &d.app.catalog;
+        !catalog.browse.searching
+            && catalog.count() == 72
+            && d.app.selected.focus.and_then(|row| catalog.ids().get(row)) == Some(&playing)
+            && catalog.browse.categories.iter().all(|category| !category.active())
+    })?;
+    let last = d.app.catalog.count() - 1;
+    let playing = d.app.catalog.ids()[last];
+    d.app.catalog.play(last, playing)?;
+    d.until("play the last track", |d| {
+        d.app.catalog.playing.id == playing
+            && d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Playing
+    })?;
+    d.app.scroll_to = Some(0);
+    d.frame(vec![]);
+    assert!(!d.app.viewport.contains(&last));
+    let modifiers = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    };
+    d.frame(vec![Event::Key {
+        key: egui::Key::K,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }]);
+    let source = d.app.catalog.source_revision();
+    let row = egui::Id::unique(("track-row", source, Page::Library, last));
+    let table = egui::Id::unique(("track-list", source, Page::Library));
+    for frame in 0..4 {
+        let bounds = d.ctx.read_response(table).ok_or("Missing track list")?.rect;
+        let rect = d.ctx.read_response(row).ok_or_else(|| format!(
+            "Ctrl+K did not render row {last}; viewport {:?}, selection {:?}, searching {}, playing {}",
+            d.app.viewport, d.app.selected.focus, d.app.catalog.browse.searching, d.app.catalog.playing.id
+        ))?.rect;
+        assert!(
+            bounds.contains(rect.center()),
+            "Ctrl+K frame {frame}: playing row {rect:?} outside list {bounds:?}; viewport {:?}",
+            d.app.viewport
+        );
+        assert_eq!(d.app.selected.focus, Some(last));
+        d.frame(vec![]);
+    }
+    println!("ok: Ctrl+K jumps to the last playing row in the first frame and stays there");
+    d.app
+        .playback
+        .borrow_mut()
         .control(::musikcore::PlaybackCommand::Stop)
         .map_err(|e| e.to_string())?;
     d.until("stop category playback", |d| {

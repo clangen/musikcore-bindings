@@ -7,6 +7,7 @@ impl Browser {
         if std::env::var_os("MUSIKCUBE_CAPTURE_TO").is_none() {
             return Ok(());
         }
+        self.reveal_startup_track = false;
         let view = std::env::var("MUSIKCUBE_CAPTURE_VIEW").unwrap_or_else(|_| "library".into());
         if view.starts_with("remote") {
             let server = crate::settings::Server::load()?.ok_or("No saved remote for capture")?;

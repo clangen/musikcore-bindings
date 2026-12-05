@@ -237,7 +237,8 @@ bool CategoryBrowser::Select(CategoryField field, int row) {
 
 void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& library, std::string_view filter,
     std::function<void(mc_result)> reportValue, std::function<void()> retryValue,
-    std::function<void(CategoryField)> selectionReadyValue, bool selectionUpdate, bool retrying) {
+    std::function<void(CategoryField)> selectionReadyValue, bool selectionUpdate, bool retrying,
+    const std::array<std::string, 3>& revealNames) {
     const bool sameScope =
         context == &contextValue && catalog == &library && lastRefreshGeneration == categoryGeneration;
     context = &contextValue;
@@ -289,6 +290,9 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
     lastRefreshGeneration = version;
     for (auto field : { CategoryField::Artist, CategoryField::Album, CategoryField::Genre }) {
         auto& state = State(field);
+        if (!retrying) {
+            state.revealName = revealNames[static_cast<size_t>(field)];
+        }
         auto current = std::find_if(constraints.begin(), constraints.end(), [field](const auto& selection) {
             return selection.field == FieldKey(field);
         });
@@ -405,6 +409,9 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
                             current.validationPages.insert(index / PageSize * PageSize);
                         }
                         current.validationPages.erase(0);
+                        if (!invalidRestore && !current.selectedRows.empty()) {
+                            list.EnsureVisible(static_cast<int>(current.selectedRows.begin()->first + 1), FALSE);
+                        }
                     }
                     else if (selection >= 0) {
                         list.SetItemState(selection, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
@@ -424,6 +431,7 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
                     list.Invalidate(FALSE);
                     ValidateSelectionPages(field);
                     LoadVisible();
+                    RevealCategory(field, version);
                     if ((current.selectionPending || clearedField == field) && selectionReady) {
                         selectionReady(field);
                     }
@@ -578,6 +586,93 @@ void CategoryBrowser::InitialPageFailed(mc_result error) {
         return;
     }
     report(error);
+}
+
+void CategoryBrowser::RevealCategories(const std::array<std::string, 3>& names) {
+    for (auto field : { CategoryField::Genre, CategoryField::Artist, CategoryField::Album }) {
+        auto& state = State(field);
+        state.revealName = names[static_cast<size_t>(field)];
+        if (state.initialized && !state.loading) {
+            RevealCategory(field, categoryGeneration);
+        }
+    }
+}
+
+void CategoryBrowser::RevealCategory(CategoryField field, size_t version) {
+    const auto& state = State(field);
+    const auto& name = state.revealName;
+    if (name.empty()) {
+        return;
+    }
+    const auto cached = std::find_if(state.entries.begin(), state.entries.end(), [&](const auto& entry) {
+        return entry.second.value == name;
+    });
+    if (cached != state.entries.end()) {
+        List(field).EnsureVisible(static_cast<int>(cached->first + 1 + !!state.pinned), FALSE);
+        LoadVisible();
+        return;
+    }
+    std::string pattern = "^";
+    for (char ch : name) {
+        if (std::string_view(R"(\.^$|()[]{}*+?)").find(ch) != std::string_view::npos) {
+            pattern += '\\';
+        }
+        pattern += ch;
+    }
+    pattern += '$';
+
+    api::CategoryNameQuery lookup;
+    lookup.field = FieldKey(field);
+    lookup.nameFilter = pattern;
+    lookup.nameMatchMode = MC_TRACK_SEARCH_REGEX;
+    lookup.limit = PageSize;
+    try {
+        api::FilterCategoriesByName(*context, *catalog, lookup,
+            [this, field, version](mc_result result, api::CategoryPage page, std::string_view) {
+                if (version != categoryGeneration || result == MC_ERROR_CANCELLED) {
+                    return;
+                }
+                if (result != MC_OK) {
+                    report(result);
+                    return;
+                }
+                const auto& name = State(field).revealName;
+                auto entry = std::find_if(page.entries.begin(), page.entries.end(), [&](const auto& item) {
+                    return item.value == name;
+                });
+                if (entry == page.entries.end()) {
+                    return;
+                }
+                api::RelatedCategoriesQuery query;
+                query.field = FieldKey(field);
+                query.anchorKey = entry->key;
+                query.limit = 1;
+                try {
+                    api::GetRelatedCategories(*context, *catalog, query,
+                        [this, field, version](mc_result status, api::CategoryPage anchored, std::string_view) {
+                            if (version != categoryGeneration || status == MC_ERROR_CANCELLED) {
+                                return;
+                            }
+                            if (status != MC_OK) {
+                                report(status);
+                                return;
+                            }
+                            auto& list = List(field);
+                            if (anchored.anchorIndex && list.GetItemCount() > 1 &&
+                                *anchored.anchorIndex < static_cast<size_t>(list.GetItemCount() - 1)) {
+                                list.EnsureVisible(static_cast<int>(*anchored.anchorIndex + 1), FALSE);
+                                LoadVisible();
+                            }
+                        });
+                }
+                catch (const api::Error& error) {
+                    report(error.Result());
+                }
+            });
+    }
+    catch (const api::Error& error) {
+        report(error.Result());
+    }
 }
 
 void CategoryBrowser::RetryPages() {

@@ -43,6 +43,8 @@ enum Kind {
     Search(usize),
     Category(usize, usize),
     CategoryNames(usize, usize),
+    RevealCategoryName(usize),
+    RevealCategoryAnchor(usize, Choice),
     CategoryAction(CategoryAction, bool),
     Playlists,
     Sources,
@@ -152,6 +154,8 @@ pub struct Browsing {
     category_order: Vec<usize>,
     pub page: View,
     pub categories: [Category; 3],
+    pub category_scroll: [Option<usize>; 3],
+    pending_category_reveal: [Option<String>; 3],
     pub playlists: Vec<::musikcore::Playlist>,
     pub sources: Vec<::musikcore::LibrarySource>,
     pub source: Option<::musikcore::SourceId>,
@@ -186,6 +190,8 @@ pub struct Catalog {
     remote_key: String,
     control_playback_on_server: bool,
     playback_key: Option<String>,
+    restoring_local_playback: bool,
+    queue_snapshot: Option<Queue>,
     pub using_remote: bool,
     pub connecting: bool,
     pub notice: Option<Notice>,
@@ -221,6 +227,8 @@ impl Catalog {
             remote_key: String::new(),
             control_playback_on_server: false,
             playback_key: None,
+            restoring_local_playback: true,
+            queue_snapshot: None,
             using_remote: false,
             connecting: false,
             notice: None,
@@ -239,9 +247,6 @@ impl Catalog {
         };
         c.refresh_index()?;
         c.update_player();
-        if c.playing.id > 0 {
-            c.playback_key = None;
-        }
         c.refresh_lists()?;
         c.refresh()?;
         Ok(c)
@@ -303,7 +308,12 @@ impl Catalog {
             .filter(|(_, (_, kind))| {
                 matches!(
                     kind,
-                    Kind::Search(_) | Kind::Category(..) | Kind::CategoryNames(..) | Kind::Page(_)
+                    Kind::Search(_)
+                        | Kind::Category(..)
+                        | Kind::CategoryNames(..)
+                        | Kind::Page(_)
+                        | Kind::RevealCategoryName(_)
+                        | Kind::RevealCategoryAnchor(..)
                 )
             })
             .map(|(ticket, _)| *ticket)
@@ -317,6 +327,8 @@ impl Catalog {
             }
         }
         self.requests.parts.clear();
+        self.browse.category_scroll = [None; 3];
+        self.browse.pending_category_reveal = Default::default();
         self.window.pending_pages.clear();
         self.window.failed_pages.clear();
     }
@@ -363,6 +375,21 @@ impl Catalog {
     pub fn reset_library_filters(&mut self) {
         self.clear_category_filters();
         self.browse.filter.clear();
+    }
+    pub fn open_unfiltered_library(&mut self) -> Result<()> {
+        self.reset_library_filters();
+        if self.browse.source.is_some() && self.browse.page != View::Queue {
+            return self.select_library_source(None);
+        }
+        self.select_library_source(None)?;
+        self.navigate(View::Library)
+    }
+    pub fn unfiltered_library_ready(&self) -> bool {
+        self.browse.page == View::Library
+            && !self.browse.searching
+            && self.browse.source.is_none()
+            && self.browse.filter.is_empty()
+            && self.browse.categories.iter().all(|category| !category.active())
     }
     pub fn clear_category_filters(&mut self) {
         self.browse.category_order.clear();
@@ -600,6 +627,77 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn reveal_playing_categories(&mut self) -> Result<()> {
+        for (field, name) in
+            [self.playing.genre.clone(), self.playing.artist.clone(), self.playing.album.clone()]
+                .into_iter()
+                .enumerate()
+        {
+            if name.is_empty() {
+                continue;
+            }
+            if !self.category_initial_loading(field)
+                && let Some((&row, _)) = self.browse.categories[field]
+                    .choices
+                    .iter()
+                    .find(|(_, choice)| choice.name.eq_ignore_ascii_case(&name))
+            {
+                self.browse.category_scroll[field] = Some(row);
+                continue;
+            }
+            let mut pattern = String::from("^");
+            for ch in name.chars() {
+                if r"\.^$|()[]{}*+?".contains(ch) {
+                    pattern.push('\\');
+                }
+                pattern.push(ch);
+            }
+            pattern.push('$');
+            self.request(
+                Kind::RevealCategoryName(field),
+                |c, done| {
+                    let mut query = ::musikcore::CategoryNameQuery::new(CATEGORY_FIELDS[field]);
+                    query.name_filter = &pattern;
+                    query.name_match_mode = ::musikcore::SearchMode::Regex;
+                    c.library().filter_categories_by_name(c.core(), &query, done)
+                },
+                Payload::Choices,
+            )?;
+            self.browse.pending_category_reveal[field] = Some(name);
+        }
+        Ok(())
+    }
+
+    fn reveal_category_from_page(&mut self, field: usize) {
+        let Some(name) = &self.browse.pending_category_reveal[field] else {
+            return;
+        };
+        let Some((&row, _)) = self.browse.categories[field]
+            .choices
+            .iter()
+            .find(|(_, choice)| choice.name.eq_ignore_ascii_case(name))
+        else {
+            return;
+        };
+        self.browse.pending_category_reveal[field] = None;
+        self.browse.category_scroll[field] = Some(row);
+        let redundant: Vec<_> = self.requests.active.iter().filter_map(|(ticket, (_, kind))| {
+            matches!(kind, Kind::RevealCategoryName(index) | Kind::RevealCategoryAnchor(index, _) if *index == field)
+                .then_some(*ticket)
+        }).collect();
+        for ticket in redundant {
+            if let Some((request, _)) = self.requests.active.remove(&ticket) {
+                let _ = request.cancel();
+            }
+        }
+    }
+    pub fn category_initial_loading(&self, field: usize) -> bool {
+        self.requests
+            .active
+            .values()
+            .any(|(_, kind)| matches!(kind, Kind::Category(index, 0) if *index == field))
+    }
+
     /// Load missing pages in the visible range, including jumps to distant rows.
     pub fn category_viewport(&mut self, field: usize, rows: Range<usize>) -> Result<()> {
         if self.browse.page != View::Library || field >= self.browse.categories.len() {
@@ -757,6 +855,12 @@ impl Catalog {
 
     fn refresh_queue(&mut self) -> Result<()> {
         let queue = self.queue()?;
+        if self.window.tracks.is_some()
+            && self.queue_snapshot.as_ref().is_some_and(|old| queue.same_rows(old))
+        {
+            self.queue_snapshot = Some(queue);
+            return Ok(());
+        }
         match queue.tracks() {
             Ok(tracks) => self.adopt(tracks),
             Err(error) if error.kind == ::musikcore::ErrorKind::NotFound => {
@@ -766,6 +870,7 @@ impl Catalog {
             }
             Err(error) => return Err(error.to_string()),
         }
+        self.queue_snapshot = Some(queue);
         Ok(())
     }
 
@@ -802,6 +907,7 @@ impl Catalog {
                 },
             );
         self.playback_key = None;
+        self.restoring_local_playback = false;
         self.update_player();
         self.browse.page = View::Library;
         self.browse.categories = Default::default();
@@ -987,6 +1093,8 @@ impl Catalog {
                         Kind::Search(_)
                             | Kind::Category(..)
                             | Kind::CategoryNames(..)
+                            | Kind::RevealCategoryName(_)
+                            | Kind::RevealCategoryAnchor(..)
                             | Kind::Page(_)
                     ) && c.query != self.requests.generation
                     {
@@ -1091,7 +1199,51 @@ impl Catalog {
                                 self.action(result);
                             }
                         }
+                        (Kind::RevealCategoryName(field), Payload::Choices(page)) => {
+                            let name =
+                                [&self.playing.genre, &self.playing.artist, &self.playing.album]
+                                    [field];
+                            if let Some(entry) = page
+                                .entries
+                                .iter()
+                                .find(|entry| entry.value.eq_ignore_ascii_case(name))
+                            {
+                                self.request(
+                                    Kind::RevealCategoryAnchor(
+                                        field,
+                                        Choice {
+                                            id: entry.key,
+                                            name: entry.value.clone(),
+                                        },
+                                    ),
+                                    |c, done| {
+                                        let mut query = ::musikcore::RelatedCategoriesQuery::new(
+                                            CATEGORY_FIELDS[field],
+                                        );
+                                        query.anchor_key = Some(entry.key);
+                                        query.limit = 1;
+                                        c.library().get_related_categories(c.core(), &query, done)
+                                    },
+                                    Payload::Choices,
+                                )?;
+                            } else {
+                                self.browse.pending_category_reveal[field] = None;
+                            }
+                        }
+                        (Kind::RevealCategoryAnchor(field, choice), Payload::Choices(page)) => {
+                            self.browse.pending_category_reveal[field] = None;
+                            let category = &mut self.browse.categories[field];
+                            if let Some(row) =
+                                page.anchor_index.filter(|_| category.total == page.total)
+                            {
+                                category.choices.entry(row).or_insert(choice);
+                            }
+                            self.browse.category_scroll[field] = page.anchor_index;
+                        }
                         (Kind::Category(index, offset), Payload::Choices(page)) => {
+                            if offset == 0 && page.anchor_index.is_some() {
+                                self.browse.category_scroll[index] = page.anchor_index;
+                            }
                             let choices = page
                                 .entries
                                 .into_iter()
@@ -1103,7 +1255,9 @@ impl Catalog {
                             match self.browse.categories[index]
                                 .apply_page(offset, page.total, choices)
                             {
-                                model::CategoryPageUpdate::Applied => {}
+                                model::CategoryPageUpdate::Applied => {
+                                    self.reveal_category_from_page(index)
+                                }
                                 model::CategoryPageUpdate::Changed => {
                                     // Each page observes a fresh snapshot. Restart on detected shifts.
                                     self.refresh()?;
@@ -1193,8 +1347,7 @@ impl Catalog {
             self.update_player();
             self.update_cover()?;
         }
-        if queue && self.browse.page == View::Queue {
-            self.cancel_query();
+        if (queue || playback) && self.browse.page == View::Queue {
             self.refresh_queue()?;
         }
         if playlists {
@@ -1252,8 +1405,21 @@ impl Catalog {
         }
     }
     pub fn playing_in_view(&self) -> bool {
-        self.browse.page == View::Queue
-            || self.playback_key.as_ref().is_some_and(|key| *key == self.selected_key())
+        self.has_active_track()
+            && (self.browse.page == View::Queue
+                || self.playback_key.as_ref().is_some_and(|key| *key == self.selected_key()))
+    }
+    pub fn has_active_track(&self) -> bool {
+        self.playing.id > 0
+            && matches!(
+                self.snapshot.state,
+                ::musikcore::PlaybackState::Playing
+                    | ::musikcore::PlaybackState::Paused
+                    | ::musikcore::PlaybackState::Prepared
+            )
+    }
+    pub fn current_queue_row(&self) -> Option<usize> {
+        self.queue_snapshot.as_ref().and_then(Queue::current_row)
     }
     pub fn source_revision(&self) -> u64 {
         self.requests.source_revision
@@ -1272,6 +1438,12 @@ impl Catalog {
         }
     }
     pub fn viewport(&mut self, rows: Range<usize>, ui: &egui::Context) {
+        self.update_viewport(rows, ui, false);
+    }
+    pub fn jump_viewport(&mut self, rows: Range<usize>, ui: &egui::Context) {
+        self.update_viewport(rows, ui, true);
+    }
+    fn update_viewport(&mut self, rows: Range<usize>, ui: &egui::Context, jump: bool) {
         let now = Instant::now();
         self.window.viewport.update(rows.clone(), now);
         if rows.is_empty() {
@@ -1283,7 +1455,23 @@ impl Catalog {
         /* seven pages bound metadata without throwing away overlap on resize. */
         let keep = start.saturating_sub(3) * size..(end + 4) * size;
         self.window.rows.retain(|row, _| keep.contains(row));
-        let delay = self.window.viewport.remaining(self.using_remote, now);
+        if jump {
+            let obsolete: Vec<_> = self
+                .window
+                .pending_pages
+                .keys()
+                .copied()
+                .filter(|offset| !(start..=end).contains(&(offset / size)))
+                .collect();
+            for offset in obsolete {
+                if let Some(ticket) = self.window.pending_pages.remove(&offset)
+                    && let Some((request, _)) = self.requests.active.remove(&ticket)
+                {
+                    let _ = request.cancel();
+                }
+            }
+        }
+        let delay = self.window.viewport.remaining(self.using_remote && !jump, now);
         if !delay.is_zero() {
             ui.request_repaint_after(delay);
             return;
@@ -1596,6 +1784,12 @@ impl Catalog {
                 })
             })
             .unwrap_or_default();
+        if self.restoring_local_playback && self.has_active_track() {
+            self.restoring_local_playback = false;
+            if self.playback_key.is_none() {
+                self.playback_key = Some(self.selected_key());
+            }
+        }
     }
 
     fn update_cover(&mut self) -> Result<()> {

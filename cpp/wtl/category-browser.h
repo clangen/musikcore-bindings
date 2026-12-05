@@ -20,8 +20,10 @@ public:
         std::optional<CategoryField> excluded = std::nullopt) const;
     void Refresh(musik::core::api::Context& context, const musik::core::api::Library& catalog, std::string_view filter,
         std::function<void(mc_result)> report, std::function<void()> scheduleRetry,
-        std::function<void(CategoryField)> selectionReady, bool selectionUpdate = false, bool retrying = false);
+        std::function<void(CategoryField)> selectionReady, bool selectionUpdate = false, bool retrying = false,
+        const std::array<std::string, 3>& revealNames = {});
     void LoadVisible();
+    void RevealCategories(const std::array<std::string, 3>& names);
     void RetryPages();
     const musik::core::api::CategoryEntry* Entry(CategoryField field, int row) const;
     CListViewCtrl artists, albums, genres;
@@ -44,6 +46,7 @@ private:
         std::vector<musik::core::api::CategorySelection> selections;
         std::string search;
         std::wstring nameFilter;
+        std::string revealName;
         std::vector<int64_t> matchingKeys;
         size_t filterGeneration = 0;
         size_t total = 0;
@@ -67,6 +70,7 @@ private:
     CListViewCtrl& List(CategoryField field);
     CStatic& Heading(CategoryField field);
     void LoadPage(CategoryField field, size_t offset);
+    void RevealCategory(CategoryField field, size_t version);
     void ValidateSelectionPages(CategoryField field);
     void ResetSelection(CategoryField field);
     void PageFailed(CategoryField field, size_t offset, mc_result error);

@@ -51,6 +51,7 @@ void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow statu
         playPause.SetWindowText(labelText);
     }
     bool playing = snapshot->state == MC_PLAYBACK_PLAYING;
+    hasActiveTrack = playing || snapshot->state == MC_PLAYBACK_PAUSED || snapshot->state == MC_PLAYBACK_PREPARED;
     if (playing != isPlaying) {
         isPlaying = playing;
         status.Invalidate(FALSE);

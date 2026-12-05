@@ -65,6 +65,12 @@ pub struct Browser {
     sidebar_width: f32,
     viewport: std::ops::Range<usize>,
     scroll_to: Option<usize>,
+    reveal_startup_track: bool,
+    reveal_track: Option<i64>,
+    reveal_queue_row: bool,
+    focus_revealed_track: bool,
+    jump_revealed_track: bool,
+    revealed_track_row: Option<usize>,
     spectrum: Spectrum,
     spectrum_at: Instant,
     player_at: Instant,
@@ -137,6 +143,12 @@ impl Browser {
             sidebar_width: 214.0,
             viewport: 0..0,
             scroll_to: None,
+            reveal_startup_track: search.is_none(),
+            reveal_track: None,
+            reveal_queue_row: false,
+            focus_revealed_track: false,
+            jump_revealed_track: false,
+            revealed_track_row: None,
             spectrum: Spectrum::default(),
             spectrum_at: Instant::now(),
             player_at: Instant::now(),
@@ -165,11 +177,96 @@ impl Browser {
         }
     }
     fn navigate(&mut self, page: Page) {
+        self.reveal_startup_track = false;
+        self.reveal_track = None;
+        self.reveal_queue_row = page == Page::Queue;
         self.selected.clear();
         self.scroll_to = Some(0);
         self.pending_play = None;
         let result = self.catalog.navigate(page);
         self.catalog.action(result);
+    }
+    fn reveal_playback(&mut self, ui: &mut Ui) {
+        let shortcut = ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::CTRL, egui::Key::K)
+                || i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
+        });
+        if shortcut
+            || ui.input(|i| {
+                i.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key {
+                            pressed: true,
+                            ..
+                        } | egui::Event::PointerButton {
+                            pressed: true,
+                            ..
+                        } | egui::Event::MouseWheel { .. }
+                    )
+                })
+            })
+        {
+            self.reveal_startup_track = false;
+            self.reveal_track = None;
+            self.revealed_track_row = None;
+        }
+        if shortcut {
+            let reuse_results =
+                self.search_at.take().is_none() && self.catalog.unfiltered_library_ready();
+            self.category_focus = None;
+            self.restore_categories = false;
+            self.reveal_queue_row = false;
+            self.selected.clear();
+            self.reveal_track = self.catalog.has_active_track().then_some(self.catalog.playing.id);
+            let result = if reuse_results {
+                Ok(())
+            } else {
+                self.catalog.open_unfiltered_library()
+            };
+            if result.is_err() {
+                self.reveal_track = None;
+            }
+            self.catalog.action(result);
+            if self.reveal_track.is_some() && self.catalog.playing_in_view() {
+                let result = self.catalog.reveal_playing_categories();
+                self.catalog.action(result);
+            }
+        }
+        if self.catalog.browse.page == Page::Queue {
+            if self.reveal_queue_row && !self.selected.rows.is_empty() {
+                self.reveal_queue_row = false;
+            }
+            if self.reveal_queue_row
+                && let Some(row) =
+                    self.catalog.current_queue_row().filter(|row| *row < self.catalog.count())
+            {
+                self.reveal_queue_row = false;
+                self.selected.select(row, false, false);
+                self.scroll_to = Some(row);
+                self.jump_revealed_track = true;
+            }
+            return;
+        }
+        if self.catalog.browse.page != Page::Library || self.catalog.browse.searching {
+            return;
+        }
+        if self.reveal_startup_track && self.catalog.playing_in_view() {
+            self.reveal_startup_track = false;
+            self.reveal_track = Some(self.catalog.playing.id);
+            let result = self.catalog.reveal_playing_categories();
+            self.catalog.action(result);
+        }
+        if let Some(id) = self.reveal_track.take()
+            && self.catalog.playing_in_view()
+            && self.catalog.playing.id == id
+            && let Some(row) = self.catalog.ids().iter().position(|track| *track == id)
+        {
+            self.selected.select(row, false, false);
+            self.scroll_to = Some(row);
+            self.focus_revealed_track = true;
+            self.jump_revealed_track = true;
+        }
     }
     fn source(&mut self, remote: bool) {
         let result = if !remote && self.catalog.connecting {
@@ -837,11 +934,21 @@ impl Browser {
                                     if category.total == 0 && (self.catalog.category_loading(i) || category.failed_pages.contains(&0)) {
                                         count = count.max(((height - 28.0) / ROW_HEIGHT).ceil() as usize);
                                     }
+                                    let scroll_id = ("category", i, self.catalog.source_revision());
                                     let mut scroll = egui::ScrollArea::vertical()
-                                        .id_salt(("category", i, self.catalog.source_revision()))
+                                        .id_salt(scroll_id)
                                         .auto_shrink([false, false])
                                         .max_height(height - 28.0);
-                                    if self.restore_categories {
+                                    if !self.catalog.category_initial_loading(i) &&
+                                        self.catalog.browse.category_scroll[i].is_some_and(|row| row < category.total) {
+                                        let row = self.catalog.browse.category_scroll[i].take().unwrap_or_default();
+                                        let top = (row + category.pinned.len() + 1) as f32 * ROW_HEIGHT;
+                                        let offset = egui::scroll_area::State::load(ui.ctx(), ui.make_persistent_id(scroll_id))
+                                            .map_or(0.0, |state| state.clamped_offset().y);
+                                        if top < offset || top + ROW_HEIGHT > offset + height - 28.0 {
+                                            scroll = scroll.animated(false).vertical_scroll_offset((top - ROW_HEIGHT).max(0.0));
+                                        }
+                                    } else if self.restore_categories {
                                         let index = selected.iter().filter_map(|choice| {
                                             self.catalog.browse.categories[i].position(choice.id)
                                         }).next().map_or(0, |row| row + 1);
@@ -1258,10 +1365,30 @@ impl Browser {
         let mut play = None;
         let mut reorder = None;
         let mut remove = None;
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt(("tracks", self.catalog.source_revision(), self.catalog.browse.page))
-            .auto_shrink([false, false]);
-        if let Some(row) = self.scroll_to.take()
+        let mut jump = std::mem::take(&mut self.jump_revealed_track);
+        let scroll_id = ("tracks", self.catalog.source_revision(), self.catalog.browse.page);
+        let state_id = ui.make_persistent_id(scroll_id);
+        let mut scroll =
+            egui::ScrollArea::vertical().id_salt(scroll_id).auto_shrink([false, false]);
+        let requested_row = self.scroll_to.take();
+        if requested_row.is_some() {
+            self.revealed_track_row = requested_row.filter(|_| jump);
+        }
+        if let Some(row) = self.revealed_track_row.filter(|row| *row < count) {
+            let height = ui.available_height().max(ROW_HEIGHT);
+            let offset = egui::scroll_area::State::load(ui.ctx(), state_id)
+                .map_or(0.0, |state| state.unclamped_offset().y);
+            let top = row as f32 * ROW_HEIGHT;
+            if jump || top < offset || top + ROW_HEIGHT > offset + height + 0.5 {
+                // Clear the old animation and keep the row visible as the layout settles.
+                egui::scroll_area::State::default().store(ui.ctx(), state_id);
+                let max_offset = (count as f32 * ROW_HEIGHT - height).max(0.0);
+                let target = top + (ROW_HEIGHT - height) * 0.5;
+                scroll =
+                    scroll.animated(false).vertical_scroll_offset(target.clamp(0.0, max_offset));
+                jump = true;
+            }
+        } else if let Some(row) = requested_row
             && (row < self.viewport.start || row >= self.viewport.end || row == 0)
         {
             scroll = scroll.vertical_scroll_offset(row as f32 * ROW_HEIGHT);
@@ -1274,6 +1401,9 @@ impl Browser {
             Sense::focusable_noninteractive(),
         );
         table_focus.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListBox, true, "Tracks"));
+        if std::mem::take(&mut self.focus_revealed_track) {
+            table_focus.request_focus();
+        }
         if table_focus.has_focus() {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
@@ -1295,7 +1425,11 @@ impl Browser {
 
         scroll.show_rows(ui, ROW_HEIGHT, count, |ui, range| {
             self.viewport = range.clone();
-            self.catalog.viewport(range.clone(), ui.ctx());
+            if jump {
+                self.catalog.jump_viewport(range.clone(), ui.ctx());
+            } else {
+                self.catalog.viewport(range.clone(), ui.ctx());
+            }
             for index in range {
                 ui.push_id(index, |ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
@@ -1309,10 +1443,18 @@ impl Browser {
                         )),
                         Sense::CLICK | Sense::DRAG,
                     );
-                    let row = self.catalog.row(index);
                     let id = self.catalog.ids()[index];
                     let selected = self.selected.rows.contains(&index);
-                    let playing = self.catalog.playing_in_view() && self.catalog.playing.id == id;
+                    let playing = self.catalog.playing_in_view()
+                        && if self.catalog.browse.page == Page::Queue {
+                            self.catalog.current_queue_row() == Some(index)
+                        } else {
+                            self.catalog.playing.id == id
+                        };
+                    let row = self
+                        .catalog
+                        .row(index)
+                        .or_else(|| playing.then_some(&self.catalog.playing));
                     let title = row.as_ref().map_or("Loading track", |row| row.title.as_str());
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
@@ -1965,6 +2107,7 @@ impl Browser {
         ui.set_style(ui.ctx().style_of(egui::Theme::Dark));
         if self.selection_revision != self.catalog.browse.revision {
             self.selected.clear();
+            self.revealed_track_row = None;
             self.selection_revision = self.catalog.browse.revision;
         }
         if self.playlist_draft.as_ref().is_some_and(|draft| {
@@ -1973,8 +2116,6 @@ impl Browser {
         }) {
             self.playlist_draft = None;
         }
-        self.category_keyboard(ui);
-
         self.choosing_remote &= matches!(self.dialogs.open, Some(Editor::Remote { .. }));
         if self.catalog.browse.source_changed {
             self.catalog.browse.source_changed = false;
@@ -1988,6 +2129,8 @@ impl Browser {
             self.catalog.update_player();
             self.player_at = now;
         }
+        self.reveal_playback(ui);
+        self.category_keyboard(ui);
         if self.catalog.snapshot.state == ::musikcore::PlaybackState::Playing {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
