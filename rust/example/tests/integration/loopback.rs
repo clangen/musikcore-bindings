@@ -162,6 +162,27 @@ pub fn run(
             !c.using_remote && !c.browse.searching && c.count() == 72
         })?;
         assert!(c.browse.source.is_none());
+        c.connect(&Server {
+            connect_local: true,
+            control_playback_on_server: true,
+            ..Default::default()
+        })?;
+        until(c, ui, "browse the embedded server", |c| {
+            c.using_remote && !c.browse.searching && c.count() == 72 && c.row(0).is_some()
+        })?;
+        let track = c.ids()[0];
+        c.play(0, track)?;
+        until(c, ui, "embedded server plays the requested track", |c| {
+            c.snapshot.state == ::musikcore::PlaybackState::Playing && c.playing.id == track
+        })?;
+        playback
+            .borrow_mut()
+            .control(::musikcore::PlaybackCommand::Stop)
+            .map_err(|e| e.to_string())?;
+        until(c, ui, "embedded server stops playback", |c| {
+            c.snapshot.state == ::musikcore::PlaybackState::Stopped
+        })?;
+        c.disconnect()?;
         println!("ok: remote source selection is independent of local scope");
         println!(
             "ok: authenticated loopback metadata, contextual categories, HTTP audio, disk artwork cache and disconnect"
