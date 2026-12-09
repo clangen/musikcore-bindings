@@ -14,9 +14,9 @@ strip symbols through Cargo rather than changing panic behavior or stripping
 exported symbols from the shared library. */
 function platformPlan(platform) {
     const plans = {
-        darwin: { name: 'macos', executable: 'musikcube', library: 'libmusikcore.dylib', archive: '.tar.gz' },
-        linux: { name: 'linux', executable: 'musikcube', library: 'libmusikcore.so', archive: '.tar.gz' },
-        win32: { name: 'windows', executable: 'musikcube.exe', library: 'musikcore.dll', archive: '.zip' },
+        darwin: { name: 'macos', executable: 'musikcube-egui', library: 'libmusikcore.dylib', archive: '.tar.gz' },
+        linux: { name: 'linux', executable: 'musikcube-egui', library: 'libmusikcore.so', archive: '.tar.gz' },
+        win32: { name: 'windows', executable: 'musikcube-egui.exe', library: 'musikcore.dll', archive: '.zip' },
     };
     if (!plans[platform]) {
         throw new Error(`Unsupported packaging platform: ${platform}`);
@@ -171,8 +171,10 @@ async function main(args) {
     }
 
     const metadata = JSON.parse(run(cargo, ['metadata', '--locked', '--no-deps', '--format-version=1']));
-    const version = metadata.packages.find(package_ => package_.name === 'musikcube').version;
-    const name = `musikcube-${version}-${plan.name}-${process.arch}`;
+    const egui = 'musikcube-egui';
+    const version = metadata.packages.find(package_ => package_.name === egui).version;
+    const name = `${egui}-${version}-${plan.name}-${process.arch}`;
+    const frontends = options.stageBin ? [egui, 'musikcube-ratatui'] : [egui];
     const stageRoot = path.join(workspace, 'build', 'package-stage');
     const stage = options.stageBin ? path.join(workspace, 'bin') : path.resolve(stageRoot, name);
     if (!options.stageBin && path.dirname(stage) !== stageRoot) {
@@ -188,20 +190,24 @@ async function main(args) {
     }
 
     console.log('Building stripped release frontend...');
-    const messages = run(cargo, ['build', '--locked', '--release', '-p', 'musikcube',
+    const messages = run(cargo, ['build', '--locked', '--release', ...frontends.flatMap(name => ['-p', name]),
         '--config', 'profile.release.strip="symbols"', '--message-format=json-render-diagnostics'], cargoEnv);
-    const artifact = messages.split('\n').filter(Boolean).map(line => JSON.parse(line))
-        .find(message => message.reason === 'compiler-artifact' && message.target.name === 'musikcube' && message.executable);
-    if (!artifact) {
-        throw new Error('Cargo did not report the release executable');
-    }
+    const artifacts = messages.split('\n').filter(Boolean).map(line => JSON.parse(line))
+        .filter(message => message.reason === 'compiler-artifact' && message.executable);
+    const sources = frontends.map(name => {
+        const artifact = artifacts.find(message => message.target.name === name);
+        if (!artifact) throw new Error(`Cargo did not report the release executable for ${name}`);
+        return artifact.executable;
+    });
     fs.rmSync(stage, { recursive: true, force: true });
     fs.mkdirSync(stage, { recursive: true });
-    const executable = path.join(stage, plan.executable);
-    fs.copyFileSync(artifact.executable, executable);
-    if (process.platform !== 'win32') {
-        fs.chmodSync(executable, 0o755);
-    }
+    const executables = sources.map(source => {
+        const destination = path.join(stage, path.basename(source));
+        fs.copyFileSync(source, destination);
+        if (process.platform !== 'win32') fs.chmodSync(destination, 0o755);
+        return destination;
+    });
+    const [executable, ...additionalExecutables] = executables;
     if (process.platform === 'win32') {
         stageWindowsRuntime(runtime, stage);
     } else {
@@ -212,15 +218,15 @@ async function main(args) {
     if (process.platform === 'darwin') {
         /* discard the absolute development SDK path. relative search paths
         remain, and the copied runtime keeps its audited loader-relative paths. */
-        const commands = run('otool', ['-l', executable]);
-        const rpaths = [...commands.matchAll(/cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset \d+\)/g)].map(match => match[1]);
-        for (const rpath of new Set(rpaths)) {
-            if (path.isAbsolute(rpath)) {
-                run('install_name_tool', ['-delete_rpath', rpath, executable]);
+        for (const app of executables) {
+            const commands = run('otool', ['-l', app]);
+            const rpaths = [...commands.matchAll(/cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset \d+\)/g)].map(match => match[1]);
+            for (const rpath of new Set(rpaths)) {
+                if (path.isAbsolute(rpath)) run('install_name_tool', ['-delete_rpath', rpath, app]);
             }
         }
         const libraries = walk(path.join(stage, 'musikcore')).filter(file => fs.lstatSync(file).isFile() && file.endsWith('.dylib'));
-        for (const file of [executable, ...libraries]) {
+        for (const file of [...executables, ...libraries]) {
             const dependencies = run('otool', ['-L', file]).split('\n').slice(1)
                 .map(line => line.trim().split(' (compatibility version')[0]).filter(Boolean);
             for (const dependency of dependencies) {
@@ -236,6 +242,9 @@ async function main(args) {
         const libraries = walk(path.join(stage, 'musikcore')).filter(file =>
             fs.lstatSync(file).isFile() && /\.so(?:\.[^/]+)?$/.test(file));
         linuxRuntime = auditLinuxRuntime(stage, executable, libraries, options.maxGlibc, run);
+        for (const app of additionalExecutables) {
+            auditLinuxRuntime(stage, app, [], options.maxGlibc, run);
+        }
         console.log(`Linux runtime requires glibc ${linuxRuntime.glibc} or newer.`);
     }
 
@@ -248,8 +257,8 @@ async function main(args) {
         sdk: fs.existsSync(provenance) ? JSON.parse(fs.readFileSync(provenance, 'utf8')) : null,
     }, null, 2)}\n`);
     const launch = process.platform === 'win32'
-        ? 'Launch musikcube.exe with the supplied DLLs and plugins/ beside it.\n'
-        : 'Launch musikcube with musikcore/ beside the executable.\n';
+        ? 'Launch musikcube-egui.exe with the supplied DLLs and plugins/ beside it.\n'
+        : 'Launch musikcube-egui with musikcore/ beside the executable.\n';
     const prerequisites = linuxRuntime
         ? `Linux requires glibc ${linuxRuntime.glibc} or newer, an X11 or Wayland session with OpenGL drivers, and system CA certificates for HTTPS.\n`
         : process.platform === 'win32'
@@ -258,7 +267,7 @@ async function main(args) {
     fs.writeFileSync(path.join(stage, 'README.txt'), launch + prerequisites);
 
     if (options.stageOnly) {
-        console.log(`Launch: ${executable}\nLog: ${log}`);
+        console.log(`Launch: ${executables.join('\nLaunch: ')}\nLog: ${log}`);
         return { stage };
     }
 

@@ -41,7 +41,9 @@ pub use library::{
 };
 pub use logging::{LogEntry, LogLevel};
 pub use online::LastfmLink;
-pub use output::{Output, OutputConfiguration, OutputDevice, OutputTransport};
+pub use output::{
+    Output, OutputConfiguration, OutputDevice, OutputDeviceSelection, OutputTransport,
+};
 pub use playback::{
     GainSettings, InsertPosition, PlayQueue, Playback, PlaybackAvailability, PlaybackCommand,
     PlaybackDestination, PlaybackEvent, PlaybackSnapshot, PlaybackState, PlaybackStatus,

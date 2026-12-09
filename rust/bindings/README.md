@@ -142,6 +142,12 @@ to replace the contents of an existing list while retaining its name.
 type and store. Use `Settings::read_custom` or `write_custom` for custom
 keys. Writes update memory until the store is saved.
 
+Pass `OutputDeviceSelection::SystemDefault` or
+`OutputDeviceSelection::Device(id)` to `Output::select_device` along with the
+driver from the configuration snapshot. The call requests a playback reload
+after selection succeeds. `OutputConfiguration::selected_device` is `None`
+when the driver follows the system default.
+
 ## Available surfaces
 
 The safe layer covers contexts and service selection; requests and cancellation;
@@ -176,7 +182,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked -p musikcore
 cargo doc --locked --no-deps -p musikcore --open
-node example/tests/scripts/check.js
+node egui/tests/scripts/check.js
 ```
 
 Maintained public APIs require Rustdoc comments. `rustfmt.toml` defines formatting

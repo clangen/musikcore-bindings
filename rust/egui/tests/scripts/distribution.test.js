@@ -22,7 +22,7 @@ test('platform plans select native names and archive formats', () => {
     /* Windows imports and archives have different filenames from Unix. */
     assert.equal(platformPlan('darwin').library, 'libmusikcore.dylib');
     assert.equal(platformPlan('linux').library, 'libmusikcore.so');
-    assert.equal(platformPlan('win32').executable, 'musikcube.exe');
+    assert.equal(platformPlan('win32').executable, 'musikcube-egui.exe');
     assert.equal(platformPlan('win32').archive, '.zip');
     assert.throws(() => platformPlan('unknown'), /Unsupported/);
 });
@@ -104,7 +104,7 @@ test('Linux archive audit checks relative dependencies and the glibc ceiling', t
     const source = path.join(root, 'fixture.c');
     const core = path.join(runtime, 'libmusikcore.so');
     const dependency = path.join(lib, 'libaudit.so.1');
-    const executable = path.join(root, 'musikcube');
+    const executable = path.join(root, 'musikcube-egui');
     const run = (command, args, env) =>
         execFileSync(command, args, { encoding: 'utf8', env: { ...process.env, ...env, TMPDIR: root } });
 

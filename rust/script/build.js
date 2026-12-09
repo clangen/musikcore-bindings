@@ -1,8 +1,9 @@
-﻿/* build and stage the sibling musikcube SDK, then build the Rust frontend. */
+/* build and stage the sibling musikcube SDK, then build the Rust frontend. */
 const { spawnSync } = require('node:child_process');
 const { join, resolve } = require('node:path');
 const fs = require('node:fs');
 const { stageRuntime } = require('../../script/build-common');
+const { copyRuntime } = require('./archive-release');
 
 const workspace = resolve(__dirname, '..');
 const source = resolve(process.env.MUSIKCUBE_SOURCE || join(workspace, '../../musikcube'));
@@ -35,14 +36,20 @@ try {
     run(process.execPath, [join(source, 'script/build-and-stage-sdk.js'), `--output=${sdk}`, ...(clean ? ['--clean'] : [])]);
   }
   run(process.execPath, [join(__dirname, 'archive-release.js'), '--sdk', sdk, '--stage-only', '--stage-bin']);
-  const executable = process.platform === 'win32' ? 'musikcube.exe' : 'musikcube';
-  if (process.platform === 'win32') {
-    const output = join(workspace, '../bin');
+  const stage = join(workspace, 'bin');
+  const output = join(workspace, '../bin');
+  const windows = process.platform === 'win32';
+  if (windows) {
     stageRuntime(sdk, output);
-    fs.copyFileSync(join(workspace, 'bin', executable), join(output, 'musikcube-rust.exe'));
-    console.log(`SDK: ${sdk}\nApp: ${join(output, "musikcube-rust.exe")}`);
   } else {
-    console.log(`SDK: ${sdk}\nApp: ${join(workspace, "bin", executable)}`);
+    copyRuntime(join(stage, 'musikcore'), join(output, 'musikcore'));
+  }
+  console.log(`SDK: ${sdk}`);
+  for (const name of ['musikcube-egui', 'musikcube-ratatui']) {
+    const executable = windows ? `${name}.exe` : name;
+    const destination = join(output, executable);
+    fs.copyFileSync(join(stage, executable), destination);
+    console.log(`App: ${destination}`);
   }
 } catch (error) {
   console.error(error.message);

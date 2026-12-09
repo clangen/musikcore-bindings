@@ -287,24 +287,24 @@ pub struct Output {
     pub drivers: Vec<String>,
     pub driver: String,
     pub devices: Vec<Device>,
-    pub device: String,
+    pub device: Option<String>,
     pub transport: ::musikcore::OutputTransport,
 }
 impl Output {
     pub fn read(musikcore: &::musikcore::Context) -> Result<Self> {
         let output = musikcore.output().configuration().map_err(|e| e.to_string())?;
-        let mut devices = vec![Device {
-            id: String::new(),
-            name: "System default".into(),
-        }];
-        devices.extend(output.devices.into_iter().map(|d| Device {
-            id: d.id,
-            name: d.name,
-        }));
+        let devices = output
+            .devices
+            .into_iter()
+            .map(|device| Device {
+                id: device.id,
+                name: device.name,
+            })
+            .collect();
         Ok(Self {
             drivers: output.drivers,
             driver: output.selected_driver,
-            device: output.selected_device.id,
+            device: output.selected_device.map(|device| device.id),
             devices,
             transport: output.transport,
         })

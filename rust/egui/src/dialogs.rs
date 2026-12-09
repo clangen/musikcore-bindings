@@ -745,13 +745,14 @@ impl Dialogs {
         let label = output
             .devices
             .iter()
-            .find(|d| d.id == output.device)
+            .find(|d| Some(d.id.as_str()) == output.device.as_deref())
             .map_or("System default", |d| d.name.as_str());
         egui::ComboBox::from_id_salt("output-device").width(300.0).selected_text(label).show_ui(
             ui,
             |ui| {
+                ui.selectable_value(&mut output.device, None, "System default");
                 for device in &output.devices {
-                    ui.selectable_value(&mut output.device, device.id.clone(), &device.name);
+                    ui.selectable_value(&mut output.device, Some(device.id.clone()), &device.name);
                 }
             },
         );
@@ -791,11 +792,13 @@ impl Dialogs {
             }
         }
         if ui.button("Apply output device").clicked() {
-            let result = core
-                .output()
-                .select_device(&output.driver, &output.device)
-                .map_err(|e| e.to_string())
-                .and_then(|()| core.output().reload().map_err(|e| e.to_string()));
+            use ::musikcore::OutputDeviceSelection;
+            let device = output
+                .device
+                .as_deref()
+                .map_or(OutputDeviceSelection::SystemDefault, OutputDeviceSelection::Device);
+            let result =
+                core.output().select_device(&output.driver, device).map_err(|e| e.to_string());
             self.status = Some(result.err().unwrap_or_else(|| "Output device applied.".into()));
         }
     }

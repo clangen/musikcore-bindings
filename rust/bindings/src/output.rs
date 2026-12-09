@@ -17,7 +17,16 @@ pub enum OutputTransport {
     Unknown(u32),
 }
 
-/// A device ID and display name. An empty ID means the system default.
+/// Which device to use on the selected driver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutputDeviceSelection<'a> {
+    /// Follow the system default device.
+    SystemDefault,
+    /// Select an advertised device by its nonempty ID.
+    Device(&'a str),
+}
+
+/// An advertised device and its display name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OutputDevice {
     /// Identifier scoped to the originating catalog, driver, or plugin.
@@ -35,8 +44,8 @@ pub struct OutputConfiguration {
     pub selected_driver: String,
     /// Available devices for the selected driver.
     pub devices: Vec<OutputDevice>,
-    /// Selected device; an empty ID means the system default.
-    pub selected_device: OutputDevice,
+    /// The explicitly selected device, or `None` for the system default.
+    pub selected_device: Option<OutputDevice>,
     /// How adjacent tracks transition.
     pub transport: OutputTransport,
 }
@@ -51,6 +60,7 @@ unsafe fn device(value: &ffi::mc_output_device) -> Result<OutputDevice> {
 unsafe extern "C" fn configuration(data: *mut c_void, value: *const ffi::mc_output_configuration) {
     let value = unsafe { &*value };
     let result = (|| unsafe {
+        let selected_device = device(&value.selected_device)?;
         Ok(OutputConfiguration {
             drivers: slice(value.drivers, value.driver_count)?
                 .iter()
@@ -60,8 +70,11 @@ unsafe extern "C" fn configuration(data: *mut c_void, value: *const ffi::mc_outp
             devices: slice(value.devices, value.device_count)?
                 .iter()
                 .map(|d| device(d))
-                .collect::<Result<_>>()?,
-            selected_device: device(&value.selected_device)?,
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .filter(|device| !device.id.is_empty())
+                .collect(),
+            selected_device: (!selected_device.id.is_empty()).then_some(selected_device),
             transport: match value.transport {
                 ffi::MC_OUTPUT_GAPLESS => OutputTransport::Gapless,
                 ffi::MC_OUTPUT_CROSSFADE => OutputTransport::Crossfade,
@@ -75,8 +88,7 @@ unsafe extern "C" fn configuration(data: *mut c_void, value: *const ffi::mc_outp
 }
 
 /// Configure process-wide audio output on the runtime thread. Not Clone or Copy.
-/// Settings apply when the player next reloads output, rather than interrupting
-/// playback here. URI players and the catalog player share these settings.
+/// URI players and the catalog player share these settings.
 pub struct Output<'a> {
     context: &'a Context,
 }
@@ -115,15 +127,27 @@ impl Output<'_> {
         let driver = text(driver)?;
         check("select output driver", unsafe { ffi::mc_output_select_driver(driver) })
     }
-    /// Select a device from the given driver. Empty ID restores the default.
-    /// Passing the driver prevents applying a stale selection to a new driver.
-    pub fn select_device(&mut self, driver: &str, id: &str) -> Result<()> {
+    /// Select a device on the given driver and request a reload of local playback.
+    /// If the active driver changed since it was read, returns NotFound.
+    /// If the reload request fails, the new selection remains configured.
+    pub fn select_device(&mut self, driver: &str, device: OutputDeviceSelection<'_>) -> Result<()> {
         self.context.ensure_running()?;
 
+        let id = match device {
+            OutputDeviceSelection::SystemDefault => "",
+            OutputDeviceSelection::Device("") => {
+                return Err(Error::binding(
+                    ErrorKind::InvalidArgument,
+                    "select output device",
+                    "use SystemDefault or provide a nonempty device ID",
+                ));
+            }
+            OutputDeviceSelection::Device(id) => id,
+        };
         let driver = text(driver)?;
-
         let id = text(id)?;
-        check("select output device", unsafe { ffi::mc_output_select_device(driver, id) })
+        check("select output device", unsafe { ffi::mc_output_select_device(driver, id) })?;
+        self.reload()
     }
     /// Configure the next output reload. Unsupported combinations are rejected.
     pub fn set_transport(&mut self, transport: OutputTransport) -> Result<()> {

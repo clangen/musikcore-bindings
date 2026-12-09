@@ -4,7 +4,7 @@ param(
     [string]$CoreSource = (Join-Path $PSScriptRoot '../../../musikcube'),
     [string]$BuildDirectory = (Join-Path $PSScriptRoot '../../../musikcube/build/windows-x64'),
     [string]$SdkPrefix = (Join-Path $PSScriptRoot '../sdk'),
-    [string]$ReleaseDirectory = (Join-Path $PSScriptRoot '../build/package-stage/musikcube-0.1.0-windows-x64')
+    [string]$ReleaseDirectory = (Join-Path $PSScriptRoot '../build/package-stage/musikcube-egui-0.1.0-windows-x64')
 )
 $ErrorActionPreference = 'Stop'
 

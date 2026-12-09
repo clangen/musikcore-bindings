@@ -21,12 +21,13 @@ set `MUSIKCORE_SDK`. Each language can also be built separately with
 `node rust/script/build.js`, `node dotnet/script/build.js`, or
 `node cpp/script/build.js`. The .NET and C++ scripts use `build/sdk` by default;
 pass `--sdk <path>` or set `MUSIKCORE_SDK` to choose another SDK. The Rust
-script builds the sibling core when no SDK is specified. On Windows, the shared `bin/` directory contains `musikcube-rust.exe`, `musikcube-wtl.exe`, `musikcube-winui.exe`, and their runtime files.
+script builds the sibling core when no SDK is specified. On Windows, the shared `bin/` directory contains `musikcube-egui.exe`, `musikcube-ratatui.exe`, `musikcube-wtl.exe`, `musikcube-winui.exe`, and their runtime files.
 
 ```text
 rust/
   bindings/    musikcore library crate: generated C declarations and idiomatic safe APIs
-  example/     musikcube egui application and its tests
+  egui/        musikcube egui application and its tests
+  ratatui/     musikcube terminal application and its tests
   script/      native SDK staging
   sdk/         ignored native headers, runtime, and plugins
   build/       ignored Cargo output, fixtures, captures, and local profiles
@@ -44,7 +45,7 @@ with vendor libraries built are required. Test audio generation also uses ffmpeg
 ```sh
 cd rust
 node script/stage-musikcore-sdk.js
-cargo run --locked --release -p musikcube
+cargo run --locked --release -p musikcube-egui
 ```
 
 `MUSIKCUBE_SOURCE` selects a different core checkout for staging.
@@ -63,7 +64,7 @@ libraries built. The SDK build includes projectM and its presets.
 
 ```powershell
 node script/build.js
-.\bin\musikcube.exe
+.\bin\musikcube-egui.exe
 ```
 
 You can also set `MUSIKCORE_SDK` to an existing installed Windows SDK,
@@ -94,7 +95,7 @@ From `rust/`:
 
 ```sh
 cargo test --locked --workspace
-node example/tests/scripts/check.js
+node egui/tests/scripts/check.js
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 ```
 
@@ -103,11 +104,11 @@ including real plugins, playback, and authenticated loopback remote queries. The
 SDK, runs a loopback server, and drives the example UI.
 
 See [the binding crate](rust/bindings/README.md) for the current API boundary and
-[the example](rust/example/README.md) for application behavior and captures.
+[the example](rust/egui/README.md) for application behavior and captures.
 The Windows check covers the workspace tests and packaged startup. The desktop
 UI automation workflow is described in the example README.
 
-Each language/runtime has its own directory containing `bindings/` and `example/`.
+Each language/runtime has its own directory containing bindings and runnable applications.
 See [binding guidance](AGENTS.md) and the [Rust API guide](rust/bindings/README.md).
 The [.NET guide](dotnet/README.md) covers the C# library, native SDK staging,
 and the [WinUI sample app](dotnet/example/README.md).

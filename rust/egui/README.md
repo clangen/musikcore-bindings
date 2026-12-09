@@ -23,7 +23,7 @@ PortAudio when available. Diagnostics are in the core checkout under `build/sdk-
 Set `MUSIKCUBE_SOURCE` to use a different core checkout, or `MUSIKCORE_SDK` to
 build against another installed SDK. Rebuild after moving that SDK.
 
-The executable is named `musikcube`. The SDK/library remains `musikcore`.
+The executable is named `musikcube-egui`. The SDK/library remains `musikcore`.
 The macOS development build embeds its SDK search path; it needs no
 `DYLD_LIBRARY_PATH`. This does not create a distributable `.app` bundle.
 
@@ -46,7 +46,7 @@ rebuild and stage the SDK and build the release frontend with:
 node script/build.js
 ```
 
-The staged executable is `bin/musikcube`. The sibling checkout's
+The staged executable is `bin/musikcube-egui`. The sibling checkout's
 `vendor` symlink must point to its `vendor-x86_64-zig-glibc2.28` directory.
 Close the app before restaging its SDK. To stage an existing core build manually:
 
@@ -63,12 +63,12 @@ For an out-of-tree core build, pass its build directory to both
 
 ## Build and run on Windows
 
-From `rust/`, run `node script/build.js` in a VS 2026 Developer PowerShell to stage the SDK and build the release app at `bin/musikcube.exe`.
+From `rust/`, run `node script/build.js` in a VS 2026 Developer PowerShell to stage the SDK and build the release app at `bin/musikcube-egui.exe`.
 
 Follow the [Windows x64 SDK setup](../../README.md#native-windows-x64-setup).
 The Windows loader resolves `musikcore.dll` before startup. For development,
 keep the SDK's `bin` directory in the launching process's `PATH`. A portable
-folder puts the DLLs and `plugins/` beside `musikcube.exe`. The sample discovers
+folder puts the DLLs and `plugins/` beside `musikcube-egui.exe`. The sample discovers
 plugins relative to the DLL Windows actually loaded.
 
 Windows Release builds open as GUI applications. Debug builds and builds
@@ -234,8 +234,8 @@ dependencies. Headers and build caches are not included in the app archive.
 Diagnostics are retained in `build/distribution.log`.
 
 ```text
-musikcube-<version>-<platform>-<arch>/
-  musikcube
+musikcube-egui-<version>-<platform>-<arch>/
+  musikcube-egui
   musikcore/
     libmusikcore.dylib       # libmusikcore.so on Linux
     plugins/
@@ -268,7 +268,7 @@ defaults to a glibc 2.28 ceiling. It requires a compatible native SDK.
 uses Cargo's normal linker selection.
 
 On Windows, run the same script from the Visual Studio Developer PowerShell
-used to build the sample. The ZIP puts `musikcube.exe`, `musikcore.dll`, the
+used to build the sample. The ZIP puts `musikcube-egui.exe`, `musikcore.dll`, the
 vendor DLLs, and `plugins/` together at the top level of the app folder.
 Extract the whole folder before launching. Install the Microsoft Visual C++
 x64 Redistributable if Windows reports that `VCRUNTIME140.dll` is missing.

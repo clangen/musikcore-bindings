@@ -240,6 +240,20 @@ fn exercise(profile: &Path) {
     context.output().select_driver(null).unwrap();
     assert_eq!(context.output().configuration().unwrap().selected_driver, *null);
     assert_eq!(
+        context.output().select_device(null, OutputDeviceSelection::Device("")).unwrap_err().kind,
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        context
+            .output()
+            .select_device("not a driver", OutputDeviceSelection::SystemDefault)
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+    context.output().select_device(null, OutputDeviceSelection::SystemDefault).unwrap();
+    assert_eq!(context.output().configuration().unwrap().selected_device, None);
+    assert_eq!(
         context.output().select_driver("not a driver").unwrap_err().kind,
         ErrorKind::NotFound
     );
