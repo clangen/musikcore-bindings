@@ -33,7 +33,10 @@ On Windows, launch `bin/musikcube-ratatui-desktop.exe` to try the experimental
 desktop window. It draws the fixed-width grid into a double-buffered GDI
 bitmap, with DirectWrite for text, and
 supports keyboard navigation, mouse input, and resizing. The desktop executable
-opens without a console. Use `bin/musikcube-ratatui.exe` for the terminal frontend.
+opens without a console. Enable **transparent background** in Settings to
+use dark Acrylic on supported Windows 11 systems. The setting applies
+immediately. Pass `--opaque` to force a solid desktop background. Use
+`bin/musikcube-ratatui.exe` for the terminal frontend.
 Pass `--gdi` to compare plain GDI text, `--direct2d` to use the original
 Direct2D renderer, or `--software` to use its software render target.
 

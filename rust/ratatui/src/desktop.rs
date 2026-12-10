@@ -14,9 +14,15 @@ use windows::Win32::{Foundation as win, Graphics::Direct2D::Common::D2D_SIZE_U};
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{InvalidateRect, ScreenToClient, ValidateRect},
+        Graphics::{
+            Dwm::{
+                DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+                DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+            },
+            Gdi::{InvalidateRect, ScreenToClient, ValidateRect},
+        },
         System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{Controls::MARGINS, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     w,
 };
@@ -80,6 +86,44 @@ impl Window {
         }
     }
 
+    fn set_glass(&self, enabled: bool) -> bool {
+        fn set(hwnd: HWND, attribute: i32, value: i32) -> bool {
+            unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    attribute as u32,
+                    (&raw const value).cast(),
+                    size_of::<i32>() as u32,
+                ) >= 0
+            }
+        }
+
+        let hwnd = self.0;
+        if !enabled {
+            unsafe {
+                DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
+            }
+            set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
+            set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 0);
+            return false;
+        }
+        if !set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW) {
+            return false;
+        }
+        let margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        if unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) } < 0 {
+            set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
+            return false;
+        }
+        set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
+        true
+    }
+
     fn size(&self) -> io::Result<(D2D_SIZE_U, f32)> {
         let mut area = RECT::default();
         if unsafe { GetClientRect(self.0, &mut area) } == 0 {
@@ -113,7 +157,7 @@ enum Painter {
 
 pub fn run(diagnostics: PathBuf, argument: Option<&str>) -> Result<(), Box<dyn Error>> {
     let mut renderer = match argument {
-        None => Painter::Gdi(gdi::Renderer::directwrite()?),
+        None | Some("--opaque") => Painter::Gdi(gdi::Renderer::directwrite()?),
         Some("--direct2d") => Painter::Direct2D(renderer::Renderer::new(false)?),
         Some("--software") => Painter::Direct2D(renderer::Renderer::new(true)?),
         Some("--gdi") => Painter::Gdi(gdi::Renderer::default()),
@@ -122,6 +166,7 @@ pub fn run(diagnostics: PathBuf, argument: Option<&str>) -> Result<(), Box<dyn E
         }
     };
     let window = Window::create()?;
+    let supports_glass = argument.is_none();
     let hwnd = window.0 as usize;
     let context = Context::builder()
         .plugin_directory(&runtime_paths::plugins().map_err(io::Error::other)?)
@@ -131,6 +176,8 @@ pub fn run(diagnostics: PathBuf, argument: Option<&str>) -> Result<(), Box<dyn E
         .build()?;
     let mut app = App::new(context, diagnostics)?;
     app.restore_playback_destination();
+    let mut glass_requested = supports_glass && app.settings.transparent;
+    let mut glass = glass_requested && window.set_glass(true);
     let mut terminal = Terminal::new(TestBackend::new(1, 1))?;
     let mut mouse = Mouse::default();
     unsafe {
@@ -172,6 +219,11 @@ pub fn run(diagnostics: PathBuf, argument: Option<&str>) -> Result<(), Box<dyn E
                 }
                 app.height = ui::track_height(height, &app);
                 app.update()?;
+                let requested = supports_glass && app.settings.transparent;
+                if requested != glass_requested {
+                    glass_requested = requested;
+                    glass = window.set_glass(requested);
+                }
                 terminal.draw(|frame| ui::draw(frame, &app, &mut mouse))?;
                 unsafe {
                     KillTimer(window.0, TICK);
@@ -197,7 +249,7 @@ pub fn run(diagnostics: PathBuf, argument: Option<&str>) -> Result<(), Box<dyn E
                         renderer.draw(win::HWND(window.0), pixels, dpi, buffer, caret)?
                     }
                     Painter::Gdi(renderer) => {
-                        renderer.draw(window.0, pixels, dpi, buffer, caret)?
+                        renderer.draw(window.0, pixels, dpi, buffer, caret, glass)?
                     }
                 }
             }

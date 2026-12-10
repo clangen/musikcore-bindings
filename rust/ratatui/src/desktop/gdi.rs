@@ -13,6 +13,9 @@ use windows_sys::{
     w,
 };
 
+const GLASS_KEY: u32 = 0x0001_0203;
+const GLASS_TINT: u32 = 0x900e_0e_0b;
+
 #[derive(Default)]
 pub struct Renderer {
     surface: Option<Surface>,
@@ -150,6 +153,7 @@ impl Renderer {
         dpi: f32,
         buffer: &Buffer,
         caret: Option<Position>,
+        glass: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let output = unsafe { GetDC(hwnd) };
         if output.is_null() {
@@ -184,7 +188,11 @@ impl Renderer {
                 right: pixels.width as i32,
                 bottom: pixels.height as i32,
             },
-            default_bg,
+            if glass {
+                rgb((GLASS_KEY >> 16) as u8, (GLASS_KEY >> 8) as u8, GLASS_KEY as u8)
+            } else {
+                default_bg
+            },
         );
 
         let mut text = Vec::new();
@@ -249,6 +257,9 @@ impl Renderer {
             rect.top = rect.bottom - (2.0 * scale).round() as i32;
             surface.fill(&rect, default_fg);
         }
+        if glass {
+            prepare_glass(dc, pixels)?;
+        }
         if unsafe {
             BitBlt(output.1, 0, 0, pixels.width as i32, pixels.height as i32, dc, 0, 0, SRCCOPY)
         } == 0
@@ -257,6 +268,37 @@ impl Renderer {
         }
         Ok(())
     }
+}
+
+fn prepare_glass(dc: HDC, pixels: D2D_SIZE_U) -> io::Result<()> {
+    let mut bitmap = DIBSECTION::default();
+    unsafe {
+        GdiFlush();
+        let handle = GetCurrentObject(dc, OBJ_BITMAP as u32);
+        if GetObjectW(handle, size_of::<DIBSECTION>() as i32, (&raw mut bitmap).cast())
+            != size_of::<DIBSECTION>() as i32
+            || bitmap.dsBm.bmBitsPixel != 32
+            || bitmap.dsBm.bmBits.is_null()
+            || bitmap.dsBm.bmWidth as u32 != pixels.width
+            || bitmap.dsBm.bmHeight.unsigned_abs() != pixels.height
+            || bitmap.dsBm.bmWidthBytes as u32 != pixels.width * 4
+        {
+            return Err(io::Error::other("DirectWrite did not supply a 32-bit glass bitmap"));
+        }
+        let len = pixels.width as usize * pixels.height as usize;
+        let pixels = std::slice::from_raw_parts_mut(bitmap.dsBm.bmBits.cast::<u32>(), len);
+        for pixel in pixels {
+            let rgb = *pixel & 0x00ff_ffff;
+            // GDI's writes leave alpha unset. Keep text and controls opaque and
+            // give the unpainted backdrop a premultiplied dark tint.
+            *pixel = if rgb == GLASS_KEY {
+                GLASS_TINT
+            } else {
+                rgb | 0xff00_0000
+            };
+        }
+    }
+    Ok(())
 }
 
 fn bounds(x: u16, y: u16, columns: f32, scale: f32) -> RECT {
