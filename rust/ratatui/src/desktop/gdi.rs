@@ -1,5 +1,5 @@
 use super::{
-    dwrite,
+    dwrite, grid_boundary,
     renderer::{HEIGHT, WIDTH, color, rgb},
 };
 use ratatui::{buffer::Buffer, layout::Position, style::Modifier, text::Span};
@@ -222,6 +222,10 @@ impl Renderer {
                 } else {
                     color(cell.fg, default_fg)
                 };
+                let cell_rect = bounds(x, y, 1.0, scale);
+                if draw_box_border(surface, &cell_rect, cell.symbol(), fg, scale) {
+                    continue;
+                }
                 if let (Some(text), Bitmap::DirectWrite(bitmap)) = (&mut self.text, &surface.bitmap)
                 {
                     text.draw(
@@ -270,6 +274,79 @@ impl Renderer {
     }
 }
 
+// The font's box glyphs leave a blank row at some cell joins.
+fn draw_box_border(
+    surface: &Surface,
+    rect: &RECT,
+    symbol: &str,
+    color: D2D1_COLOR_F,
+    scale: f32,
+) -> bool {
+    const UP: u8 = 1;
+    const DOWN: u8 = 2;
+    const LEFT: u8 = 4;
+    const RIGHT: u8 = 8;
+    let edges = match symbol {
+        "│" => UP | DOWN,
+        "─" => LEFT | RIGHT,
+        "┌" => DOWN | RIGHT,
+        "┐" => DOWN | LEFT,
+        "└" => UP | RIGHT,
+        "┘" => UP | LEFT,
+        "├" => UP | DOWN | RIGHT,
+        "┤" => UP | DOWN | LEFT,
+        "┬" => DOWN | LEFT | RIGHT,
+        "┴" => UP | LEFT | RIGHT,
+        "┼" => UP | DOWN | LEFT | RIGHT,
+        _ => return false,
+    };
+
+    let thickness = (scale.round() as i32).max(1);
+    let center_x = rect.left + (rect.right - rect.left - thickness) / 2;
+    let center_y = rect.top + (rect.bottom - rect.top - thickness) / 2;
+    let center_right = center_x + thickness;
+    let center_bottom = center_y + thickness;
+    if edges & (UP | DOWN) != 0 {
+        surface.fill(
+            &RECT {
+                left: center_x,
+                right: center_right,
+                top: if edges & UP != 0 {
+                    rect.top
+                } else {
+                    center_y
+                },
+                bottom: if edges & DOWN != 0 {
+                    rect.bottom
+                } else {
+                    center_bottom
+                },
+            },
+            color,
+        );
+    }
+    if edges & (LEFT | RIGHT) != 0 {
+        surface.fill(
+            &RECT {
+                left: if edges & LEFT != 0 {
+                    rect.left
+                } else {
+                    center_x
+                },
+                right: if edges & RIGHT != 0 {
+                    rect.right
+                } else {
+                    center_right
+                },
+                top: center_y,
+                bottom: center_bottom,
+            },
+            color,
+        );
+    }
+    true
+}
+
 fn prepare_glass(dc: HDC, pixels: D2D_SIZE_U) -> io::Result<()> {
     let mut bitmap = DIBSECTION::default();
     unsafe {
@@ -305,14 +382,87 @@ fn bounds(x: u16, y: u16, columns: f32, scale: f32) -> RECT {
     let x = f32::from(x);
     let y = f32::from(y);
     RECT {
-        left: (x * WIDTH * scale).round() as i32,
-        top: (y * HEIGHT * scale).round() as i32,
-        right: ((x + columns) * WIDTH * scale).round() as i32,
-        bottom: ((y + 1.0) * HEIGHT * scale).round() as i32,
+        left: grid_boundary(x, WIDTH * scale),
+        top: grid_boundary(y, HEIGHT * scale),
+        right: grid_boundary(x + columns, WIDTH * scale),
+        bottom: grid_boundary(y + 1.0, HEIGHT * scale),
     }
 }
 
 fn colorref(color: D2D1_COLOR_F) -> u32 {
     let byte = |value: f32| (value * 255.0).round() as u32;
     byte(color.r) | (byte(color.g) << 8) | (byte(color.b) << 16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::layout::Rect;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+    #[test]
+    fn box_borders_join_on_the_pixel_grid() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 3));
+        for (y, row) in ["┌─┐", "│ │", "└─┘"].iter().enumerate() {
+            for (x, symbol) in row.chars().enumerate() {
+                buffer[(x as u16, y as u16)].set_char(symbol);
+            }
+        }
+        for dpi in [96.0, 120.0, 144.0] {
+            let scale = dpi / 96.0;
+            let last_cell = bounds(2, 2, 1.0, scale);
+            let pixels = D2D_SIZE_U {
+                width: last_cell.right as u32,
+                height: last_cell.bottom as u32,
+            };
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    0,
+                    w!("STATIC"),
+                    ptr::null(),
+                    0,
+                    0,
+                    0,
+                    pixels.width as i32,
+                    pixels.height as i32,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                )
+            };
+            assert!(!hwnd.is_null());
+            let mut renderers = [Renderer::default(), Renderer::directwrite().unwrap()];
+            let result = renderers
+                .iter_mut()
+                .try_for_each(|renderer| renderer.draw(hwnd, pixels, dpi, &buffer, None, false));
+            unsafe { DestroyWindow(hwnd) };
+            result.unwrap();
+
+            let background = colorref(rgb(24, 24, 20));
+            let first = bounds(0, 0, 1.0, scale);
+            let center = |first, last| first + (last - first) / 2;
+            for (renderer, name) in renderers.iter().zip(["plain GDI", "GDI with DirectWrite"]) {
+                let dc = renderer.surface.as_ref().unwrap().bitmap.dc();
+                let rows: Vec<_> = (center(first.top, first.bottom)
+                    ..center(last_cell.top, last_cell.bottom))
+                    .filter(|&y| {
+                        (first.left..first.right)
+                            .all(|x| unsafe { GetPixel(dc, x, y) } == background)
+                    })
+                    .collect();
+                let columns: Vec<_> = (center(first.left, first.right)
+                    ..center(last_cell.left, last_cell.right))
+                    .filter(|&x| {
+                        (first.top..first.bottom)
+                            .all(|y| unsafe { GetPixel(dc, x, y) } == background)
+                    })
+                    .collect();
+                assert!(
+                    rows.is_empty() && columns.is_empty(),
+                    "{name} at {dpi} DPI: gaps at rows {rows:?}, columns {columns:?}"
+                );
+            }
+        }
+    }
 }

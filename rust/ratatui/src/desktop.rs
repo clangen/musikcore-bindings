@@ -81,6 +81,21 @@ impl Window {
             if hwnd.is_null() {
                 Err(io::Error::last_os_error())
             } else {
+                let dpi = GetDpiForWindow(hwnd);
+                let mut rect = RECT::default();
+                if GetWindowRect(hwnd, &mut rect) != 0
+                    && snap_window_rect(&mut rect, WMSZ_BOTTOMRIGHT, dpi)
+                {
+                    SetWindowPos(
+                        hwnd,
+                        ptr::null_mut(),
+                        0,
+                        0,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
                 Ok(Self(hwnd))
             }
         }
@@ -211,8 +226,8 @@ pub fn run(diagnostics: PathBuf, argument: Option<&str>) -> Result<(), Box<dyn E
             let (pixels, dpi) = window.size()?;
             if redraw {
                 let scale = dpi / 96.0;
-                let width = ((pixels.width as f32 / (renderer::WIDTH * scale)) as u16).max(1);
-                let height = ((pixels.height as f32 / (renderer::HEIGHT * scale)) as u16).max(1);
+                let width = cells_at_pixel(pixels.width as i32, renderer::WIDTH * scale).max(1);
+                let height = cells_at_pixel(pixels.height as i32, renderer::HEIGHT * scale).max(1);
                 let area = terminal.backend().buffer().area;
                 if (area.width, area.height) != (width, height) {
                     terminal.backend_mut().resize(width, height);
@@ -280,9 +295,17 @@ unsafe extern "system" fn dispatch(
             }
             PENDING.with_borrow_mut(|pending| pending.paint = true);
         }
+        WM_SIZING => {
+            let rect = unsafe { &mut *(lparam as *mut RECT) };
+            let dpi = unsafe { GetDpiForWindow(hwnd) };
+            return LRESULT::from(snap_window_rect(rect, wparam as u32, dpi));
+        }
         WM_DPICHANGED => {
-            let suggested = unsafe { &*(lparam as *const RECT) };
+            let mut suggested = unsafe { *(lparam as *const RECT) };
             unsafe {
+                if IsZoomed(hwnd) == 0 {
+                    snap_window_rect(&mut suggested, WMSZ_BOTTOMRIGHT, wparam as u16 as u32);
+                }
                 SetWindowPos(
                     hwnd,
                     ptr::null_mut(),
@@ -427,8 +450,100 @@ fn mouse_event(hwnd: HWND, message: u32, keys: WPARAM, coords: LPARAM) -> Option
     let scale = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
     Some(MouseEvent {
         kind,
-        column: (pt.x.max(0) as f32 / (renderer::WIDTH * scale)) as u16,
-        row: (pt.y.max(0) as f32 / (renderer::HEIGHT * scale)) as u16,
+        column: cells_at_pixel(pt.x, renderer::WIDTH * scale),
+        row: cells_at_pixel(pt.y, renderer::HEIGHT * scale),
         modifiers: modifiers(),
     })
+}
+
+fn grid_boundary(cells: f32, step: f32) -> i32 {
+    (cells * step).round() as i32
+}
+
+fn cells_at_pixel(pixels: i32, step: f32) -> u16 {
+    let pixels = pixels.max(0);
+    let cells = ((pixels as f32 + 0.5) / step) as u16;
+    // An exact half pixel rounds up, so the next cell can still start outside.
+    cells - u16::from(grid_boundary(f32::from(cells), step) > pixels)
+}
+
+fn snap_window_rect(rect: &mut RECT, edge: u32, dpi: u32) -> bool {
+    let mut frame = RECT::default();
+    if unsafe { AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0, dpi) } == 0 {
+        return false;
+    }
+    snap_grid_rect(rect, &frame, edge, dpi as f32 / 96.0);
+    true
+}
+
+fn snap_grid_rect(rect: &mut RECT, frame: &RECT, edge: u32, scale: f32) {
+    let snap = |pixels: i32, frame: i32, step: f32| {
+        let cells = (((pixels - frame) as f32 / step).round()).max(1.0);
+        frame + grid_boundary(cells, step)
+    };
+    if !matches!(edge, WMSZ_TOP | WMSZ_BOTTOM) {
+        let width = snap(rect.right - rect.left, frame.right - frame.left, renderer::WIDTH * scale);
+        if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+            rect.left = rect.right - width;
+        } else {
+            rect.right = rect.left + width;
+        }
+    }
+    if !matches!(edge, WMSZ_LEFT | WMSZ_RIGHT) {
+        let height =
+            snap(rect.bottom - rect.top, frame.bottom - frame.top, renderer::HEIGHT * scale);
+        if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+            rect.top = rect.bottom - height;
+        } else {
+            rect.bottom = rect.top + height;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizing_message_snaps_client_area_and_anchors_the_opposite_edges() {
+        let window = Window::create().unwrap();
+        let hwnd = window.0;
+        let (pixels, dpi) = window.size().unwrap();
+        let scale = dpi / 96.0;
+        let width_step = renderer::WIDTH * scale;
+        let height_step = renderer::HEIGHT * scale;
+        assert_eq!(
+            grid_boundary(f32::from(cells_at_pixel(pixels.width as i32, width_step)), width_step),
+            pixels.width as i32
+        );
+        assert_eq!(
+            grid_boundary(
+                f32::from(cells_at_pixel(pixels.height as i32, height_step)),
+                height_step
+            ),
+            pixels.height as i32
+        );
+
+        let mut frame = RECT::default();
+        assert_ne!(
+            unsafe { AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0, dpi as u32) },
+            0
+        );
+        let width = grid_boundary(49.0, width_step) + frame.right - frame.left;
+        let height = grid_boundary(20.0, height_step) + frame.bottom - frame.top;
+        let mut proposed = RECT {
+            left: 100,
+            top: 200,
+            right: 100 + width + 2,
+            bottom: 200 + height + 3,
+        };
+        let fixed = (proposed.right, proposed.bottom);
+        let handled = unsafe {
+            SendMessageW(hwnd, WM_SIZING, WMSZ_TOPLEFT as WPARAM, (&raw mut proposed) as LPARAM)
+        };
+        assert_ne!(handled, 0);
+        assert_eq!((proposed.right, proposed.bottom), fixed);
+        assert_eq!(proposed.right - proposed.left, width);
+        assert_eq!(proposed.bottom - proposed.top, height);
+    }
 }
