@@ -1,0 +1,102 @@
+#import "Browser.h"
+#include <filesystem>
+#include <mach-o/dyld.h>
+
+static NSString *themeDirectory(NSAppearance *appearance) {
+    static NSString *root = [] {
+        uint32_t size = 0;
+        _NSGetExecutablePath(nullptr, &size);
+        std::string path(size, '\0');
+        _NSGetExecutablePath(path.data(), &size);
+        auto dir = std::filesystem::canonical(path.c_str()).parent_path();
+        return Text((dir.filename() == "MacOS" ? dir.parent_path() / "Resources/wtl/themes"
+                                               : dir / "resources/wtl/themes")
+                        .string());
+    }();
+    NSString *match =
+        [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [root stringByAppendingPathComponent:[match isEqual:NSAppearanceNameDarkAqua] ? @"dark" : @"light"];
+}
+static NSMutableDictionary *colors;
+NSColor *CarbonTint() {
+    NSArray *rgb = [NSUserDefaults.standardUserDefaults arrayForKey:@"CarbonTint"];
+    if (rgb.count != 3) {
+        return nil;
+    }
+    return [NSColor colorWithSRGBRed:[rgb[0] doubleValue]
+                               green:[rgb[1] doubleValue]
+                                blue:[rgb[2] doubleValue]
+                               alpha:1];
+}
+void SetCarbonTint(NSColor *color) {
+    NSColor *rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (rgb) {
+        [NSUserDefaults.standardUserDefaults
+            setObject:@[ @(rgb.redComponent), @(rgb.greenComponent), @(rgb.blueComponent) ]
+               forKey:@"CarbonTint"];
+    } else {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"CarbonTint"];
+    }
+    [colors removeAllObjects];
+}
+NSColor *ThemeColor(NSString *key) {
+    if (!colors) {
+        colors = [NSMutableDictionary dictionary];
+    }
+    if (colors[key]) {
+        return colors[key];
+    }
+    NSColor *tint = CarbonTint();
+    colors[key] = [NSColor colorWithName:nil
+                         dynamicProvider:^NSColor *(NSAppearance *appearance) {
+                             static NSMutableDictionary *palettes = [NSMutableDictionary dictionary];
+                             NSString *dir = themeDirectory(appearance);
+                             NSDictionary *palette = palettes[dir];
+                             if (!palette) {
+                                 NSData *data = [NSData
+                                     dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"theme.json"]];
+                                 palette = data ? [NSJSONSerialization JSONObjectWithData:data
+                                                                                  options:0
+                                                                                    error:nil][@"colors"] : @{};
+                                 palettes[dir] = palette;
+                             }
+                             NSString *value = palette[key];
+                             if (value.length != 7) {
+                                 return NSColor.windowBackgroundColor;
+                             }
+                             unsigned rgb = (unsigned)strtoul(value.UTF8String + 1, nullptr, 16);
+                             NSColor *base = [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.
+                                                                 green:((rgb >> 8) & 255) / 255.
+                                                                  blue:(rgb & 255) / 255.
+                                                                 alpha:1];
+                             if (!tint || [key isEqual:@"foreground"] || [key isEqual:@"headingText"]) {
+                                 return base;
+                             }
+                             CGFloat amount = [key isEqual:@"accent"]                                  ? 1
+                                              : [key isEqual:@"heading"] || [key isEqual:@"selection"] ? 0.45
+                                                                                                       : 0.12;
+                             return [base blendedColorWithFraction:amount ofColor:tint];
+                         }];
+    return colors[key];
+}
+NSImage *ThemeIcon(NSString *name) {
+    static NSMutableDictionary *icons = [NSMutableDictionary dictionary];
+    if (!icons[name]) {
+        icons[name] =
+            [NSImage imageWithSize:NSMakeSize(16, 16)
+                           flipped:NO
+                    drawingHandler:^BOOL(NSRect rect) {
+                        static NSMutableDictionary *images = [NSMutableDictionary dictionary];
+                        NSString *file = [themeDirectory(NSAppearance.currentDrawingAppearance)
+                            stringByAppendingPathComponent:[NSString stringWithFormat:@"icons/%@.ico", name]];
+                        NSImage *image = images[file];
+                        if (!image) {
+                            image = [[NSImage alloc] initWithContentsOfFile:file];
+                            images[file] = image;
+                        }
+                        [image drawInRect:rect];
+                        return image != nil;
+                    }];
+    }
+    return icons[name];
+}

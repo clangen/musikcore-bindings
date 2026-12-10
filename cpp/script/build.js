@@ -7,7 +7,30 @@ const workspace = resolve(__dirname, '..');
 const example = join(workspace, 'wtl');
 
 try {
-    if (process.platform !== 'win32') {
+    if (process.platform === 'darwin') {
+        const root = resolve(workspace, '..');
+        const sdk = sdkFromArgs(process.argv.slice(2), join(root, 'build/sdk'));
+        const source = join(workspace, 'carbon');
+        const build = join(root, 'build/carbon');
+        const out = join(root, 'bin');
+        const name = 'musikcube-carbon';
+        const contents = join(out, name + '.app', 'Contents');
+        const runtime = join(sdk, 'share/musikcube');
+        run('cmake', ['-S', source, '-B', build, '-DCMAKE_BUILD_TYPE=Release', '-DMUSIKCORE_SDK=' + sdk], root);
+        run('cmake', ['--build', build, '--config', 'Release', '--parallel'], root);
+        for (const dest of [join(out, 'musikcore'), join(contents, 'Resources/musikcore')]) {
+            run('cmake', ['-E', 'copy_directory', runtime, dest], root);
+        }
+        run('cmake', ['-E', 'make_directory', join(contents, 'MacOS')], root);
+        copyFileSync(join(build, name), join(out, name));
+        copyFileSync(join(build, name), join(contents, 'MacOS', name));
+        for (const dest of [join(out, 'resources/wtl/themes'), join(contents, 'Resources/wtl/themes')]) {
+            cpSync(join(example, 'themes'), dest, { recursive: true });
+        }
+        copyFileSync(join(source, 'Info.plist'), join(contents, 'Info.plist'));
+        run('codesign', ['--force', '--sign', '-', join(out, name + '.app')], root);
+        console.log('Staged ' + join(out, name) + ' and standalone .app');
+    } else if (process.platform !== 'win32') {
         console.log('WTL sample requires Windows; skipping.');
     } else {
         const executable = 'musikcube-wtl.exe';
