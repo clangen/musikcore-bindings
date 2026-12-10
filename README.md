@@ -21,7 +21,7 @@ set `MUSIKCORE_SDK`. Each language can also be built separately with
 `node rust/script/build.js`, `node dotnet/script/build.js`, or
 `node cpp/script/build.js`. The .NET and C++ scripts use `build/sdk` by default;
 pass `--sdk <path>` or set `MUSIKCORE_SDK` to choose another SDK. The Rust
-script builds the sibling core when no SDK is specified. On Windows, the shared `bin/` directory contains `musikcube-egui.exe`, `musikcube-ratatui.exe`, `musikcube-wtl.exe`, `musikcube-winui.exe`, and their runtime files.
+script builds the sibling core when no SDK is specified. On Windows, the shared `bin/` directory contains `musikcube-egui.exe`, `musikcube-ratatui.exe`, `musikcube-ratatui-desktop.exe`, `musikcube-wtl.exe`, `musikcube-winui.exe`, and their runtime files.
 
 ```text
 rust/

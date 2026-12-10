@@ -253,8 +253,19 @@ fn draw_search(frame: &mut Frame, area: Rect, text: &str, focused: bool, regex: 
         "search"
     };
     let inner_width = usize::from(area.width.saturating_sub(3));
-    let tail: String =
-        text.chars().rev().take(inner_width).collect::<Vec<_>>().into_iter().rev().collect();
+    let span = Span::raw(text);
+    let mut width = span.width();
+    let tail: String = span
+        .styled_graphemes(Style::default())
+        .skip_while(|grapheme| {
+            if width <= inner_width {
+                return false;
+            }
+            width = width.saturating_sub(Span::raw(grapheme.symbol).width());
+            true
+        })
+        .map(|grapheme| grapheme.symbol)
+        .collect();
     frame.render_widget(
         Paragraph::new(if text.is_empty() {
             hint
@@ -265,7 +276,7 @@ fn draw_search(frame: &mut Frame, area: Rect, text: &str, focused: bool, regex: 
         area,
     );
     if focused && area.width >= 3 && area.height >= 3 {
-        frame.set_cursor_position((area.x + 1 + tail.chars().count() as u16, area.y + 1));
+        frame.set_cursor_position((area.x + 1 + width as u16, area.y + 1));
     }
 }
 

@@ -174,7 +174,9 @@ async function main(args) {
     const egui = 'musikcube-egui';
     const version = metadata.packages.find(package_ => package_.name === egui).version;
     const name = `${egui}-${version}-${plan.name}-${process.arch}`;
-    const frontends = options.stageBin ? [egui, 'musikcube-ratatui'] : [egui];
+    const packages = options.stageBin ? [egui, 'musikcube-ratatui'] : [egui];
+    const desktop = options.stageBin && process.platform === 'win32';
+    const frontends = desktop ? [...packages, 'musikcube-ratatui-desktop'] : packages;
     const stageRoot = path.join(workspace, 'build', 'package-stage');
     const stage = options.stageBin ? path.join(workspace, 'bin') : path.resolve(stageRoot, name);
     if (!options.stageBin && path.dirname(stage) !== stageRoot) {
@@ -190,7 +192,8 @@ async function main(args) {
     }
 
     console.log('Building stripped release frontend...');
-    const messages = run(cargo, ['build', '--locked', '--release', ...frontends.flatMap(name => ['-p', name]),
+    const messages = run(cargo, ['build', '--locked', '--release', ...packages.flatMap(name => ['-p', name]),
+        ...(desktop ? ['--features', 'musikcube-ratatui/desktop'] : []),
         '--config', 'profile.release.strip="symbols"', '--message-format=json-render-diagnostics'], cargoEnv);
     const artifacts = messages.split('\n').filter(Boolean).map(line => JSON.parse(line))
         .filter(message => message.reason === 'compiler-artifact' && message.executable);

@@ -3,6 +3,20 @@ name = "musikcube-ratatui"
 version = "0.1.0"
 edition = "2024"
 publish = false
+autobins = false
+default-run = "musikcube-ratatui"
+
+[features]
+desktop = ["dep:windows", "dep:windows-core"]
+
+[[bin]]
+name = "musikcube-ratatui"
+path = "src/main.rs"
+
+[[bin]]
+name = "musikcube-ratatui-desktop"
+path = "src/bin/desktop.rs"
+required-features = ["desktop"]
 
 [dependencies]
 crossterm = "0.29"
@@ -13,4 +27,18 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+windows-core = { version = "0.62", optional = true }
+windows = { version = "0.62", optional = true, features = [
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

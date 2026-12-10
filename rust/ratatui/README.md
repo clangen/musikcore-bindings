@@ -29,6 +29,17 @@ From the repository root, run `node rust/script/build.js --sdk build/sdk`.
 The shared `bin/` directory receives `musikcube-ratatui`
 (`musikcube-ratatui.exe` on Windows), the egui app, and their runtime files.
 
+On Windows, launch `bin/musikcube-ratatui-desktop.exe` to try the experimental
+desktop window. It draws the fixed-width grid into a double-buffered GDI
+bitmap, with DirectWrite for text, and
+supports keyboard navigation, mouse input, and resizing. The desktop executable
+opens without a console. Use `bin/musikcube-ratatui.exe` for the terminal frontend.
+Pass `--gdi` to compare plain GDI text, `--direct2d` to use the original
+Direct2D renderer, or `--software` to use its software render target.
+
+To build just the desktop executable from the `rust/` workspace, run
+`cargo build --locked --release -p musikcube-ratatui --features desktop --bin musikcube-ratatui-desktop`.
+
 ## Controls
 
 The app opens in the artist browser. Moving the category selection updates the

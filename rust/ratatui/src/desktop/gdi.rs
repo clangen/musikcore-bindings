@@ -1,0 +1,276 @@
+use super::{
+    dwrite,
+    renderer::{HEIGHT, WIDTH, color, rgb},
+};
+use ratatui::{buffer::Buffer, layout::Position, style::Modifier, text::Span};
+use std::{io, ptr};
+use windows::Win32::Graphics::Direct2D::Common::{D2D_SIZE_U, D2D1_COLOR_F};
+use windows_sys::{
+    Win32::{
+        Foundation::{HWND, RECT},
+        Graphics::Gdi::*,
+    },
+    w,
+};
+
+#[derive(Default)]
+pub struct Renderer {
+    surface: Option<Surface>,
+    text: Option<dwrite::Text>,
+}
+
+struct WindowDc(HWND, HDC);
+
+impl Drop for WindowDc {
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseDC(self.0, self.1);
+        }
+    }
+}
+
+enum Bitmap {
+    Plain(PlainBitmap),
+    DirectWrite(dwrite::Surface),
+}
+
+impl Bitmap {
+    fn dc(&self) -> HDC {
+        match self {
+            Self::Plain(bitmap) => bitmap.dc,
+            Self::DirectWrite(bitmap) => bitmap.dc,
+        }
+    }
+}
+
+struct Surface {
+    bitmap: Bitmap,
+    pixels: D2D_SIZE_U,
+    dpi: f32,
+}
+
+struct PlainBitmap {
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous_bitmap: HGDIOBJ,
+    font: HFONT,
+}
+
+impl PlainBitmap {
+    fn new(output: HDC, pixels: D2D_SIZE_U, dpi: f32) -> io::Result<Self> {
+        let mut surface = Self {
+            dc: unsafe { CreateCompatibleDC(output) },
+            bitmap: ptr::null_mut(),
+            previous_bitmap: ptr::null_mut(),
+            font: ptr::null_mut(),
+        };
+        if surface.dc.is_null() {
+            return Err(io::Error::other("could not create the GDI back buffer DC"));
+        }
+        surface.bitmap =
+            unsafe { CreateCompatibleBitmap(output, pixels.width as i32, pixels.height as i32) };
+        if surface.bitmap.is_null() {
+            return Err(io::Error::other("could not create the GDI back buffer bitmap"));
+        }
+        surface.previous_bitmap = unsafe { SelectObject(surface.dc, surface.bitmap) };
+        if surface.previous_bitmap.is_null() {
+            return Err(io::Error::other("could not select the GDI back buffer bitmap"));
+        }
+        surface.font = unsafe {
+            CreateFontW(
+                -(16.0 * dpi / 96.0).round() as i32,
+                0,
+                0,
+                0,
+                FW_NORMAL as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET.into(),
+                OUT_DEFAULT_PRECIS.into(),
+                CLIP_DEFAULT_PRECIS.into(),
+                CLEARTYPE_QUALITY.into(),
+                FIXED_PITCH.into(),
+                w!("Consolas"),
+            )
+        };
+        if surface.font.is_null() {
+            return Err(io::Error::other("could not create the GDI text font"));
+        }
+        unsafe {
+            SelectObject(surface.dc, GetStockObject(DC_BRUSH));
+            SelectObject(surface.dc, surface.font);
+            SetBkMode(surface.dc, TRANSPARENT as i32);
+        }
+        Ok(surface)
+    }
+}
+
+impl Surface {
+    fn fill(&self, rect: &RECT, value: D2D1_COLOR_F) {
+        unsafe {
+            let dc = self.bitmap.dc();
+            SetDCBrushColor(dc, colorref(value));
+            FillRect(dc, rect, GetStockObject(DC_BRUSH));
+        }
+    }
+}
+
+impl Drop for PlainBitmap {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.dc.is_null() {
+                if !self.previous_bitmap.is_null() {
+                    SelectObject(self.dc, self.previous_bitmap);
+                }
+                DeleteDC(self.dc);
+            }
+            if !self.font.is_null() {
+                DeleteObject(self.font);
+            }
+            if !self.bitmap.is_null() {
+                DeleteObject(self.bitmap);
+            }
+        }
+    }
+}
+
+impl Renderer {
+    pub fn directwrite() -> windows::core::Result<Self> {
+        Ok(Self {
+            text: Some(dwrite::Text::new()?),
+            surface: None,
+        })
+    }
+
+    pub fn draw(
+        &mut self,
+        hwnd: HWND,
+        pixels: D2D_SIZE_U,
+        dpi: f32,
+        buffer: &Buffer,
+        caret: Option<Position>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let output = unsafe { GetDC(hwnd) };
+        if output.is_null() {
+            return Err(io::Error::other("could not get the window GDI DC").into());
+        }
+        let output = WindowDc(hwnd, output);
+        let scale = dpi / 96.0;
+        if self
+            .surface
+            .as_ref()
+            .is_none_or(|surface| surface.pixels != pixels || surface.dpi != dpi)
+        {
+            let bitmap = if let Some(text) = &self.text {
+                Bitmap::DirectWrite(text.surface(output.1, pixels.width, pixels.height, scale)?)
+            } else {
+                Bitmap::Plain(PlainBitmap::new(output.1, pixels, dpi)?)
+            };
+            self.surface = Some(Surface {
+                bitmap,
+                pixels,
+                dpi,
+            });
+        }
+        let surface = self.surface.as_ref().expect("GDI back buffer was created");
+        let dc = surface.bitmap.dc();
+        let default_bg = rgb(24, 24, 20);
+        let default_fg = rgb(220, 220, 220);
+        surface.fill(
+            &RECT {
+                left: 0,
+                top: 0,
+                right: pixels.width as i32,
+                bottom: pixels.height as i32,
+            },
+            default_bg,
+        );
+
+        let mut text = Vec::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                let cell = &buffer[(x, y)];
+                let reversed = cell.modifier.contains(Modifier::REVERSED);
+                let bg = if reversed {
+                    color(cell.fg, default_fg)
+                } else {
+                    color(cell.bg, default_bg)
+                };
+                if bg != default_bg {
+                    surface.fill(&bounds(x, y, 1.0, scale), bg);
+                }
+            }
+        }
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                let cell = &buffer[(x, y)];
+                if cell.symbol().trim().is_empty() || cell.modifier.contains(Modifier::HIDDEN) {
+                    continue;
+                }
+                let reversed = cell.modifier.contains(Modifier::REVERSED);
+                let fg = if reversed {
+                    color(cell.bg, default_bg)
+                } else {
+                    color(cell.fg, default_fg)
+                };
+                if let (Some(text), Bitmap::DirectWrite(bitmap)) = (&mut self.text, &surface.bitmap)
+                {
+                    text.draw(
+                        bitmap,
+                        x,
+                        y,
+                        cell.symbol(),
+                        cell.modifier.contains(Modifier::BOLD),
+                        colorref(fg),
+                    )?;
+                    continue;
+                }
+                let rect = bounds(x, y, Span::raw(cell.symbol()).width().max(1) as f32, scale);
+                text.clear();
+                text.extend(cell.symbol().encode_utf16());
+                unsafe {
+                    SetTextColor(dc, colorref(fg));
+                    ExtTextOutW(
+                        dc,
+                        rect.left,
+                        rect.top,
+                        ETO_CLIPPED,
+                        &rect,
+                        text.as_ptr(),
+                        text.len() as u32,
+                        ptr::null(),
+                    );
+                }
+            }
+        }
+        if let Some(caret) = caret {
+            let mut rect = bounds(caret.x, caret.y, 1.0, scale);
+            rect.top = rect.bottom - (2.0 * scale).round() as i32;
+            surface.fill(&rect, default_fg);
+        }
+        if unsafe {
+            BitBlt(output.1, 0, 0, pixels.width as i32, pixels.height as i32, dc, 0, 0, SRCCOPY)
+        } == 0
+        {
+            return Err(io::Error::other("could not present the GDI back buffer").into());
+        }
+        Ok(())
+    }
+}
+
+fn bounds(x: u16, y: u16, columns: f32, scale: f32) -> RECT {
+    let x = f32::from(x);
+    let y = f32::from(y);
+    RECT {
+        left: (x * WIDTH * scale).round() as i32,
+        top: (y * HEIGHT * scale).round() as i32,
+        right: ((x + columns) * WIDTH * scale).round() as i32,
+        bottom: ((y + 1.0) * HEIGHT * scale).round() as i32,
+    }
+}
+
+fn colorref(color: D2D1_COLOR_F) -> u32 {
+    let byte = |value: f32| (value * 255.0).round() as u32;
+    byte(color.r) | (byte(color.g) << 8) | (byte(color.b) << 16)
+}

@@ -45,7 +45,9 @@ try {
     copyRuntime(join(stage, 'musikcore'), join(output, 'musikcore'));
   }
   console.log(`SDK: ${sdk}`);
-  for (const name of ['musikcube-egui', 'musikcube-ratatui']) {
+  const apps = ['musikcube-egui', 'musikcube-ratatui'];
+  if (windows) apps.push('musikcube-ratatui-desktop');
+  for (const name of apps) {
     const executable = windows ? `${name}.exe` : name;
     const destination = join(output, executable);
     fs.copyFileSync(join(stage, executable), destination);
