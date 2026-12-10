@@ -4,7 +4,9 @@ use crate::{
     mouse::{ListArea, Mouse, Target},
 };
 use crossterm::event::{KeyCode as K, KeyModifiers as M};
-use musikcore::{PlaybackState, SearchMode, Sort, track_fields as fields};
+mod transport;
+
+use musikcore::{SearchMode, Sort, track_fields as fields};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -27,7 +29,7 @@ pub fn track_height(terminal_height: u16, app: &App) -> usize {
     let playback = if app.view == View::Settings {
         0
     } else {
-        2
+        transport::HEIGHT
     };
     let search = if app.view == View::Library {
         3
@@ -44,7 +46,14 @@ pub fn track_height(terminal_height: u16, app: &App) -> usize {
 
 pub fn draw(frame: &mut Frame, app: &App, mouse: &mut Mouse) {
     mouse.clear_regions();
-    frame.render_widget(Block::new().style(Style::default().fg(TEXT).bg(BACKGROUND)), frame.area());
+    frame.render_widget(
+        Block::new().style(Style::default().fg(TEXT).bg(if app.settings.transparent {
+            Color::Reset
+        } else {
+            BACKGROUND
+        })),
+        frame.area(),
+    );
     let [main, spectrum, playback, footer] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(if app.spectrum {
@@ -55,7 +64,7 @@ pub fn draw(frame: &mut Frame, app: &App, mouse: &mut Mouse) {
         Constraint::Length(if app.view == View::Settings {
             0
         } else {
-            2
+            transport::HEIGHT
         }),
         Constraint::Length(1),
     ])
@@ -92,17 +101,25 @@ pub fn draw(frame: &mut Frame, app: &App, mouse: &mut Mouse) {
                         }),
                     ])
                     .areas(side);
+                    let visible = app
+                        .categories
+                        .iter()
+                        .skip(app.category_top)
+                        .take(usize::from(categories.height.saturating_sub(2)));
+                    let playing = app.now_playing.as_ref().and_then(|track| {
+                        let key = track.category_keys[app.category_field]?;
+                        visible.clone().position(|category| category.key == key)
+                    });
                     let mut list = draw_list(
                         frame,
                         categories,
                         &CATEGORY_FIELDS[app.category_field].0.to_lowercase(),
-                        app.categories
-                            .iter()
-                            .skip(app.category_top)
-                            .take(usize::from(categories.height.saturating_sub(2)))
-                            .map(|category| category.value.as_str()),
+                        visible.map(|category| category.value.as_str()),
                         app.side_cursor.saturating_sub(app.category_top),
-                        !app.list_focus && !app.category_filter_focus,
+                        playing,
+                        app.transport_focus.is_none()
+                            && !app.list_focus
+                            && !app.category_filter_focus,
                     );
                     list.first += app.category_top;
                     list.count = app.categories.len();
@@ -112,7 +129,7 @@ pub fn draw(frame: &mut Frame, app: &App, mouse: &mut Mouse) {
                             categories,
                             list.count,
                             app.side_cursor,
-                            if app.list_focus {
+                            if app.list_focus || app.transport_focus.is_some() {
                                 DIM
                             } else {
                                 FOCUS
@@ -149,8 +166,15 @@ pub fn draw(frame: &mut Frame, app: &App, mouse: &mut Mouse) {
                         .as_deref()
                         .map_or("directory".into(), |root| format!("directory {root}"));
                     let entries = names.iter().map(|name| name.as_ref());
-                    let list =
-                        draw_list(frame, side, &title, entries, app.side_cursor, !app.list_focus);
+                    let list = draw_list(
+                        frame,
+                        side,
+                        &title,
+                        entries,
+                        app.side_cursor,
+                        None,
+                        app.transport_focus.is_none() && !app.list_focus,
+                    );
                     mouse.list(side, Target::Directories, list);
                 }
                 View::Playlists => {
@@ -160,7 +184,8 @@ pub fn draw(frame: &mut Frame, app: &App, mouse: &mut Mouse) {
                         "playlists",
                         app.playlists.iter().map(|playlist| playlist.name.as_str()),
                         app.side_cursor,
-                        !app.list_focus,
+                        None,
+                        app.transport_focus.is_none() && !app.list_focus,
                     );
                     mouse.list(side, Target::Playlists, list);
                 }
@@ -182,7 +207,7 @@ pub fn draw(frame: &mut Frame, app: &App, mouse: &mut Mouse) {
     }
 
     if app.view != View::Settings {
-        draw_playback(frame, playback, app, mouse);
+        transport::draw(frame, playback, app, mouse);
     }
     draw_shortcuts(frame, footer, app, mouse);
     if let Some(overlay) = &app.overlay {
@@ -267,106 +292,12 @@ fn draw_search(frame: &mut Frame, area: Rect, text: &str, focused: bool, regex: 
         .map(|grapheme| grapheme.symbol)
         .collect();
     frame.render_widget(
-        Paragraph::new(if text.is_empty() {
-            hint
-        } else {
-            &tail
-        })
-        .block(outline("", focused)),
+        padded_input(&tail, area.width.saturating_sub(2), 0).block(outline(hint, focused)),
         area,
     );
     if focused && area.width >= 3 && area.height >= 3 {
         frame.set_cursor_position((area.x + 1 + width as u16, area.y + 1));
     }
-}
-
-fn draw_playback(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
-    let snapshot = app.snapshot;
-    let (title, artist) = &app.now_playing;
-    let status = match snapshot.state {
-        PlaybackState::Stopped => "playback is stopped".to_owned(),
-
-        PlaybackState::Paused => format!("paused: {title} - {artist}"),
-        _ if title.is_empty() => "playback is stopped".to_owned(),
-        _ => format!("{title} - {artist}"),
-    };
-    let [state, controls] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    let [track, shuffle] =
-        Layout::horizontal([Constraint::Min(0), Constraint::Length(10)]).areas(state);
-    frame.render_widget(
-        Paragraph::new(format!(" {status}")).fg(if title.is_empty() {
-            DIM
-        } else {
-            ACCENT
-        }),
-        track,
-    );
-    frame.render_widget(
-        Paragraph::new("shuffle").style(if snapshot.shuffled {
-            Style::default().fg(ACCENT).bold()
-        } else {
-            Style::default().fg(DIM)
-        }),
-        shuffle,
-    );
-
-    let [volume, time, playhead, duration, repeat] = Layout::horizontal([
-        Constraint::Length(22),
-        Constraint::Length(6),
-        Constraint::Min(0),
-        Constraint::Length(6),
-        Constraint::Length(11),
-    ])
-    .areas(controls);
-    mouse.add(
-        Rect::new(volume.x + 5, volume.y, 11, volume.height).intersection(volume),
-        Target::Volume,
-    );
-    mouse.add(playhead, Target::Seek);
-    mouse.add(shuffle, Target::Key(K::Char(','), M::NONE));
-    mouse.add(repeat, Target::Key(K::Char('.'), M::NONE));
-    let volume_label = if snapshot.muted {
-        "muted".into()
-    } else {
-        format!("{:.0}%", snapshot.volume * 100.0)
-    };
-    frame.render_widget(
-        Paragraph::new(format!(" vol {} {volume_label}", rail(11, snapshot.volume))),
-        volume,
-    );
-    frame.render_widget(Paragraph::new(clock(snapshot.position)), time);
-    let progress =
-        snapshot.duration.filter(|end| *end > 0.0).map_or(0.0, |end| snapshot.position / end);
-    frame.render_widget(Paragraph::new(rail(usize::from(playhead.width), progress)), playhead);
-    frame.render_widget(
-        Paragraph::new(clock(snapshot.duration.unwrap_or(0.0))).right_aligned(),
-        duration,
-    );
-    frame.render_widget(
-        Paragraph::new(format!("repeat {}", format!("{:?}", snapshot.repeat).to_lowercase()))
-            .right_aligned()
-            .fg(if snapshot.repeat == musikcore::RepeatMode::Off {
-                DIM
-            } else {
-                ACCENT
-            }),
-        repeat,
-    );
-}
-
-fn rail(width: usize, ratio: f64) -> String {
-    let end = width.saturating_sub(1);
-    let thumb = (ratio.clamp(0.0, 1.0) * end as f64).round() as usize;
-    (0..width)
-        .map(|index| {
-            if index == thumb {
-                '■'
-            } else {
-                '─'
-            }
-        })
-        .collect()
 }
 
 fn draw_tracks(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
@@ -379,11 +310,12 @@ fn draw_tracks(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
         }
         _ => format!("tracks (sorted by {})", sort_name(app.sort)),
     };
-    let focused = match app.view {
-        View::Library => !app.search_focus,
-        View::Queue => true,
-        _ => app.list_focus,
-    };
+    let focused = app.transport_focus.is_none()
+        && match app.view {
+            View::Library => !app.search_focus,
+            View::Queue => true,
+            _ => app.list_focus,
+        };
     let block = outline(&title, focused);
     let Some(rows) = app.rows() else {
         if app.view != View::Queue && !app.library_available() {
@@ -408,13 +340,14 @@ fn draw_tracks(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
         let metadata = rows.row(index);
         let text = |field| metadata.map_or("", |row| cell(row, field));
         let selected = focused && position == rows.cursor;
-        let style = if selected {
-            Style::default().fg(BACKGROUND).bg(ACCENT)
-        } else if current == Some(index) {
-            Style::default().fg(ACCENT).bold()
+        let playing = if app.view == View::Queue {
+            current == Some(index)
         } else {
-            Style::default()
+            app.now_playing
+                .as_ref()
+                .is_some_and(|track| track.id > 0 && rows.tracks.id(index) == Some(track.id))
         };
+        let style = list_row_style(selected, playing && position.kind == RowKind::Track);
         if position.kind == RowKind::Album {
             let heading = if metadata.is_some() {
                 format!(
@@ -431,7 +364,11 @@ fn draw_tracks(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
                 if selected {
                     style
                 } else {
-                    Style::default().fg(ACCENT).bg(GROUP)
+                    Style::default().fg(ACCENT).bg(if app.settings.transparent {
+                        Color::Reset
+                    } else {
+                        GROUP
+                    })
                 },
             ));
             table_rows.push(Row::new([""]));
@@ -568,7 +505,9 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
         library.width.saturating_sub(2) / 2,
         library.height.min(1),
     );
-    let kind = if remote {
+    let kind = if app.settings.daemon {
+        "local via daemon"
+    } else if remote {
         "remote"
     } else {
         "local"
@@ -579,7 +518,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
         label,
     );
     mouse.add(label, Target::LibraryType);
-    if remote {
+    if remote && !app.settings.daemon {
         let connection = Rect::new(
             library.x + 3,
             library.y + 1,
@@ -592,6 +531,12 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
             connection,
         );
         mouse.add(connection, Target::ConfigureConnection);
+        frame.render_widget(
+            Paragraph::new(app.library_status.as_str()).centered(),
+            connection_status,
+        );
+    }
+    if app.settings.daemon {
         frame.render_widget(
             Paragraph::new(app.library_status.as_str()).centered(),
             connection_status,
@@ -618,6 +563,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
             "browse (SPACE to add)",
             entries.iter().map(|entry| entry.as_ref()),
             app.settings.folder_cursor,
+            None,
             app.settings.focus == SettingsFocus::Folders,
         );
         mouse.list(browse, Target::SettingsFolders, list);
@@ -627,6 +573,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
             "music paths (BACKSPACE to remove)",
             app.settings.music_paths().iter().map(String::as_str),
             app.settings.path_cursor,
+            None,
             app.settings.focus == SettingsFocus::MusicPaths,
         );
         mouse.list(paths, Target::SettingsPaths, list);
@@ -666,32 +613,89 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
     if !app.settings.main_menu() {
         mouse.clear_regions();
         if let Some(form) = &app.settings.server {
-            let rect = centered(area, 45, 19);
+            let last = form.fields.iter().map(|field| field.control.row).max().unwrap_or(0);
+            let rect =
+                centered(area, 45, last + 5 + u16::from(!app.settings.editor_error.is_empty()));
             draw_server(frame, rect, form, &app.settings.editor_error, mouse);
             draw_commands(frame, rect, app.settings.commands(), mouse);
             return;
         }
         if let Some((title, text, caret)) = app.settings.editor() {
-            let rect = centered(area, 4 * (area.width / 5), 7);
+            let rect = centered(
+                area,
+                4 * (area.width / 5),
+                6 + u16::from(!app.settings.editor_error.is_empty()),
+            );
             frame.render_widget(Clear, rect);
             draw_dialog_input(frame, rect, &title, &text, Some(caret));
             let inner = dialog_frame("").inner(rect);
-            if inner.height >= 3 {
+            if !app.settings.editor_error.is_empty() && inner.height >= 3 {
                 frame.render_widget(
                     Paragraph::new(app.settings.editor_error.as_str()).fg(FOCUS),
-                    Rect::new(inner.x, inner.bottom() - 2, inner.width, 1),
+                    Rect::new(inner.x, inner.bottom() - 3, inner.width, 1),
                 );
             }
             draw_commands(frame, rect, app.settings.commands(), mouse);
             return;
         }
         let entries = app.settings.entries();
+        if app.settings.showing_equalizer() && !entries.is_empty() {
+            let mut rect = centered(area, 46, (entries.len() + 7) as u16);
+            rect.y = (area.y + 2).min(area.bottom().saturating_sub(rect.height));
+            frame.render_widget(Clear, rect);
+            let block = dialog_frame("");
+            let inner = block.inner(rect);
+            frame.render_widget(block, rect);
+            let [checkbox, _, bands, _] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Min(0),
+                Constraint::Length(2),
+            ])
+            .areas(inner);
+            frame.render_widget(
+                Paragraph::new(entries[0].as_str())
+                    .centered()
+                    .bold()
+                    .style(option_style(app.settings.cursor == 0)),
+                checkbox,
+            );
+            mouse.list(
+                checkbox,
+                Target::SettingsList,
+                ListArea {
+                    body: checkbox,
+                    first: 0,
+                    count: 1,
+                    scroll: None,
+                },
+            );
+            let mut list = draw_list(
+                frame,
+                bands,
+                "frequency bands",
+                entries[1..].iter().map(String::as_str),
+                app.settings.cursor.saturating_sub(1),
+                None,
+                app.settings.cursor > 0,
+            );
+            list.first += 1;
+            list.count += 1;
+            mouse.list(bands, Target::SettingsList, list);
+            draw_commands(frame, rect, app.settings.commands(), mouse);
+            return;
+        }
         let width = if app.settings.wide_dialog() {
             4 * (area.width / 5)
         } else {
             52
         };
-        let rect = centered(area, width, (entries.len() + 6).min(usize::from(area.height)) as u16);
+        let rect = centered(
+            area,
+            width,
+            (entries.len() + 6 + usize::from(!app.settings.editor_error.is_empty()))
+                .min(usize::from(area.height)) as u16,
+        );
         frame.render_widget(Clear, rect);
         let list = draw_dialog_list(
             frame,
@@ -699,6 +703,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
             app.settings.title(),
             entries.iter().map(String::as_str),
             app.settings.cursor,
+            !app.settings.editor_error.is_empty(),
         );
         mouse.list(rect, Target::SettingsList, list);
         if !app.settings.editor_error.is_empty() {
@@ -706,7 +711,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
             if inner.height >= 3 {
                 frame.render_widget(
                     Paragraph::new(app.settings.editor_error.as_str()).fg(FOCUS),
-                    Rect::new(inner.x, inner.bottom() - 2, inner.width, 1),
+                    Rect::new(inner.x, inner.bottom() - 3, inner.width, 1),
                 );
             }
         }
@@ -720,16 +725,22 @@ fn draw_list<'a>(
     title: &str,
     entries: impl Iterator<Item = &'a str>,
     cursor: usize,
+    playing: Option<usize>,
     focused: bool,
 ) -> ListArea {
-    let entries: Vec<_> = entries.map(ListItem::new).collect();
+    let entries: Vec<_> = entries
+        .enumerate()
+        .map(|(index, label)| {
+            ListItem::new(label).style(list_row_style(false, playing == Some(index)))
+        })
+        .collect();
     let count = entries.len();
     let block = outline(title, focused);
     let mut body = block.inner(area);
     let mut state = ListState::default().with_selected((!entries.is_empty()).then_some(cursor));
     frame.render_stateful_widget(
-        List::new(entries).block(block).highlight_style(if focused {
-            Style::default().fg(BACKGROUND).bg(ACCENT)
+        List::new(entries).block(block).highlight_style(if focused || playing == Some(cursor) {
+            list_row_style(focused, playing == Some(cursor))
         } else {
             Style::default().fg(ACCENT)
         }),
@@ -797,6 +808,7 @@ fn draw_dialog_list<'a>(
     title: &str,
     entries: impl Iterator<Item = &'a str>,
     cursor: usize,
+    has_error: bool,
 ) -> ListArea {
     let entries: Vec<_> = entries.map(ListItem::new).collect();
     let count = entries.len();
@@ -807,7 +819,7 @@ fn draw_dialog_list<'a>(
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(1),
+        Constraint::Length(2 + u16::from(has_error)),
     ])
     .areas(inner);
     frame.render_widget(Paragraph::new(title).centered(), header);
@@ -820,7 +832,13 @@ fn draw_dialog_list<'a>(
         &mut state,
     );
     let scroll = if count > usize::from(body.height) {
-        scrollbar(frame, area, count, cursor, DIALOG)
+        scrollbar(
+            frame,
+            Rect::new(area.x, area.y, area.width, area.height.saturating_sub(2)),
+            count,
+            cursor,
+            DIALOG,
+        )
     } else {
         None
     };
@@ -831,6 +849,15 @@ fn draw_dialog_list<'a>(
         first,
         count,
         scroll,
+    }
+}
+
+fn list_row_style(selected: bool, playing: bool) -> Style {
+    match (selected, playing) {
+        (true, true) => Style::default().fg(BACKGROUND).bg(KEY),
+        (false, true) => Style::default().fg(KEY).bg(BAR),
+        (true, false) => Style::default().fg(BACKGROUND).bg(ACCENT),
+        (false, false) => Style::default(),
     }
 }
 
@@ -863,7 +890,7 @@ fn draw_server(
         Paragraph::new("server setup").centered().bold(),
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
-    let last_row = inner.height - 3;
+    let last_row = inner.height - 3 - u16::from(!error.is_empty());
     let offset = form.fields[form.focused].control.row.saturating_sub(last_row);
     for (index, field) in form.fields.iter().enumerate() {
         let control = field.control;
@@ -924,16 +951,17 @@ fn draw_server(
         };
         let column = column.min(u16::MAX as usize) as u16;
         let start = column.saturating_sub(field_width - 1);
-        let padding = usize::from(field_width.saturating_add(start))
-            .saturating_sub(Span::raw(&value).width());
-        frame.render_widget(Paragraph::new(value + &"_".repeat(padding)).scroll((0, start)), input);
+        frame.render_widget(padded_input(&value, input.width, start), input);
         if focused {
             frame.set_cursor_position((input.x + column - start, input.y));
         }
     }
+    if error.is_empty() {
+        return;
+    }
     frame.render_widget(
         Paragraph::new(error).fg(FOCUS),
-        Rect::new(inner.x + 1, inner.bottom() - 2, inner.width.saturating_sub(2), 1),
+        Rect::new(inner.x + 1, inner.bottom() - 3, inner.width.saturating_sub(2), 1),
     );
 }
 
@@ -946,13 +974,13 @@ fn draw_remote(
 ) {
     use crate::remote::PASSWORD;
     const ROWS: [u16; 10] = [1, 2, 3, 4, 6, 7, 9, 10, 11, 13];
-    let rect = centered(area, 60, 17);
+    let rect = centered(area, 60, 18 + u16::from(!message.is_empty()));
     let block = dialog_frame("remote connection (Esc to save and close)");
     let inner = block.inner(rect);
     frame.render_widget(Clear, rect);
     frame.render_widget(block, rect);
 
-    let last = inner.height.saturating_sub(3);
+    let last = inner.height.saturating_sub(3 + u16::from(!message.is_empty()));
     let offset = ROWS[form.focused].saturating_sub(last);
     let labels = ["hostname:", "metadata port:", "audio port:", "password:"];
     let check = |value| {
@@ -978,7 +1006,7 @@ fn draw_remote(
         ),
     ];
     for (index, y) in ROWS.into_iter().enumerate() {
-        if y < offset || y - offset >= inner.height {
+        if y < offset || y - offset > last {
             continue;
         }
         let row = Rect::new(inner.x, inner.y + y - offset, inner.width, 1);
@@ -1025,7 +1053,7 @@ fn draw_remote(
             } else {
                 0
             };
-            frame.render_widget(Paragraph::new(text).scroll((0, start)).fg(TEXT), input_area);
+            frame.render_widget(padded_input(&text, input_area.width, start).fg(TEXT), input_area);
             if focused && input_area.width > 0 {
                 frame.set_cursor_position((input_area.x + caret - start, input_area.y));
             }
@@ -1036,27 +1064,34 @@ fn draw_remote(
             );
         }
     }
-    if !message.is_empty() && inner.height >= 2 {
+    if !message.is_empty() && inner.height >= 3 {
         frame.render_widget(
             Paragraph::new(message).fg(FOCUS),
-            Rect::new(inner.x, inner.bottom() - 2, inner.width, 1),
+            Rect::new(inner.x, inner.bottom() - 3, inner.width, 1),
         );
     }
     draw_commands(frame, rect, &[("ESC", K::Esc, "save and close")], mouse);
     if let Some((choice, cursor)) = form.choice {
-        let rect = centered(area, 38, choice.entries().len() as u16 + 5);
+        let rect = centered(area, 38, choice.entries().len() as u16 + 6);
         frame.render_widget(Clear, rect);
         mouse.clear_regions();
-        let list =
-            draw_dialog_list(frame, rect, choice.title(), choice.entries().iter().copied(), cursor);
+        let list = draw_dialog_list(
+            frame,
+            rect,
+            choice.title(),
+            choice.entries().iter().copied(),
+            cursor,
+            false,
+        );
         mouse.list(rect, Target::RemoteChoice, list);
         draw_commands(frame, rect, SELECT_CANCEL, mouse);
     } else if form.tls_warning {
         mouse.clear_regions();
-        let rect = centered(area, 56, 9);
+        let warning = "The musikcube server does not provide TLS by default. Enable this when the server is behind a TLS-terminating proxy.";
+        let width = area.width.min(56);
+        let rect = centered(area, width, dialog_text_height(warning, width));
         frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new("The musikcube server does not provide TLS by default. Enable this when the server is behind a TLS-terminating proxy.")
-            .wrap(Wrap { trim: false }).block(dialog_frame("musikcube and tls")), rect);
+        draw_dialog_text(frame, rect, "musikcube and tls", warning, 0);
         draw_commands(
             frame,
             rect,
@@ -1075,22 +1110,41 @@ fn draw_overlay(frame: &mut Frame, overlay: &Overlay, area: Rect, mouse: &mut Mo
     let height = match overlay {
         Overlay::Input {
             ..
-        } => 5,
+        } => 6,
         Overlay::Menu {
             menu,
             ..
-        } => menu.labels().len() as u16 + 5,
-        _ => area.height.saturating_sub(4).min(24),
+        } => menu.labels().len() as u16 + 6,
+        Overlay::Text {
+            body,
+            ..
+        } => dialog_text_height(body, width),
+        Overlay::Help => dialog_text_height(HELP, width),
+        Overlay::Remote(_) => unreachable!(),
     };
-    let rect = centered(area, width, height);
+    let rect = centered(
+        area,
+        width,
+        if matches!(overlay, Overlay::Help | Overlay::Text { .. }) {
+            height.min(area.height.saturating_sub(4)).min(24)
+        } else {
+            height
+        },
+    );
     frame.render_widget(Clear, rect);
     match overlay {
         Overlay::Menu {
             menu,
             cursor,
         } => {
-            let list =
-                draw_dialog_list(frame, rect, menu.title(), menu.labels().iter().copied(), *cursor);
+            let list = draw_dialog_list(
+                frame,
+                rect,
+                menu.title(),
+                menu.labels().iter().copied(),
+                *cursor,
+                false,
+            );
             mouse.list(rect, Target::Menu, list);
             draw_commands(frame, rect, SELECT_CANCEL, mouse);
         }
@@ -1124,13 +1178,23 @@ fn draw_overlay(frame: &mut Frame, overlay: &Overlay, area: Rect, mouse: &mut Mo
     }
 }
 
+fn dialog_text_height(text: &str, width: u16) -> u16 {
+    let lines = Paragraph::new(text.trim_end_matches('\n'))
+        .wrap(Wrap {
+            trim: false,
+        })
+        .line_count(width.saturating_sub(2));
+    u16::try_from(lines).unwrap_or(u16::MAX).saturating_add(4)
+}
+
 fn draw_dialog_text(frame: &mut Frame, rect: Rect, title: &str, text: &str, scroll: u16) {
     let block = dialog_frame(title);
     let mut body = block.inner(rect);
-    body.height = body.height.saturating_sub(1);
+    body.height = body.height.saturating_sub(2);
     frame.render_widget(block, rect);
+    let scroll = scroll.min(dialog_text_height(text, rect.width).saturating_sub(4 + body.height));
     frame.render_widget(
-        Paragraph::new(text)
+        Paragraph::new(text.trim_end_matches('\n'))
             .wrap(Wrap {
                 trim: false,
             })
@@ -1169,6 +1233,12 @@ fn draw_commands(frame: &mut Frame, dialog: Rect, items: &[(&str, K, &str)], mou
     frame.render_widget(Paragraph::new(Line::from(spans)).right_aligned().fg(KEY).bg(BAR), area);
 }
 
+fn padded_input(value: &str, width: u16, start: u16) -> Paragraph<'static> {
+    let padding =
+        (usize::from(width) + usize::from(start)).saturating_sub(Span::raw(value).width());
+    Paragraph::new(format!("{value}{}", "_".repeat(padding))).scroll((0, start))
+}
+
 fn draw_dialog_input(
     frame: &mut Frame,
     rect: Rect,
@@ -1179,14 +1249,14 @@ fn draw_dialog_input(
     let block = dialog_frame(title);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    if inner.width < 3 || inner.height < 2 {
+    if inner.width < 3 || inner.height < 4 {
         return;
     }
     let row = Rect::new(inner.x + 1, inner.y + 1, inner.width - 2, 1);
     let column =
         caret.map_or(0, |caret| Span::raw(&value[..caret]).width()).min(u16::MAX as usize) as u16;
     let start = column.saturating_sub(row.width - 1);
-    frame.render_widget(Paragraph::new(value).scroll((0, start)), row);
+    frame.render_widget(padded_input(value, row.width, start), row);
     if caret.is_some() {
         frame.set_cursor_position((row.x + column - start, row.y));
     }
@@ -1221,11 +1291,11 @@ s  settings   d  directory  1–5 categories 6  choose category
 Tab  change pane   Ctrl+F  category filter   Alt+M  regex
 
 Enter  play selection   Alt+Enter  actions   Alt+S  sort or save queue
-Space  mark track   a / A   append or play next
+z  mark track   a / A   append or play next
 Delete  remove entry   Ctrl+Up/Down  move entry
 Alt+N / Alt+R  create / rename playlist
 I  track information   r  rating   Ctrl+L  lyrics
 
-Ctrl+P  pause   Ctrl+X  stop   j / l  previous / next
+Space / Ctrl+P  pause/resume   Ctrl+X  stop   j / l  previous / next
 i / k  volume   u / o  seek   m  mute   . repeat   , shuffle
 Ctrl+E  equalizer   v  spectrum   `  logs   Ctrl+D  quit"#;

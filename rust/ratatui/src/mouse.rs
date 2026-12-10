@@ -24,6 +24,10 @@ pub enum Target {
     Key(KeyCode, KeyModifiers),
     Seek,
     Volume,
+    Muted,
+    Elapsed,
+    Shuffle,
+    Repeat,
 }
 
 #[derive(Clone, Copy)]

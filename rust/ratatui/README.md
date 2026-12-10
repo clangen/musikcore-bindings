@@ -53,12 +53,12 @@ under selectable album headers.
 | Tab / Shift+Tab / Esc | Move focus forward or backward, or leave the active field or dialog |
 | Ctrl+f / Alt+m | Filter browse categories or toggle regex search |
 | Enter / Alt+Enter | Play the highlighted track, album, category, or playlist / open its actions |
-| Space / a / A | Mark tracks, append them, or play them next |
+| z / a / A | Mark tracks, append them, or play them next |
 | Del / Ctrl+Up / Ctrl+Down | Remove or move queue or playlist entries |
 | X / Alt+s | Clear the queue, or choose track sort order or save the queue |
 | Alt+n / Alt+r | Create or rename a playlist |
 | I / r | Show track information or set a rating |
-| Ctrl+p / Ctrl+x | Toggle playback pause or stop |
+| Space or Ctrl+p / Ctrl+x | Toggle playback pause or stop |
 | Ctrl+l / v / Ctrl+e | Lyrics, spectrum, equalizer |
 | ` / ? / Ctrl+d | View diagnostics, show shortcuts, or quit |
 

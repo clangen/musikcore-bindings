@@ -1,19 +1,19 @@
 use crate::{
     app::move_cursor,
+    hotkeys::{self, ACTIONS, Hotkeys},
     schema::{self, Schema},
     server,
 };
 use crossterm::event::{KeyCode as K, KeyEvent};
 use musikcore::{
     Context, EqualizerState, GainSettings, Indexer, OutputConfiguration, OutputDeviceSelection,
-    OutputTransport, PluginInfo, ReplayGain, Result, Scan,
+    OutputTransport, PluginInfo, ReplayGain, Result,
 };
 use musikcore::{ErrorKind, SettingValue as Value};
 use musikcore::{SelectedLibrary, SettingScope, setting_keys as keys};
 use std::path::PathBuf;
 
 pub enum Action {
-    AddFolder,
     ConfigureConnection,
     SelectLibrary,
 }
@@ -22,7 +22,6 @@ pub enum Action {
 enum Menu {
     #[default]
     Main,
-    Folders,
     Drivers,
     Devices,
     Gain,
@@ -34,6 +33,8 @@ enum Menu {
     Choices,
     Edit,
     NoSchema,
+    Hotkeys,
+    CaptureKey,
     Equalizer,
 }
 
@@ -58,11 +59,12 @@ pub struct Settings {
     pub folder_entries: Vec<PathBuf>,
     folder_directory: Option<PathBuf>,
     paths: Vec<String>,
-    indexing: String,
     output: Option<OutputConfiguration>,
     plugins: Vec<PluginInfo>,
     server_available: Option<bool>,
     pub server: Option<server::Form>,
+    pub transparent: bool,
+    pub hotkeys: Hotkeys,
     show_dotfiles: bool,
     schema: Option<Schema>,
     plugin_row: Option<usize>,
@@ -73,6 +75,7 @@ pub struct Settings {
     equalizer: Option<EqualizerState>,
     gain: Option<GainSettings>,
     pub remote_library: bool,
+    pub daemon: bool,
     sync: bool,
     remove_missing: bool,
     save_session: bool,
@@ -83,18 +86,38 @@ const DEVICE: usize = 1;
 const GAIN: usize = 2;
 const TRANSPORT: usize = 3;
 const EQUALIZER: usize = 4;
-const SERVER: usize = 5;
-const DOTFILES: usize = 6;
-const SYNC: usize = 7;
-const REMOVE: usize = 8;
-const SESSION: usize = 9;
-const PLUGINS: usize = 10;
-const ADVANCED: usize = 11;
-const INDEXING: usize = 12;
-pub const SETTINGS_COLUMN_ROWS: usize = DOTFILES;
-pub const SETTINGS_HEIGHT: u16 = (INDEXING + 1 - SETTINGS_COLUMN_ROWS) as u16;
+const KEY_BINDINGS: usize = 5;
+const SERVER: usize = 6;
+const TRANSPARENCY_KEY: &str = "InheritBackgroundColor";
+const TRANSPARENT: usize = 7;
+const DOTFILES: usize = 8;
+const SYNC: usize = 9;
+const REMOVE: usize = 10;
+const SESSION: usize = 11;
+const PLUGINS: usize = 12;
+const ADVANCED: usize = 13;
+
+pub const SETTINGS_COLUMN_ROWS: usize = TRANSPARENT;
+pub const SETTINGS_HEIGHT: u16 = (ADVANCED + 1 - SETTINGS_COLUMN_ROWS) as u16;
 
 impl Settings {
+    pub fn load(context: &Context) -> Result<Self> {
+        let transparent = context
+            .settings(SettingScope::Settings)
+            .read_custom(TRANSPARENCY_KEY, Value::Boolean(false))?
+            == Value::Boolean(true);
+        Ok(Self {
+            transparent,
+            hotkeys: Hotkeys::load(context)?,
+            gain: context.gain_settings().ok(),
+            ..Self::default()
+        })
+    }
+
+    pub fn replay_gain_enabled(&self) -> bool {
+        self.gain.is_some_and(|gain| gain.replay_gain != ReplayGain::Disabled)
+    }
+
     pub fn main_menu(&self) -> bool {
         matches!(self.menu, Menu::Main)
     }
@@ -102,10 +125,16 @@ impl Settings {
     pub fn music_paths(&self) -> &[String] {
         &self.paths
     }
+    pub fn open_bindings(&mut self) {
+        self.menu = Menu::Hotkeys;
+        self.parent_cursor = KEY_BINDINGS;
+        self.cursor = 0;
+        self.editor_error.clear();
+    }
     pub fn title(&self) -> &str {
         match self.menu {
             Menu::Main => "Settings",
-            Menu::Folders => "Music folders",
+            Menu::Hotkeys | Menu::CaptureKey => "key bindings",
             Menu::Drivers => "select output driver",
             Menu::Devices => "select output device",
             Menu::Gain => "preamp and replaygain",
@@ -129,7 +158,10 @@ impl Settings {
         const CANCEL: (&str, K, &str) = ("ESC", K::Esc, "cancel");
         match self.menu {
             Menu::Main => &[],
-            Menu::Folders => &[("ENTER", K::Enter, "open"), ("DEL", K::Delete, "remove"), CLOSE],
+            Menu::Hotkeys => {
+                &[("ENTER", K::Enter, "reassign"), ("DEL", K::Delete, "default"), CLOSE]
+            }
+            Menu::CaptureKey => &[("ENTER", K::Enter, "save"), CANCEL],
             Menu::Drivers | Menu::Devices | Menu::ReplayGain | Menu::Transport => {
                 &[("ENTER", K::Enter, "select"), CLOSE]
             }
@@ -144,13 +176,14 @@ impl Settings {
             Menu::Choices => &[("ENTER", K::Enter, "select"), CANCEL],
             Menu::Edit => &[("ENTER", K::Enter, "save"), CANCEL],
             Menu::NoSchema => &[("ENTER", K::Enter, "ok")],
-            Menu::Equalizer => &[("ENTER", K::Enter, "toggle"), CLOSE],
+            Menu::Equalizer => &[("z", K::Char('z'), "zero"), CLOSE],
         }
     }
 
     pub fn refresh(&mut self, context: &Context, indexer: &Indexer) -> Result<()> {
         match self.menu {
             Menu::Main => {
+                self.daemon = crate::daemon::active(context)?;
                 self.remote_library = context.library_status()?.kind == SelectedLibrary::Remote;
                 if self.server_available.is_none() {
                     self.server_available = Some(
@@ -187,10 +220,6 @@ impl Settings {
                     }
                 }
             }
-            Menu::Folders => {
-                self.paths = indexer.paths()?;
-                self.indexing = format!("{:?}", indexer.state()?);
-            }
             Menu::Drivers | Menu::Devices | Menu::Gain | Menu::ReplayGain | Menu::Transport => {
                 self.output = Some(context.output().configuration()?);
                 self.gain = context.gain_settings().ok();
@@ -209,7 +238,13 @@ impl Settings {
                     )
                 });
             }
-            Menu::Server | Menu::Schema | Menu::Choices | Menu::Edit | Menu::NoSchema => {}
+            Menu::Hotkeys
+            | Menu::CaptureKey
+            | Menu::Server
+            | Menu::Schema
+            | Menu::Choices
+            | Menu::Edit
+            | Menu::NoSchema => {}
             Menu::Equalizer => self.equalizer = Some(context.equalizer().state()?),
         }
         self.cursor = self.cursor.min(self.entries().len().saturating_sub(1));
@@ -222,9 +257,16 @@ impl Settings {
         self.refresh(context, indexer)
     }
 
+    pub fn capturing_key(&self) -> bool {
+        matches!(self.menu, Menu::CaptureKey)
+    }
+    pub fn showing_equalizer(&self) -> bool {
+        matches!(self.menu, Menu::Equalizer)
+    }
+
     pub fn controls(&self) -> Vec<String> {
         let output = self.output.as_ref();
-        let mut controls = vec![
+        vec![
             format!(
                 "> output driver: {}",
                 output.map_or("unavailable", |output| &output.selected_driver)
@@ -241,35 +283,33 @@ impl Settings {
                 output.map_or("unavailable", |output| transport_name(output.transport))
             ),
             "> equalizer".into(),
-            if self.server_available == Some(true) {
+            "> key bindings".into(),
+            if self.server_visible() {
                 "> server setup".into()
             } else {
                 String::new()
             },
+            format!("{} transparent background", selected(self.transparent)),
             format!("{} show dot files", selected(self.show_dotfiles)),
             format!("{} sync metadata on startup", selected(self.sync)),
             format!("{} remove missing files from library", selected(self.remove_missing)),
             format!("{} save session on exit", selected(self.save_session)),
             "> configure plugins".into(),
             "> advanced settings".into(),
-        ];
-        if !self.remote_library {
-            controls.push("> music folders and indexing".into());
-        }
-        controls
+        ]
     }
 
     pub fn entries(&self) -> Vec<String> {
         match self.menu {
             Menu::Main => self.controls(),
-            Menu::Folders => [
-                "Add music folder".to_owned(),
-                format!("Scan local library [{}]", self.indexing),
-                "Cancel scan".to_owned(),
-            ]
-            .into_iter()
-            .chain(self.paths.iter().cloned())
-            .collect(),
+            Menu::Hotkeys => ACTIONS
+                .iter()
+                .enumerate()
+                .map(|(i, (name, _))| {
+                    format!("{:<7} {}", self.hotkeys.binding(i), name.replace('_', " "))
+                })
+                .collect(),
+            Menu::CaptureKey => Vec::new(),
             Menu::Drivers => {
                 self.output.as_ref().map_or(Vec::new(), |output| output.drivers.clone())
             }
@@ -312,9 +352,16 @@ impl Settings {
             Menu::Edit | Menu::Server => Vec::new(),
             Menu::NoSchema => vec!["This plugin exposes no configuration settings.".into()],
             Menu::Equalizer => self.equalizer.as_ref().map_or(Vec::new(), |eq| {
-                std::iter::once(format!("{} Equalizer enabled", selected(eq.enabled)))
+                std::iter::once(format!("{} equalizer enabled", selected(eq.enabled)))
                     .chain(eq.bands.iter().map(|band| {
-                        format!("{:>5} Hz   {:+.1} dB", band.frequency_hz, band.gain_db)
+                        let thumb = (((band.gain_db + 20.0) / 40.0 * 21.0) as usize).min(20);
+                        format!(
+                            "{:>7} hz    {}■{} {:>3.0} dB",
+                            band.frequency_hz,
+                            "─".repeat(thumb),
+                            "─".repeat(20 - thumb),
+                            band.gain_db
+                        )
                     }))
                     .collect()
             }),
@@ -339,18 +386,24 @@ impl Settings {
 
     fn focus_order(&self) -> &'static [SettingsFocus] {
         use SettingsFocus::*;
-        if self.remote_library {
+        if self.daemon {
+            &[LibraryType, Options]
+        } else if self.remote_library {
             &[LibraryType, ConfigureConnection, Options]
         } else {
             &[LibraryType, Folders, MusicPaths, Options]
         }
     }
 
+    fn server_visible(&self) -> bool {
+        !self.daemon && self.server_available == Some(true)
+    }
+
     fn last_left(&self) -> usize {
-        if self.server_available == Some(true) {
+        if self.server_visible() {
             SERVER
         } else {
-            EQUALIZER
+            KEY_BINDINGS
         }
     }
 
@@ -362,20 +415,16 @@ impl Settings {
             let reverse = matches!(event.code, K::BackTab | K::Up);
             let order = self.focus_order();
             let current = order.iter().position(|item| *item == self.focus).unwrap_or(0);
-            let last = if self.remote_library {
-                ADVANCED
-            } else {
-                INDEXING
-            };
+            let last = ADVANCED;
             if self.focus == SettingsFocus::Options && reverse && self.cursor > DRIVER {
                 self.cursor -= 1;
-                if self.cursor == SERVER && self.server_available != Some(true) {
-                    self.cursor = EQUALIZER;
+                if self.cursor == SERVER && !self.server_visible() {
+                    self.cursor = KEY_BINDINGS;
                 }
             } else if self.focus == SettingsFocus::Options && !reverse && self.cursor < last {
                 self.cursor += 1;
-                if self.cursor == SERVER && self.server_available != Some(true) {
-                    self.cursor = DOTFILES;
+                if self.cursor == SERVER && !self.server_visible() {
+                    self.cursor = TRANSPARENT;
                 }
             } else {
                 self.focus = order[(current
@@ -454,6 +503,34 @@ impl Settings {
         context: &Context,
         indexer: &mut Indexer,
     ) -> Result<Option<Action>> {
+        if matches!(self.menu, Menu::CaptureKey) {
+            match event.code {
+                K::Esc => self.menu = Menu::Hotkeys,
+                K::Enter => match self.hotkeys.save(context, self.cursor, &self.draft) {
+                    Ok(()) => self.menu = Menu::Hotkeys,
+                    Err(message) => self.editor_error = message,
+                },
+                _ => {
+                    if let Some(key) = hotkeys::spelling(event) {
+                        if !matches!(key.as_str(), "q" | "^D" | "^C") {
+                            self.draft = key;
+                            self.editor_error.clear();
+                        } else {
+                            self.editor_error = "Reserved quit shortcut".into();
+                        }
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        if matches!(self.menu, Menu::Hotkeys) && event.code == K::Delete {
+            self.editor_error = self
+                .hotkeys
+                .save(context, self.cursor, ACTIONS[self.cursor].1)
+                .err()
+                .unwrap_or_default();
+            return Ok(None);
+        }
         if matches!(self.menu, Menu::Main) && self.main_key(event, indexer)? {
             return Ok(None);
         }
@@ -506,6 +583,17 @@ impl Settings {
             event.code
         };
         match key {
+            K::Tab | K::BackTab if self.showing_equalizer() => {
+                self.cursor = usize::from(self.cursor == 0);
+            }
+            K::Char('z') if self.showing_equalizer() => {
+                context.equalizer().set_gains(&[0.0; musikcore::EQUALIZER_BAND_COUNT])?;
+            }
+            K::Char(' ') if self.showing_equalizer() && row == 0 => {
+                if let Some(eq) = &self.equalizer {
+                    context.equalizer().set_enabled(!eq.enabled)?;
+                }
+            }
             K::Esc => self.close_menu(),
             K::Enter => match self.menu {
                 Menu::Main => {
@@ -515,10 +603,21 @@ impl Settings {
                         GAIN => Menu::Gain,
                         TRANSPORT => Menu::Transport,
                         EQUALIZER => Menu::Equalizer,
+                        KEY_BINDINGS => Menu::Hotkeys,
                         PLUGINS => Menu::Plugins,
-                        SERVER if self.server_available == Some(true) => {
+                        SERVER if self.server_visible() => {
                             self.server = Some(server::Form::load(context)?);
                             Menu::Server
+                        }
+                        TRANSPARENT => {
+                            let mut settings = context.settings(SettingScope::Settings);
+                            settings.write_custom(&[(
+                                TRANSPARENCY_KEY,
+                                Value::Boolean(!self.transparent),
+                            )])?;
+                            settings.save()?;
+                            self.transparent = !self.transparent;
+                            return Ok(None);
                         }
                         DOTFILES => {
                             self.show_dotfiles = !self.show_dotfiles;
@@ -531,7 +630,6 @@ impl Settings {
                             self.schema = Some(Schema::advanced(context)?);
                             Menu::Schema
                         }
-                        INDEXING => Menu::Folders,
                         SYNC | REMOVE | SESSION => {
                             let (key, value) = match row {
                                 SYNC => (keys::SYNC_ON_STARTUP, self.sync),
@@ -549,12 +647,6 @@ impl Settings {
                     self.menu = menu;
                     self.cursor = self.initial_choice();
                 }
-                Menu::Folders => match row {
-                    0 => return Ok(Some(Action::AddFolder)),
-                    1 => indexer.schedule(Scan::Local)?,
-                    2 => indexer.cancel()?,
-                    _ => {}
-                },
                 Menu::Drivers => {
                     if let Some(driver) =
                         self.output.as_ref().and_then(|output| output.drivers.get(row))
@@ -647,6 +739,13 @@ impl Settings {
                         self.write_field(context, value);
                     }
                 }
+                Menu::Hotkeys => {
+                    self.draft = self.hotkeys.binding(row).into();
+                    self.editor_error.clear();
+                    self.menu = Menu::CaptureKey;
+                    return Ok(None);
+                }
+                Menu::CaptureKey => unreachable!(),
                 Menu::NoSchema => self.close_menu(),
                 Menu::Edit | Menu::Server => unreachable!(),
                 Menu::Equalizer => {
@@ -662,11 +761,6 @@ impl Settings {
                     context.plugins().set_enabled(&plugin.filename, !plugin.enabled)?;
                 }
             }
-            K::Delete if matches!(self.menu, Menu::Folders) && row >= 3 => {
-                if let Some(path) = self.paths.get(row - 3) {
-                    indexer.remove_path(path)?;
-                }
-            }
             K::Left | K::Right => {
                 let delta = if event.code == K::Left {
                     -1.0
@@ -680,11 +774,7 @@ impl Settings {
                                 self.cursor = (row - SETTINGS_COLUMN_ROWS).min(self.last_left());
                             }
                             K::Right if row < SETTINGS_COLUMN_ROWS => {
-                                let last = if self.remote_library {
-                                    ADVANCED
-                                } else {
-                                    INDEXING
-                                };
+                                let last = ADVANCED;
                                 self.cursor = (row + SETTINGS_COLUMN_ROWS).min(last);
                             }
                             _ => {}
@@ -712,12 +802,11 @@ impl Settings {
                 let len = self.entries().len();
                 let before = self.cursor;
                 move_cursor(&mut self.cursor, key, len, 10);
-                if self.main_menu() && self.cursor == SERVER && self.server_available != Some(true)
-                {
+                if self.main_menu() && self.cursor == SERVER && !self.server_visible() {
                     self.cursor = if before < SERVER {
-                        DOTFILES
+                        TRANSPARENT
                     } else {
-                        EQUALIZER
+                        KEY_BINDINGS
                     };
                 }
                 return Ok(None);
@@ -775,6 +864,13 @@ impl Settings {
     }
 
     pub fn editor(&self) -> Option<(String, String, usize)> {
+        if matches!(self.menu, Menu::CaptureKey) {
+            return Some((
+                format!("press a key for {}", ACTIONS[self.cursor].0.replace('_', " ")),
+                self.draft.clone(),
+                self.draft.chars().count(),
+            ));
+        }
         if !matches!(self.menu, Menu::Edit) {
             return None;
         }

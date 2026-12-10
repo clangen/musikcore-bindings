@@ -112,6 +112,7 @@ impl Menu {
             Self::Category => {
                 &["artists", "albums", "genres", "album artists", "playlists", "directory"]
             }
+            Self::LibraryType if cfg!(unix) => &["local", "local via daemon", "remote"],
             Self::LibraryType => &["local", "remote"],
             Self::Rating => {
                 &["0   no rating", "1   ★", "2   ★★", "3   ★★★", "4   ★★★★", "5   ★★★★★"]
@@ -136,18 +137,34 @@ struct ViewState {
     tracks: Option<TrackWindow>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TransportFocus {
+    Volume,
+    Seek,
+}
+
+pub struct PlayingTrack {
+    pub id: i64,
+    pub category_keys: [Option<i64>; 4],
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: Option<f64>,
+}
+
 pub struct App {
     views: [ViewState; 6],
     pub playback: Playback,
     events: ContextEvents,
     pub indexer: Indexer,
     library: Option<Library>,
-    pub snapshot: PlaybackSnapshot,
+    pub snapshot: Option<PlaybackSnapshot>,
     pub queue: PlayQueue,
     queue_rows: Option<TrackWindow>,
     pub tracks: Option<TrackWindow>,
     pub view: View,
     pub list_focus: bool,
+    pub transport_focus: Option<TransportFocus>,
     pub height: usize,
     pub search: String,
     pub search_focus: bool,
@@ -168,7 +185,7 @@ pub struct App {
     pub settings: crate::settings::Settings,
     pub overlay: Option<Overlay>,
     pub message: String,
-    pub now_playing: (String, String),
+    pub now_playing: Option<PlayingTrack>,
     pub spectrum: bool,
     pub spectrum_values: Vec<u64>,
     pub library_status: String,
@@ -187,11 +204,11 @@ pub struct App {
     pub context: Context,
 }
 
-pub const CATEGORY_FIELDS: [(&str, TrackField<'static>); 4] = [
-    ("Artists", fields::ARTIST),
-    ("Albums", fields::ALBUM),
-    ("Genres", fields::GENRE),
-    ("Album artists", fields::ALBUM_ARTIST),
+pub const CATEGORY_FIELDS: [(&str, TrackField<'static>, TrackField<'static>); 4] = [
+    ("Artists", fields::ARTIST, fields::VISUAL_ARTIST_ID),
+    ("Albums", fields::ALBUM, fields::ALBUM_ID),
+    ("Genres", fields::GENRE, fields::VISUAL_GENRE_ID),
+    ("Album artists", fields::ALBUM_ARTIST, fields::ALBUM_ARTIST_ID),
 ];
 const CATEGORY_PAGE: usize = 64;
 const SORTS: [Sort; 9] = [
@@ -209,7 +226,7 @@ const SORTS: [Sort; 9] = [
 impl App {
     pub fn new(context: Context, diagnostics_path: std::path::PathBuf) -> Result<Self> {
         let playback = context.playback()?;
-        let snapshot = playback.snapshot()?;
+        let snapshot = playback.snapshot().ok();
         let queue = playback.queue()?;
         let queue_rows = Self::queue_window(&queue)?;
         let mut app = Self {
@@ -224,6 +241,7 @@ impl App {
             view: View::Browse,
             views: std::array::from_fn(|_| ViewState::default()),
             list_focus: false,
+            transport_focus: None,
             height: 1,
             search: String::new(),
             search_focus: false,
@@ -241,7 +259,7 @@ impl App {
             playlist: None,
             playlist_name: String::new(),
             side_cursor: 0,
-            settings: Default::default(),
+            settings: crate::settings::Settings::load(&context)?,
             overlay: None,
             message: String::new(),
             now_playing: Default::default(),
@@ -269,13 +287,16 @@ impl App {
     }
 
     pub fn wait_timeout(&self) -> Option<Duration> {
-        let render = self.animating().then_some(Duration::from_millis(100));
+        let state = self.snapshot.map(|snapshot| snapshot.state);
+        let render = if self.spectrum || state == Some(PlaybackState::Playing) {
+            Some(Duration::from_millis(100))
+        } else if state == Some(PlaybackState::Paused) && self.view != View::Settings {
+            Some(Duration::from_secs(1))
+        } else {
+            None
+        };
         let search = self.search_due.map(|due| due.saturating_duration_since(Instant::now()));
         render.into_iter().chain(search).min()
-    }
-
-    fn animating(&self) -> bool {
-        self.snapshot.state == PlaybackState::Playing || self.spectrum
     }
 
     pub fn library_available(&self) -> bool {
@@ -299,15 +320,17 @@ impl App {
     }
 
     fn refresh_now_playing(&mut self) {
-        self.now_playing = self
-            .playback
-            .current_metadata()
-            .ok()
-            .and_then(|page| {
-                let row = page.row(0)?;
-                Some((cell(row, fields::TITLE).to_owned(), cell(row, fields::ARTIST).to_owned()))
+        self.now_playing = self.playback.current_metadata().ok().and_then(|page| {
+            let row = page.row(0)?;
+            Some(PlayingTrack {
+                id: row.id(),
+                category_keys: CATEGORY_FIELDS.map(|(_, _, field)| cell(row, field).parse().ok()),
+                title: cell(row, fields::TITLE).to_owned(),
+                artist: cell(row, fields::ARTIST).to_owned(),
+                album: cell(row, fields::ALBUM).to_owned(),
+                duration: cell(row, fields::DURATION).parse().ok(),
             })
-            .unwrap_or_default();
+        });
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -320,7 +343,11 @@ impl App {
                 } else {
                     match status.connection {
                         musikcore::LibraryConnection::Connected => {
-                            format!("connected to {}", status.endpoint)
+                            if crate::daemon::active(&self.context).unwrap_or(false) {
+                                "connected to local daemon".into()
+                            } else {
+                                format!("connected to {}", status.endpoint)
+                            }
                         }
                         musikcore::LibraryConnection::Connecting => {
                             format!("connecting to {}", status.endpoint)
@@ -530,11 +557,18 @@ impl App {
             let result = self.refresh_queue();
             self.report(result);
         }
-        if playback_events.contains(&PlaybackEvent::Track) {
+        self.snapshot = self.playback.snapshot().ok();
+        if playback_events.iter().any(|e| matches!(e, PlaybackEvent::Track | PlaybackEvent::Target))
+            || (self.now_playing.is_none()
+                && self.snapshot.is_some_and(|s| {
+                    s.state != PlaybackState::Stopped
+                        || matches!(
+                            s.stream,
+                            musikcore::StreamState::Buffering | musikcore::StreamState::Buffered
+                        )
+                }))
+        {
             self.refresh_now_playing();
-        }
-        if let Ok(snapshot) = self.playback.snapshot() {
-            self.snapshot = snapshot;
         }
         let indexer_events = self.indexer.take_events();
         if let Some(event) = indexer_events.last()
@@ -776,7 +810,13 @@ impl App {
     }
 
     pub fn restore_playback_destination(&mut self) {
-        let result = crate::remote::Form::restore_playback(&self.context);
+        let result = crate::daemon::active(&self.context).and_then(|active| {
+            if active {
+                crate::daemon::enter(&self.context, &mut self.playback)
+            } else {
+                crate::remote::Form::restore_playback(&self.context)
+            }
+        });
         self.report(result);
     }
 
@@ -788,6 +828,7 @@ impl App {
     }
 
     pub fn switch(&mut self, view: View) -> Result<()> {
+        self.transport_focus = None;
         if self.view != view {
             self.views[self.view as usize] = ViewState {
                 list_focus: self.list_focus,
@@ -838,21 +879,48 @@ impl App {
                 if key == K::Char('q') {
                     return true;
                 }
-                self.key(KeyEvent::new(key, modifiers))
+                self.key_input(KeyEvent::new(key, modifiers), false)
             }
             MouseAction::Click {
-                target: target @ (Target::Seek | Target::Volume),
+                target:
+                    target @ (Target::Volume
+                    | Target::Muted
+                    | Target::Seek
+                    | Target::Elapsed
+                    | Target::Shuffle
+                    | Target::Repeat),
                 fraction,
-                button: MouseButton::Left,
+                button,
                 ..
             } => {
-                let command = if target == Target::Volume {
-                    musikcore::Volume::new(fraction).ok().map(C::SetVolume)
-                } else {
-                    self.snapshot
-                        .duration
-                        .and_then(|duration| Duration::try_from_secs_f64(duration * fraction).ok())
-                        .map(C::SeekTo)
+                let Some(snapshot) = self.snapshot else {
+                    return false;
+                };
+                let command = match (target, button) {
+                    (Target::Volume | Target::Muted, MouseButton::Right)
+                    | (Target::Muted, MouseButton::Left) => Some(C::ToggleMute),
+                    (Target::Volume, MouseButton::Left) => {
+                        musikcore::Volume::new(fraction).ok().map(C::SetVolume)
+                    }
+                    (Target::Seek, MouseButton::Left)
+                        if snapshot.state != PlaybackState::Stopped =>
+                    {
+                        snapshot
+                            .duration
+                            .and_then(|end| Duration::try_from_secs_f64(end * fraction).ok())
+                            .map(C::SeekTo)
+                    }
+                    (Target::Elapsed, MouseButton::Left)
+                        if matches!(
+                            snapshot.state,
+                            PlaybackState::Playing | PlaybackState::Paused
+                        ) =>
+                    {
+                        Some(C::TogglePause)
+                    }
+                    (Target::Shuffle, MouseButton::Left) => Some(C::ToggleShuffle),
+                    (Target::Repeat, MouseButton::Left) => Some(C::ToggleRepeat),
+                    _ => None,
                 };
                 if let Some(command) = command {
                     let result = self.playback.control(command);
@@ -960,6 +1028,7 @@ impl App {
             | Target::Directories
             | Target::Search
             | Target::CategoryFilter => {
+                self.transport_focus = None;
                 self.list_focus = target == Target::Tracks;
                 self.search_focus = target == Target::Search;
                 self.category_filter_focus = target == Target::CategoryFilter;
@@ -1035,9 +1104,18 @@ impl App {
         true
     }
 
-    pub fn key(&mut self, mut event: KeyEvent) -> bool {
+    pub fn key(&mut self, event: KeyEvent) -> bool {
+        self.key_input(event, true)
+    }
+
+    fn key_input(&mut self, mut event: KeyEvent, physical: bool) -> bool {
         if event.code == K::Tab && event.modifiers.contains(M::SHIFT) {
             event.code = K::BackTab;
+        }
+        if self.view == View::Settings && self.overlay.is_none() && self.settings.capturing_key() {
+            let result = self.settings_key(event);
+            self.report(result);
+            return false;
         }
         if event.modifiers.contains(M::CONTROL) && matches!(event.code, K::Char('c' | 'd')) {
             return true;
@@ -1123,11 +1201,25 @@ impl App {
             }
             return false;
         }
-        if (self.search_focus || self.category_filter_focus) && self.edit_search(event) {
+        if self.transport_focus.is_none()
+            && (self.search_focus || self.category_filter_focus)
+            && self.edit_search(event)
+        {
             return false;
         }
         if event.code == K::Char('q') && event.modifiers.is_empty() {
             return true;
+        }
+        if self.view == View::Settings && event.code == K::Char(' ') && event.modifiers.is_empty() {
+            let result = self.settings_key(event);
+            self.report(result);
+            return false;
+        }
+        if physical && (self.view != View::Settings || self.settings.main_menu()) {
+            let Some(mapped) = self.settings.hotkeys.translate(event) else {
+                return false;
+            };
+            event = mapped;
         }
         self.message.clear();
         let result = self.handle_key(event);
@@ -1139,7 +1231,6 @@ impl App {
         use crate::settings::Action;
         match self.settings.key(event, &self.context, &mut self.indexer)? {
             Some(Action::ConfigureConnection) => self.open_remote_connection()?,
-            Some(Action::AddFolder) => self.confirm(Prompt::Folder, "Add music folder"),
             Some(Action::SelectLibrary) => self.open_menu(Menu::LibraryType),
             None => {}
         }
@@ -1191,6 +1282,11 @@ impl App {
                 return Ok(());
             }
             (K::Char('?'), false, false) => {
+                self.switch(View::Settings)?;
+                self.settings.open_bindings();
+                return Ok(());
+            }
+            (K::F(12), false, false) => {
                 self.overlay = Some(Overlay::Help);
                 return Ok(());
             }
@@ -1256,34 +1352,52 @@ impl App {
             return self.settings_key(event);
         }
         if matches!(key, K::Tab | K::BackTab) {
-            match self.view {
-                View::Library => self.search_focus = !self.search_focus,
-                View::Browse if self.show_category_filter => {
-                    // the visible order is categories, category filter, then tracks.
-                    let focused = if self.category_filter_focus {
-                        1
-                    } else if self.list_focus {
-                        2
-                    } else {
-                        0
-                    };
-                    let next = (focused
-                        + if key == K::BackTab {
-                            2
-                        } else {
-                            1
-                        })
-                        % 3;
-                    self.category_filter_focus = next == 1;
-                    self.list_focus = next == 2;
-                }
-                View::Browse | View::Playlists | View::Directory => {
-                    self.list_focus = !self.list_focus
-                }
-                View::Queue => {}
-                View::Settings => unreachable!("settings handles its own focus"),
-            }
+            let panels = match self.view {
+                View::Queue => 1,
+                View::Browse if self.show_category_filter => 3,
+                _ => 2,
+            };
+            let current = match self.transport_focus {
+                Some(TransportFocus::Volume) => panels,
+                Some(TransportFocus::Seek) => panels + 1,
+                None if self.view == View::Library => usize::from(!self.search_focus),
+                None if self.list_focus => panels - 1,
+                None => usize::from(self.category_filter_focus),
+            };
+            let next = (current
+                + if key == K::BackTab {
+                    panels + 1
+                } else {
+                    1
+                })
+                % (panels + 2);
+            self.transport_focus = match next {
+                n if n == panels => Some(TransportFocus::Volume),
+                n if n > panels => Some(TransportFocus::Seek),
+                _ => None,
+            };
+            self.search_focus = self.view == View::Library && next == 0;
+            self.category_filter_focus = panels == 3 && next == 1;
+            self.list_focus = next == panels - 1;
             return Ok(());
+        }
+        if let Some(focus) = self.transport_focus {
+            let command = match (focus, key) {
+                (TransportFocus::Volume, K::Left) => C::VolumeDown,
+                (TransportFocus::Volume, K::Right) => C::VolumeUp,
+                (TransportFocus::Volume, K::Enter) => C::ToggleMute,
+                (TransportFocus::Seek, K::Left) => C::SeekBack,
+                (TransportFocus::Seek, K::Right) => C::SeekForward,
+                (_, K::Up | K::Down) => {
+                    self.transport_focus = None;
+                    self.list_focus = key == K::Up;
+                    self.search_focus = key == K::Down && self.view == View::Library;
+                    self.category_filter_focus = false;
+                    return Ok(());
+                }
+                _ => return Ok(()),
+            };
+            return self.playback.control(command);
         }
         if self.view == View::Playlists {
             match (key, alt, self.list_focus) {
@@ -1450,11 +1564,13 @@ impl App {
 
     fn open_menu(&mut self, menu: Menu) {
         let cursor = if matches!(menu, Menu::LibraryType) {
-            usize::from(
-                self.context
-                    .library_status()
-                    .is_ok_and(|status| status.kind == musikcore::SelectedLibrary::Remote),
-            )
+            if self.settings.daemon {
+                1
+            } else if self.settings.remote_library {
+                menu.labels().len() - 1
+            } else {
+                0
+            }
         } else if matches!(menu, Menu::Sort) {
             SORTS.iter().position(|sort| *sort == self.sort).unwrap_or(0)
         } else {
@@ -1481,13 +1597,22 @@ impl App {
                 _ => self.open_directory(),
             },
             Menu::LibraryType => {
+                if cfg!(unix) && index == 1 {
+                    crate::daemon::enter(&self.context, &mut self.playback)?;
+                    self.refresh()?;
+                    self.overlay = Some(Overlay::Text {
+                        title: "local via daemon".into(),
+                        body: "musikcube starts the daemon if it is not already running.\n\nthe server plugin is disabled in this app while this mode is active, because the daemon will drive the server.".into(),
+                        scroll: 0,
+                    });
+                    return Ok(());
+                }
                 let kind = if index == 0 {
                     musikcore::LibraryKind::Local
                 } else {
                     musikcore::LibraryKind::Remote
                 };
-                self.context.select_library(kind)?;
-                self.restore_playback_destination();
+                crate::daemon::select(&self.context, kind)?;
                 self.refresh()?;
                 if kind == musikcore::LibraryKind::Remote {
                     self.open_remote_connection()?;
@@ -1790,7 +1915,7 @@ impl App {
             }
             _ => {
                 let rows = self.rows_mut().expect("track list was present");
-                if key == K::Char(' ') {
+                if key == K::Char('z') && !ctrl && !alt {
                     if !rows.marked.remove(&row) {
                         rows.marked.insert(row);
                     }
@@ -1927,7 +2052,7 @@ impl App {
     }
 
     fn lyrics(&mut self) -> Result<()> {
-        if self.now_playing.0.is_empty() {
+        if self.now_playing.as_ref().is_none_or(|track| track.title.is_empty()) {
             self.message = "Play a track to look up its lyrics".into();
             return Ok(());
         }
@@ -1946,9 +2071,12 @@ impl App {
     }
 
     fn online_lyrics(&mut self) -> Result<()> {
-        let (title, artist) = &self.now_playing;
-        self.lyrics_request =
-            Some(Pending::start(|done| self.context.find_lyrics(artist, title, done))?);
+        let Some(track) = &self.now_playing else {
+            return Ok(());
+        };
+        self.lyrics_request = Some(Pending::start(|done| {
+            self.context.find_lyrics(&track.artist, &track.title, done)
+        })?);
         Ok(())
     }
 }
@@ -1966,7 +2094,7 @@ const TRACK_DETAILS: [(&str, TrackField<'static>); 8] = [
 
 fn transport(key: K, ctrl: bool) -> Option<C> {
     Some(match (key, ctrl) {
-        (K::Char('p'), true) => C::TogglePause,
+        (K::Char(' '), false) | (K::Char('p'), true) => C::TogglePause,
         (K::Char('x'), true) => C::Stop,
         (K::Char('m'), false) => C::ToggleMute,
         (K::Char('l'), false) => C::Next,
@@ -2003,4 +2131,12 @@ pub fn move_cursor(cursor: &mut usize, key: K, len: usize, page: usize) {
         _ => *cursor,
     }
     .min(last);
+}
+
+#[cfg(unix)]
+impl Drop for App {
+    fn drop(&mut self) {
+        let _session = crate::daemon::SessionGuard::enter().expect("protect daemon session");
+        self.context.shutdown().expect("shut down application context");
+    }
 }

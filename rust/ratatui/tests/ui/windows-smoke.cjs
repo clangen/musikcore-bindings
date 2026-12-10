@@ -113,7 +113,8 @@ async function main() {
     await terminal.expect(first);
     await terminal.expect('playback is stopped');
     const startupRows = terminal.screen.text().split('\n');
-    assert.match(startupRows.at(-2), /repeat off/, 'transport sits directly above shortcuts');
+    assert.match(startupRows.at(-3), /repeat off/);
+    assert.equal(startupRows.at(-2).trim(), '', 'one blank row separates transport and shortcuts');
     terminal.saveArtifacts(path.join(runtime, 'startup'));
     const startup = terminal.screen.svg();
     assert.ok(startup.includes('rgb(220,82,86)'), 'the focused frame uses musikcube red');
@@ -141,7 +142,7 @@ async function main() {
     // a release starts a new double-click candidate after the context click.
     mouseAt(...cell(secondArtistTrack));
     mouseAt(...cell(secondArtistTrack));
-    await terminal.waitFor(() => terminal.screen.text().split('\n').slice(-3).some(line =>
+    await terminal.waitFor(() => terminal.screen.text().split('\n').slice(-4).some(line =>
       line.includes(secondArtistTrack)), 'double click plays a track');
     terminal.send('n\x18');
     await terminal.expect('playback is stopped');
@@ -186,7 +187,7 @@ async function main() {
     await terminal.expect('Artist 001 - Album 01 - 1:20');
     terminal.saveArtifacts(path.join(runtime, 'tracks'));
     mouseAt(...cell('search'));
-    terminal.send('\x1b[Z');
+    terminal.send('\t');
     terminal.send('\x1b\r');
     await terminal.expect('album actions');
     terminal.send('\x1b');

@@ -21,7 +21,7 @@ required-features = ["desktop"]
 [dependencies]
 crossterm = "0.29"
 musikcore = { path = "../bindings" }
-ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

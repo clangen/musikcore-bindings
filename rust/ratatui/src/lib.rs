@@ -1,8 +1,10 @@
 mod app;
 mod catalog;
+mod daemon;
 #[cfg(all(windows, feature = "desktop"))]
 mod desktop;
 mod diagnostics;
+mod hotkeys;
 mod mouse;
 mod remote;
 mod schema;
@@ -44,11 +46,13 @@ fn run(
     let (sender, receiver) = mpsc::sync_channel(64);
     let wake = sender.clone();
     let plugins = runtime_paths::plugins().map_err(io::Error::other)?;
+    let session = daemon::SessionGuard::enter()?;
     let context = Context::builder()
         .plugin_directory(&plugins)
         .wake(Wake::Callback(Box::new(move || notify(&wake))))
         .build()?;
     let mut app = app::App::new(context, diagnostics_path)?;
+    drop(session);
     app.restore_playback_destination();
     let mut screen = screen::Screen::default();
     let mut mouse = mouse::Mouse::default();

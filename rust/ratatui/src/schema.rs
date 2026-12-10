@@ -42,6 +42,7 @@ impl Schema {
         ];
         let fields = definitions
             .into_iter()
+            .chain(cfg!(unix).then(|| (crate::daemon::EXECUTABLE_KEY, Value::Text(String::new()))))
             .map(|(key, default)| {
                 Ok(PluginSetting {
                     key: key.into(),
@@ -50,7 +51,7 @@ impl Schema {
                     maximum: f64::from(i32::MAX),
                     precision: 0,
                     choices: Vec::new(),
-                    allow_empty: false,
+                    allow_empty: key == crate::daemon::EXECUTABLE_KEY,
                 })
             })
             .collect::<Result<_>>()?;

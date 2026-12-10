@@ -50,7 +50,19 @@ try {
   for (const name of apps) {
     const executable = windows ? `${name}.exe` : name;
     const destination = join(output, executable);
-    fs.copyFileSync(join(stage, executable), destination);
+    if (process.platform === 'darwin') {
+      /* macOS caches signed pages by inode. publish each rebuilt executable on a fresh inode. */
+      const temporary = fs.mkdtempSync(join(output, '.stage-'));
+      try {
+        const file = join(temporary, executable);
+        fs.copyFileSync(join(stage, executable), file);
+        fs.renameSync(file, destination);
+      } finally {
+        fs.rmSync(temporary, { recursive: true, force: true });
+      }
+    } else {
+      fs.copyFileSync(join(stage, executable), destination);
+    }
     console.log(`App: ${destination}`);
   }
 } catch (error) {
