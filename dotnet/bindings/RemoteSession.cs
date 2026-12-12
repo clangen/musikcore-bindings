@@ -226,7 +226,7 @@ internal static unsafe partial class Interop
     internal static extern Status mc_remote_session_open_library(nint session, ref nint library);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_context_select_library(nint context, uint kind);
+    internal static extern Status mc_context_select_library(nint context, LibraryKind kind);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_context_set_library(nint context, nint library);

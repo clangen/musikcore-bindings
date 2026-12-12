@@ -74,7 +74,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         c.core().output().reload().map_err(|e| e.to_string())?;
         c.play(0, c.ids()[0])?;
         until(&mut c, &ui, "remote HTTPS playback", |c| {
-            c.snapshot.state == ::musikcore::PlaybackState::Playing
+            c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
         })?;
         until(&mut c, &ui, "remote artwork request settles", |c| {
             c.artwork.texture.is_some()
@@ -93,7 +93,8 @@ pub fn run(plugins: &Path) -> Result<()> {
             .control(::musikcore::PlaybackCommand::Stop)
             .map_err(|e| e.to_string())?;
         until(&mut c, &ui, "stop remote playback", |c| {
-            c.snapshot.state == ::musikcore::PlaybackState::Stopped && c.playing.id == 0
+            c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
+                && c.playing.id == 0
         })?;
         if has_cover {
             c.play(0, c.ids()[0])?;
@@ -105,7 +106,7 @@ pub fn run(plugins: &Path) -> Result<()> {
                 .control(::musikcore::PlaybackCommand::Stop)
                 .map_err(|e| e.to_string())?;
             until(&mut c, &ui, "stop cache verification stream", |c| {
-                c.snapshot.state == ::musikcore::PlaybackState::Stopped
+                c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
             })?;
         } else {
             println!(

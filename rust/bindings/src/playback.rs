@@ -17,9 +17,9 @@ handle!(
     mc_play_queue_destroy,
     "An immutable queue snapshot. Its rows stay valid after playback changes."
 );
-/// Current state of the catalog player.
+/// Whether the playback service is stopped, paused, prepared, or playing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PlaybackState {
+pub enum PlaybackTransportState {
     /// The transport or service is stopped.
     Stopped,
     /// Playback is paused.
@@ -32,7 +32,7 @@ pub enum PlaybackState {
     Unknown(u32),
 }
 
-impl PlaybackState {
+impl PlaybackTransportState {
     fn from_raw(raw: u32) -> Self {
         match raw {
             ffi::MC_PLAYBACK_STOPPED => Self::Stopped,
@@ -177,23 +177,23 @@ pub enum PlaybackEvent {
 impl PlaybackEvent {
     fn from_raw(raw: ffi::mc_playback_event) -> Self {
         match raw {
-            ffi::mc_playback_event_MC_PLAYBACK_CHANGED_TRACK => Self::Track,
-            ffi::mc_playback_event_MC_PLAYBACK_CHANGED_STATE => Self::State,
-            ffi::mc_playback_event_MC_PLAYBACK_CHANGED_STREAM => Self::Stream,
-            ffi::mc_playback_event_MC_PLAYBACK_CHANGED_POSITION => Self::Position,
-            ffi::mc_playback_event_MC_PLAYBACK_CHANGED_VOLUME => Self::Volume,
-            ffi::mc_playback_event_MC_PLAYBACK_CHANGED_TARGET => Self::Target,
-            ffi::mc_playback_event_MC_PLAYBACK_CHANGED_MODE => Self::Mode,
+            ffi::MC_PLAYBACK_CHANGED_TRACK => Self::Track,
+            ffi::MC_PLAYBACK_CHANGED_STATE => Self::State,
+            ffi::MC_PLAYBACK_CHANGED_STREAM => Self::Stream,
+            ffi::MC_PLAYBACK_CHANGED_POSITION => Self::Position,
+            ffi::MC_PLAYBACK_CHANGED_VOLUME => Self::Volume,
+            ffi::MC_PLAYBACK_CHANGED_TARGET => Self::Target,
+            ffi::MC_PLAYBACK_CHANGED_MODE => Self::Mode,
             other => Self::Unknown(u32::from_ne_bytes(other.to_ne_bytes())),
         }
     }
 }
 
-/// A copied transport snapshot. Position/duration are seconds, volume is 0–1.
+/// State of the playback service. Position and duration are in seconds. Volume ranges from zero to one.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PlaybackSnapshot {
+pub struct PlaybackState {
     /// Current transport state.
-    pub state: PlaybackState,
+    pub transport_state: PlaybackTransportState,
     /// Playback position or pending seek position in seconds.
     pub position: f64,
     /// Track duration in seconds, or None when unknown.
@@ -315,7 +315,7 @@ unsafe extern "C" fn queue_changed(data: *mut c_void) {
     unsafe { &*data.cast::<Notifications>() }.queue.set(true);
 }
 
-/// A handle to the context's catalog player. Not Clone, Copy, Send, or Sync.
+/// A handle to the context's selected playback service. Not Clone, Copy, Send, or Sync.
 /// Dropping it removes its subscriptions but does not stop playback. After
 /// context shutdown operations return NotFound and the handle remains droppable.
 pub struct Playback {
@@ -374,7 +374,7 @@ impl Context {
         })
     }
 
-    /// Open the catalog player. Requires playback services.
+    /// Open the selected playback service.
     pub fn playback(&self) -> Result<Playback> {
         let mut raw = ptr::null_mut();
         check("open playback", unsafe { ffi::mc_context_get_playback(self.as_raw(), &mut raw) })?;
@@ -420,16 +420,14 @@ impl Playback {
     }
 
     /// Read current transport state without querying the catalog.
-    pub fn snapshot(&self) -> Result<PlaybackSnapshot> {
-        let mut value = ffi::mc_playback_snapshot {
-            struct_size: size_of::<ffi::mc_playback_snapshot>() as u32,
+    pub fn state(&self) -> Result<PlaybackState> {
+        let mut value = ffi::mc_playback_state {
+            struct_size: size_of::<ffi::mc_playback_state>() as u32,
             ..Default::default()
         };
-        check("read playback", unsafe {
-            ffi::mc_playback_get_snapshot(self.handle.raw, &mut value)
-        })?;
-        Ok(PlaybackSnapshot {
-            state: PlaybackState::from_raw(value.state),
+        check("read playback", unsafe { ffi::mc_playback_get_state(self.handle.raw, &mut value) })?;
+        Ok(PlaybackState {
+            transport_state: PlaybackTransportState::from_raw(value.transport_state),
             position: value.position,
             duration: (value.duration > 0.0).then_some(value.duration),
             volume: value.volume,

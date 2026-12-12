@@ -4,8 +4,9 @@ use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use musikcore::{
     Category, CategoryNameQuery, CategoryPage, Context, ContextEvent, ContextEvents, Indexer,
     IndexerEvent, InsertPosition, Library, LibraryFilter, PlayQueue, Playback,
-    PlaybackCommand as C, PlaybackEvent, PlaybackSnapshot, PlaybackState, Playlist, PlaylistId,
-    Result, Scan, Search, SearchMode, Sort, TrackField, TrackList, track_fields as fields,
+    PlaybackCommand as C, PlaybackEvent, PlaybackState, PlaybackTransportState, Playlist,
+    PlaylistId, Result, Scan, Search, SearchMode, Sort, TrackField, TrackList,
+    track_fields as fields,
 };
 use std::time::{Duration, Instant};
 
@@ -158,7 +159,7 @@ pub struct App {
     events: ContextEvents,
     pub indexer: Indexer,
     library: Option<Library>,
-    pub snapshot: Option<PlaybackSnapshot>,
+    pub playback_state: Option<PlaybackState>,
     pub queue: PlayQueue,
     queue_rows: Option<TrackWindow>,
     pub tracks: Option<TrackWindow>,
@@ -226,7 +227,7 @@ const SORTS: [Sort; 9] = [
 impl App {
     pub fn new(context: Context, diagnostics_path: std::path::PathBuf) -> Result<Self> {
         let playback = context.playback()?;
-        let snapshot = playback.snapshot().ok();
+        let playback_state = playback.state().ok();
         let queue = playback.queue()?;
         let queue_rows = Self::queue_window(&queue)?;
         let mut app = Self {
@@ -234,7 +235,7 @@ impl App {
             indexer: context.indexer()?,
             library: available(context.library())?,
             playback,
-            snapshot,
+            playback_state,
             queue,
             queue_rows,
             tracks: None,
@@ -287,10 +288,10 @@ impl App {
     }
 
     pub fn wait_timeout(&self) -> Option<Duration> {
-        let state = self.snapshot.map(|snapshot| snapshot.state);
-        let render = if self.spectrum || state == Some(PlaybackState::Playing) {
+        let state = self.playback_state.map(|playback_state| playback_state.transport_state);
+        let render = if self.spectrum || state == Some(PlaybackTransportState::Playing) {
             Some(Duration::from_millis(100))
-        } else if state == Some(PlaybackState::Paused) && self.view != View::Settings {
+        } else if state == Some(PlaybackTransportState::Paused) && self.view != View::Settings {
             Some(Duration::from_secs(1))
         } else {
             None
@@ -557,11 +558,11 @@ impl App {
             let result = self.refresh_queue();
             self.report(result);
         }
-        self.snapshot = self.playback.snapshot().ok();
+        self.playback_state = self.playback.state().ok();
         if playback_events.iter().any(|e| matches!(e, PlaybackEvent::Track | PlaybackEvent::Target))
             || (self.now_playing.is_none()
-                && self.snapshot.is_some_and(|s| {
-                    s.state != PlaybackState::Stopped
+                && self.playback_state.is_some_and(|s| {
+                    s.transport_state != PlaybackTransportState::Stopped
                         || matches!(
                             s.stream,
                             musikcore::StreamState::Buffering | musikcore::StreamState::Buffered
@@ -893,7 +894,7 @@ impl App {
                 button,
                 ..
             } => {
-                let Some(snapshot) = self.snapshot else {
+                let Some(playback_state) = self.playback_state else {
                     return false;
                 };
                 let command = match (target, button) {
@@ -903,17 +904,17 @@ impl App {
                         musikcore::Volume::new(fraction).ok().map(C::SetVolume)
                     }
                     (Target::Seek, MouseButton::Left)
-                        if snapshot.state != PlaybackState::Stopped =>
+                        if playback_state.transport_state != PlaybackTransportState::Stopped =>
                     {
-                        snapshot
+                        playback_state
                             .duration
                             .and_then(|end| Duration::try_from_secs_f64(end * fraction).ok())
                             .map(C::SeekTo)
                     }
                     (Target::Elapsed, MouseButton::Left)
                         if matches!(
-                            snapshot.state,
-                            PlaybackState::Playing | PlaybackState::Paused
+                            playback_state.transport_state,
+                            PlaybackTransportState::Playing | PlaybackTransportState::Paused
                         ) =>
                     {
                         Some(C::TogglePause)

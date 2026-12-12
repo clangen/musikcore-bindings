@@ -332,11 +332,14 @@ pub fn run(plugins: &Path) -> Result<()> {
     /* a single click selects; Enter activates exactly that selected result row. */
     let point = d.point(&title)?;
     d.click_at(point, PointerButton::Primary);
-    assert_ne!(d.app.catalog.snapshot.state, ::musikcore::PlaybackState::Playing);
+    assert_ne!(
+        d.app.catalog.playback_state.transport_state,
+        ::musikcore::PlaybackTransportState::Playing
+    );
     d.key(egui::Key::ArrowDown);
     d.key(egui::Key::Enter);
     d.until("keyboard starts second track", |d| {
-        d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Playing
+        d.app.catalog.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
     })?;
     assert_eq!(d.app.catalog.playing.id, d.app.catalog.ids()[1]);
     println!("ok: click selects; arrow and Enter play the selected row");
@@ -642,7 +645,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         .control(::musikcore::PlaybackCommand::Stop)
         .map_err(|e| e.to_string())?;
     d.until("stop before layout checks", |d| {
-        d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Stopped
+        d.app.catalog.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
     })?;
     d.size = egui::vec2(800.0, 490.0);
     d.frame(vec![]);
@@ -979,7 +982,8 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
     d.click_at(artist, PointerButton::Primary);
     d.until("category double-click playback", |d| {
         d.app.catalog.playing.artist == "Artist 002"
-            && d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Playing
+            && d.app.catalog.playback_state.transport_state
+                == ::musikcore::PlaybackTransportState::Playing
     })?;
     d.app
         .playback
@@ -987,7 +991,7 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         .control(::musikcore::PlaybackCommand::Pause)
         .map_err(|e| e.to_string())?;
     d.until("pause before revealing the current track", |d| {
-        d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Paused
+        d.app.catalog.playback_state.transport_state == ::musikcore::PlaybackTransportState::Paused
     })?;
     let playing = d.app.catalog.playing.id;
     d.command(egui::Key::K);
@@ -1003,7 +1007,8 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
     d.app.catalog.play(last, playing)?;
     d.until("play the last track", |d| {
         d.app.catalog.playing.id == playing
-            && d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Playing
+            && d.app.catalog.playback_state.transport_state
+                == ::musikcore::PlaybackTransportState::Playing
     })?;
     d.app.scroll_to = Some(0);
     d.frame(vec![]);
@@ -1044,7 +1049,7 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         .control(::musikcore::PlaybackCommand::Stop)
         .map_err(|e| e.to_string())?;
     d.until("stop category playback", |d| {
-        d.app.catalog.snapshot.state == ::musikcore::PlaybackState::Stopped
+        d.app.catalog.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
     })?;
     d.click("All artists")?;
     d.until("restore category drag", |d| {

@@ -46,7 +46,7 @@ pub use output::{
 };
 pub use playback::{
     GainSettings, InsertPosition, PlayQueue, Playback, PlaybackAvailability, PlaybackCommand,
-    PlaybackDestination, PlaybackEvent, PlaybackSnapshot, PlaybackState, PlaybackStatus,
+    PlaybackDestination, PlaybackEvent, PlaybackState, PlaybackStatus, PlaybackTransportState,
     RepeatMode, ReplayGain, StreamState, TrackAction, Volume,
 };
 pub use player::{Player, PlayerSnapshot, PlayerState};

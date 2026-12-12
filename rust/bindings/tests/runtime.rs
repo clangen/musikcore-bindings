@@ -505,10 +505,8 @@ fn exercise(profile: &Path) {
         library.append_playlist(&context, &playlist, std::slice::from_ref(&track_id), done)
     })
     .unwrap();
-    receive(&context, |done| {
-        library.move_playlist_rows(&context, &playlist, &[0, 2], 3, done)
-    })
-    .unwrap();
+    receive(&context, |done| library.move_playlist_rows(&context, &playlist, &[0, 2], 3, done))
+        .unwrap();
     receive(&context, |done| library.remove_playlist_rows(&context, &playlist, &[0, 2], done))
         .unwrap();
     assert_eq!(
@@ -551,7 +549,9 @@ fn exercise(profile: &Path) {
     playback.insert(&tracks, InsertPosition::PlayNext).unwrap();
     assert_eq!(playback.queue().unwrap().ids().len(), 6);
     playback.play(&tracks, 0).unwrap();
-    until(&context, || playback.snapshot().unwrap().state == PlaybackState::Playing);
+    until(&context, || {
+        playback.state().unwrap().transport_state == PlaybackTransportState::Playing
+    });
     assert_eq!(playback.current_track().unwrap().id(), id);
     assert_eq!(playback.current_metadata().unwrap().len(), 1);
     playback.control(PlaybackCommand::Stop).unwrap();
@@ -685,7 +685,7 @@ fn exercise(profile: &Path) {
     assert_eq!(retired_indexer.state().unwrap_err().kind, ErrorKind::Closed);
     assert_eq!(retired_indexer.paths().unwrap_err().kind, ErrorKind::Closed);
     assert_eq!(player.snapshot().unwrap_err().kind, ErrorKind::NotFound);
-    assert_eq!(playback.snapshot().unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(playback.state().unwrap_err().kind, ErrorKind::NotFound);
     assert_eq!(context.output().configuration().unwrap_err().kind, ErrorKind::Closed);
     assert_eq!(page.len(), 1);
     player.close().unwrap();

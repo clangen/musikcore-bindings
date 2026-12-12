@@ -79,7 +79,7 @@ impl Error {
         code: i32,
         error: *const ffi::mc_error,
     ) -> Self {
-        let kind = match code as u32 {
+        let kind = match code {
             ffi::MC_ERROR_INVALID_ARGUMENT => ErrorKind::InvalidArgument,
             ffi::MC_ERROR_NOT_FOUND => ErrorKind::NotFound,
             ffi::MC_ERROR_UNSUPPORTED => ErrorKind::Unsupported,

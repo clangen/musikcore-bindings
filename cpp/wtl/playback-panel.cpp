@@ -30,28 +30,28 @@ std::wstring PlaybackPanel::Time(double seconds) {
     return text;
 }
 
-void PlaybackPanel::DisplayTime(const mc_playback_snapshot& snapshot) {
+void PlaybackPanel::DisplayTime(const mc_playback_state& playbackState) {
     if (GetCapture() != position.m_hWnd) {
-        SetTextIfChanged(elapsed, Time(snapshot.position));
+        SetTextIfChanged(elapsed, Time(playbackState.position));
     }
-    SetTextIfChanged(durationLabel, Time(snapshot.duration));
+    SetTextIfChanged(durationLabel, Time(playbackState.duration));
     if (GetCapture() != position.m_hWnd) {
-        position.SetPos(snapshot.duration > 0 ? (int) (1000 * snapshot.position / snapshot.duration) : 0);
+        position.SetPos(playbackState.duration > 0 ? (int) (1000 * playbackState.position / playbackState.duration) : 0);
     }
 }
 
 void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow status) {
-    auto snapshot = playback.Snapshot();
-    if (!snapshot) {
+    auto playbackState = playback.State();
+    if (!playbackState) {
         return;
     }
-    auto labelText = snapshot->state == MC_PLAYBACK_PLAYING ? L"Pause" : L"Play";
+    auto labelText = playbackState->transport_state == MC_PLAYBACK_PLAYING ? L"Pause" : L"Play";
     if (labelText != playbackLabel) {
         playbackLabel = labelText;
         playPause.SetWindowText(labelText);
     }
-    bool playing = snapshot->state == MC_PLAYBACK_PLAYING;
-    hasActiveTrack = playing || snapshot->state == MC_PLAYBACK_PAUSED || snapshot->state == MC_PLAYBACK_PREPARED;
+    bool playing = playbackState->transport_state == MC_PLAYBACK_PLAYING;
+    hasActiveTrack = playing || playbackState->transport_state == MC_PLAYBACK_PAUSED || playbackState->transport_state == MC_PLAYBACK_PREPARED;
     if (playing != isPlaying) {
         isPlaying = playing;
         status.Invalidate(FALSE);
@@ -66,31 +66,31 @@ void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow statu
         spectrumActive = playing;
         frame.SetTimer(SpectrumTimer, 67);
     }
-    DisplayTime(*snapshot);
+    DisplayTime(*playbackState);
     if (GetCapture() != volume.m_hWnd) {
-        const int percent = (int) std::lround(snapshot->volume * 100);
+        const int percent = (int) std::lround(playbackState->volume * 100);
         this->volume.SetPos(percent);
         this->DisplayVolume(percent);
     }
-    toolIcons.PlaybackState(playing, snapshot->muted, snapshot->repeat == MC_PLAYBACK_REPEAT_TRACK);
-    if (shuffleActive != !!snapshot->shuffled) {
-        shuffleActive = !!snapshot->shuffled;
+    toolIcons.PlaybackState(playing, playbackState->muted, playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK);
+    if (shuffleActive != !!playbackState->shuffled) {
+        shuffleActive = !!playbackState->shuffled;
         shuffle.Invalidate(FALSE);
     }
-    if (muteActive != !!snapshot->muted) {
-        muteActive = !!snapshot->muted;
+    if (muteActive != !!playbackState->muted) {
+        muteActive = !!playbackState->muted;
         mute.Invalidate(FALSE);
     }
-    bool repeating = snapshot->repeat == MC_PLAYBACK_REPEAT_TRACK || snapshot->repeat == MC_PLAYBACK_REPEAT_LIST;
+    bool repeating = playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK || playbackState->repeat == MC_PLAYBACK_REPEAT_LIST;
     if (repeatActive != repeating) {
         repeatActive = repeating;
         repeat.Invalidate(FALSE);
     }
-    SetTextIfChanged(mute, snapshot->muted ? L"Unmute" : L"Mute");
-    SetTextIfChanged(shuffle, snapshot->shuffled ? L"Shuffle on" : L"Shuffle");
+    SetTextIfChanged(mute, playbackState->muted ? L"Unmute" : L"Mute");
+    SetTextIfChanged(shuffle, playbackState->shuffled ? L"Shuffle on" : L"Shuffle");
     SetTextIfChanged(repeat,
-        snapshot->repeat == MC_PLAYBACK_REPEAT_TRACK      ? L"Repeat 1"
-            : snapshot->repeat == MC_PLAYBACK_REPEAT_LIST ? L"Repeat all"
+        playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK      ? L"Repeat 1"
+            : playbackState->repeat == MC_PLAYBACK_REPEAT_LIST ? L"Repeat all"
                                                           : L"Repeat");
     auto metadata = playback.CurrentTrackMetadata();
     auto label = metadata ? Wide(metadata->Title()) : L"Nothing playing";

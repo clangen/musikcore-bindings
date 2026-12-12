@@ -201,7 +201,7 @@ pub struct Catalog {
     index_dirty: bool,
     next_index_refresh: Instant,
     pub playing: Row,
-    pub snapshot: ::musikcore::PlaybackSnapshot,
+    pub playback_state: ::musikcore::PlaybackState,
     pub connected_successfully: bool,
     requests: Requests,
     window: TrackWindow,
@@ -214,7 +214,7 @@ impl Catalog {
         let events = musikcore.core().events().map_err(|e| e.to_string())?;
         let indexer = musikcore.core().indexer().map_err(|e| e.to_string())?;
         musikcore.core().visualizers().set_spectrum_enabled(true).map_err(|e| e.to_string())?;
-        let snapshot = playback.borrow().snapshot().map_err(|e| e.to_string())?;
+        let playback_state = playback.borrow().state().map_err(|e| e.to_string())?;
         let mut c = Self {
             musikcore,
             local,
@@ -238,7 +238,7 @@ impl Catalog {
             index_dirty: false,
             next_index_refresh: Instant::now(),
             playing: Row::default(),
-            snapshot,
+            playback_state,
             connected_successfully: false,
             requests: Requests::default(),
             window: TrackWindow::default(),
@@ -1412,10 +1412,10 @@ impl Catalog {
     pub fn has_active_track(&self) -> bool {
         self.playing.id > 0
             && matches!(
-                self.snapshot.state,
-                ::musikcore::PlaybackState::Playing
-                    | ::musikcore::PlaybackState::Paused
-                    | ::musikcore::PlaybackState::Prepared
+                self.playback_state.transport_state,
+                ::musikcore::PlaybackTransportState::Playing
+                    | ::musikcore::PlaybackTransportState::Paused
+                    | ::musikcore::PlaybackTransportState::Prepared
             )
     }
     pub fn current_queue_row(&self) -> Option<usize> {
@@ -1763,8 +1763,8 @@ impl Catalog {
         let Some(playback) = self.playback.upgrade() else {
             return;
         };
-        if let Ok(snapshot) = playback.borrow().snapshot() {
-            self.snapshot = snapshot;
+        if let Ok(playback_state) = playback.borrow().state() {
+            self.playback_state = playback_state;
         }
         self.playing = playback
             .borrow()

@@ -180,7 +180,7 @@ static void Run(string runtime, string profile)
         musikcore.ConfigurePlaybackDestination(PlaybackDestination.Local);
         Require(playback.GetStatus() == new PlaybackStatus(PlaybackDestination.Local, PlaybackAvailability.Ready, Status.Success),
             "Existing playback handles must follow the selected destination.");
-        Require(playback.GetSnapshot().State == PlaybackState.Stopped, "Playback should start stopped.");
+        Require(playback.GetState().TransportState == PlaybackTransportState.Stopped, "Playback should start stopped.");
         var nullDriver = musikcore.GetOutputConfiguration().Drivers.Single(driver =>
             driver.Contains("Null", StringComparison.OrdinalIgnoreCase));
         musikcore.SelectOutputDriver(nullDriver);
@@ -206,7 +206,7 @@ static void Run(string runtime, string profile)
         RequireThrows<ArgumentOutOfRangeException>(() => playback.SetVolume(double.NaN));
         RequireThrows<ArgumentOutOfRangeException>(() => playback.Seek(TimeSpan.FromSeconds(-1)));
         RequireThrows<ArgumentOutOfRangeException>(() => playback.Control((PlaybackCommand)15));
-        Require(Math.Abs(playback.GetSnapshot().Volume - 0.35) < 0.02, "Volume must round-trip on playback.");
+        Require(Math.Abs(playback.GetState().Volume - 0.35) < 0.02, "Volume must round-trip on playback.");
         musikcore.EnableSpectrum();
         Require(!musikcore.TryReadSpectrum(new float[Context.SpectrumBinCount], out _),
             "A stopped player has no spectrum frame.");
@@ -351,7 +351,7 @@ static void Run(string runtime, string profile)
         }
 
         playback.Control(PlaybackCommand.Stop);
-        Require(playback.GetSnapshot().State == PlaybackState.Stopped, "Stop should update transport state.");
+        Require(playback.GetState().TransportState == PlaybackTransportState.Stopped, "Stop should update transport state.");
         using (var oldQueue = playback.GetQueue())
         {
             playback.InsertTracks(retained, QueueInsertion.Append);
@@ -409,7 +409,7 @@ static void Run(string runtime, string profile)
         musikcore.Dispose();
         try
         {
-            _ = playback.GetSnapshot();
+            _ = playback.GetState();
             throw new InvalidOperationException("The playback handle cannot be used after context shutdown.");
         }
         catch (ObjectDisposedException)

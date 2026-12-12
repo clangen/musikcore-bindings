@@ -11,7 +11,7 @@ public:
     void StopTimers(CWindow frame);
     Spectrum spectrum;
     void Update(musik::core::api::Playback& playback, CWindow frame, CWindow status);
-    void DisplayTime(const mc_playback_snapshot& snapshot);
+    void DisplayTime(const mc_playback_state& playbackState);
     void DisplayVolume(int percent);
     void DrawCredits(HDC dc, RECT bounds, HFONT regular, HFONT bold) const;
     static std::wstring Time(double seconds);

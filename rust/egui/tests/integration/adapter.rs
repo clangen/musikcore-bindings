@@ -205,7 +205,7 @@ pub(crate) fn source_scopes(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     until(c, ui, |c| c.requests.active.is_empty())?;
     assert_eq!(c.queue()?.ids(), queue);
     assert_eq!(c.playing.id, playing);
-    assert_eq!(c.snapshot.state, ::musikcore::PlaybackState::Playing);
+    assert_eq!(c.playback_state.transport_state, ::musikcore::PlaybackTransportState::Playing);
     /* a fresh cover request must still resolve the playing track when the
     browsing scope excludes it, rather than relying on an already loaded image. */
     c.artwork.track = (None, String::new(), String::new());

@@ -288,7 +288,7 @@ internal sealed class Core : IDisposable
 
     internal void SetVolume(double volume) => playbackSession!.SetVolume(volume);
 
-    internal PlaybackSnapshot GetPlaybackSnapshot() => playbackSession!.GetSnapshot();
+    internal PlaybackState GetPlaybackState() => playbackSession!.GetState();
 
     internal NowPlaying GetTrackMetadata()
     {

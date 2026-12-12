@@ -43,12 +43,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         /* bindgen cannot evaluate this function-like C macro directly. let
         Clang evaluate the installed header's version rather than duplicating it. */
         .header_contents(
-            "musikcore-rust.h",
+            "musikcore-rust.hpp",
             "#include <musikcore/musikcore.h>\nstatic const uint32_t MC_BINDINGS_ABI_VERSION = MC_ABI_VERSION;\n",
         )
+        /* The C++ declarations specify the signedness of each named enum on every platform. */
+        .clang_args(["-x", "c++", "-std=c++11"])
         .clang_arg(format!("-I{}", includes.display()))
         .allowlist_function("mc_.*")
         .allowlist_var("MC_.*")
+        .prepend_enum_name(false)
         .derive_default(true)
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .generate()?;

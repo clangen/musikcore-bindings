@@ -864,7 +864,7 @@ public sealed partial class MainWindow : Window
         }
         await Run(async () =>
         {
-            if (core.GetPlaybackSnapshot().State == PlaybackState.Stopped)
+            if (core.GetPlaybackState().TransportState == PlaybackTransportState.Stopped)
             {
                 var visible = trackItems;
                 if (visible is { Count: > 0 } &&
@@ -915,15 +915,15 @@ public sealed partial class MainWindow : Window
         }
         Try(() =>
         {
-            var state = core.GetPlaybackSnapshot();
+            var state = core.GetPlaybackState();
             var now = includeMetadata ? core.GetTrackMetadata() : null;
-            SetSpectrumPlaying(state.State == PlaybackState.Playing);
+            SetSpectrumPlaying(state.TransportState == PlaybackTransportState.Playing);
             // playback events are sparse between track transitions; sample only while the progress bar can move.
-            if (state.State == PlaybackState.Playing && !positionTimer.IsRunning)
+            if (state.TransportState == PlaybackTransportState.Playing && !positionTimer.IsRunning)
             {
                 positionTimer.Start();
             }
-            else if (state.State != PlaybackState.Playing && positionTimer.IsRunning)
+            else if (state.TransportState != PlaybackTransportState.Playing && positionTimer.IsRunning)
             {
                 positionTimer.Stop();
             }
@@ -940,13 +940,13 @@ public sealed partial class MainWindow : Window
                     PlayerAlbum.Text = now.Album;
                 }
                 PlayerStatus.Text = state.Stream == StreamState.OpenFailed ? "Playback failed"
-                    : state.Stream == StreamState.Buffering ? "Buffering…" : state.State switch
+                    : state.Stream == StreamState.Buffering ? "Buffering…" : state.TransportState switch
                 {
-                    PlaybackState.Paused => "Paused",
-                    PlaybackState.Playing => "Playing",
+                    PlaybackTransportState.Paused => "Paused",
+                    PlaybackTransportState.Playing => "Playing",
                     _ => "Ready to play"
                 };
-                PlayGlyph.Glyph = state.State == PlaybackState.Playing ? "\uE769" : "\uE768";
+                PlayGlyph.Glyph = state.TransportState == PlaybackTransportState.Playing ? "\uE769" : "\uE768";
                 Progress.IsEnabled = state.Duration > 0;
                 Progress.Maximum = Math.Max(1, state.Duration);
                 Progress.Value = Math.Clamp(state.Position, 0, Progress.Maximum);

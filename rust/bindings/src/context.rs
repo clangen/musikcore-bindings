@@ -306,6 +306,15 @@ impl<'a> ContextBuilder<'a> {
         };
         unsafe { ffi::mc_error_destroy(&mut error) };
         result?;
+        // A context without services needs its dispatcher before observers can register.
+        if self.services.0 == ffi::MC_SERVICE_NONE {
+            if let Err(error) =
+                check("bind context dispatcher", unsafe { ffi::mc_context_bind_dispatcher(handle) })
+            {
+                unsafe { ffi::mc_context_destroy(&mut handle) };
+                return Err(error);
+            }
+        }
         Ok(Context {
             state: Rc::new(State {
                 handle: Cell::new(handle),

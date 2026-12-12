@@ -46,7 +46,7 @@ try {
         removeOldFiles(app, output);
         console.log(`App: ${join(output, 'musikcube-winui.exe')}`);
     } else {
-        run('dotnet', ['build', join(workspace, 'bindings/musikcore.csproj'), '-c', 'Release'], workspace);
+        run('dotnet', ['build', join(workspace, 'bindings/Musikcore.csproj'), '-c', 'Release'], workspace);
         console.log('WinUI sample requires Windows; skipping.');
     }
 } catch (error) {

@@ -1818,7 +1818,7 @@ public:
         }
         if (id == PlaybackPanel::ClockTimer && playback) {
             try {
-                if (auto s = playback->Snapshot()) {
+                if (auto s = playback->State()) {
                     transport.DisplayTime(*s);
                 }
             }
@@ -3483,9 +3483,9 @@ public:
             return 0;
         }
         if ((HWND) control == transport.position.m_hWnd) {
-            auto snapshot = playback->Snapshot();
-            if (snapshot && snapshot->duration > 0) {
-                double target = snapshot->duration * transport.position.GetPos() / 1000.0;
+            auto playbackState = playback->State();
+            if (playbackState && playbackState->duration > 0) {
+                double target = playbackState->duration * transport.position.GetPos() / 1000.0;
                 if (LOWORD(event) == TB_THUMBTRACK) {
                     transport.elapsed.SetWindowText(PlaybackPanel::Time(target).c_str());
                 }

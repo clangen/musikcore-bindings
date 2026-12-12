@@ -34,8 +34,8 @@ fn until(
     Err(format!(
         "Timed out: {label} ({} rows; state {:?}; stream {:?}; track {})",
         c.count(),
-        c.snapshot.state,
-        c.snapshot.stream,
+        c.playback_state.transport_state,
+        c.playback_state.stream,
         c.playing.id
     ))
 }
@@ -147,7 +147,7 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     c.core().output().reload().map_err(|e| e.to_string())?;
     c.play(0, c.ids()[0])?;
     until(&mut c, &ui, "start playback", |c| {
-        c.snapshot.state == ::musikcore::PlaybackState::Playing
+        c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
     })?;
     c.navigate(Page::Queue)?;
     assert_eq!(c.count(), 4);
@@ -159,11 +159,11 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
         .control(::musikcore::PlaybackCommand::TogglePause)
         .map_err(|e| e.to_string())?;
     until(&mut c, &ui, "pause playback", |c| {
-        c.snapshot.state == ::musikcore::PlaybackState::Paused
+        c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Paused
     })?;
     c.play(1, c.ids()[1])?;
     until(&mut c, &ui, "play exact queue row", |c| {
-        c.snapshot.state == ::musikcore::PlaybackState::Playing
+        c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
     })?;
     crate::catalog::adapter_checks::source_scopes(&mut c, &ui)?;
     playback.borrow_mut().control(::musikcore::PlaybackCommand::Stop).map_err(|e| e.to_string())?;

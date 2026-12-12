@@ -43,7 +43,7 @@ public enum PlaybackCommand : uint
 }
 
 /// <summary>The transport's current state.</summary>
-public enum PlaybackState : uint
+public enum PlaybackTransportState : uint
 {
     Stopped = 1,
     Paused,
@@ -76,8 +76,8 @@ public enum RepeatMode : uint
 /// Playback state at one instant. Position and duration are in seconds.
 /// A nonpositive duration indicates an unknown length. Volume ranges from zero to one.
 /// </summary>
-public sealed record PlaybackSnapshot(
-    PlaybackState State, double Position, double Duration, double Volume, bool Muted,
+public sealed record PlaybackState(
+    PlaybackTransportState TransportState, double Position, double Duration, double Volume, bool Muted,
     StreamState Stream, RepeatMode Repeat, bool Shuffled, bool HasReplayGain);
 
 public sealed unsafe partial class Context
@@ -125,11 +125,11 @@ public sealed unsafe partial class Playback : IDisposable
     }
 
     /// <summary>Samples transport, stream, volume, and queue mode state.</summary>
-    public PlaybackSnapshot GetSnapshot()
+    public PlaybackState GetState()
     {
-        var native = new Snapshot { Size = (uint)sizeof(Snapshot) };
-        ThrowIfFailed(mc_playback_get_snapshot(DangerousGetHandle(), ref native));
-        return new PlaybackSnapshot(native.State, native.Position, native.Duration, native.Volume,
+        var native = new NativePlaybackState { Size = (uint)sizeof(NativePlaybackState) };
+        ThrowIfFailed(mc_playback_get_state(DangerousGetHandle(), ref native));
+        return new PlaybackState(native.TransportState, native.Position, native.Duration, native.Volume,
             native.Muted != 0, native.Stream, native.Repeat, native.Shuffled != 0, native.HasReplayGain != 0);
     }
 

@@ -3,7 +3,9 @@ use crate::{
     app::{App, PlayingTrack, TransportFocus},
     mouse::{Mouse, Target},
 };
-use musikcore::{PlaybackAvailability, PlaybackSnapshot, PlaybackState, RepeatMode, StreamState};
+use musikcore::{
+    PlaybackAvailability, PlaybackState, PlaybackTransportState, RepeatMode, StreamState,
+};
 use ratatui::{
     Frame,
     layout::{Margin, Rect},
@@ -21,7 +23,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) 
     if area.width < 20 || area.height < 2 {
         return;
     }
-    let Some(snapshot) = app.snapshot else {
+    let Some(playback_state) = app.playback_state else {
         if let Ok(status) = app.playback.status()
             && status.remote
         {
@@ -40,7 +42,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) 
     draw_controls(
         frame,
         area,
-        snapshot,
+        playback_state,
         app.now_playing.as_ref(),
         app.settings.replay_gain_enabled(),
         even_second,
@@ -49,14 +51,17 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) 
     );
 }
 
-fn state_label(snapshot: PlaybackSnapshot) -> &'static str {
-    if snapshot.stream == StreamState::Buffering {
+fn state_label(playback_state: PlaybackState) -> &'static str {
+    if playback_state.stream == StreamState::Buffering {
         "buffering"
-    } else if matches!(snapshot.state, PlaybackState::Paused | PlaybackState::Prepared) {
+    } else if matches!(
+        playback_state.transport_state,
+        PlaybackTransportState::Paused | PlaybackTransportState::Prepared
+    ) {
         "paused"
-    } else if snapshot.stream == StreamState::Buffered {
+    } else if playback_state.stream == StreamState::Buffered {
         "buffering"
-    } else if snapshot.state == PlaybackState::Playing {
+    } else if playback_state.transport_state == PlaybackTransportState::Playing {
         "playing"
     } else {
         "playback is stopped"
@@ -118,7 +123,7 @@ fn rail(width: u16, thumb: u16) -> String {
 fn draw_controls(
     frame: &mut Frame,
     area: Rect,
-    snapshot: PlaybackSnapshot,
+    playback_state: PlaybackState,
     track: Option<&PlayingTrack>,
     replay_gain: bool,
     even_second: bool,
@@ -129,7 +134,7 @@ fn draw_controls(
     let label = "  shuffle";
     let room = top.width.saturating_sub(label.len() as u16);
     let metadata = take(&mut top, room);
-    let state = state_label(snapshot);
+    let state = state_label(playback_state);
     let line = track_line(state, track);
     if line.width() > usize::from(metadata.width) {
         let mut cells = metadata;
@@ -142,7 +147,7 @@ fn draw_controls(
         frame.render_widget(line, metadata);
     }
     frame.render_widget(
-        label.fg(if snapshot.shuffled {
+        label.fg(if playback_state.shuffled {
             ACCENT
         } else {
             DIM
@@ -151,7 +156,7 @@ fn draw_controls(
     );
     mouse.add(top, Target::Shuffle);
 
-    let repeat = match snapshot.repeat {
+    let repeat = match playback_state.repeat {
         RepeatMode::List => "  repeat list",
         RepeatMode::Track => "  repeat track",
         _ => "  repeat off",
@@ -160,7 +165,7 @@ fn draw_controls(
     let available = row.width.saturating_sub(repeat.len() as u16);
     let mut controls = take(&mut row, available);
     frame.render_widget(
-        repeat.fg(if matches!(snapshot.repeat, RepeatMode::List | RepeatMode::Track) {
+        repeat.fg(if matches!(playback_state.repeat, RepeatMode::List | RepeatMode::Track) {
             ACCENT
         } else {
             DIM
@@ -171,7 +176,7 @@ fn draw_controls(
 
     let volume_color = if focus == Some(TransportFocus::Volume) {
         FOCUS
-    } else if snapshot.muted {
+    } else if playback_state.muted {
         ACCENT
     } else {
         TEXT
@@ -181,14 +186,14 @@ fn draw_controls(
     } else {
         TEXT
     };
-    if snapshot.muted {
+    if playback_state.muted {
         let muted = take(&mut controls, 7);
         frame.render_widget("muted".fg(volume_color), muted);
         mouse.add(muted, Target::Muted);
     } else {
         frame.render_widget("vol ".fg(volume_color), take(&mut controls, 4));
         let volume = take(&mut controls, 11);
-        let percent = (snapshot.volume.clamp(0., 1.) * 100.).round() as u16;
+        let percent = (playback_state.volume.clamp(0., 1.) * 100.).round() as u16;
         frame.render_widget(rail(11, percent / 10).fg(volume_color), volume);
         mouse.add(volume, Target::Volume);
         let label = format!(
@@ -205,7 +210,7 @@ fn draw_controls(
     if replay_gain {
         frame.render_widget("[", take(&mut controls, 1));
         frame.render_widget(
-            "rg".fg(if snapshot.has_replay_gain {
+            "rg".fg(if playback_state.has_replay_gain {
                 ACCENT
             } else {
                 DIM
@@ -218,16 +223,16 @@ fn draw_controls(
     let duration = if state == "playback is stopped" {
         0.
     } else {
-        snapshot.duration.or_else(|| track.and_then(|t| t.duration)).unwrap_or(0.).floor()
+        playback_state.duration.or_else(|| track.and_then(|t| t.duration)).unwrap_or(0.).floor()
     };
     let position = if duration > 0. {
-        snapshot.position.round().clamp(0., duration)
+        playback_state.position.round().clamp(0., duration)
     } else {
         0.
     };
     let current = clock(position);
     let elapsed = take(&mut controls, current.len() as u16);
-    if snapshot.state != PlaybackState::Paused || !even_second {
+    if playback_state.transport_state != PlaybackTransportState::Paused || !even_second {
         frame.render_widget(current.fg(seek_color), elapsed);
     }
     mouse.add(elapsed, Target::Elapsed);

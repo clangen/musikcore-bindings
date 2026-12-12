@@ -99,6 +99,10 @@ public sealed unsafe partial class Context : IDisposable
                 };
 
                 ThrowIfFailed(mc_context_create(in native, ref handle, ref error), error);
+                if (options.Services == Services.None)
+                {
+                    ThrowIfFailed(mc_context_bind_dispatcher(handle));
+                }
             }
             finally
             {
@@ -107,6 +111,10 @@ public sealed unsafe partial class Context : IDisposable
         }
         catch
         {
+            if (handle != 0)
+            {
+                mc_context_destroy(ref handle);
+            }
             ReleaseLog();
             if (wakeRoot.IsAllocated)
             {

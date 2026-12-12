@@ -31,7 +31,7 @@ impl Browser {
             "playing" | "selected-playing" | "queue" | "remote-playing" => {
                 self.catalog.play(0, self.catalog.ids()[0])?;
                 self.capture_wait(ctx, |c| {
-                    c.snapshot.state == ::musikcore::PlaybackState::Playing
+                    c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
                 })?;
                 self.selected.clear();
                 if view != "playing" {
@@ -71,8 +71,8 @@ impl Browser {
     pub(super) fn apply_capture_fixture(&mut self) {
         if std::env::var("MUSIKCUBE_CAPTURE_VIEW").as_deref() == Ok("long-metadata") {
             self.catalog.playing=crate::model::Row {id:1,title:"An exceptionally long track title — with words and anunbrokenidentifierthatmustneverpushtransportcontrolsaway".repeat(2),artist:"Artist with an exceptionally long name".into(),album:"A long album title that should wrap and truncate gracefully".into(),duration:3601.0,..Default::default()};
-            self.catalog.snapshot.duration = Some(3601.0);
-            self.catalog.snapshot.position = 75.0;
+            self.catalog.playback_state.duration = Some(3601.0);
+            self.catalog.playback_state.position = 75.0;
         }
     }
     /* bound capture setup while allowing asynchronous remote and metadata reads. */

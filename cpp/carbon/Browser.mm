@@ -720,7 +720,7 @@ std::filesystem::path runtimePath() {
         @"Genre" : @(MC_TRACK_SEARCH_GENRE),
         @"Rating" : @(MC_TRACK_SEARCH_RATING_ASC)
     };
-    order = [orders[sort.key] unsignedIntValue];
+    order = static_cast<mc_track_search_order>([orders[sort.key] unsignedIntValue]);
     reverse = !sort.ascending;
     [self refreshTracks];
 }

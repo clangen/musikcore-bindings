@@ -135,7 +135,7 @@ pub fn run(
             .ok_or("Fixture album 02 missing")?;
         c.play(first_album, c.ids()[first_album])?;
         until(c, ui, "fixture streamed playback", |c| {
-            c.snapshot.state == ::musikcore::PlaybackState::Playing
+            c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
         })?;
         /* exercise remote artwork through the real thumbnail service, then leave
         the album and return to prove the source-scoped disk entry is reused. */
@@ -155,7 +155,7 @@ pub fn run(
             .control(::musikcore::PlaybackCommand::Stop)
             .map_err(|e| e.to_string())?;
         until(c, ui, "stop fixture stream", |c| {
-            c.snapshot.state == ::musikcore::PlaybackState::Stopped
+            c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
         })?;
         c.disconnect()?;
         until(c, ui, "restore fixture local", |c| {
@@ -173,14 +173,15 @@ pub fn run(
         let track = c.ids()[0];
         c.play(0, track)?;
         until(c, ui, "embedded server plays the requested track", |c| {
-            c.snapshot.state == ::musikcore::PlaybackState::Playing && c.playing.id == track
+            c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
+                && c.playing.id == track
         })?;
         playback
             .borrow_mut()
             .control(::musikcore::PlaybackCommand::Stop)
             .map_err(|e| e.to_string())?;
         until(c, ui, "embedded server stops playback", |c| {
-            c.snapshot.state == ::musikcore::PlaybackState::Stopped
+            c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
         })?;
         c.disconnect()?;
         println!("ok: remote source selection is independent of local scope");

@@ -314,35 +314,35 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
         [self report:playback->Control(MC_PLAYBACK_SET_VOLUME, volume.doubleValue)];
     }
 }
-- (void)displayTime:(const mc_playback_snapshot &)snapshot {
-    durationLabel.stringValue = Time(snapshot.duration);
-    seek.enabled = snapshot.duration > 0;
-    seek.maxValue = std::max(1., snapshot.duration);
+- (void)displayTime:(const mc_playback_state &)playbackState {
+    durationLabel.stringValue = Time(playbackState.duration);
+    seek.enabled = playbackState.duration > 0;
+    seek.maxValue = std::max(1., playbackState.duration);
     if (seek.cell.highlighted) {
         return;
     }
-    seek.doubleValue = snapshot.position;
-    clockLabel.stringValue = Time(snapshot.position);
+    seek.doubleValue = playbackState.position;
+    clockLabel.stringValue = Time(playbackState.position);
 }
 - (void)updateTransport {
     if (!playback || closing) {
         return;
     }
-    auto snapshot = playback->Snapshot();
+    auto playbackState = playback->State();
     auto current = playback->CurrentTrackMetadata();
     song.stringValue = current ? Text(current->Title()) : @"Nothing playing";
     credits.stringValue =
         current ? [@[ Text(current->Artist()), Text(current->Album()) ] componentsJoinedByString:@"  ·  "]
                 : @"";
     art.hidden = art.image == nil;
-    BOOL playing = snapshot && snapshot->state == MC_PLAYBACK_PLAYING;
+    BOOL playing = playbackState && playbackState->transport_state == MC_PLAYBACK_PLAYING;
     [self setSpectrumPlaying:playing];
     if (playing && !clockTimer) {
         /* playback events report state changes. sample the position while the track plays. */
         clockTimer = [NSTimer timerWithTimeInterval:0.2
                                             repeats:YES
                                               block:^(NSTimer *timer) {
-                                                  if (auto current = playback->Snapshot()) {
+                                                  if (auto current = playback->State()) {
                                                       [self displayTime:*current];
                                                   }
                                               }];
@@ -351,21 +351,21 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
         [clockTimer invalidate];
         clockTimer = nil;
     }
-    if (!snapshot) {
+    if (!playbackState) {
         return;
     }
     playButton.image =
-        ThemeIcon(snapshot->state == MC_PLAYBACK_PLAYING ? @"media-playback-pause" : @"media-playback-start");
-    shuffleButton.state = snapshot->shuffled;
-    repeatButton.state = snapshot->repeat != 0;
-    repeatButton.image = ThemeIcon(snapshot->repeat == MC_PLAYBACK_REPEAT_TRACK ? @"media-playlist-repeat-song"
+        ThemeIcon(playbackState->transport_state == MC_PLAYBACK_PLAYING ? @"media-playback-pause" : @"media-playback-start");
+    shuffleButton.state = playbackState->shuffled;
+    repeatButton.state = playbackState->repeat != 0;
+    repeatButton.image = ThemeIcon(playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK ? @"media-playlist-repeat-song"
                                                                                 : @"media-playlist-repeat");
-    muteButton.state = snapshot->muted;
+    muteButton.state = playbackState->muted;
     playButton.state = playing;
-    muteButton.image = ThemeIcon(snapshot->muted ? @"audio-volume-muted" : @"audio-volume-high");
-    volume.doubleValue = snapshot->volume;
-    volumePercent.stringValue = [NSString stringWithFormat:@"%.0f%%", snapshot->volume * 100];
-    [self displayTime:*snapshot];
+    muteButton.image = ThemeIcon(playbackState->muted ? @"audio-volume-muted" : @"audio-volume-high");
+    volume.doubleValue = playbackState->volume;
+    volumePercent.stringValue = [NSString stringWithFormat:@"%.0f%%", playbackState->volume * 100];
+    [self displayTime:*playbackState];
 }
 - (void)updateArt {
     auto token = ++artVersion;

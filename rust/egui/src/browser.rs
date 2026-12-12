@@ -1117,7 +1117,8 @@ impl Browser {
     fn meter(&mut self, ui: &mut Ui) {
         let now = Instant::now();
         let elapsed = now.duration_since(self.spectrum_at);
-        let playing = self.catalog.snapshot.state == ::musikcore::PlaybackState::Playing;
+        let playing = self.catalog.playback_state.transport_state
+            == ::musikcore::PlaybackTransportState::Playing;
         if elapsed >= SPECTRUM_INTERVAL || self.spectrum.levels.is_empty() {
             let frame = if playing {
                 self.catalog.core().visualizers().spectrum().ok()
@@ -1804,7 +1805,7 @@ impl Browser {
         }
     }
     fn transport(&mut self, ui: &mut Ui) {
-        let snapshot = self.catalog.snapshot;
+        let playback_state = self.catalog.playback_state;
         let now = self.catalog.playing.clone();
         let geometry = crate::geometry::Transport::new(ui.available_rect_before_wrap(), now.id > 0);
         let texture = self.catalog.artwork.texture.as_ref().map(|image| image.id());
@@ -1839,13 +1840,13 @@ impl Browser {
                 }
             }
         }
-        let state = if snapshot.stream == ::musikcore::StreamState::OpenFailed {
+        let state = if playback_state.stream == ::musikcore::StreamState::OpenFailed {
             "Playback failed"
-        } else if snapshot.stream == ::musikcore::StreamState::Buffering {
+        } else if playback_state.stream == ::musikcore::StreamState::Buffering {
             "Buffering…"
-        } else if snapshot.state == ::musikcore::PlaybackState::Playing {
+        } else if playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing {
             "Playing"
-        } else if snapshot.state == ::musikcore::PlaybackState::Paused {
+        } else if playback_state.transport_state == ::musikcore::PlaybackTransportState::Paused {
             "Paused"
         } else {
             "Ready to play"
@@ -1904,12 +1905,12 @@ impl Browser {
                     (
                         ::musikcore::PlaybackCommand::ToggleShuffle,
                         Icon::Shuffle,
-                        if snapshot.shuffled {
+                        if playback_state.shuffled {
                             "Shuffle on"
                         } else {
                             "Shuffle off"
                         },
-                        snapshot.shuffled,
+                        playback_state.shuffled,
                         false,
                         38.0,
                     ),
@@ -1923,12 +1924,16 @@ impl Browser {
                     ),
                     (
                         ::musikcore::PlaybackCommand::TogglePause,
-                        if snapshot.state == ::musikcore::PlaybackState::Playing {
+                        if playback_state.transport_state
+                            == ::musikcore::PlaybackTransportState::Playing
+                        {
                             Icon::Pause
                         } else {
                             Icon::Play
                         },
-                        if snapshot.state == ::musikcore::PlaybackState::Playing {
+                        if playback_state.transport_state
+                            == ::musikcore::PlaybackTransportState::Playing
+                        {
                             "Pause"
                         } else {
                             "Play"
@@ -1948,19 +1953,20 @@ impl Browser {
                     (
                         ::musikcore::PlaybackCommand::ToggleRepeat,
                         Icon::Repeat,
-                        match snapshot.repeat {
+                        match playback_state.repeat {
                             ::musikcore::RepeatMode::Track => "Repeat track",
                             ::musikcore::RepeatMode::List => "Repeat queue",
                             _ => "Repeat off",
                         },
-                        snapshot.repeat != ::musikcore::RepeatMode::Off,
+                        playback_state.repeat != ::musikcore::RepeatMode::Off,
                         false,
                         38.0,
                     ),
                 ] {
                     if icon_button(ui, icon, label, active, primary, width).clicked() {
                         if command == ::musikcore::PlaybackCommand::TogglePause
-                            && snapshot.state == ::musikcore::PlaybackState::Stopped
+                            && playback_state.transport_state
+                                == ::musikcore::PlaybackTransportState::Stopped
                             && self.catalog.count() > 0
                         {
                             self.pending_play = Some((
@@ -1983,7 +1989,7 @@ impl Browser {
             UiBuilder::new().max_rect(geometry.seek).layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.set_clip_rect(geometry.seek.intersect(ui.clip_rect()));
-                let label_width = if snapshot.duration.unwrap_or(0.0) >= 3600.0 {
+                let label_width = if playback_state.duration.unwrap_or(0.0) >= 3600.0 {
                     56.0
                 } else {
                     44.0
@@ -1996,7 +2002,7 @@ impl Browser {
                 clipped_text(
                     ui.painter(),
                     elapsed,
-                    &model::time(snapshot.position),
+                    &model::time(playback_state.position),
                     MUTED,
                     12.0,
                     true,
@@ -2004,7 +2010,7 @@ impl Browser {
                 clipped_text(
                     ui.painter(),
                     total,
-                    &model::time(snapshot.duration.unwrap_or(0.0)),
+                    &model::time(playback_state.duration.unwrap_or(0.0)),
                     MUTED,
                     12.0,
                     false,
@@ -2014,13 +2020,13 @@ impl Browser {
                     pos2(total.left() - 4.0, total.bottom()),
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| {
-                    let mut position = snapshot.position;
+                    let mut position = playback_state.position;
                     if widgets::slider(
                         ui,
                         rail.width(),
                         &mut position,
-                        snapshot.duration.unwrap_or(0.0).max(1.0),
-                        snapshot.duration.unwrap_or(0.0) > 0.0,
+                        playback_state.duration.unwrap_or(0.0).max(1.0),
+                        playback_state.duration.unwrap_or(0.0) > 0.0,
                         "Playback position",
                     )
                     .changed()
@@ -2049,17 +2055,17 @@ impl Browser {
         ui.scope_builder(UiBuilder::new().max_rect(mute), |ui| {
             if icon_button(
                 ui,
-                if snapshot.muted {
+                if playback_state.muted {
                     Icon::Muted
                 } else {
                     Icon::Volume
                 },
-                if snapshot.muted {
+                if playback_state.muted {
                     "Unmute"
                 } else {
                     "Mute"
                 },
-                snapshot.muted,
+                playback_state.muted,
                 false,
                 38.0,
             )
@@ -2074,7 +2080,7 @@ impl Browser {
             }
         });
         ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| {
-            let mut value = snapshot.volume;
+            let mut value = playback_state.volume;
             if widgets::slider(ui, rail.width(), &mut value, 1.0, true, "Volume").changed() {
                 let result =
                     ::musikcore::Volume::new(value).map_err(|e| e.to_string()).and_then(|volume| {
@@ -2131,7 +2137,9 @@ impl Browser {
         }
         self.reveal_playback(ui);
         self.category_keyboard(ui);
-        if self.catalog.snapshot.state == ::musikcore::PlaybackState::Playing {
+        if self.catalog.playback_state.transport_state
+            == ::musikcore::PlaybackTransportState::Playing
+        {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         if now.duration_since(self.visualizer_at) >= Duration::from_millis(400) {

@@ -109,25 +109,25 @@ public sealed unsafe partial class Context
 
     internal static SettingValue DecodeSetting(NativeSetting value) => value.Type switch
     {
-        0 => new SettingValue.Boolean(value.Data.Boolean != 0),
-        1 => new SettingValue.Integer(value.Data.Integer),
-        2 => new SettingValue.Number(value.Data.Number),
-        3 => new SettingValue.Text(value.Data.Text.Decode() ?? ""),
+        SettingType.Boolean => new SettingValue.Boolean(value.Data.Boolean != 0),
+        SettingType.Integer => new SettingValue.Integer(value.Data.Integer),
+        SettingType.Number => new SettingValue.Number(value.Data.Number),
+        SettingType.Text => new SettingValue.Text(value.Data.Text.Decode() ?? ""),
         _ => throw new MusikcoreException(Status.Unsupported, "Unknown native setting value type.")
     };
 
     internal static NativeSetting EncodeSetting(SettingValue value) => value switch
     {
-        SettingValue.Boolean flag => new(0, new NativeSettingData { Boolean = flag.Value ? (byte)1 : (byte)0 }),
-        SettingValue.Integer integer => new(1, new NativeSettingData { Integer = integer.Value }),
-        SettingValue.Number number => new(2, new NativeSettingData { Number = number.Value }),
-        SettingValue.Text text => new(3, new NativeSettingData { Text = AllocateUtf8(text.Value) }),
+        SettingValue.Boolean flag => new(SettingType.Boolean, new NativeSettingData { Boolean = flag.Value ? (byte)1 : (byte)0 }),
+        SettingValue.Integer integer => new(SettingType.Integer, new NativeSettingData { Integer = integer.Value }),
+        SettingValue.Number number => new(SettingType.Number, new NativeSettingData { Number = number.Value }),
+        SettingValue.Text text => new(SettingType.Text, new NativeSettingData { Text = AllocateUtf8(text.Value) }),
         _ => throw new ArgumentNullException(nameof(value))
     };
 
     internal static void FreeSetting(NativeSetting value)
     {
-        if (value.Type == 3)
+        if (value.Type == SettingType.Text)
         {
             Marshal.FreeCoTaskMem(value.Data.Text.Data);
         }
@@ -239,6 +239,8 @@ public sealed unsafe class SettingsStore : SafeHandle
 
 internal static unsafe partial class Interop
 {
+    internal enum SettingType : uint { Boolean, Integer, Number, Text }
+
     [StructLayout(LayoutKind.Explicit)]
     internal struct NativeSettingData
     {
@@ -249,9 +251,9 @@ internal static unsafe partial class Interop
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal readonly struct NativeSetting(uint type, NativeSettingData data)
+    internal readonly struct NativeSetting(SettingType type, NativeSettingData data)
     {
-        internal readonly uint Type = type;
+        internal readonly SettingType Type = type;
         internal readonly NativeSettingData Data = data;
     }
 
