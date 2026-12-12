@@ -1,7 +1,8 @@
+use crate::setting_keys as keys;
 use crossterm::event::{KeyCode as K, KeyEvent};
 use musikcore::{
     Context, LibraryConnection, PlaybackDestination, Result, SelectedLibrary, SettingScope,
-    SettingValue as Value, ffi, setting_keys as keys,
+    SettingValue as Value, ffi,
 };
 
 const HOST: usize = 0;
@@ -15,18 +16,9 @@ const FORMAT: usize = 7;
 const BITRATE: usize = 8;
 const PLAYBACK: usize = 9;
 const CONTROL_ON_SERVER: &str = "ControlPlaybackOnServer";
-const UNTRUSTED_KEY: &str =
-    ffi_key(ffi::MC_SETTING_KEY_REMOTE_LIBRARY_HTTP_TLS_ALLOW_UNTRUSTED_CERTIFICATE);
+const UNTRUSTED_KEY: &str = "RemoteLibraryHttpTlsAllowUntrustedCertificate";
 const FORMATS: &[&str] = &["mp3", "opus", "ogg", "flac", "aac"];
 const BITRATES: &[&str] = &["64", "96", "128", "192", "256", "320"];
-
-const fn ffi_key(value: &[u8]) -> &str {
-    let (text, _) = value.split_at(value.len() - 1);
-    match std::str::from_utf8(text) {
-        Ok(text) => text,
-        Err(_) => panic!("invalid settings key"),
-    }
-}
 
 pub struct Form {
     pub text: [String; 4],

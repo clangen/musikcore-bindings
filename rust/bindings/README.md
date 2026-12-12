@@ -137,8 +137,8 @@ which catalog it belongs to before using the library's explicit conversion
 method. Use `create_playlist` to name a new list and `replace_playlist_tracks`
 to replace the contents of an existing list while retaining its name.
 
-`Context::read_setting` and `Context::write_setting` use built-in
-`SettingKey<T>` values from `setting_keys`. Each key determines its value
+`Context::read_setting` and `Context::write_setting` accept application-defined
+`SettingKey<T>` values. Each key determines its value
 type and store. Use `Settings::read_custom` or `write_custom` for custom
 keys. Writes update memory until the store is saved.
 

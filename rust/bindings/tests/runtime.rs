@@ -284,7 +284,7 @@ fn exercise(profile: &Path) {
         SettingValue::Integer(-42)
     );
     settings.save().unwrap();
-    let threads = musikcore::setting_keys::INDEXER_THREAD_COUNT;
+    let threads = musikcore::SettingKey::integer("TestThreads");
     context.write_setting(threads, 3).unwrap();
     assert_eq!(context.read_setting(threads, 1).unwrap(), 3);
     assert_eq!(

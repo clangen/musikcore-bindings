@@ -36,8 +36,8 @@ Track metadata pages likewise expose the originating result's `TotalCount`.
 
 Use `Seek(TimeSpan)` for a playback position and `SetVolume(double)` for a
 fraction from zero to one. `CreatePlaylistAsync` and
-`ReplacePlaylistTracksAsync` name the two playlist operations. Built-in
-`SettingKeys` carry their value types. Use `GetCustomSetting` and
+`ReplacePlaylistTracksAsync` name the two playlist operations. Application-defined
+`SettingKey<T>` values carry their value types. Use `GetCustomSetting` and
 `SetCustomSettings` for application-defined keys.
 
 ## Stage a fresh Windows SDK

@@ -1,6 +1,7 @@
+use crate::setting_keys as keys;
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use musikcore::{
-    Context, PluginSetting, Result, SettingScope, SettingValue as Value, setting_keys as keys,
+    Context, PluginSetting, Result, SettingScope, SettingValue as Value,
 };
 
 pub struct Schema {

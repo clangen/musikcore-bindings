@@ -33,7 +33,7 @@ public abstract record SettingValue
     public sealed record Text(string Value) : SettingValue;
 }
 
-/// <summary>A built-in setting key with the value type used by the native store.</summary>
+/// <summary>A setting key with the value type used by the native store.</summary>
 public sealed class SettingKey<T>
 {
     internal SettingKey(string name, Func<T, SettingValue> encode, Func<SettingValue, T> decode)
@@ -52,14 +52,14 @@ public sealed class SettingKey<T>
 
 public sealed unsafe partial class Context
 {
-    /// <summary>Reads a built-in setting using its declared value type.</summary>
+    /// <summary>Reads a setting using its declared value type.</summary>
     public T GetSetting<T>(SettingScope scope, SettingKey<T> key, T fallback)
     {
         ArgumentNullException.ThrowIfNull(key);
         return key.Decode(GetCustomSetting(scope, key.Name, key.Encode(fallback)));
     }
 
-    /// <summary>Updates a built-in setting using its declared value type.</summary>
+    /// <summary>Updates a setting using its declared value type.</summary>
     public void SetSetting<T>(SettingScope scope, SettingKey<T> key, T value)
     {
         ArgumentNullException.ThrowIfNull(key);

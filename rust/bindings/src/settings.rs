@@ -75,7 +75,8 @@ impl<T> SettingKey<T> {
 }
 
 impl SettingKey<bool> {
-    pub(crate) const fn boolean(name: &'static str) -> Self {
+    /// Define a boolean key for the application settings store.
+    pub const fn boolean(name: &'static str) -> Self {
         Self::settings(name, SettingValue::Boolean, |value| match value {
             SettingValue::Boolean(value) => Some(value),
             _ => None,
@@ -84,7 +85,8 @@ impl SettingKey<bool> {
 }
 
 impl SettingKey<i32> {
-    pub(crate) const fn integer(name: &'static str) -> Self {
+    /// Define a integer key for the application settings store.
+    pub const fn integer(name: &'static str) -> Self {
         Self::settings(name, SettingValue::Integer, |value| match value {
             SettingValue::Integer(value) => Some(value),
             _ => None,
@@ -93,7 +95,8 @@ impl SettingKey<i32> {
 }
 
 impl SettingKey<String> {
-    pub(crate) const fn text(name: &'static str) -> Self {
+    /// Define a text key for the application settings store.
+    pub const fn text(name: &'static str) -> Self {
         Self::settings(name, SettingValue::Text, |value| match value {
             SettingValue::Text(value) => Some(value),
             _ => None,
@@ -175,7 +178,7 @@ pub struct Settings<'a> {
 }
 
 impl Context {
-    /// Read a built-in setting from its store with the declared value type.
+    /// Read a setting from its store with the declared value type.
     pub fn read_setting<T>(&self, key: SettingKey<T>, fallback: T) -> Result<T> {
         let value = self.settings(key.scope).read_custom(key.name, (key.encode)(fallback))?;
         (key.decode)(value).ok_or_else(|| {
@@ -183,7 +186,7 @@ impl Context {
         })
     }
 
-    /// Update a built-in setting in memory. Save its store to persist the change.
+    /// Update a setting in memory. Save its store to persist the change.
     pub fn write_setting<T>(&self, key: SettingKey<T>, value: T) -> Result<()> {
         self.settings(key.scope).write_custom(&[(key.name, (key.encode)(value))])
     }

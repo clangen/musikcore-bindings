@@ -9,7 +9,7 @@ pub mod ffi {
 
 mod context;
 mod keys;
-pub use keys::{TrackField, setting_keys, track_fields};
+pub use keys::{TrackField, track_fields};
 mod subscriptions;
 pub use subscriptions::{EventSource, Subscription};
 mod equalizer;

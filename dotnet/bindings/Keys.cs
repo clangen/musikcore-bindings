@@ -59,40 +59,15 @@ public static class TrackFields
     public static TrackField Directory { get; } = new("directory");
 }
 
-/// <summary>Built-in setting keys.</summary>
-public static class SettingKeys
+/// <summary>Defines typed application setting keys.</summary>
+public static class SettingKey
 {
-    public static SettingKey<bool> AsyncTrackListQueries { get; } = Boolean("AsyncTrackListQueries");
-    public static SettingKey<string> AuddioApiToken { get; } = Text("AuddioApiToken");
-    public static SettingKey<bool> IndexerLogEnabled { get; } = Boolean("IndexerLogEnabled");
-    public static SettingKey<int> IndexerThreadCount { get; } = Integer("IndexerThreadCount");
-    public static SettingKey<int> IndexerTransactionInterval { get; } = Integer("IndexerTransactionInterval");
-    public static SettingKey<int> PlaybackTrackQueryTimeoutMs { get; } = Integer("PlaybackTrackQueryTimeoutMs");
-    public static SettingKey<bool> RemoteLibraryConnectLocal { get; } = Boolean("RemoteLibraryConnectLocal");
-    public static SettingKey<string> RemoteLibraryHostname { get; } = Text("RemoteLibraryHostname");
-    public static SettingKey<int> RemoteLibraryHttpPort { get; } = Integer("RemoteLibraryHttpPort");
-    public static SettingKey<bool> RemoteLibraryHttpTls { get; } = Boolean("RemoteLibraryHttpTls");
-    public static SettingKey<int> RemoteLibraryIgnoreVersionMismatch { get; } = Integer("RemoteLibraryIgnoreVersionMismatch");
-    public static SettingKey<int> RemoteLibraryLatencyTimeoutMs { get; } = Integer("RemoteLibraryLatencyTimeoutMs");
-    public static SettingKey<string> RemoteLibraryPassword { get; } = Text("RemoteLibraryPassword");
-    public static SettingKey<bool> RemoteLibraryTlsWarningSuppressed { get; } = Boolean("RemoteLibraryTlsWarningSuppressed");
-    public static SettingKey<int> RemoteLibraryTranscoderBitrate { get; } = Integer("RemoteLibraryTranscoderBitrate");
-    public static SettingKey<bool> RemoteLibraryTranscoderEnabled { get; } = Boolean("RemoteLibraryTranscoderEnabled");
-    public static SettingKey<string> RemoteLibraryTranscoderFormat { get; } = Text("RemoteLibraryTranscoderFormat");
-    public static SettingKey<bool> RemoteLibraryViewed { get; } = Boolean("RemoteLibraryViewed");
-    public static SettingKey<int> RemoteLibraryWssPort { get; } = Integer("RemoteLibraryWssPort");
-    public static SettingKey<bool> RemoteLibraryWssTls { get; } = Boolean("RemoteLibraryWssTls");
-    public static SettingKey<bool> RemoveMissingFiles { get; } = Boolean("RemoveMissingFiles");
-    public static SettingKey<bool> ResumePlaybackOnStartup { get; } = Boolean("ResumePlaybackOnStartup");
-    public static SettingKey<bool> SaveSessionOnExit { get; } = Boolean("SaveSessionOnExit");
-    public static SettingKey<bool> SyncOnStartup { get; } = Boolean("SyncOnStartup");
-
-    private static SettingKey<bool> Boolean(string name) =>
+    public static SettingKey<bool> Boolean(string name) =>
         new(name, value => new SettingValue.Boolean(value), value => ((SettingValue.Boolean)value).Value);
 
-    private static SettingKey<int> Integer(string name) =>
+    public static SettingKey<int> Integer(string name) =>
         new(name, value => new SettingValue.Integer(value), value => ((SettingValue.Integer)value).Value);
 
-    private static SettingKey<string> Text(string name) =>
+    public static SettingKey<string> Text(string name) =>
         new(name, value => new SettingValue.Text(value), value => ((SettingValue.Text)value).Value);
 }

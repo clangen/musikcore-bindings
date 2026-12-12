@@ -8,6 +8,7 @@ mod hotkeys;
 mod mouse;
 mod remote;
 mod schema;
+mod setting_keys;
 mod screen;
 mod server;
 mod settings;

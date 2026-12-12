@@ -1,7 +1,8 @@
+use crate::setting_keys as keys;
 use crate::server::PLUGIN_ID;
 use musikcore::{
     Context, Error, ErrorKind, LibraryKind, PlaybackCommand, PlaybackDestination, Result,
-    SettingScope, SettingValue as Value, setting_keys as keys,
+    SettingScope, SettingValue as Value,
 };
 use std::process::{Command, Stdio};
 

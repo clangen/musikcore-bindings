@@ -1,3 +1,4 @@
+use crate::setting_keys as keys;
 use crate::{
     app::move_cursor,
     hotkeys::{self, ACTIONS, Hotkeys},
@@ -10,7 +11,7 @@ use musikcore::{
     OutputTransport, PluginInfo, ReplayGain, Result,
 };
 use musikcore::{ErrorKind, SettingValue as Value};
-use musikcore::{SelectedLibrary, SettingScope, setting_keys as keys};
+use musikcore::{SelectedLibrary, SettingScope};
 use std::path::PathBuf;
 
 pub enum Action {

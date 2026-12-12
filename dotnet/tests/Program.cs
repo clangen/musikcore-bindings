@@ -152,12 +152,14 @@ static void Run(string runtime, string profile)
             settings["DotnetInteger"], "An invalid setting batch must leave earlier values intact.");
         Require(musikcore.GetSettingKeys(SettingScope.Session).Contains("DotnetSmoke"),
             "Setting keys must be copied from the store.");
-        musikcore.SetSetting(SettingScope.Settings, SettingKeys.IndexerLogEnabled, false);
-        Require(!musikcore.GetSetting(SettingScope.Settings, SettingKeys.IndexerLogEnabled, true),
-            "The built-in setting key must select the native Boolean type.");
-        musikcore.SetSetting(SettingScope.Settings, SettingKeys.RemoteLibraryHttpPort, 12345);
-        Require(musikcore.GetSetting(SettingScope.Settings, SettingKeys.RemoteLibraryHttpPort, 0) == 12345,
-            "The built-in setting key must select the native integer type.");
+        var booleanKey = SettingKey.Boolean("TestBoolean");
+        var integerKey = SettingKey.Integer("TestInteger");
+        musikcore.SetSetting(SettingScope.Settings, booleanKey, false);
+        Require(!musikcore.GetSetting(SettingScope.Settings, booleanKey, true),
+            "The setting key must select the native Boolean type.");
+        musikcore.SetSetting(SettingScope.Settings, integerKey, 12345);
+        Require(musikcore.GetSetting(SettingScope.Settings, integerKey, 0) == 12345,
+            "The setting key must select the native integer type.");
         musikcore.SaveSettings(SettingScope.Session);
         Require(musikcore.Translate("dotnet_missing_translation") == "dotnet_missing_translation",
             "Missing translations should fall back to their key.");
