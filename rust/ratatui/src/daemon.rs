@@ -25,7 +25,7 @@ fn failure(message: impl ToString) -> Error {
 
 fn run(context: &Context, action: &str) -> Result<()> {
     let Value::Text(path) = context
-        .settings(SettingScope::Settings)
+        .settings(SettingScope::Settings)?
         .read_custom(EXECUTABLE_KEY, Value::Text(String::new()))?
     else {
         unreachable!()
@@ -54,7 +54,7 @@ fn run(context: &Context, action: &str) -> Result<()> {
 
 fn save_mode(context: &Context, enabled: bool) -> Result<()> {
     context.write_setting(keys::REMOTE_LIBRARY_CONNECT_LOCAL, enabled)?;
-    context.settings(SettingScope::Settings).save()
+    context.settings(SettingScope::Settings)?.save()
 }
 
 fn listeners(context: &Context) -> Result<Vec<(&'static str, Value)>> {
@@ -90,7 +90,7 @@ pub fn enter(context: &Context, playback: &mut musikcore::Playback) -> Result<()
     if !playback.status()?.remote {
         playback.control(PlaybackCommand::Stop)?;
     }
-    let mut store = context.settings(SettingScope::Settings);
+    let mut store = context.settings(SettingScope::Settings)?;
     let fallback = store.read_custom("LibraryType", Value::Integer(1))?;
     let selected = context.select_library(LibraryKind::Remote);
     store.write_custom(&[("LibraryType", fallback)])?;
@@ -109,7 +109,7 @@ pub fn select(context: &Context, kind: LibraryKind) -> Result<()> {
     }
     let selected = context.select_library(kind);
     if daemon {
-        context.settings(SettingScope::Settings).save()?;
+        context.settings(SettingScope::Settings)?.save()?;
         context.plugins().apply_settings(PLUGIN_ID)?;
     }
     selected?;

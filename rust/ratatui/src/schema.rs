@@ -20,7 +20,7 @@ impl Schema {
     }
 
     pub fn advanced(context: &Context) -> Result<Self> {
-        let store = context.settings(SettingScope::Settings);
+        let store = context.settings(SettingScope::Settings)?;
         let integer = Value::Integer;
         let boolean = Value::Boolean;
         let definitions = [
@@ -68,7 +68,7 @@ impl Schema {
         if let Some(id) = &self.plugin {
             context.plugins().write_setting(id, &field.key, value.clone())?;
         } else {
-            let mut store = context.settings(SettingScope::Settings);
+            let mut store = context.settings(SettingScope::Settings)?;
             store.write_custom(&[(&field.key, value.clone())])?;
             store.save()?;
         }

@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
-use musikcore::{Context, Result, SettingScope, SettingValue};
+use musikcore::{Context, Error, ErrorKind, PathKind, Result, SettingValue};
 
 // names and key spellings shared with the C++ TUI's hotkeys.json.
 pub const ACTIONS: &[(&str, &str)] = &[
@@ -43,7 +43,18 @@ pub struct Hotkeys(Vec<String>);
 
 impl Hotkeys {
     pub fn load(context: &Context) -> Result<Self> {
-        let store = context.settings(SettingScope::Hotkeys);
+        let dir = context.path(PathKind::Data)?;
+        let legacy = dir.join("hotkeys.json");
+        let current = dir.join("apps/hotkeys.json");
+        if legacy.is_file() && !current.exists() {
+            migrate_hotkeys(&legacy, &current).map_err(|error| Error {
+                kind: ErrorKind::Io,
+                operation: "import hotkeys",
+                message: error.to_string(),
+                native_code: None,
+            })?;
+        }
+        let store = context.named_settings("hotkeys")?;
         let mut values = Vec::new();
         for &(action, default) in ACTIONS {
             let saved = store.read_custom(action, SettingValue::Text(default.into()))?;
@@ -83,13 +94,21 @@ impl Hotkeys {
         if let Some(other) = self.0.iter().enumerate().find(|(j, s)| *j != i && *s == key) {
             return Err(format!("Already assigned to {}", ACTIONS[other.0].0));
         }
-        let mut settings = context.settings(SettingScope::Hotkeys);
+        let mut settings = context.named_settings("hotkeys").map_err(|e| e.to_string())?;
         settings
             .write_custom(&[(ACTIONS[i].0, SettingValue::Text(key.into()))])
             .and_then(|_| settings.save())
             .map_err(|e| e.to_string())?;
         self.0[i] = key.into();
         Ok(())
+    }
+}
+
+fn migrate_hotkeys(legacy: &std::path::Path, current: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(current.parent().unwrap())?;
+    match std::fs::rename(legacy, current) {
+        Err(_) if current.is_file() => Ok(()),
+        result => result,
     }
 }
 

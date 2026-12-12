@@ -104,7 +104,7 @@ pub const SETTINGS_HEIGHT: u16 = (ADVANCED + 1 - SETTINGS_COLUMN_ROWS) as u16;
 impl Settings {
     pub fn load(context: &Context) -> Result<Self> {
         let transparent = context
-            .settings(SettingScope::Settings)
+            .settings(SettingScope::Settings)?
             .read_custom(TRANSPARENCY_KEY, Value::Boolean(false))?
             == Value::Boolean(true);
         Ok(Self {
@@ -611,7 +611,7 @@ impl Settings {
                             Menu::Server
                         }
                         TRANSPARENT => {
-                            let mut settings = context.settings(SettingScope::Settings);
+                            let mut settings = context.settings(SettingScope::Settings)?;
                             settings.write_custom(&[(
                                 TRANSPARENCY_KEY,
                                 Value::Boolean(!self.transparent),
@@ -638,7 +638,7 @@ impl Settings {
                                 _ => (keys::SAVE_SESSION_ON_EXIT, self.save_session),
                             };
                             context.write_setting(key, !value)?;
-                            context.settings(SettingScope::Settings).save()?;
+                            context.settings(SettingScope::Settings)?.save()?;
                             self.refresh(context, indexer)?;
                             return Ok(None);
                         }

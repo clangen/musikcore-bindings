@@ -61,7 +61,7 @@ impl Choice {
 
 impl Form {
     pub fn load(context: &Context, remote_playback: bool) -> Result<Self> {
-        let settings = context.settings(SettingScope::Settings);
+        let settings = context.settings(SettingScope::Settings)?;
         let hostname = context.read_setting(keys::REMOTE_LIBRARY_HOSTNAME, "127.0.0.1".into())?;
         let caret = hostname.len();
         Ok(Self {
@@ -99,7 +99,7 @@ impl Form {
     pub fn restore_playback(context: &Context) -> Result<()> {
         let remote = context.library_status()?.kind == SelectedLibrary::Remote
             && context
-                .settings(SettingScope::Settings)
+                .settings(SettingScope::Settings)?
                 .read_custom(CONTROL_ON_SERVER, Value::Boolean(false))?
                 == Value::Boolean(true);
         context.configure_playback_destination(if remote {
@@ -115,7 +115,7 @@ impl Form {
                 K::Enter | K::Esc => self.tls_warning = false,
                 K::Char('d') => {
                     context.write_setting(keys::REMOTE_LIBRARY_TLS_WARNING_SUPPRESSED, true)?;
-                    context.settings(SettingScope::Settings).save()?;
+                    context.settings(SettingScope::Settings)?.save()?;
                     self.tls_warning = false;
                 }
                 _ => {}
@@ -142,7 +142,7 @@ impl Form {
                                 } else {
                                     PlaybackDestination::Local
                                 })?;
-                                let mut settings = context.settings(SettingScope::Settings);
+                                let mut settings = context.settings(SettingScope::Settings)?;
                                 settings
                                     .write_custom(&[(CONTROL_ON_SERVER, Value::Boolean(remote))])?;
                                 settings.save()?;
@@ -230,7 +230,7 @@ impl Form {
             || *password != context.read_setting(keys::REMOTE_LIBRARY_PASSWORD, String::new())?
             || self.tls != context.read_setting(keys::REMOTE_LIBRARY_WSS_TLS, false)?;
 
-        let mut settings = context.settings(SettingScope::Settings);
+        let mut settings = context.settings(SettingScope::Settings)?;
         settings.write_custom(&[
             (keys::REMOTE_LIBRARY_CONNECT_LOCAL.as_str(), Value::Boolean(false)),
             (keys::REMOTE_LIBRARY_VIEWED.as_str(), Value::Boolean(true)),

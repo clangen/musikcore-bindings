@@ -259,7 +259,16 @@ fn exercise(profile: &Path) {
     );
 
     /* union variants round-trip and invalid batches leave prior values intact. */
-    let mut settings = context.settings(SettingScope::Session);
+    assert!(context.named_settings("invalid\0suffix").is_err());
+    {
+        let mut layout = context.named_settings("test.layout").unwrap();
+        layout.write_custom(&[("columns", SettingValue::Integer(3))]).unwrap();
+        layout.save().unwrap();
+    }
+    let layout = context.named_settings("test.layout").unwrap();
+    assert_eq!(layout.read_custom("columns", SettingValue::Integer(0)).unwrap(), SettingValue::Integer(3));
+    drop(layout);
+    let mut settings = context.settings(SettingScope::Session).unwrap();
     let entries = [
         ("rust_bool", SettingValue::Boolean(true)),
         ("rust_int", SettingValue::Integer(-42)),
@@ -284,12 +293,13 @@ fn exercise(profile: &Path) {
         SettingValue::Integer(-42)
     );
     settings.save().unwrap();
+    drop(settings);
     let threads = musikcore::SettingKey::integer("TestThreads");
     context.write_setting(threads, 3).unwrap();
     assert_eq!(context.read_setting(threads, 1).unwrap(), 3);
     assert_eq!(
         context
-            .settings(threads.scope())
+            .settings(threads.scope()).unwrap()
             .read_custom(threads.as_str(), SettingValue::Integer(1))
             .unwrap(),
         SettingValue::Integer(3)

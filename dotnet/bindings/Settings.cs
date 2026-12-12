@@ -9,8 +9,7 @@ namespace Musikcore;
 public enum SettingScope : uint
 {
     Settings,
-    Session,
-    Hotkeys
+    Session
 }
 
 /// <summary>A value stored in a musikcore setting or plugin setting.</summary>
@@ -66,26 +65,105 @@ public sealed unsafe partial class Context
         SetCustomSettings(scope, [new(key.Name, key.Encode(value))]);
     }
 
+    /// <summary>Opens an app-owned store. Save changes before disposing the last handle.</summary>
+    public SettingsStore OpenSettings(string name)
+    {
+        _ = DangerousGetHandle();
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        if (name.Contains('\0')) throw new ArgumentException("The name contains a NUL character.", nameof(name));
+        ThrowIfFailed(mc_settings_open_named(name, out var store));
+        return new SettingsStore(store);
+    }
+
+    /// <summary>Opens the application or session store.</summary>
+    public SettingsStore OpenSettings(SettingScope scope)
+    {
+        _ = DangerousGetHandle();
+        ThrowIfFailed(mc_settings_open(scope, out var store));
+        return new SettingsStore(store);
+    }
+
+    public SettingValue GetCustomSetting(SettingScope scope, string key, SettingValue fallback)
+    {
+        using var store = OpenSettings(scope);
+        return store.GetCustomSetting(key, fallback);
+    }
+
+    public void SetCustomSettings(SettingScope scope, IEnumerable<KeyValuePair<string, SettingValue>> values)
+    {
+        using var store = OpenSettings(scope);
+        store.SetCustomSettings(values);
+    }
+
+    public void SaveSettings(SettingScope scope)
+    {
+        using var store = OpenSettings(scope);
+        store.SaveSettings();
+    }
+
+    public IReadOnlyList<string> GetSettingKeys(SettingScope scope)
+    {
+        using var store = OpenSettings(scope);
+        return store.GetSettingKeys();
+    }
+
+    internal static SettingValue DecodeSetting(NativeSetting value) => value.Type switch
+    {
+        0 => new SettingValue.Boolean(value.Data.Boolean != 0),
+        1 => new SettingValue.Integer(value.Data.Integer),
+        2 => new SettingValue.Number(value.Data.Number),
+        3 => new SettingValue.Text(value.Data.Text.Decode() ?? ""),
+        _ => throw new MusikcoreException(Status.Unsupported, "Unknown native setting value type.")
+    };
+
+    internal static NativeSetting EncodeSetting(SettingValue value) => value switch
+    {
+        SettingValue.Boolean flag => new(0, new NativeSettingData { Boolean = flag.Value ? (byte)1 : (byte)0 }),
+        SettingValue.Integer integer => new(1, new NativeSettingData { Integer = integer.Value }),
+        SettingValue.Number number => new(2, new NativeSettingData { Number = number.Value }),
+        SettingValue.Text text => new(3, new NativeSettingData { Text = AllocateUtf8(text.Value) }),
+        _ => throw new ArgumentNullException(nameof(value))
+    };
+
+    internal static void FreeSetting(NativeSetting value)
+    {
+        if (value.Type == 3)
+        {
+            Marshal.FreeCoTaskMem(value.Data.Text.Data);
+        }
+    }
+}
+
+/// <summary>A settings store. Call SaveSettings to persist edits.</summary>
+public sealed unsafe class SettingsStore : SafeHandle
+{
+    internal SettingsStore(nint store) : base(0, true) => SetHandle(store);
+    public override bool IsInvalid => handle == 0;
+    protected override bool ReleaseHandle()
+    {
+        mc_settings_close(ref handle);
+        return true;
+    }
+
     /// <summary>
     /// Reads a stored value using the supplied fallback's type. Missing or incompatible values use the fallback.
     /// </summary>
-    public SettingValue GetCustomSetting(SettingScope scope, string key, SettingValue fallback)
+    public SettingValue GetCustomSetting(string key, SettingValue fallback)
     {
-        _ = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentNullException.ThrowIfNull(fallback);
-        var name = AllocateUtf8(key);
+        var name = Context.AllocateUtf8(key);
         NativeSetting value = default;
         try
         {
-            value = EncodeSetting(fallback);
+            value = Context.EncodeSetting(fallback);
             SettingValue? result = null;
             ExceptionDispatchInfo? failure = null;
-            ThrowIfFailed(mc_settings_read(scope, name, in value, (_, native) =>
+            ThrowIfFailed(mc_settings_store_read(this, name, in value, (_, native) =>
             {
                 try
                 {
-                    result = DecodeSetting(*native);
+                    result = Context.DecodeSetting(*native);
                 }
                 catch (Exception error)
                 {
@@ -97,15 +175,14 @@ public sealed unsafe partial class Context
         }
         finally
         {
-            FreeSetting(value);
+            Context.FreeSetting(value);
             Marshal.FreeCoTaskMem(name.Data);
         }
     }
 
     /// <summary>Applies a batch in memory. Invalid entries leave the store unchanged.</summary>
-    public void SetCustomSettings(SettingScope scope, IEnumerable<KeyValuePair<string, SettingValue>> values)
+    public void SetCustomSettings(IEnumerable<KeyValuePair<string, SettingValue>> values)
     {
-        _ = DangerousGetHandle();
         ArgumentNullException.ThrowIfNull(values);
         var entries = values.ToArray();
         var native = new NativeSettingEntry[entries.Length];
@@ -114,39 +191,37 @@ public sealed unsafe partial class Context
             for (int i = 0; i < entries.Length; i++)
             {
                 ArgumentException.ThrowIfNullOrEmpty(entries[i].Key);
-                native[i].Key = AllocateUtf8(entries[i].Key);
-                native[i].Value = EncodeSetting(entries[i].Value);
+                native[i].Key = Context.AllocateUtf8(entries[i].Key);
+                native[i].Value = Context.EncodeSetting(entries[i].Value);
             }
 
             fixed (NativeSettingEntry* pointer = native)
             {
-                ThrowIfFailed(mc_settings_write(scope, pointer, (nuint)native.Length));
+                ThrowIfFailed(mc_settings_store_write(this, pointer, (nuint)native.Length));
             }
         }
         finally
         {
             foreach (var entry in native)
             {
-                FreeSetting(entry.Value);
+                Context.FreeSetting(entry.Value);
                 Marshal.FreeCoTaskMem(entry.Key.Data);
             }
         }
     }
 
     /// <summary>Persists the current contents of the selected setting store.</summary>
-    public void SaveSettings(SettingScope scope)
+    public void SaveSettings()
     {
-        _ = DangerousGetHandle();
-        ThrowIfFailed(mc_settings_save(scope));
+        ThrowIfFailed(mc_settings_store_save(this));
     }
 
     /// <summary>Copies the names of all keys in the selected store.</summary>
-    public IReadOnlyList<string> GetSettingKeys(SettingScope scope)
+    public IReadOnlyList<string> GetSettingKeys()
     {
-        _ = DangerousGetHandle();
         var result = new List<string>();
         ExceptionDispatchInfo? failure = null;
-        ThrowIfFailed(mc_settings_list_keys(scope, (_, value) =>
+        ThrowIfFailed(mc_settings_store_list_keys(this, (_, value) =>
         {
             try
             {
@@ -159,32 +234,6 @@ public sealed unsafe partial class Context
         }, 0));
         failure?.Throw();
         return result.AsReadOnly();
-    }
-
-    private static SettingValue DecodeSetting(NativeSetting value) => value.Type switch
-    {
-        0 => new SettingValue.Boolean(value.Data.Boolean != 0),
-        1 => new SettingValue.Integer(value.Data.Integer),
-        2 => new SettingValue.Number(value.Data.Number),
-        3 => new SettingValue.Text(value.Data.Text.Decode() ?? ""),
-        _ => throw new MusikcoreException(Status.Unsupported, "Unknown native setting value type.")
-    };
-
-    private static NativeSetting EncodeSetting(SettingValue value) => value switch
-    {
-        SettingValue.Boolean flag => new(0, new NativeSettingData { Boolean = flag.Value ? (byte)1 : (byte)0 }),
-        SettingValue.Integer integer => new(1, new NativeSettingData { Integer = integer.Value }),
-        SettingValue.Number number => new(2, new NativeSettingData { Number = number.Value }),
-        SettingValue.Text text => new(3, new NativeSettingData { Text = AllocateUtf8(text.Value) }),
-        _ => throw new ArgumentNullException(nameof(value))
-    };
-
-    private static void FreeSetting(NativeSetting value)
-    {
-        if (value.Type == 3)
-        {
-            Marshal.FreeCoTaskMem(value.Data.Text.Data);
-        }
     }
 }
 
@@ -220,16 +269,25 @@ internal static unsafe partial class Interop
     internal delegate void ReadText(nint data, StringView text);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_settings_read(SettingScope scope, StringView key,
+    internal static extern Status mc_settings_open(SettingScope scope, out nint store);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_settings_open_named([MarshalAs(UnmanagedType.LPUTF8Str)] string name, out nint store);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void mc_settings_close(ref nint store);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_settings_store_read(SettingsStore store, StringView key,
         in NativeSetting fallback, ReadSetting read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_settings_write(
-        SettingScope scope, NativeSettingEntry* entries, nuint count);
+    internal static extern Status mc_settings_store_write(
+        SettingsStore store, NativeSettingEntry* entries, nuint count);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_settings_save(SettingScope scope);
+    internal static extern Status mc_settings_store_save(SettingsStore store);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_settings_list_keys(SettingScope scope, ReadText read, nint data);
+    internal static extern Status mc_settings_store_list_keys(SettingsStore store, ReadText read, nint data);
 }

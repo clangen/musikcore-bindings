@@ -12,8 +12,6 @@ pub enum SettingScope {
     Settings,
     /// Session state such as playback position.
     Session,
-    /// Keyboard shortcut settings.
-    Hotkeys,
 }
 
 impl SettingScope {
@@ -21,7 +19,6 @@ impl SettingScope {
         match self {
             Self::Settings => ffi::MC_SETTINGS_APPLICATION,
             Self::Session => ffi::MC_SETTINGS_SESSION,
-            Self::Hotkeys => ffi::MC_SETTINGS_HOTKEYS,
         }
     }
 }
@@ -174,13 +171,13 @@ unsafe extern "C" fn key(data: *mut c_void, value: ffi::mc_string_view) {
 /// Writes update memory; call save when the changes should survive a restart.
 pub struct Settings<'a> {
     context: &'a Context,
-    scope: SettingScope,
+    store: *mut ffi::mc_settings_store,
 }
 
 impl Context {
     /// Read a setting from its store with the declared value type.
     pub fn read_setting<T>(&self, key: SettingKey<T>, fallback: T) -> Result<T> {
-        let value = self.settings(key.scope).read_custom(key.name, (key.encode)(fallback))?;
+        let value = self.settings(key.scope)?.read_custom(key.name, (key.encode)(fallback))?;
         (key.decode)(value).ok_or_else(|| {
             Error::binding(ErrorKind::InvalidResponse, "read setting", "wrong native setting type")
         })
@@ -188,15 +185,32 @@ impl Context {
 
     /// Update a setting in memory. Save its store to persist the change.
     pub fn write_setting<T>(&self, key: SettingKey<T>, value: T) -> Result<()> {
-        self.settings(key.scope).write_custom(&[(key.name, (key.encode)(value))])
+        self.settings(key.scope)?.write_custom(&[(key.name, (key.encode)(value))])
     }
 
-    /// Open a setting store. This does not read or write it yet.
-    pub fn settings(&self, scope: SettingScope) -> Settings<'_> {
-        Settings {
-            context: self,
-            scope,
-        }
+    /// Open the application or session settings store.
+    pub fn settings(&self, scope: SettingScope) -> Result<Settings<'_>> {
+        self.ensure_running()?;
+        let mut store = ptr::null_mut();
+        check("open settings", unsafe { ffi::mc_settings_open(scope.raw(), &mut store) })?;
+        Ok(Settings { context: self, store })
+    }
+
+    /// Open an app-owned settings store. Save before dropping the last handle to persist edits.
+    pub fn named_settings(&self, name: &str) -> Result<Settings<'_>> {
+        self.ensure_running()?;
+        let name = std::ffi::CString::new(name).map_err(|_| {
+            Error::binding(ErrorKind::InvalidArgument, "open named settings", "name contains a NUL byte")
+        })?;
+        let mut store = ptr::null_mut();
+        check("open named settings", unsafe { ffi::mc_settings_open_named(name.as_ptr(), &mut store) })?;
+        Ok(Settings { context: self, store })
+    }
+}
+
+impl Drop for Settings<'_> {
+    fn drop(&mut self) {
+        unsafe { ffi::mc_settings_close(&mut self.store) };
     }
 }
 
@@ -216,8 +230,8 @@ impl Settings<'_> {
             "missing inline result",
         ));
         check("read setting", unsafe {
-            ffi::mc_settings_read(
-                self.scope.raw(),
+            ffi::mc_settings_store_read(
+                self.store,
                 key,
                 &fallback,
                 Some(read),
@@ -241,13 +255,13 @@ impl Settings<'_> {
             })
             .collect::<Result<_>>()?;
         check("write settings", unsafe {
-            ffi::mc_settings_write(self.scope.raw(), entries.as_ptr(), entries.len())
+            ffi::mc_settings_store_write(self.store, entries.as_ptr(), entries.len())
         })
     }
     /// Persist the store. Disk errors are reported rather than discarded.
     pub fn save(&mut self) -> Result<()> {
         self.context.ensure_running()?;
-        check("save settings", unsafe { ffi::mc_settings_save(self.scope.raw()) })
+        check("save settings", unsafe { ffi::mc_settings_store_save(self.store) })
     }
     /// List the current keys, copying callback-scoped text into owned strings.
     pub fn keys(&self) -> Result<Vec<String>> {
@@ -255,7 +269,7 @@ impl Settings<'_> {
 
         let mut out = Ok(Vec::new());
         check("list settings", unsafe {
-            ffi::mc_settings_list_keys(self.scope.raw(), Some(key), ptr::from_mut(&mut out).cast())
+            ffi::mc_settings_store_list_keys(self.store, Some(key), ptr::from_mut(&mut out).cast())
         })?;
         out
     }

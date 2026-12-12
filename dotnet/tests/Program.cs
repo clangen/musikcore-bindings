@@ -154,6 +154,16 @@ static void Run(string runtime, string profile)
             "Setting keys must be copied from the store.");
         var booleanKey = SettingKey.Boolean("TestBoolean");
         var integerKey = SettingKey.Integer("TestInteger");
+        using (var layout = musikcore.OpenSettings("test.layout"))
+        {
+            layout.SetCustomSettings([new("columns", new SettingValue.Integer(3))]);
+            layout.SaveSettings();
+        }
+        using (var layout = musikcore.OpenSettings("test.layout"))
+        {
+            Require(layout.GetCustomSetting("columns", new SettingValue.Integer(0)) == new SettingValue.Integer(3),
+                "Named settings must survive closing and reopening the store.");
+        }
         musikcore.SetSetting(SettingScope.Settings, booleanKey, false);
         Require(!musikcore.GetSetting(SettingScope.Settings, booleanKey, true),
             "The setting key must select the native Boolean type.");
