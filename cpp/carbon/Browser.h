@@ -95,7 +95,7 @@ struct Category {
     NSMutableDictionary<NSString *, NSView *> *homeSlots;
     std::unique_ptr<api::Player> uriPlayer;
     BOOL spectrumCapturing;
-    NSTimer *spectrumTimer, *clockTimer;
+    NSTimer *spectrumTimer, *clockTimer, *visualizerTimer;
     NSMutableArray<NSString *> *activity;
     NSTableView *activityTable;
     NSPanel *activityPanel;

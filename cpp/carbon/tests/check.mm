@@ -624,6 +624,12 @@ int main(int argc, const char **argv) {
         [app dock:@"category0" index:2];
         [app dock:@"player" index:1];
         check(app->root.arrangedSubviews.lastObject == app->transport, "playback dock");
+        [app->visualizerButton performClick:nil];
+        check(app->visualizerButton.state && app->transportVisualizerButton.state, "both visualizer buttons show active");
+        check(api::HideVisualizer() == MC_OK, "visualizer closes independently of Carbon's buttons");
+        waitFor(app, "both visualizer buttons clear after external close", ^{
+            return !app->visualizerButton.state && !app->transportVisualizerButton.state;
+        });
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
                                                                    object:application]];

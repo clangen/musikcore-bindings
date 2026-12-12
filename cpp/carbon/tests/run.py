@@ -27,8 +27,10 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
     (Path(root) / 'resources').symlink_to(built.parent / 'resources')
     plugins = Path(root) / 'musikcore' / 'plugins'
     plugins.mkdir(parents=True)
-    for name in ('nullout', 'ffmpegdecoder', 'taglibreader', 'supereqdsp', 'gmedecoder', 'httpdatastream'):
+    for name in ('nullout', 'ffmpegdecoder', 'taglibreader', 'supereqdsp', 'gmedecoder', 'httpdatastream', 'projectm'):
         filename = f'lib{name}.dylib'
         (plugins / filename).symlink_to(built.parent / 'musikcore' / 'plugins' / filename)
+    for name in ('musikcube-projectm', 'projectM'):
+        (plugins / name).symlink_to(built.parent / 'musikcore' / 'plugins' / name)
     subprocess.run([str(executable), str(music)], env={**os.environ, 'XDG_CONFIG_HOME': root},
                    check=True, timeout=50)

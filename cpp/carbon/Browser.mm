@@ -137,6 +137,7 @@ std::filesystem::path runtimePath() {
     [self cancelPlaylistEdit];
     [spectrumTimer invalidate];
     [clockTimer invalidate];
+    [visualizerTimer invalidate];
     if (core) {
         mc_visualizer_set_spectrum_enabled(false);
     }

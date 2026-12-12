@@ -584,7 +584,21 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     }
     [self report:result];
     if (result == MC_OK) {
+        [visualizerTimer invalidate];
+        visualizerTimer = nil;
         visualizerButton.state = transportVisualizerButton.state = !visible;
+        if (!visible) {
+            /* the plugin window can close itself. check its visibility only while it is open. */
+            visualizerTimer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
+                bool open = false;
+                if (mc_visualizer_is_visible(&open) == MC_OK && !open) {
+                    visualizerButton.state = transportVisualizerButton.state = NSControlStateValueOff;
+                    [timer invalidate];
+                    visualizerTimer = nil;
+                }
+            }];
+            [NSRunLoop.mainRunLoop addTimer:visualizerTimer forMode:NSRunLoopCommonModes];
+        }
     }
 }
 - (void)cancelPlaylistEdit {
