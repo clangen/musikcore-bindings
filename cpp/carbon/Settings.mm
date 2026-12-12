@@ -152,7 +152,7 @@ static void redraw(NSView *view) {
     [self reloadOutput:api::SetOutputTransport((mc_output_transport)v.indexOfSelectedItem)];
 }
 - (void)replayChanged:(NSPopUpButton *)v {
-    [self report:mc_playback_set_replay_gain((uint32_t)v.indexOfSelectedItem)];
+    [self report:api::SetReplayGain(static_cast<mc_replay_gain_mode>(v.indexOfSelectedItem))];
 }
 - (void)preampChanged:(NSSlider *)v {
     [self report:mc_playback_set_preamp(v.doubleValue)];
