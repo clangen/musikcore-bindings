@@ -1,6 +1,6 @@
 use crate::{
     Context, Result, SettingValue,
-    error::{check, owned, text},
+    error::{check, owned},
     ffi,
     library::slice,
 };
@@ -46,10 +46,10 @@ unsafe extern "C" fn plugin(data: *mut c_void, value: *const ffi::mc_plugin_info
         let value = unsafe { &*value };
         let row = (|| unsafe {
             Ok(PluginInfo {
-                id: owned(value.id)?,
-                name: owned(value.name)?,
-                version: owned(value.version)?,
-                filename: owned(value.filename)?,
+                id: crate::error::copy_c_string(value.id)?,
+                name: crate::error::copy_c_string(value.name)?,
+                version: crate::error::copy_c_string(value.version)?,
+                filename: crate::error::copy_c_string(value.filename)?,
                 enabled: value.enabled,
             })
         })();
@@ -66,7 +66,7 @@ unsafe extern "C" fn setting(data: *mut c_void, value: *const ffi::mc_plugin_set
         let value = unsafe { &*value };
         let row = (|| unsafe {
             Ok(PluginSetting {
-                key: owned(value.key)?,
+                key: crate::error::copy_c_string(value.key)?,
                 value: SettingValue::from_raw(&value.value)?,
                 minimum: value.minimum,
                 maximum: value.maximum,
@@ -115,18 +115,18 @@ impl Plugins<'_> {
     pub fn set_enabled(&mut self, filename: &str, enabled: bool) -> Result<()> {
         self.context.ensure_running()?;
 
-        let filename = text(filename)?;
-        check("enable plugin", unsafe { ffi::mc_plugin_set_enabled(filename, enabled) })
+        let filename = crate::error::c_string(filename)?;
+        check("enable plugin", unsafe { ffi::mc_plugin_set_enabled(filename.as_ptr(), enabled) })
     }
     /// Read exposed settings by plugin ID. No schema returns Unsupported.
     pub fn settings(&self, id: &str) -> Result<Vec<PluginSetting>> {
         self.context.ensure_running()?;
 
-        let id = text(id)?;
+        let id = crate::error::c_string(id)?;
 
         let mut out = Ok(Vec::new());
         check("read plugin settings", unsafe {
-            ffi::mc_plugin_read_settings(id, Some(setting), ptr::from_mut(&mut out).cast())
+            ffi::mc_plugin_read_settings(id.as_ptr(), Some(setting), ptr::from_mut(&mut out).cast())
         })?;
         out
     }
@@ -134,31 +134,27 @@ impl Plugins<'_> {
     pub fn write_setting(&mut self, id: &str, key: &str, value: SettingValue) -> Result<()> {
         self.context.ensure_running()?;
 
-        let id = text(id)?;
+        let id = crate::error::c_string(id)?;
 
+        let key = crate::error::c_string(key)?;
         let entry = ffi::mc_setting_entry {
-            key: text(key)?,
+            key: key.as_ptr(),
             value: value.raw()?,
         };
-        check("write plugin setting", unsafe { ffi::mc_plugin_write_setting(id, &entry) })
+        check("write plugin setting", unsafe { ffi::mc_plugin_write_setting(id.as_ptr(), &entry) })
     }
 
     /// Validate and save several settings together. No values are saved if validation fails.
     pub fn write_settings(&mut self, id: &str, settings: &[(&str, SettingValue)]) -> Result<()> {
         self.context.ensure_running()?;
 
-        let id = text(id)?;
-        let entries = settings
-            .iter()
-            .map(|(key, value)| {
-                Ok(ffi::mc_setting_entry {
-                    key: text(key)?,
-                    value: value.raw()?,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let id = crate::error::c_string(id)?;
+        let keys = settings.iter().map(|(key, _)| crate::error::c_string(key)).collect::<Result<Vec<_>>>()?;
+        let entries = settings.iter().zip(&keys).map(|((_, value), key)| {
+            Ok(ffi::mc_setting_entry { key: key.as_ptr(), value: value.raw()? })
+        }).collect::<Result<Vec<_>>>()?;
         check("write plugin settings", unsafe {
-            ffi::mc_plugin_write_settings(id, entries.as_ptr(), entries.len())
+            ffi::mc_plugin_write_settings(id.as_ptr(), entries.as_ptr(), entries.len())
         })
     }
 
@@ -166,7 +162,7 @@ impl Plugins<'_> {
     pub fn apply_settings(&mut self, id: &str) -> Result<()> {
         self.context.ensure_running()?;
 
-        let id = text(id)?;
-        check("apply plugin settings", unsafe { ffi::mc_plugin_apply_settings(id) })
+        let id = crate::error::c_string(id)?;
+        check("apply plugin settings", unsafe { ffi::mc_plugin_apply_settings(id.as_ptr()) })
     }
 }

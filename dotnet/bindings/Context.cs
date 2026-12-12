@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
 using static Musikcore.Interop;
 using static Musikcore.MusikcoreException;
 
@@ -80,14 +79,14 @@ public sealed unsafe partial class Context : IDisposable
 
             var logData = RegisterLog(options.LogObserver);
             delegate* unmanaged[Cdecl]<nint, LogLevel, StringView, StringView, void> log = &DeliverLog;
-            var directory = options.PluginDirectory is null ? [] : Encoding.UTF8.GetBytes(options.PluginDirectory);
-            fixed (byte* bytes = directory)
+            var directory = AllocateUtf8(options.PluginDirectory ?? "");
+            try
             {
                 var native = new Options
                 {
                     Size = (uint)sizeof(Options),
                     AbiVersion = 3,
-                    PluginDirectory = new StringView((nint)bytes, (nuint)directory.Length),
+                    PluginDirectory = directory.Data,
                     Flags = (options.StartLocal ? 4u : 0) | (options.EnableLogging ? 2u : 0),
                     Wake = wake is null ? null : &Wake,
                     WakeData = wake is null ? 0 : GCHandle.ToIntPtr(wakeRoot),
@@ -100,6 +99,10 @@ public sealed unsafe partial class Context : IDisposable
                 };
 
                 ThrowIfFailed(mc_context_create(in native, ref handle, ref error), error);
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(directory.Data);
             }
         }
         catch

@@ -1,6 +1,6 @@
 use crate::{
     Context, Result,
-    error::{check, owned, text},
+    error::{check, owned},
     ffi,
     library::slice,
 };
@@ -36,10 +36,14 @@ unsafe extern "C" fn one(data: *mut c_void, value: ffi::mc_string_view) {
     }
 }
 
-unsafe extern "C" fn list(data: *mut c_void, value: ffi::mc_string_view) {
+unsafe extern "C" fn locale(data: *mut c_void, value: *const std::ffi::c_char) {
+    unsafe { *data.cast::<Result<String>>() = crate::error::copy_c_string(value) };
+}
+
+unsafe extern "C" fn list(data: *mut c_void, value: *const std::ffi::c_char) {
     let out = unsafe { &mut *data.cast::<Result<Vec<String>>>() };
     if let Ok(values) = out {
-        match unsafe { owned(value) } {
+        match unsafe { crate::error::copy_c_string(value) } {
             Ok(value) => values.push(value),
             Err(error) => *out = Err(error),
         }
@@ -109,8 +113,8 @@ impl Locale<'_> {
     pub fn load(&mut self, directory: &str) -> Result<()> {
         self.context.ensure_running()?;
 
-        let directory = text(directory)?;
-        check("load locales", unsafe { ffi::mc_locale_load(directory) })
+        let directory = crate::error::c_string(directory)?;
+        check("load locales", unsafe { ffi::mc_locale_load(directory.as_ptr()) })
     }
     /// List available locale names as owned strings.
     pub fn list(&self) -> Result<Vec<String>> {
@@ -128,7 +132,7 @@ impl Locale<'_> {
 
         let mut out = Ok(String::new());
         check("read locale", unsafe {
-            ffi::mc_locale_read_selected(Some(one), ptr::from_mut(&mut out).cast())
+            ffi::mc_locale_read_selected(Some(locale), ptr::from_mut(&mut out).cast())
         })?;
         out
     }
@@ -136,18 +140,18 @@ impl Locale<'_> {
     pub fn select(&mut self, locale: &str) -> Result<()> {
         self.context.ensure_running()?;
 
-        let locale = text(locale)?;
-        check("select locale", unsafe { ffi::mc_locale_select(locale) })
+        let locale = crate::error::c_string(locale)?;
+        check("select locale", unsafe { ffi::mc_locale_select(locale.as_ptr()) })
     }
     /// Translate a key. If no translation exists, the key itself is returned.
     pub fn translate(&self, key: &str) -> Result<String> {
         self.context.ensure_running()?;
 
-        let key = text(key)?;
+        let key = crate::error::c_string(key)?;
 
         let mut out = Ok(String::new());
         check("translate", unsafe {
-            ffi::mc_locale_translate(key, Some(one), ptr::from_mut(&mut out).cast())
+            ffi::mc_locale_translate(key.as_ptr(), Some(locale), ptr::from_mut(&mut out).cast())
         })?;
         out
     }
@@ -156,10 +160,10 @@ impl Locale<'_> {
     pub fn integer(&self, key: &str) -> Result<i32> {
         self.context.ensure_running()?;
 
-        let key = text(key)?;
+        let key = crate::error::c_string(key)?;
 
         let mut out = 0;
-        check("read locale integer", unsafe { ffi::mc_locale_read_integer(key, &mut out) })?;
+        check("read locale integer", unsafe { ffi::mc_locale_read_integer(key.as_ptr(), &mut out) })?;
         Ok(out)
     }
 }

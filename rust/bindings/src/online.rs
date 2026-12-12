@@ -1,7 +1,7 @@
 use crate::{
     Context, Request, Result,
     context::Pending,
-    error::{check, owned, text},
+    error::{check, owned},
     ffi,
     library::status,
 };
@@ -56,11 +56,11 @@ impl Context {
         title: &str,
         done: impl FnOnce(Result<String>) + 'static,
     ) -> Result<Request> {
-        let artist = text(artist)?;
+        let artist = crate::error::c_string(artist)?;
 
-        let title = text(title)?;
+        let title = crate::error::c_string(title)?;
         self.submit("find lyrics", done, |data, id| unsafe {
-            ffi::mc_lyrics_find_async(self.as_raw(), artist, title, Some(text_done), data, id)
+            ffi::mc_lyrics_find_async(self.as_raw(), artist.as_ptr(), title.as_ptr(), Some(text_done), data, id)
         })
     }
     /// Request a browser authorization link. Completion runs during dispatch.
@@ -79,9 +79,9 @@ impl Context {
         token: &str,
         done: impl FnOnce(Result<String>) + 'static,
     ) -> Result<Request> {
-        let token = text(token)?;
+        let token = crate::error::c_string(token)?;
         self.submit("complete Last.fm link", done, |data, id| unsafe {
-            ffi::mc_lastfm_complete_link_async(self.as_raw(), token, Some(text_done), data, id)
+            ffi::mc_lastfm_complete_link_async(self.as_raw(), token.as_ptr(), Some(text_done), data, id)
         })
     }
     /// Read the linked account. An unlinked account returns NotFound.

@@ -39,7 +39,7 @@ public sealed unsafe class Player : IDisposable
         var view = Context.AllocateUtf8(uri);
         try
         {
-            ThrowIfFailed(mc_player_play_uri(player, view));
+            ThrowIfFailed(mc_player_play_uri(player, view.Data));
         }
         finally
         {
@@ -139,7 +139,7 @@ internal static unsafe partial class Interop
     internal static extern Status mc_player_create(nint context, ref nint player);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_player_play_uri(nint player, StringView uri);
+    internal static extern Status mc_player_play_uri(nint player, nint uri);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_player_pause(nint player);

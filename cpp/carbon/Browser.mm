@@ -56,7 +56,7 @@ std::filesystem::path runtimePath() {
         categoryStates[2].field = MC_TRACK_FIELD_ALBUM;
         mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
         auto path = runtimePath().string();
-        options.plugin_directory = {path.data(), path.size()};
+        options.plugin_directory = path.c_str();
         options.flags = MC_CONTEXT_START_LOCAL | MC_CONTEXT_ENABLE_LOGGING;
         options.log_user_data = (__bridge void *)self;
         options.log = [](void *p, mc_log_level level, mc_string_view tag, mc_string_view message) {

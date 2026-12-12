@@ -32,7 +32,7 @@ public sealed unsafe partial class Context
         try
         {
             text = AllocateUtf8(message);
-            ThrowIfFailed(mc_log_write(level, category, text));
+            ThrowIfFailed(mc_log_write(level, category.Data, text.Data));
         }
         finally
         {
@@ -74,5 +74,5 @@ public sealed unsafe partial class Context
 internal static unsafe partial class Interop
 {
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_log_write(LogLevel level, StringView tag, StringView message);
+    internal static extern Status mc_log_write(LogLevel level, nint tag, nint message);
 }

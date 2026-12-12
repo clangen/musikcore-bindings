@@ -72,7 +72,7 @@ public sealed unsafe partial class Context
         var view = AllocateUtf8(path);
         try
         {
-            ThrowIfFailed(add ? mc_indexer_add_path(context, view) : mc_indexer_remove_path(context, view));
+            ThrowIfFailed(add ? mc_indexer_add_path(context, view.Data) : mc_indexer_remove_path(context, view.Data));
         }
         finally
         {
@@ -81,7 +81,7 @@ public sealed unsafe partial class Context
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void CopyFolders(nint data, StringView* paths, nuint count)
+    private static void CopyFolders(nint data, nint* paths, nuint count)
     {
         var result = (FolderSnapshot)GCHandle.FromIntPtr(data).Target!;
         try
@@ -89,7 +89,7 @@ public sealed unsafe partial class Context
             var copied = new string[checked((int)count)];
             for (int i = 0; i < copied.Length; i++)
             {
-                copied[i] = paths[i].Decode() ?? string.Empty;
+                copied[i] = Marshal.PtrToStringUTF8(paths[i]) ?? string.Empty;
             }
 
             result.Paths = Array.AsReadOnly(copied);

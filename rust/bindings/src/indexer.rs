@@ -1,7 +1,7 @@
 use crate::context::{State, live};
 use crate::{
     Context, Error, ErrorKind, Result,
-    error::{check, owned, text},
+    error::check,
     ffi,
     library::slice,
 };
@@ -74,9 +74,9 @@ unsafe extern "C" fn event(data: *mut c_void, kind: u32, updates: i32) {
     unsafe { &*data.cast::<RefCell<Vec<IndexerEvent>>>() }.borrow_mut().push(value);
 }
 
-unsafe extern "C" fn paths(data: *mut c_void, values: *const ffi::mc_string_view, count: usize) {
+unsafe extern "C" fn paths(data: *mut c_void, values: *const *const std::ffi::c_char, count: usize) {
     let result = unsafe { slice(values, count) }
-        .and_then(|values| values.iter().map(|value| unsafe { owned(*value) }).collect());
+        .and_then(|values| values.iter().map(|value| unsafe { crate::error::copy_c_string(*value) }).collect());
     unsafe {
         *data.cast::<Result<Vec<String>>>() = result;
     }
@@ -152,16 +152,16 @@ impl Indexer {
     }
     /// Add a local directory to the configured scan paths.
     pub fn add_path(&mut self, path: &str) -> Result<()> {
-        let path = text(path)?;
+        let path = crate::error::c_string(path)?;
         check("add index path", unsafe {
-            ffi::mc_indexer_add_path(live(&self.context)?.handle.get(), path)
+            ffi::mc_indexer_add_path(live(&self.context)?.handle.get(), path.as_ptr())
         })
     }
     /// Remove a configured directory. This does not interrupt an active scan.
     pub fn remove_path(&mut self, path: &str) -> Result<()> {
-        let path = text(path)?;
+        let path = crate::error::c_string(path)?;
         check("remove index path", unsafe {
-            ffi::mc_indexer_remove_path(live(&self.context)?.handle.get(), path)
+            ffi::mc_indexer_remove_path(live(&self.context)?.handle.get(), path.as_ptr())
         })
     }
     /// Queue a scan without waiting for it to complete.

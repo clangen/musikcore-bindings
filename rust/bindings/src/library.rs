@@ -609,7 +609,7 @@ unsafe extern "C" fn sources_done(
 
 unsafe extern "C" fn fields_done(
     code: i32,
-    entries: *const ffi::mc_string_view,
+    entries: *const *const std::ffi::c_char,
     count: usize,
     error: *const ffi::mc_error,
     data: *mut c_void,
@@ -617,7 +617,7 @@ unsafe extern "C" fn fields_done(
     unsafe {
         Pending::<Vec<String>>::finish(data, || {
             status(code, error, "list fields", || {
-                slice(entries, count)?.iter().map(|e| owned(*e)).collect()
+                slice(entries, count)?.iter().map(|e| crate::error::copy_c_string(*e)).collect()
             })
         });
     }
@@ -887,10 +887,11 @@ impl Library {
             Error::binding(ErrorKind::InvalidUtf8, "open library", "path must be UTF-8")
         })?;
 
+        let path = crate::error::c_string(path)?;
         let options = ffi::mc_library_options {
             struct_size: size_of::<ffi::mc_library_options>() as u32,
             kind: ffi::MC_LIBRARY_LOCAL,
-            locator: text(path)?,
+            locator: path.as_ptr(),
         };
         let mut raw = ptr::null_mut();
         check("open library", unsafe { ffi::mc_library_create(&options, &mut raw) })?;
@@ -995,12 +996,12 @@ impl Library {
         sort: Sort,
         done: impl FnOnce(Result<TrackList>) + 'static,
     ) -> Result<Request> {
-        let field = text(field.as_str())?;
+        let field = crate::error::c_string(field.as_str())?;
         self.submit_tracks(context, "category", done, |data, id| unsafe {
             ffi::mc_library_open_category_async(
                 context.as_raw(),
                 self.raw,
-                field,
+                field.as_ptr(),
                 category,
                 sort.raw(),
                 Some(result_done),
@@ -1017,12 +1018,12 @@ impl Library {
         directory: &str,
         done: impl FnOnce(Result<TrackList>) + 'static,
     ) -> Result<Request> {
-        let directory = text(directory)?;
+        let directory = crate::error::c_string(directory)?;
         self.submit_tracks(context, "directory", done, |data, id| unsafe {
             ffi::mc_library_open_directory_async(
                 context.as_raw(),
                 self.raw,
-                directory,
+                directory.as_ptr(),
                 Some(result_done),
                 data,
                 id,
@@ -1111,12 +1112,12 @@ impl Library {
         filter: &str,
         done: impl FnOnce(Result<Vec<Album>>) + 'static,
     ) -> Result<Request> {
-        let filter = text(filter)?;
+        let filter = crate::error::c_string(filter)?;
         context.submit("albums", done, |data, id| unsafe {
             ffi::mc_library_list_albums_async(
                 context.as_raw(),
                 self.raw,
-                filter,
+                filter.as_ptr(),
                 Some(albums_done),
                 data,
                 id,
@@ -1284,14 +1285,14 @@ impl Library {
         tracks: &[TrackId],
         done: impl FnOnce(Result<i64>) + 'static,
     ) -> Result<Request> {
-        let name = text(name)?;
+        let name = crate::error::c_string(name)?;
         let tracks = self.raw_playlist_tracks(tracks)?;
         context.submit("save playlist", done, |data, id| unsafe {
             ffi::mc_library_save_playlist_async(
                 context.as_raw(),
                 self.raw,
                 playlist,
-                name,
+                name.as_ptr(),
                 tracks.as_ptr(),
                 tracks.len(),
                 Some(write_done),
@@ -1310,7 +1311,7 @@ impl Library {
         done: impl FnOnce(Result<()>) + 'static,
     ) -> Result<Request> {
         let playlist = playlist.in_scope(&self.scope)?;
-        let name = text(name)?;
+        let name = crate::error::c_string(name)?;
         context.submit(
             "rename playlist",
             move |result: Result<i64>| done(result.map(|_| ())),
@@ -1319,7 +1320,7 @@ impl Library {
                     context.as_raw(),
                     self.raw,
                     playlist,
-                    name,
+                    name.as_ptr(),
                     Some(write_done),
                     data,
                     id,
@@ -1397,7 +1398,7 @@ impl Library {
                     context.as_raw(),
                     self.raw,
                     playlist,
-                    Default::default(),
+                    c"".as_ptr(),
                     tracks.raw,
                     Some(write_done),
                     data,

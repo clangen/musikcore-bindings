@@ -51,7 +51,7 @@ public sealed unsafe partial class Context
                 var drivers = new string[checked((int)native->DriverCount)];
                 for (int i = 0; i < drivers.Length; i++)
                 {
-                    drivers[i] = native->Drivers[i].Decode() ?? string.Empty;
+                    drivers[i] = Marshal.PtrToStringUTF8(native->Drivers[i]) ?? string.Empty;
                 }
 
                 var devices = new OutputDevice[checked((int)native->DeviceCount)];
@@ -60,7 +60,7 @@ public sealed unsafe partial class Context
                     devices[i] = CopyDevice(native->Devices[i]);
                 }
 
-                result = new OutputConfiguration(Array.AsReadOnly(drivers), native->SelectedDriver.Decode() ?? "",
+                result = new OutputConfiguration(Array.AsReadOnly(drivers), Marshal.PtrToStringUTF8(native->SelectedDriver) ?? "",
                     Array.AsReadOnly(devices), CopyDevice(native->SelectedDevice), native->Transport);
             }
             catch (Exception error)
@@ -83,7 +83,7 @@ public sealed unsafe partial class Context
         try
         {
             device = AllocateUtf8(deviceId);
-            ThrowIfFailed(mc_output_select_device(name, device));
+            ThrowIfFailed(mc_output_select_device(name.Data, device.Data));
         }
         finally
         {
@@ -132,7 +132,7 @@ public sealed unsafe partial class Context
     }
 
     private static OutputDevice CopyDevice(NativeDevice device) =>
-        new(device.Id.Decode() ?? string.Empty, device.Name.Decode() ?? string.Empty);
+        new(Marshal.PtrToStringUTF8(device.Id) ?? string.Empty, Marshal.PtrToStringUTF8(device.Name) ?? string.Empty);
 }
 
 internal static unsafe partial class Interop
@@ -140,16 +140,16 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeDevice
     {
-        internal StringView Id;
-        internal StringView Name;
+        internal nint Id;
+        internal nint Name;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeOutput
     {
-        internal StringView* Drivers;
+        internal nint* Drivers;
         internal nuint DriverCount;
-        internal StringView SelectedDriver;
+        internal nint SelectedDriver;
         internal NativeDevice* Devices;
         internal nuint DeviceCount;
         internal NativeDevice SelectedDevice;
@@ -184,7 +184,7 @@ internal static unsafe partial class Interop
     internal static extern Status mc_output_read_configuration(ReadOutput read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_output_select_device(StringView driver, StringView device);
+    internal static extern Status mc_output_select_device(nint driver, nint device);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_output_set_transport(OutputTransport transport);

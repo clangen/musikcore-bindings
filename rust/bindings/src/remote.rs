@@ -1,7 +1,7 @@
 use crate::{
     Context, Library, Request, Result,
     context::{Panics, Pending},
-    error::{check, text},
+    error::check,
     ffi,
     library::{handle, status},
 };
@@ -104,10 +104,12 @@ pub struct RemoteSession {
 impl RemoteSession {
     /// Create a connection without connecting yet or changing saved settings.
     pub fn new(options: RemoteOptions<'_>) -> Result<Self> {
+        let host = crate::error::c_string(options.host)?;
+        let password = crate::error::c_string(options.password)?;
         let options = ffi::mc_remote_options {
             struct_size: size_of::<ffi::mc_remote_options>() as u32,
-            host: text(options.host)?,
-            password: text(options.password)?,
+            host: host.as_ptr(),
+            password: password.as_ptr(),
             websocket_port: options.websocket_port,
             http_port: options.http_port,
             websocket_tls: options.websocket_tls,

@@ -530,8 +530,8 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
         }
         mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
         std::string address = host.stringValue.UTF8String, secret = password.stringValue.UTF8String;
-        options.host = {address.data(), address.size()};
-        options.password = {secret.data(), secret.size()};
+        options.host = address.c_str();
+        options.password = secret.c_str();
         options.websocket_port = ws.integerValue;
         options.http_port = http.integerValue;
         options.websocket_tls = options.http_tls = tls.state == NSControlStateValueOn;

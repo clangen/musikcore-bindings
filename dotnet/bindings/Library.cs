@@ -86,7 +86,7 @@ public sealed unsafe partial class Context
             {
                 Size = (uint)sizeof(NativeLibraryOptions),
                 Kind = LibraryKind.Local,
-                Locator = path
+                Locator = path.Data
             };
             ThrowIfFailed(mc_library_create(in options, ref value));
             return Library.Adopt(ref value);
@@ -123,7 +123,7 @@ public sealed unsafe partial class Context
             try
             {
                 result = new LibraryStatus(native->Kind, native->Connection, native->Error,
-                    native->Configured != 0, native->Endpoint.Decode() ?? "", native->ServerVersion.Decode() ?? "");
+                    native->Configured != 0, Marshal.PtrToStringUTF8(native->Endpoint) ?? "", Marshal.PtrToStringUTF8(native->ServerVersion) ?? "");
             }
             catch (Exception error)
             {
@@ -158,7 +158,7 @@ internal static unsafe partial class Interop
     {
         internal uint Size;
         internal LibraryKind Kind;
-        internal StringView Locator;
+        internal nint Locator;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -168,8 +168,8 @@ internal static unsafe partial class Interop
         internal LibraryConnection Connection;
         internal LibraryConnectionError Error;
         internal byte Configured;
-        internal StringView Endpoint;
-        internal StringView ServerVersion;
+        internal nint Endpoint;
+        internal nint ServerVersion;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

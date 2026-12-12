@@ -159,7 +159,7 @@ public sealed unsafe class SettingsStore : SafeHandle
             value = Context.EncodeSetting(fallback);
             SettingValue? result = null;
             ExceptionDispatchInfo? failure = null;
-            ThrowIfFailed(mc_settings_store_read(this, name, in value, (_, native) =>
+            ThrowIfFailed(mc_settings_store_read(this, name.Data, in value, (_, native) =>
             {
                 try
                 {
@@ -191,7 +191,7 @@ public sealed unsafe class SettingsStore : SafeHandle
             for (int i = 0; i < entries.Length; i++)
             {
                 ArgumentException.ThrowIfNullOrEmpty(entries[i].Key);
-                native[i].Key = Context.AllocateUtf8(entries[i].Key);
+                native[i].Key = Context.AllocateUtf8(entries[i].Key).Data;
                 native[i].Value = Context.EncodeSetting(entries[i].Value);
             }
 
@@ -205,7 +205,7 @@ public sealed unsafe class SettingsStore : SafeHandle
             foreach (var entry in native)
             {
                 Context.FreeSetting(entry.Value);
-                Marshal.FreeCoTaskMem(entry.Key.Data);
+                Marshal.FreeCoTaskMem(entry.Key);
             }
         }
     }
@@ -225,7 +225,7 @@ public sealed unsafe class SettingsStore : SafeHandle
         {
             try
             {
-                result.Add(value.Decode() ?? string.Empty);
+                result.Add(Marshal.PtrToStringUTF8(value) ?? string.Empty);
             }
             catch (Exception error)
             {
@@ -258,7 +258,7 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeSettingEntry
     {
-        internal StringView Key;
+        internal nint Key;
         internal NativeSetting Value;
     }
 
@@ -266,7 +266,7 @@ internal static unsafe partial class Interop
     internal delegate void ReadSetting(nint data, NativeSetting* setting);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void ReadText(nint data, StringView text);
+    internal delegate void ReadText(nint data, nint text);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_settings_open(SettingScope scope, out nint store);
@@ -278,7 +278,7 @@ internal static unsafe partial class Interop
     internal static extern void mc_settings_close(ref nint store);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_settings_store_read(SettingsStore store, StringView key,
+    internal static extern Status mc_settings_store_read(SettingsStore store, nint key,
         in NativeSetting fallback, ReadSetting read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]

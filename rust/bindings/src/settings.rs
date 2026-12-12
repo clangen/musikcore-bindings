@@ -157,10 +157,10 @@ unsafe extern "C" fn read(data: *mut c_void, value: *const ffi::mc_setting_value
     }
 }
 
-unsafe extern "C" fn key(data: *mut c_void, value: ffi::mc_string_view) {
+unsafe extern "C" fn key(data: *mut c_void, value: *const std::ffi::c_char) {
     let out = unsafe { &mut *data.cast::<Result<Vec<String>>>() };
     if let Ok(keys) = out {
-        match unsafe { owned(value) } {
+        match unsafe { crate::error::copy_c_string(value) } {
             Ok(key) => keys.push(key),
             Err(error) => *out = Err(error),
         }
@@ -220,7 +220,7 @@ impl Settings<'_> {
     pub fn read_custom(&self, key: &str, fallback: SettingValue) -> Result<SettingValue> {
         self.context.ensure_running()?;
 
-        let key = text(key)?;
+        let key = crate::error::c_string(key)?;
 
         let fallback = fallback.raw()?;
 
@@ -232,7 +232,7 @@ impl Settings<'_> {
         check("read setting", unsafe {
             ffi::mc_settings_store_read(
                 self.store,
-                key,
+                key.as_ptr(),
                 &fallback,
                 Some(read),
                 ptr::from_mut(&mut out).cast(),
@@ -245,15 +245,10 @@ impl Settings<'_> {
     pub fn write_custom(&mut self, entries: &[(&str, SettingValue)]) -> Result<()> {
         self.context.ensure_running()?;
 
-        let entries: Vec<_> = entries
-            .iter()
-            .map(|(key, value)| {
-                Ok(ffi::mc_setting_entry {
-                    key: text(key)?,
-                    value: value.raw()?,
-                })
-            })
-            .collect::<Result<_>>()?;
+        let keys = entries.iter().map(|(key, _)| crate::error::c_string(key)).collect::<Result<Vec<_>>>()?;
+        let entries = entries.iter().zip(&keys).map(|((_, value), key)| {
+            Ok(ffi::mc_setting_entry { key: key.as_ptr(), value: value.raw()? })
+        }).collect::<Result<Vec<_>>>()?;
         check("write settings", unsafe {
             ffi::mc_settings_store_write(self.store, entries.as_ptr(), entries.len())
         })

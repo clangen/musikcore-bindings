@@ -74,9 +74,9 @@ public sealed unsafe partial class Context
     {
         var context = DangerousGetHandle();
         using var borrowed = new LibraryBorrow(library);
-        return SubmitRows<StringView, TrackField>(cancellationToken, (nint callback, nint data, out ulong id) =>
+        return SubmitRows<nint, TrackField>(cancellationToken, (nint callback, nint data, out ulong id) =>
             mc_library_list_category_fields_async(context, borrowed.Handle, callback, data, out id),
-            view => new TrackField(view.Decode() ?? throw new InvalidOperationException("musikcore returned an unnamed category field.")));
+            view => new TrackField(Marshal.PtrToStringUTF8(view) ?? throw new InvalidOperationException("musikcore returned an unnamed category field.")));
     }
 
     /// <summary>Looks up category names and returns their total and optional anchor position.</summary>
@@ -179,7 +179,7 @@ public sealed unsafe partial class Context
         try
         {
             return SubmitRows<NativeAlbum, Album>(cancellationToken, (nint callback, nint data, out ulong id) =>
-                mc_library_list_albums_async(context, borrowed.Handle, query, callback, data, out id),
+                mc_library_list_albums_async(context, borrowed.Handle, query.Data, callback, data, out id),
                 album => new Album(album.Id, album.Title.Decode() ?? "", album.Artist.Decode() ?? "", album.ThumbnailId));
         }
         finally
@@ -295,7 +295,7 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_list_albums_async(
-        nint context, nint library, StringView filter, nint callback, nint data, out ulong request);
+        nint context, nint library, nint filter, nint callback, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_read_thumbnail_async(

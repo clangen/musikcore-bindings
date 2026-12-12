@@ -1,6 +1,6 @@
 use crate::{
     Context, Error, ErrorKind, Result,
-    error::{check, owned, text},
+    error::check,
     ffi,
     library::slice,
 };
@@ -52,8 +52,8 @@ pub struct OutputConfiguration {
 
 unsafe fn device(value: &ffi::mc_output_device) -> Result<OutputDevice> {
     Ok(OutputDevice {
-        id: unsafe { owned(value.id)? },
-        name: unsafe { owned(value.name)? },
+        id: unsafe { crate::error::copy_c_string(value.id)? },
+        name: unsafe { crate::error::copy_c_string(value.name)? },
     })
 }
 
@@ -64,9 +64,9 @@ unsafe extern "C" fn configuration(data: *mut c_void, value: *const ffi::mc_outp
         Ok(OutputConfiguration {
             drivers: slice(value.drivers, value.driver_count)?
                 .iter()
-                .map(|s| owned(*s))
+                .map(|s| crate::error::copy_c_string(*s))
                 .collect::<Result<_>>()?,
-            selected_driver: owned(value.selected_driver)?,
+            selected_driver: crate::error::copy_c_string(value.selected_driver)?,
             devices: slice(value.devices, value.device_count)?
                 .iter()
                 .map(|d| device(d))
@@ -124,8 +124,8 @@ impl Output<'_> {
     pub fn select_driver(&mut self, driver: &str) -> Result<()> {
         self.context.ensure_running()?;
 
-        let driver = text(driver)?;
-        check("select output driver", unsafe { ffi::mc_output_select_driver(driver) })
+        let driver = crate::error::c_string(driver)?;
+        check("select output driver", unsafe { ffi::mc_output_select_driver(driver.as_ptr()) })
     }
     /// Select a device on the given driver and request a reload of local playback.
     /// If the active driver changed since it was read, returns NotFound.
@@ -144,9 +144,9 @@ impl Output<'_> {
             }
             OutputDeviceSelection::Device(id) => id,
         };
-        let driver = text(driver)?;
-        let id = text(id)?;
-        check("select output device", unsafe { ffi::mc_output_select_device(driver, id) })?;
+        let driver = crate::error::c_string(driver)?;
+        let id = crate::error::c_string(id)?;
+        check("select output device", unsafe { ffi::mc_output_select_device(driver.as_ptr(), id.as_ptr()) })?;
         self.reload()
     }
     /// Configure the next output reload. Unsupported combinations are rejected.

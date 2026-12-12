@@ -47,7 +47,7 @@ public sealed unsafe partial class Context
                 var address = (nint)ids;
                 return SubmitPlaylistWrite(cancellationToken, library,
                     (nint context, nint catalog, nint callback, nint data, out ulong id) =>
-                        mc_library_save_playlist_async(context, catalog, playlistId, title, address, count, callback, data, out id));
+                        mc_library_save_playlist_async(context, catalog, playlistId, title.Data, address, count, callback, data, out id));
             }
         }
         finally
@@ -66,7 +66,7 @@ public sealed unsafe partial class Context
         {
             return SubmitPlaylistWrite(cancellationToken, library,
                 (nint context, nint catalog, nint callback, nint data, out ulong id) =>
-                    mc_library_rename_playlist_async(context, catalog, playlistId, title, callback, data, out id));
+                    mc_library_rename_playlist_async(context, catalog, playlistId, title.Data, callback, data, out id));
         }
         finally
         {
@@ -153,12 +153,12 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_save_playlist_async(
-        nint context, nint library, long playlistId, StringView name, nint ids, nuint count,
+        nint context, nint library, long playlistId, nint name, nint ids, nuint count,
         nint callback, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_rename_playlist_async(
-        nint context, nint library, long playlistId, StringView name, nint callback, nint data, out ulong request);
+        nint context, nint library, long playlistId, nint name, nint callback, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_delete_playlist_async(
@@ -170,7 +170,7 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_save_playlist_from_tracks_async(
-        nint context, nint library, long playlistId, StringView name, TrackList tracks, nint callback, nint data, out ulong request);
+        nint context, nint library, long playlistId, nint name, TrackList tracks, nint callback, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_append_tracks_to_playlist_async(

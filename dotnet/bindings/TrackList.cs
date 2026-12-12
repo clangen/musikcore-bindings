@@ -142,7 +142,7 @@ public sealed unsafe partial class Context
         try
         {
             return Submit<TrackList>(cancellationToken, (nint callback, nint data, out ulong id) =>
-                mc_library_open_category_async(context, borrowed.Handle, view, categoryId, sort, callback, data, out id),
+                mc_library_open_category_async(context, borrowed.Handle, view.Data, categoryId, sort, callback, data, out id),
                 TrackList.DangerousAdopt, mc_track_list_destroy);
         }
         finally
@@ -171,7 +171,7 @@ public sealed unsafe partial class Context
         try
         {
             return Submit<TrackList>(cancellationToken, (nint callback, nint data, out ulong id) =>
-                mc_library_open_directory_async(context, borrowed.Handle, view, callback, data, out id),
+                mc_library_open_directory_async(context, borrowed.Handle, view.Data, callback, data, out id),
                 TrackList.DangerousAdopt, mc_track_list_destroy);
         }
         finally

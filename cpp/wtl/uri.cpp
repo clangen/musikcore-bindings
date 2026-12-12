@@ -21,7 +21,7 @@ namespace {
             auto plugins = (std::filesystem::path(dll).parent_path() / L"plugins").u8string();
             mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
             options.services = MC_SERVICE_PLUGINS;
-            options.plugin_directory = { plugins.data(), plugins.size() };
+            options.plugin_directory = plugins.c_str();
             options.wakeup = [](void* user) {
                 PostMessage((HWND) user, WM_APP + 1, 0, 0);
             };

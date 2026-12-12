@@ -21,7 +21,7 @@ internal static unsafe partial class Interop
     {
         internal uint Size;
         internal uint AbiVersion;
-        internal StringView PluginDirectory;
+        internal nint PluginDirectory;
         internal uint Flags;
         internal delegate* unmanaged[Cdecl]<nint, void> Wake;
         internal nint WakeData;
@@ -139,7 +139,7 @@ internal static unsafe partial class Interop
     }
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_output_select_driver(StringView driver);
+    internal static extern Status mc_output_select_driver(nint driver);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_request_cancel(nint context, ulong request);
@@ -177,7 +177,7 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_open_category_async(
-        nint context, nint library, StringView field, long id, TrackSort order,
+        nint context, nint library, nint field, long id, TrackSort order,
         nint completion, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -186,7 +186,7 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_open_directory_async(
-        nint context, nint library, StringView directory, nint completion, nint data, out ulong request);
+        nint context, nint library, nint directory, nint completion, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_track_list_read_async(
@@ -233,13 +233,13 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_indexer_read_paths(
-        nint context, delegate* unmanaged[Cdecl]<nint, StringView*, nuint, void> read, nint data);
+        nint context, delegate* unmanaged[Cdecl]<nint, nint*, nuint, void> read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_indexer_add_path(nint context, StringView path);
+    internal static extern Status mc_indexer_add_path(nint context, nint path);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_indexer_remove_path(nint context, StringView path);
+    internal static extern Status mc_indexer_remove_path(nint context, nint path);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_indexer_schedule(nint context, ScanMode scan);

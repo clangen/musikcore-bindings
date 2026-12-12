@@ -1,6 +1,6 @@
 use crate::{
     Error, ErrorKind, Result,
-    error::{check, text},
+    error::check,
     ffi,
 };
 use std::{
@@ -277,11 +277,12 @@ impl<'a> ContextBuilder<'a> {
                 )
             })
         };
+        let plugins = crate::error::c_string(plugins.unwrap_or_default())?;
         let options = ffi::mc_context_options {
             struct_size: size_of::<ffi::mc_context_options>() as u32,
             services: self.services.0,
             requested_abi_version: crate::ABI_VERSION,
-            plugin_directory: text(plugins.unwrap_or_default())?,
+            plugin_directory: plugins.as_ptr(),
             flags,
             track_query_default_limit: option(self.limits.default_rows)?,
             track_query_max_limit: option(self.limits.max_rows)?,

@@ -99,7 +99,7 @@ public sealed unsafe partial class Context
         var view = AllocateUtf8(name);
         try
         {
-            ThrowIfFailed(mc_output_select_driver(view));
+            ThrowIfFailed(mc_output_select_driver(view.Data));
         }
         finally
         {

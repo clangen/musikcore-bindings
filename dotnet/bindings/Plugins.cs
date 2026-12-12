@@ -24,8 +24,8 @@ public sealed unsafe partial class Context
         {
             try
             {
-                plugins.Add(new PluginInfo(native->Id.Decode() ?? "", native->Name.Decode() ?? "",
-                    native->Version.Decode() ?? "", native->Filename.Decode() ?? "", native->Enabled != 0));
+                plugins.Add(new PluginInfo(Marshal.PtrToStringUTF8(native->Id) ?? "", Marshal.PtrToStringUTF8(native->Name) ?? "",
+                    Marshal.PtrToStringUTF8(native->Version) ?? "", Marshal.PtrToStringUTF8(native->Filename) ?? "", native->Enabled != 0));
             }
             catch (Exception error)
             {
@@ -44,7 +44,7 @@ public sealed unsafe partial class Context
         var name = AllocateUtf8(filename);
         try
         {
-            ThrowIfFailed(mc_plugin_set_enabled(name, enabled ? (byte)1 : (byte)0));
+            ThrowIfFailed(mc_plugin_set_enabled(name.Data, enabled ? (byte)1 : (byte)0));
         }
         finally
         {
@@ -62,7 +62,7 @@ public sealed unsafe partial class Context
         {
             var settings = new List<PluginSetting>();
             ExceptionDispatchInfo? failure = null;
-            ThrowIfFailed(mc_plugin_read_settings(id, (_, native) =>
+            ThrowIfFailed(mc_plugin_read_settings(id.Data, (_, native) =>
             {
                 try
                 {
@@ -72,7 +72,7 @@ public sealed unsafe partial class Context
                         choices[i] = native->Choices[i].Decode() ?? "";
                     }
 
-                    settings.Add(new PluginSetting(native->Key.Decode() ?? "", DecodeSetting(native->Value),
+                    settings.Add(new PluginSetting(Marshal.PtrToStringUTF8(native->Key) ?? "", DecodeSetting(native->Value),
                         native->Minimum, native->Maximum, native->Precision, Array.AsReadOnly(choices),
                         native->AllowEmpty != 0));
                 }
@@ -103,13 +103,13 @@ public sealed unsafe partial class Context
             int i = 0;
             foreach (var (key, value) in settings)
             {
-                entries[i].Key = AllocateUtf8(key);
+                entries[i].Key = AllocateUtf8(key).Data;
                 entries[i].Value = EncodeSetting(value);
                 ++i;
             }
             fixed (NativeSettingEntry* data = entries)
             {
-                ThrowIfFailed(mc_plugin_write_settings(id, data, (nuint)entries.Length));
+                ThrowIfFailed(mc_plugin_write_settings(id.Data, data, (nuint)entries.Length));
             }
         }
         finally
@@ -117,7 +117,7 @@ public sealed unsafe partial class Context
             foreach (var entry in entries)
             {
                 FreeSetting(entry.Value);
-                Marshal.FreeCoTaskMem(entry.Key.Data);
+                Marshal.FreeCoTaskMem(entry.Key);
             }
             Marshal.FreeCoTaskMem(id.Data);
         }
@@ -129,7 +129,7 @@ public sealed unsafe partial class Context
         _ = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(pluginId);
         var id = AllocateUtf8(pluginId);
-        try { ThrowIfFailed(mc_plugin_apply_settings(id)); }
+        try { ThrowIfFailed(mc_plugin_apply_settings(id.Data)); }
         finally { Marshal.FreeCoTaskMem(id.Data); }
     }
 
@@ -143,14 +143,14 @@ public sealed unsafe partial class Context
         NativeSettingEntry entry = default;
         try
         {
-            entry.Key = AllocateUtf8(key);
+            entry.Key = AllocateUtf8(key).Data;
             entry.Value = EncodeSetting(value);
-            ThrowIfFailed(mc_plugin_write_setting(id, in entry));
+            ThrowIfFailed(mc_plugin_write_setting(id.Data, in entry));
         }
         finally
         {
             FreeSetting(entry.Value);
-            Marshal.FreeCoTaskMem(entry.Key.Data);
+            Marshal.FreeCoTaskMem(entry.Key);
             Marshal.FreeCoTaskMem(id.Data);
         }
     }
@@ -161,17 +161,17 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativePluginInfo
     {
-        internal StringView Id;
-        internal StringView Name;
-        internal StringView Version;
-        internal StringView Filename;
+        internal nint Id;
+        internal nint Name;
+        internal nint Version;
+        internal nint Filename;
         internal byte Enabled;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativePluginSetting
     {
-        internal StringView Key;
+        internal nint Key;
         internal NativeSetting Value;
         internal double Minimum;
         internal double Maximum;
@@ -191,17 +191,17 @@ internal static unsafe partial class Interop
     internal static extern Status mc_plugins_list(ReadPlugin read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_set_enabled(StringView filename, byte enabled);
+    internal static extern Status mc_plugin_set_enabled(nint filename, byte enabled);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_read_settings(StringView id, ReadPluginSetting read, nint data);
+    internal static extern Status mc_plugin_read_settings(nint id, ReadPluginSetting read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_write_setting(StringView id, in NativeSettingEntry entry);
+    internal static extern Status mc_plugin_write_setting(nint id, in NativeSettingEntry entry);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_write_settings(StringView id, NativeSettingEntry* entries, nuint count);
+    internal static extern Status mc_plugin_write_settings(nint id, NativeSettingEntry* entries, nuint count);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_apply_settings(StringView id);
+    internal static extern Status mc_plugin_apply_settings(nint id);
 }

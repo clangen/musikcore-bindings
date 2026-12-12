@@ -140,8 +140,11 @@ public sealed unsafe partial class Context
         }
     }
 
-    internal static StringView AllocateUtf8(string value) =>
-        new(Marshal.StringToCoTaskMemUTF8(value), (nuint)System.Text.Encoding.UTF8.GetByteCount(value));
+    internal static StringView AllocateUtf8(string value)
+    {
+        if (value.Contains('\0')) throw new ArgumentException("Text contains an embedded NUL.", nameof(value));
+        return new(Marshal.StringToCoTaskMemUTF8(value), (nuint)System.Text.Encoding.UTF8.GetByteCount(value));
+    }
 
     private delegate Status PageSubmission(nint fields, nuint count, nint callback, nint data, out ulong id);
 

@@ -125,8 +125,8 @@ public sealed unsafe partial class Context
             var native = new NativeRemoteOptions
             {
                 Size = (uint)sizeof(NativeRemoteOptions),
-                Host = host,
-                Password = password,
+                Host = host.Data,
+                Password = password.Data,
                 WebSocketPort = options.WebSocketPort,
                 AudioPort = options.AudioPort,
                 WebSocketTls = options.UseWebSocketTls ? (byte)1 : (byte)0,
@@ -189,8 +189,8 @@ internal static unsafe partial class Interop
     internal struct NativeRemoteOptions
     {
         internal uint Size;
-        internal StringView Host;
-        internal StringView Password;
+        internal nint Host;
+        internal nint Password;
         internal ushort WebSocketPort;
         internal ushort AudioPort;
         internal byte WebSocketTls;

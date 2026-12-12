@@ -1,6 +1,6 @@
 use crate::{
     Context, Result,
-    error::{check, owned},
+    error::{check, copy_c_string},
     ffi,
 };
 use std::{ffi::c_void, ptr};
@@ -97,8 +97,8 @@ unsafe extern "C" fn read(data: *mut c_void, value: *const ffi::mc_library_statu
                 v => LibraryConnectionError::Unknown(v),
             },
             configured: value.configured,
-            endpoint: owned(value.endpoint)?,
-            server_version: owned(value.server_version)?,
+            endpoint: copy_c_string(value.endpoint)?,
+            server_version: copy_c_string(value.server_version)?,
         })
     })();
     unsafe {

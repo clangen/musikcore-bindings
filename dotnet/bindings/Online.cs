@@ -29,7 +29,7 @@ public sealed unsafe partial class Context
         {
             titleText = AllocateUtf8(title);
             return SubmitOnlineText(cancellationToken, (nint callback, nint data, out ulong id) =>
-                mc_lyrics_find_async(context, artistText, titleText, callback, data, out id));
+                mc_lyrics_find_async(context, artistText.Data, titleText.Data, callback, data, out id));
         }
         finally
         {
@@ -61,7 +61,7 @@ public sealed unsafe partial class Context
         try
         {
             return SubmitOnlineText(cancellationToken, (nint callback, nint data, out ulong id) =>
-                mc_lastfm_complete_link_async(context, view, callback, data, out id));
+                mc_lastfm_complete_link_async(context, view.Data, callback, data, out id));
         }
         finally
         {
@@ -132,7 +132,7 @@ internal static unsafe partial class Interop
     internal delegate void OnlineText(Status status, StringView text, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_lyrics_find_async(nint context, StringView artist, StringView title,
+    internal static extern Status mc_lyrics_find_async(nint context, nint artist, nint title,
         nint callback, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -141,7 +141,7 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_lastfm_complete_link_async(
-        nint context, StringView token, nint callback, nint data, out ulong request);
+        nint context, nint token, nint callback, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_lastfm_read_account(OnlineText callback, nint data);

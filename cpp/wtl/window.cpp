@@ -365,7 +365,7 @@ public:
                 throw std::runtime_error("Unable to locate musikcore.dll");
             }
             auto pluginPath = (std::filesystem::path(dllPath).parent_path() / L"plugins").u8string();
-            options.plugin_directory = { pluginPath.data(), pluginPath.size() };
+            options.plugin_directory = pluginPath.c_str();
             options.wakeup = [](void* user) {
                 ::PostMessage(static_cast<MainWindow*>(user)->m_hWnd, Wake, 0, 0);
             };
@@ -1969,8 +1969,8 @@ public:
         try {
             auto host = Utf8(endpoint.host), password = Utf8(endpoint.password);
             mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
-            options.host = { host.data(), host.size() };
-            options.password = { password.data(), password.size() };
+            options.host = host.c_str();
+            options.password = password.c_str();
             options.websocket_port = (uint16_t) endpoint.metadata;
             options.http_port = (uint16_t) endpoint.audio;
             options.websocket_tls = options.http_tls = endpoint.tls;

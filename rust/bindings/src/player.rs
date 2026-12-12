@@ -1,6 +1,6 @@
 use crate::{
     Context, Result,
-    error::{check, text},
+    error::check,
     ffi,
 };
 use std::{cell::Cell, ffi::c_void, marker::PhantomData, ptr, rc::Rc};
@@ -115,8 +115,8 @@ impl Player {
     pub fn play(&mut self, uri: &str) -> Result<()> {
         self.ensure_open()?;
 
-        let uri = text(uri)?;
-        check("play URI", unsafe { ffi::mc_player_play_uri(self.raw, uri) })?;
+        let uri = crate::error::c_string(uri)?;
+        check("play URI", unsafe { ffi::mc_player_play_uri(self.raw, uri.as_ptr()) })?;
         self.notification.take();
         Ok(())
     }

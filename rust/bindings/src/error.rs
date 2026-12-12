@@ -135,6 +135,12 @@ pub(crate) fn check(operation: &'static str, code: i32) -> Result<()> {
     }
 }
 
+pub(crate) fn c_string(value: &str) -> Result<std::ffi::CString> {
+    std::ffi::CString::new(value).map_err(|_| {
+        Error::binding(ErrorKind::InvalidArgument, "encode text", "text contains an embedded NUL")
+    })
+}
+
 pub(crate) fn text(value: &str) -> Result<ffi::mc_string_view> {
     if value.contains('\0') {
         return Err(Error::binding(
@@ -155,6 +161,15 @@ pub(crate) unsafe fn string<'a>(view: ffi::mc_string_view) -> Result<Option<&'a 
     std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data.cast(), view.length) })
         .map(Some)
         .map_err(|e| Error::binding(ErrorKind::InvalidUtf8, "read text", e.to_string()))
+}
+
+pub(crate) unsafe fn copy_c_string(value: *const std::ffi::c_char) -> Result<String> {
+    if value.is_null() {
+        return Err(Error::binding(ErrorKind::InvalidResponse, "read text", "missing string"));
+    }
+    unsafe { std::ffi::CStr::from_ptr(value) }.to_str()
+        .map(str::to_owned)
+        .map_err(|error| Error::binding(ErrorKind::InvalidUtf8, "read text", error.to_string()))
 }
 
 pub(crate) unsafe fn owned(view: ffi::mc_string_view) -> Result<String> {

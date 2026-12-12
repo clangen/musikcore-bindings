@@ -1,6 +1,6 @@
 use crate::{
     Context, Result,
-    error::{check, owned, text},
+    error::{check, owned},
     ffi,
 };
 use std::{cell::RefCell, ffi::c_void};
@@ -71,10 +71,10 @@ impl Context {
     pub fn log(&self, level: LogLevel, tag: &str, message: &str) -> Result<()> {
         self.ensure_running()?;
 
-        let tag = text(tag)?;
+        let tag = crate::error::c_string(tag)?;
 
-        let message = text(message)?;
-        check("write log", unsafe { ffi::mc_log_write(level.raw(), tag, message) })
+        let message = crate::error::c_string(message)?;
+        check("write log", unsafe { ffi::mc_log_write(level.raw(), tag.as_ptr(), message.as_ptr()) })
     }
     /// Take diagnostics delivered during dispatch. This is empty if logging
     /// was not enabled when the Context was created.

@@ -129,6 +129,7 @@ impl SessionGuard {
             }
         }
         fn flag(key: &str, default: bool) -> Result<bool> {
+            let key_text = std::ffi::CString::new(key).map_err(failure)?;
             let mut result = default;
             let fallback = mc_setting_value {
                 type_: MC_SETTING_BOOLEAN,
@@ -139,7 +140,7 @@ impl SessionGuard {
             let code = unsafe {
                 mc_settings_read(
                     MC_SETTINGS_APPLICATION,
-                    view(key),
+                    key_text.as_ptr(),
                     &fallback,
                     Some(read),
                     std::ptr::from_mut(&mut result).cast(),
@@ -161,17 +162,11 @@ impl SessionGuard {
     }
 }
 
-fn view(text: &str) -> musikcore::ffi::mc_string_view {
-    musikcore::ffi::mc_string_view {
-        data: text.as_ptr().cast(),
-        length: text.len(),
-    }
-}
-
 fn set_session(enabled: bool) -> Result<()> {
     use musikcore::ffi::*;
+    let key = std::ffi::CString::new(keys::SAVE_SESSION_ON_EXIT.as_str()).map_err(failure)?;
     let entry = mc_setting_entry {
-        key: view(keys::SAVE_SESSION_ON_EXIT.as_str()),
+        key: key.as_ptr(),
         value: mc_setting_value {
             type_: MC_SETTING_BOOLEAN,
             data: mc_setting_data {
