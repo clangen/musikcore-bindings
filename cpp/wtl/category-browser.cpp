@@ -116,7 +116,7 @@ void CategoryBrowser::ResolveFilter(CategoryField field, std::function<void()> c
         query.offset = offset;
         query.limit = 512;
         try {
-            api::GetRelatedCategories(*context, *catalog, query,
+            library->GetRelatedCategories(*context, query,
                 [this, field, version, keys, complete, next, offset](mc_result result, api::CategoryPage page,
                     std::string_view) {
                     if (version != State(field).filterGeneration) {
@@ -235,14 +235,14 @@ bool CategoryBrowser::Select(CategoryField field, int row) {
     return true;
 }
 
-void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& library, std::string_view filter,
+void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& selectedLibrary, std::string_view filter,
     std::function<void(mc_result)> reportValue, std::function<void()> retryValue,
     std::function<void(CategoryField)> selectionReadyValue, bool selectionUpdate, bool retrying,
     const std::array<std::string, 3>& revealNames) {
     const bool sameScope =
-        context == &contextValue && catalog == &library && lastRefreshGeneration == categoryGeneration;
+        context == &contextValue && library == &selectedLibrary && lastRefreshGeneration == categoryGeneration;
     context = &contextValue;
-    catalog = &library;
+    library = &selectedLibrary;
     report = std::move(reportValue);
     scheduleRetry = std::move(retryValue);
     selectionReady = std::move(selectionReadyValue);
@@ -354,7 +354,7 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& li
         query.anchorKey = selected;
         query.limit = PageSize;
         try {
-            api::GetRelatedCategories(*context, *catalog, query,
+            library->GetRelatedCategories(*context, query,
                 [this, version, field, selected, clearedField, restoreMultiple, previousTotal,
                     previousSelectedRows = std::move(previousSelectedRows), oldSelection = std::move(oldSelection)](
                     mc_result result, api::CategoryPage page, std::string_view) mutable {
@@ -476,7 +476,7 @@ void CategoryBrowser::ValidateSelectionPages(CategoryField field) {
 
 void CategoryBrowser::LoadPage(CategoryField field, size_t offset) {
     auto& state = State(field);
-    if (!context || !catalog || state.loading || offset >= state.total || state.pending.count(offset) ||
+    if (!context || !library || state.loading || offset >= state.total || state.pending.count(offset) ||
         state.failed.count(offset) || state.retryPending.count(offset) || state.entries.count(offset))
     {
         return;
@@ -492,7 +492,7 @@ void CategoryBrowser::LoadPage(CategoryField field, size_t offset) {
     const auto version = categoryGeneration;
     state.pending.insert(offset);
     try {
-        api::GetRelatedCategories(*context, *catalog, query,
+        library->GetRelatedCategories(*context, query,
             [this, version, field, offset](mc_result result, api::CategoryPage page, std::string_view) {
                 if (version != categoryGeneration) {
                     return;
@@ -504,13 +504,13 @@ void CategoryBrowser::LoadPage(CategoryField field, size_t offset) {
                     return;
                 }
                 if (page.total != current.total) {
-                    // A catalog mutation shifted page boundaries; restart all scoped pages.
+                    // A library mutation shifted page boundaries; restart all scoped pages.
                     auto search = current.search;
                     auto onError = report;
                     auto retry = scheduleRetry;
                     auto onSelectionReady = selectionReady;
                     Refresh(
-                        *context, *catalog, search, std::move(onError), std::move(retry), std::move(onSelectionReady));
+                        *context, *library, search, std::move(onError), std::move(retry), std::move(onSelectionReady));
                     return;
                 }
                 if (current.validationPages.count(offset)) {
@@ -627,7 +627,7 @@ void CategoryBrowser::RevealCategory(CategoryField field, size_t version) {
     lookup.nameMatchMode = MC_TRACK_SEARCH_REGEX;
     lookup.limit = PageSize;
     try {
-        api::FilterCategoriesByName(*context, *catalog, lookup,
+        library->FilterCategoriesByName(*context, lookup,
             [this, field, version](mc_result result, api::CategoryPage page, std::string_view) {
                 if (version != categoryGeneration || result == MC_ERROR_CANCELLED) {
                     return;
@@ -648,7 +648,7 @@ void CategoryBrowser::RevealCategory(CategoryField field, size_t version) {
                 query.anchorKey = entry->key;
                 query.limit = 1;
                 try {
-                    api::GetRelatedCategories(*context, *catalog, query,
+                    library->GetRelatedCategories(*context, query,
                         [this, field, version](mc_result status, api::CategoryPage anchored, std::string_view) {
                             if (version != categoryGeneration || status == MC_ERROR_CANCELLED) {
                                 return;
@@ -676,13 +676,13 @@ void CategoryBrowser::RevealCategory(CategoryField field, size_t version) {
 }
 
 void CategoryBrowser::RetryPages() {
-    if (initialRetryPending && context && catalog) {
+    if (initialRetryPending && context && library) {
         auto search = states[0].search;
         auto onError = report;
         auto retry = scheduleRetry;
         auto onSelectionReady = selectionReady;
         Refresh(
-            *context, *catalog, search, std::move(onError), std::move(retry), std::move(onSelectionReady), false, true);
+            *context, *library, search, std::move(onError), std::move(retry), std::move(onSelectionReady), false, true);
         return;
     }
     for (auto field : { CategoryField::Genre, CategoryField::Artist, CategoryField::Album }) {

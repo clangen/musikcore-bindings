@@ -421,9 +421,7 @@ public:
                     }
                 },
                 this);
-            api::SetPlaylistChangedCallback(
-                *musikcore,
-                [](void* user, mc_playlist_event, int64_t) {
+            musikcore->SetPlaylistChangedCallback([](void* user, mc_playlist_event, int64_t) {
                     static_cast<MainWindow*>(user)->RefreshPlaylists();
                 },
                 this);
@@ -773,7 +771,7 @@ public:
     }
 
     bool PrepareCategoryAction(LPNMHDR header, int row) {
-        if (!catalog || !musikcore || showQueue || selectedPlaylist || row < 0 || writePending) {
+        if (!library || !musikcore || showQueue || selectedPlaylist || row < 0 || writePending) {
             return false;
         }
         auto field = CategoryFor(header->idFrom);
@@ -798,7 +796,7 @@ public:
         query.filter.selections = categories.EffectiveSelections(categories.constraints);
         query.order = trackList.order;
         auto version = trackList.generation;
-        api::OpenTrackSearch(*musikcore, *catalog, query,
+        library->OpenTrackSearch(*musikcore, query,
             [this, version, complete = std::move(complete)](mc_result result, api::TrackList tracks, std::string_view) {
                 if (closing || version != trackList.generation) return;
                 if (result != MC_OK) {
@@ -817,7 +815,7 @@ public:
             ids.reserve(tracks.Size());
             for (size_t row = 0; row < tracks.Size(); ++row) ids.push_back(tracks.Id(row));
             try {
-                api::AppendPlaylistByIds(*musikcore, *catalog, id, ids,
+                library->AppendPlaylistByIds(*musikcore, id, ids,
                     [this](mc_result result, int64_t, std::string_view) {
                         writePending = false;
                         PlaylistWritten(result);
@@ -928,7 +926,7 @@ public:
         if (rows.empty()) return;
         const auto playlist = selectedPlaylist;
         const auto ticket = collectionTicket;
-        api::RemovePlaylistRows(*musikcore, *catalog, playlist, rows,
+        library->RemovePlaylistRows(*musikcore, playlist, rows,
             [this, playlist, ticket](mc_result result, int64_t, std::string_view) {
                 writePending = false;
                 if (result == MC_OK && ticket == collectionTicket && selectedPlaylist == playlist) {
@@ -949,7 +947,7 @@ public:
         }
         const auto playlist = selectedPlaylist;
         const auto ticket = collectionTicket;
-        api::MovePlaylistRows(*musikcore, *catalog, playlist, rows, destination,
+        library->MovePlaylistRows(*musikcore, playlist, rows, destination,
             [this, playlist, ticket, entryIds = std::move(entryIds)](mc_result result, int64_t, std::string_view) mutable {
                 writePending = false;
                 if (result == MC_OK && ticket == collectionTicket && selectedPlaylist == playlist) {
@@ -979,7 +977,7 @@ public:
         if (writePending || !trackList.window || !selection.Accepts(playlist)) {
             return;
         }
-        api::AppendPlaylistByIds(*musikcore, *catalog, playlist.id, selection.ids,
+        library->AppendPlaylistByIds(*musikcore, playlist.id, selection.ids,
             [this](mc_result status, int64_t, std::string_view) {
                 writePending = false;
                 PlaylistWritten(status);
@@ -2037,8 +2035,8 @@ public:
     void LoadCollection() {
         connecting = false;
         UpdateLibraryToggle();
-        catalog = musikcore->GetLibrary();
-        if (!catalog) {
+        library = musikcore->GetLibrary();
+        if (!library) {
             throw std::runtime_error("Library unavailable");
         }
         this->ResetTrackSearch();
@@ -2048,10 +2046,10 @@ public:
         ++categories.categoryGeneration;
         auto desired = selectedSources[remote ? 1 : 0];
         if (desired) {
-            catalog->SelectSources({ *desired });
+            library->SelectSources({ *desired });
         }
         else {
-            catalog->ClearScope();
+            library->ClearScope();
         }
         ResetSummary();
         trackList.window.reset();
@@ -2066,8 +2064,7 @@ public:
         sourcePlaylistCache.clear();
         RebuildSidebar();
         const auto ticket = ++collectionTicket;
-        api::ListSources(*musikcore, *catalog,
-            [this, ticket](mc_result result, std::vector<api::SourceEntry> entries, std::string_view) {
+        library->ListSources(*musikcore, [this, ticket](mc_result result, std::vector<api::SourceEntry> entries, std::string_view) {
                 if (closing || ticket != collectionTicket) {
                     return;
                 }
@@ -2298,7 +2295,7 @@ public:
 
     LRESULT OnPlaylistCommand(WORD, WORD command, HWND, BOOL&) { return PlaylistCommand(command, selectedPlaylist); }
     LRESULT PlaylistCommand(WORD command, int64_t target) {
-        if (!catalog) {
+        if (!library) {
             return 0;
         }
         try {
@@ -2326,7 +2323,7 @@ public:
                     }
                 }
                 else if (MessageBox(L"Delete this playlist?", L"musikcube", MB_YESNO | MB_DEFBUTTON2) == IDYES) {
-                    api::DeletePlaylist(*musikcore, *catalog, target, complete);
+                    library->DeletePlaylist(*musikcore, target, complete);
                 }
             }
         }
@@ -3052,7 +3049,7 @@ public:
     }
 
     void BeginPlaylistEdit(int row, int64_t target, std::optional<int32_t> source) {
-        if (!catalog) {
+        if (!library) {
             return;
         }
         if (playlistEditor) {
@@ -3160,14 +3157,13 @@ public:
         if (!closing) {
             RefreshPlaylists();
         }
-        if (!accept || name.empty() || !catalog || !musikcore) {
+        if (!accept || name.empty() || !library || !musikcore) {
             return;
         }
         try {
             auto utf8 = Utf8(name);
             if (target) {
-                api::RenamePlaylist(
-                    *musikcore, *catalog, target, utf8, [this](mc_result result, int64_t, std::string_view) {
+                library->RenamePlaylist(*musikcore, target, utf8, [this](mc_result result, int64_t, std::string_view) {
                         PlaylistWritten(result);
                     });
             }
@@ -3178,7 +3174,7 @@ public:
                     options.ownership = MC_PLAYLIST_SOURCE;
                     options.source_id = *source;
                 }
-                catalog->CreatePlaylist(
+                library->CreatePlaylist(
                     *musikcore, options, {},
                     [](mc_result result, int64_t, const mc_error*, void* user) {
                         static_cast<MainWindow*>(user)->PlaylistWritten(result);
@@ -3367,7 +3363,7 @@ public:
             sidebar.SetCurSel(-1);
             return 0;
         }
-        if (!catalog || row < 0 || size_t(row) >= sidebarRows.size() || IsSidebarHeading(row)) {
+        if (!library || row < 0 || size_t(row) >= sidebarRows.size() || IsSidebarHeading(row)) {
             sidebar.SetCurSel(ActiveRow());
             return 0;
         }
@@ -3391,10 +3387,10 @@ public:
                 auto source = row == 1 ? std::optional<int32_t> {}
                                        : std::optional<int32_t> { sourceEntries.at(sidebarRows[row].source).first };
                 if (source) {
-                    catalog->SelectSources({ *source });
+                    library->SelectSources({ *source });
                 }
                 else {
-                    catalog->ClearScope();
+                    library->ClearScope();
                 }
                 const bool sourceChanged = selectedSources[remote ? 1 : 0] != source;
                 selectedSources[remote ? 1 : 0] = source;
@@ -3863,7 +3859,7 @@ public:
         const uint32_t rating = row->Rating().value_or(0) == slot ? 0 : slot;
         try {
             auto track = this->trackList.window->Result().Ref(this->trackList.SourceRow(click.iItem));
-            api::SetTrackRating(*this->musikcore, track, rating, [this](mc_result result, std::string_view) {
+            track.SetRating(*this->musikcore, rating, [this](mc_result result, std::string_view) {
                 if (this->closing) {
                     return;
                 }
@@ -4040,7 +4036,7 @@ public:
 
 private:
     void RefreshCategories(bool selectionUpdate = false, int64_t revealTrack = 0) {
-        if (!musikcore || !catalog) {
+        if (!musikcore || !library) {
             return;
         }
         int length = search.GetWindowTextLength();
@@ -4048,7 +4044,7 @@ private:
         search.GetWindowText(input.data(), length + 1);
         input.resize(length);
         categories.Refresh(
-            *musikcore, *catalog, Utf8(input),
+            *musikcore, *library, Utf8(input),
             [this](mc_result error) {
                 Report(error);
             },
@@ -4158,7 +4154,7 @@ private:
             query.order = trackList.order;
             query.filter.selections = categories.EffectiveSelections(categories.constraints);
 
-            api::OpenTrackSearch(*musikcore, *catalog, query,
+            library->OpenTrackSearch(*musikcore, query,
                 [this, version, revealTrack](mc_result result, api::TrackList found, std::string_view) {
                     if (version != trackList.generation) {
                         return;
@@ -4180,7 +4176,7 @@ private:
                         ids.push_back(found.Id(i));
                     }
                     std::reverse(ids.begin(), ids.end());
-                    SetResult(api::MakeTrackList(*catalog, ids.data(), ids.size()), revealTrack);
+                    SetResult(library->MakeTrackList(ids.data(), ids.size()), revealTrack);
                     FinishSourceRefresh(revealTrack);
                 });
         }
@@ -4197,8 +4193,7 @@ private:
         try {
             auto ticket = ++playlistTicket;
 
-            api::ListPlaylists(*musikcore, *catalog,
-                [this, ticket](mc_result result, std::vector<api::PlaylistEntry> entries, std::string_view) {
+            library->ListPlaylists(*musikcore, [this, ticket](mc_result result, std::vector<api::PlaylistEntry> entries, std::string_view) {
                     if (closing || ticket != playlistTicket) {
                         return;
                     }
@@ -4246,7 +4241,7 @@ private:
     void OpenSelectedPlaylist() {
         auto version = ++trackList.generation;
         try {
-            api::OpenPlaylist(*musikcore, *catalog, selectedPlaylist,
+            library->OpenPlaylist(*musikcore, selectedPlaylist,
                 [this, version](mc_result result, api::TrackList found, std::string_view) {
                     if (version != trackList.generation) {
                         return;
@@ -4329,7 +4324,7 @@ private:
         trackList.ApplySort(
             *musikcore, manual,
             [this](std::vector<int64_t> ids) {
-                InstallResult(api::MakeTrackList(*catalog, ids.data(), ids.size()));
+                InstallResult(library->MakeTrackList(ids.data(), ids.size()));
             },
             [this](mc_result error) {
                 Report(error);
@@ -4496,7 +4491,7 @@ private:
     CStatic coverView;
     bool closing = false;
     size_t playlistTicket = 0;
-    std::optional<api::Library> catalog;
+    std::optional<api::Library> library;
     int dropPlaylistRow = -1, dropTrackRow = -1;
     bool dropAfter = false;
     int hoverSidebarRow = -1, hoverAddRow = -1, pressedAddRow = -1;

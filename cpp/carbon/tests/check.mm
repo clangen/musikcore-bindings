@@ -488,8 +488,7 @@ int main(int argc, const char **argv) {
             return !app->spectrumTimer && [pixels() isEqual:idle];
         });
         auto trackId = app->rows->Result().Id(0);
-        api::SavePlaylistByIds(
-            *app->core, *app->library, 0, "Encore", {trackId, trackId},
+        app->library->SavePlaylistByIds(*app->core, 0, "Encore", {trackId, trackId},
             [](mc_result r, int64_t, std::string_view) { check(r == MC_OK, "playlist write"); });
         waitFor(app, "sidebar receives playlist", ^{
             return app->playlists.size() == 1;

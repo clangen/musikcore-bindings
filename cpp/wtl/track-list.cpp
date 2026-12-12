@@ -385,7 +385,7 @@ void TrackList::ReadSortPage(api::Context& context, bool manual, size_t version,
     if (!manual) {
         range.fields = { MC_TRACK_FIELD_TRACK };
     }
-    api::ReadTracks(context, window->Result(), range,
+    window->Result().Read(context, range,
         [this, &context, version, column, descending, manual, rows = std::move(rows), done = std::move(done),
             report = std::move(report), complete = std::move(complete)](mc_result result, api::TrackPage page, std::string_view) mutable {
             if (version != generation) {

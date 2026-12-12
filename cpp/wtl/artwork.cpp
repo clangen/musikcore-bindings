@@ -190,7 +190,7 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner, s
         return;
     }
     auto origin = std::make_shared<api::Library>(track->Origin());
-    api::ReadTrack(context, *track, { MC_TRACK_FIELD_THUMBNAIL_ID, MC_TRACK_FIELD_ALBUM, MC_TRACK_FIELD_ALBUM_ARTIST },
+    track->Read(context, { MC_TRACK_FIELD_THUMBNAIL_ID, MC_TRACK_FIELD_ALBUM, MC_TRACK_FIELD_ALBUM_ARTIST },
         [this, &context, owner, version = revision, origin, source](
             mc_result result, api::TrackPage page, std::string_view) {
             if (version != revision || result != MC_OK || !page.Size()) {

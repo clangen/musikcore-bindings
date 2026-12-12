@@ -378,7 +378,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
         return;
     }
     auto origin = std::make_shared<api::Library>(ref->Origin());
-    api::ReadTrack(*core, *ref, {MC_TRACK_FIELD_THUMBNAIL_ID},
+    ref->Read(*core, {MC_TRACK_FIELD_THUMBNAIL_ID},
                    [self, origin, token](mc_result r, api::TrackPage p, std::string_view) {
                        if (closing || token != artVersion || r != MC_OK || !p.Size()) {
                            return;
@@ -449,7 +449,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     [self report:core->SelectLibrary(MC_LIBRARY_LOCAL)];
     [self report:core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL)];
     remote.reset();
-    [self loadCatalog];
+    [self loadLibrary];
 }
 - (void)connectServer:(id)sender {
     if (!core) {
@@ -548,16 +548,16 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
                     [self presentError:Text(detail)];
                     return;
                 }
-                auto catalog = candidate->OpenLibrary();
-                auto destination = control ? core->ConfigurePlaybackDestination(catalog)
+                auto remoteLibrary = candidate->OpenLibrary();
+                auto destination = control ? core->ConfigurePlaybackDestination(remoteLibrary)
                                            : core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
                 if (destination != MC_OK) {
                     [self report:destination];
                     return;
                 }
-                core->SetLibrary(catalog);
+                core->SetLibrary(remoteLibrary);
                 remote = candidate;
-                [self loadCatalog];
+                [self loadLibrary];
             });
         [prefs setObject:host.stringValue forKey:@"ServerHost"];
         [prefs setObject:ws.stringValue forKey:@"WebSocketPort"];
@@ -642,7 +642,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     [self cancelPlaylistEdit];
     editing = YES;
     if (idBefore) {
-        api::RenamePlaylist(*core, *library, idBefore, name.UTF8String,
+        library->RenamePlaylist(*core, idBefore, name.UTF8String,
                             [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
     } else {
         std::string title = name.UTF8String;
@@ -677,15 +677,15 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
         name = Text(entry->name);
     }
     if (mode == 2) {
-        auto token = catalogGeneration;
+        auto token = libraryGeneration;
         auto idBefore = playlist;
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Delete Playlist?";
         alert.informativeText = name;
         ask(alert, window, ^{
-            if (token == catalogGeneration) {
+            if (token == libraryGeneration) {
                 editing = YES;
-                api::DeletePlaylist(*core, *library, idBefore,
+                library->DeletePlaylist(*core, idBefore,
                                     [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
             }
         });

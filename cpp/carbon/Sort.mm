@@ -40,7 +40,7 @@ struct SortRead {
     size_t offset = sort->keys.size(), count = rows->Result().Size();
     if (offset < count) {
         api::TrackRange range{offset, 256, {sort->field}};
-        sortRequest = api::ReadTracks(*core, rows->Result(), range,
+        sortRequest = rows->Result().Read(*core, range,
                                       [self, sort, offset](mc_result r, api::TrackPage page, std::string_view) {
                                           if (closing || sort->generation != sortGeneration) {
                                               return;
@@ -78,7 +78,7 @@ struct SortRead {
     }
     if (count) {
         auto origin = rows->Result().Ref(0).Origin();
-        auto ordered = api::MakeTrackList(origin, ids.data(), ids.size());
+        auto ordered = origin.MakeTrackList(ids.data(), ids.size());
         std::vector<std::string> fields = {
             MC_TRACK_FIELD_TRACK, MC_TRACK_FIELD_TITLE,    MC_TRACK_FIELD_ARTIST, MC_TRACK_FIELD_ALBUM,
             MC_TRACK_FIELD_GENRE, MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING, MC_TRACK_FIELD_SOURCE_ID};

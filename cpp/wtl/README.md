@@ -1,4 +1,4 @@
-# WTL catalog player
+# WTL library player
 
 The Windows example uses the public musikcore C++ SDK, WTL, and native Windows controls. Select a local or remote library in the sidebar. Click an artist or album to narrow the track list, or use Ctrl+F to search. Double-click a track to play it.
 

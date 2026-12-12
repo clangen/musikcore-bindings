@@ -290,7 +290,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
         for (size_t j = rows->Result().Size(); j > 0; --j) {
             ids.push_back(rows->Result().Id(j - 1));
         }
-        auto sorted = api::MakeTrackList(*library, ids.data(), ids.size());
+        auto sorted = library->MakeTrackList(ids.data(), ids.size());
         [self report:playback->Play(sorted, MAX(0, tracks.selectedRow))];
     } else {
         [self report:playback->Play(rows->Result(), i)];
@@ -313,7 +313,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
 }
 - (void)setRating:(NSInteger)value sourceRow:(size_t)index {
-    api::SetTrackRating(*core, rows->Result().Ref(index), value, [self](mc_result r, std::string_view) {
+    rows->Result().Ref(index).SetRating(*core, value, [self](mc_result r, std::string_view) {
         if (closing) {
             return;
         }
@@ -369,7 +369,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
     if (playlist) {
         editing = YES;
-        api::RemovePlaylistRows(*core, *library, playlist, positions,
+        library->RemovePlaylistRows(*core, playlist, positions,
                                 [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
     } else if (showingQueue && queue) {
         std::sort(positions.rbegin(), positions.rend());
@@ -412,9 +412,9 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
         ids.push_back(rows->Result().Id(i));
     }
     auto origin = rows->Result().Ref(positions.front()).Origin();
-    auto selected = api::MakeTrackList(origin, ids.data(), ids.size());
+    auto selected = origin.MakeTrackList(ids.data(), ids.size());
     editing = YES;
-    api::AppendTracksToPlaylist(*core, *library, target.id, selected,
+    library->AppendTracksToPlaylist(*core, target.id, selected,
                                 [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
 }
 - (void)addSelection:(NSMenuItem *)sender {
@@ -499,7 +499,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
     if (table == sidebar && dragCategory >= 0) {
         auto dest = playlists[[self playlistIndexAtRow:row]].id;
-        auto ticket = catalogGeneration;
+        auto ticket = libraryGeneration;
         auto &c = categoryStates[dragCategory];
         api::TrackSearch query;
         query.filter = [self filterExcept:dragCategory];
@@ -512,13 +512,13 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
             query.filter.selections.push_back({c.field, page->second.entries[j % 64].key});
         }
         editing = YES;
-        api::OpenTrackSearch(*core, *library, query,
+        library->OpenTrackSearch(*core, query,
                              [self, ticket, dest](mc_result r, api::TrackList found, std::string_view) {
-                                 if (closing || ticket != catalogGeneration || r != MC_OK) {
+                                 if (closing || ticket != libraryGeneration || r != MC_OK) {
                                      [self writeFinished:r];
                                      return;
                                  }
-                                 api::AppendTracksToPlaylist(*core, *library, dest, found,
+                                 library->AppendTracksToPlaylist(*core, dest, found,
                                                              [self](mc_result r, int64_t, std::string_view) {
                                                                  [self writeFinished:r];
                                                              });
@@ -536,7 +536,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
                 selectionIds.push_back(rows->Result().PlaylistTrackId(i));
             }
             editing = YES;
-            api::MovePlaylistRows(*core, *library, playlist, positions,
+            library->MovePlaylistRows(*core, playlist, positions,
                                   (size_t)row < rows->Result().Size() ? [self sourceRow:row] : row,
                                   [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
         } else if (queue) {

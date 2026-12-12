@@ -24,7 +24,7 @@ void ResultSummary::Read(api::Context& context, const api::TrackList& result, st
     }
     api::TrackRange range { offset, std::min<size_t>(512, count - offset),
         { MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_FILESIZE } };
-    pending = api::ReadTracks(context, result, range,
+    pending = result.Read(context, range,
         [this, version = revision, count, ready = std::move(ready)](
             mc_result status, api::TrackPage page, std::string_view) {
             if (version != revision) {

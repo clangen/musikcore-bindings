@@ -88,7 +88,7 @@ struct Category {
     int64_t playlist;
     bool showingQueue, suppress, closing, reverse;
     mc_track_search_order order;
-    uint64_t generation, catalogGeneration, connectionGeneration;
+    uint64_t generation, libraryGeneration, connectionGeneration;
     BOOL editing, internalDrag, resultPending;
     NSView *dockTitle;
     NSMutableDictionary<NSString *, NSPanel *> *floating;
@@ -112,7 +112,7 @@ struct Category {
 - (api::LibraryFilter)filterExcept:(NSInteger)pane;
 - (NSInteger)sourceRow:(NSInteger)row;
 - (void)presentError:(NSString *)message;
-- (void)loadCatalog;
+- (void)loadLibrary;
 - (NSInteger)playlistIndexAtRow:(NSInteger)row;
 - (void)refreshSidebar;
 - (void)reloadSidebar;

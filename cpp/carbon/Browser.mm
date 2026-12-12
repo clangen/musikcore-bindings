@@ -107,9 +107,7 @@ std::filesystem::path runtimePath() {
                 }
             },
             owner);
-        api::SetPlaylistChangedCallback(
-            *core,
-            [](void *p, mc_playlist_event, int64_t id) {
+        core->SetPlaylistChangedCallback([](void *p, mc_playlist_event, int64_t id) {
                 Browser *app = host(p);
                 if (app->closing) {
                     return;
@@ -120,7 +118,7 @@ std::filesystem::path runtimePath() {
                 }
             },
             owner);
-        [self loadCatalog];
+        [self loadLibrary];
         [self startSpectrum];
 
         [self updateTransport];
@@ -142,7 +140,7 @@ std::filesystem::path runtimePath() {
         mc_visualizer_set_spectrum_enabled(false);
     }
     ++generation;
-    ++catalogGeneration;
+    ++libraryGeneration;
     ++connectionGeneration;
     ++artVersion;
     for (auto &category : categoryStates) {
@@ -172,9 +170,9 @@ std::filesystem::path runtimePath() {
     status.stringValue = message;
     NSLog(@"musikcube-carbon: %@", message);
 }
-- (void)loadCatalog {
+- (void)loadLibrary {
     [self cancelPlaylistEdit];
-    ++catalogGeneration;
+    ++libraryGeneration;
     library = core->GetLibrary();
     showingQueue = false;
     playlist = 0;
@@ -199,8 +197,7 @@ std::filesystem::path runtimePath() {
         return;
     }
     auto ticket = ++listVersion;
-    api::ListSources(*core, *library,
-                     [self, ticket](mc_result r, std::vector<api::SourceEntry> values, std::string_view) {
+    library->ListSources(*core, [self, ticket](mc_result r, std::vector<api::SourceEntry> values, std::string_view) {
                          if (closing || ticket != listVersion) {
                              return;
                          }
@@ -210,8 +207,7 @@ std::filesystem::path runtimePath() {
                          [self report:r];
                          [self reloadSidebar];
                      });
-    api::ListPlaylists(*core, *library,
-                       [self, ticket](mc_result r, std::vector<api::PlaylistEntry> values, std::string_view) {
+    library->ListPlaylists(*core, [self, ticket](mc_result r, std::vector<api::PlaylistEntry> values, std::string_view) {
                            if (closing || ticket != listVersion) {
                                return;
                            }
@@ -370,8 +366,7 @@ std::filesystem::path runtimePath() {
     }
     auto version = c.generation;
     auto request = std::make_shared<mc_request_id>(0);
-    *request = api::GetRelatedCategories(
-        *core, *library, query,
+    *request = library->GetRelatedCategories(*core, query,
         [self, i, version, offset, request](mc_result r, api::CategoryPage page, std::string_view) {
             auto &state = categoryStates[i];
             if (closing || version != state.generation) {
@@ -463,12 +458,12 @@ std::filesystem::path runtimePath() {
         }
     };
     if (playlist) {
-        searchRequest = api::OpenPlaylist(*core, *library, playlist, std::move(ready));
+        searchRequest = library->OpenPlaylist(*core, playlist, std::move(ready));
     } else {
         api::TrackSearch q;
         q.filter = [self filterExcept:-1];
         q.order = order;
-        searchRequest = api::OpenTrackSearch(*core, *library, q, std::move(ready));
+        searchRequest = library->OpenTrackSearch(*core, q, std::move(ready));
     }
 }
 - (void)refreshQueue {
@@ -753,8 +748,7 @@ std::filesystem::path runtimePath() {
     }
     auto token = summaryGeneration;
     api::TrackRange range{offset, 256, {MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_FILESIZE}};
-    summaryRequest = api::ReadTracks(
-        *core, rows->Result(), range,
+    summaryRequest = rows->Result().Read(*core, range,
         [self, token, offset, seconds, bytes](mc_result r, api::TrackPage page, std::string_view) mutable {
             if (closing || token != summaryGeneration || !rows) {
                 return;

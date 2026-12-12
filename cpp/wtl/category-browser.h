@@ -18,7 +18,7 @@ public:
     std::vector<musik::core::api::CategorySelection> EffectiveSelections(
         const std::vector<musik::core::api::CategorySelection>& selections,
         std::optional<CategoryField> excluded = std::nullopt) const;
-    void Refresh(musik::core::api::Context& context, const musik::core::api::Library& catalog, std::string_view filter,
+    void Refresh(musik::core::api::Context& context, const musik::core::api::Library& selectedLibrary, std::string_view filter,
         std::function<void(mc_result)> report, std::function<void()> scheduleRetry,
         std::function<void(CategoryField)> selectionReady, bool selectionUpdate = false, bool retrying = false,
         const std::array<std::string, 3>& revealNames = {});
@@ -57,7 +57,7 @@ private:
     static constexpr size_t PageSize = 100;
     std::array<PageState, 3> states;
     musik::core::api::Context* context = nullptr;
-    const musik::core::api::Library* catalog = nullptr;
+    const musik::core::api::Library* library = nullptr;
     std::function<void(mc_result)> report;
     std::function<void()> scheduleRetry;
     std::function<void(CategoryField)> selectionReady;
