@@ -8,9 +8,9 @@ mod hotkeys;
 mod mouse;
 mod remote;
 mod schema;
-mod setting_keys;
 mod screen;
 mod server;
+mod setting_keys;
 mod settings;
 mod ui;
 
@@ -43,7 +43,7 @@ mod runtime_paths;
 fn run(
     terminal: &mut ratatui::DefaultTerminal,
     diagnostics_path: std::path::PathBuf,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<app::App, Box<dyn std::error::Error>> {
     let (sender, receiver) = mpsc::sync_channel(64);
     let wake = sender.clone();
     let plugins = runtime_paths::plugins().map_err(io::Error::other)?;
@@ -127,7 +127,8 @@ fn run(
         drop(stop_input);
         input.join().expect("terminal input thread panicked");
         result
-    })
+    })?;
+    Ok(app)
 }
 
 struct MouseCapture;
@@ -202,7 +203,8 @@ pub fn terminal_main() -> Result<(), Box<dyn std::error::Error>> {
         Some(argument) => Err(io::Error::other(format!("unknown argument: {argument}")).into()),
         None => {
             let log = diagnostics::Log::redirect()?;
-            let result = ratatui::run(|terminal| run(terminal, log.path.clone()));
+            /* restore the terminal before dropping the app starts the audio fade. */
+            let result = ratatui::run(|terminal| run(terminal, log.path.clone())).map(drop);
             if let Err(error) = &result {
                 eprintln!("{error}");
                 println!("musikcube-ratatui: {error}\nDiagnostics: {}", log.path.display());

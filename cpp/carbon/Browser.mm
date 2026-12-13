@@ -1,4 +1,5 @@
 #import "Browser.h"
+#import <QuartzCore/CATransaction.h>
 #include <mach-o/dyld.h>
 #include <filesystem>
 #include <charconv>
@@ -129,6 +130,15 @@ std::filesystem::path runtimePath() {
 }
 - (void)applicationWillTerminate:(NSNotification *)note {
     closing = true;
+    /* send the hide to WindowServer before audio teardown blocks the main thread. */
+    for (NSWindow *panel in NSApp.windows) {
+        if (panel.visible) {
+            panel.animationBehavior = NSWindowAnimationBehaviorNone;
+            [panel orderOut:nil];
+        }
+    }
+    [CATransaction flush];
+
     [self cancelPlaylistEdit];
     [spectrumTimer invalidate];
     [clockTimer invalidate];

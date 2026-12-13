@@ -2095,8 +2095,16 @@ impl Browser {
     }
 }
 impl eframe::App for Browser {
+    #[cfg(target_os = "macos")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        /* send the hide to WindowServer before audio teardown blocks the main thread. */
+        objc2_quartz_core::CATransaction::flush();
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        crate::hide_closing_viewport(ctx);
+        if crate::hide_if_closing(ctx) {
+            return;
+        }
         /* minimized windows do not draw. dispatch native commands here so
         media keys and completions are handled on the owner thread. */
         let result = self.catalog.dispatch(ctx);

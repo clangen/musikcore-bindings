@@ -629,9 +629,22 @@ int main(int argc, const char **argv) {
         waitFor(app, "both visualizer buttons clear after external close", ^{
             return !app->visualizerButton.state && !app->transportVisualizerButton.state;
         });
+        const auto windowNumber = app->window.windowNumber;
+        auto onScreen = [windowNumber] {
+            NSArray *windows = CFBridgingRelease(
+                CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+            for (NSDictionary *info in windows) {
+                if ([info[(__bridge NSString *)kCGWindowNumber] integerValue] == windowNumber) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        check(onScreen(), "the library is on screen before quit");
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
                                                                    object:application]];
+        check(!onScreen(), "quit removes the library window from the screen");
         puts("Carbon native library checks passed");
     }
 }

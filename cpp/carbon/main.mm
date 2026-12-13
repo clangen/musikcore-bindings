@@ -450,6 +450,8 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
                                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                                            backing:NSBackingStoreBuffered
                                              defer:NO];
+    /* the close animation would stall while audio fades on exit. */
+    window.animationBehavior = NSWindowAnimationBehaviorNone;
     window.title = @"musikcube-carbon";
     window.backgroundColor = ThemeColor(@"background");
     window.minSize = NSMakeSize(660, 400);

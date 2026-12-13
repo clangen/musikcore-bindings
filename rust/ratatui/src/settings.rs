@@ -248,7 +248,7 @@ impl Settings {
             | Menu::NoSchema => {}
             Menu::Equalizer => self.equalizer = Some(context.equalizer().state()?),
         }
-        self.cursor = self.cursor.min(self.entries().len().saturating_sub(1));
+        self.cursor = self.cursor.min(self.entries(0).len().saturating_sub(1));
         Ok(())
     }
 
@@ -300,7 +300,7 @@ impl Settings {
         ]
     }
 
-    pub fn entries(&self) -> Vec<String> {
+    pub fn entries(&self, width: u16) -> Vec<String> {
         match self.menu {
             Menu::Main => self.controls(),
             Menu::Hotkeys => ACTIONS
@@ -346,7 +346,11 @@ impl Settings {
                 .fields
                 .iter()
                 .map(|field| {
-                    format!("{}: {}", field.key, schema::display(field, schema::secret(field)))
+                    use ratatui::text::Span;
+                    let value = schema::display(field, schema::secret(field));
+                    let used = Span::raw(&field.key).width() + Span::raw(&value).width();
+                    let gap = usize::from(width).saturating_sub(used).max(1);
+                    format!("{}{:gap$}{value}", field.key, "")
                 })
                 .collect(),
             Menu::Choices => self.choices(),
@@ -800,7 +804,7 @@ impl Settings {
                 }
             }
             key => {
-                let len = self.entries().len();
+                let len = self.entries(0).len();
                 let before = self.cursor;
                 move_cursor(&mut self.cursor, key, len, 10);
                 if self.main_menu() && self.cursor == SERVER && !self.server_visible() {
@@ -948,5 +952,33 @@ fn selected(value: bool) -> &'static str {
         "[x]"
     } else {
         "[ ]"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_values_align_to_the_right_in_terminal_cells() {
+        let settings = Settings {
+            menu: Menu::Schema,
+            schema: Some(Schema::plugin(
+                "test".into(),
+                "test",
+                vec![musikcore::PluginSetting {
+                    key: "界_token".into(),
+                    value: Value::Text("abc".into()),
+                    minimum: 0.0,
+                    maximum: 0.0,
+                    precision: 0,
+                    choices: Vec::new(),
+                    allow_empty: true,
+                }],
+            )),
+            ..Settings::default()
+        };
+        assert_eq!(settings.entries(16), ["界_token     ***"]);
+        assert_eq!(settings.entries(10), ["界_token ***"]);
     }
 }

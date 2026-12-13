@@ -68,15 +68,42 @@ impl PlayerWindow {
     }
 }
 
-fn hide_closing_viewport(ctx: &egui::Context) {
-    if ctx.input(|input| input.viewport().close_requested()) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+#[cfg(target_os = "macos")]
+fn disable_window_animation(cc: &eframe::CreationContext<'_>) {
+    use objc2_app_kit::{NSView, NSWindowAnimationBehavior};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    if let Ok(handle) = cc.window_handle()
+        && let RawWindowHandle::AppKit(handle) = handle.as_raw()
+    {
+        /* eframe lends us its live NSView on the main thread during creation. */
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        if let Some(window) = view.window() {
+            /* a close animation would stall while audio fades on exit. */
+            unsafe { window.setAnimationBehavior(NSWindowAnimationBehavior::None) };
+        }
     }
 }
 
+fn hide_if_closing(ctx: &egui::Context) -> bool {
+    let closing = ctx.input(|input| input.viewport().close_requested());
+    if closing {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+    closing
+}
+
 impl eframe::App for PlayerWindow {
+    #[cfg(target_os = "macos")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        /* send the hide to WindowServer before audio teardown blocks the main thread. */
+        objc2_quartz_core::CATransaction::flush();
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        hide_closing_viewport(ctx);
+        if hide_if_closing(ctx) {
+            return;
+        }
         if let Err(error) = self.musikcore.dispatch() {
             self.error = Some(error);
         }
@@ -244,6 +271,8 @@ fn main() -> Result<()> {
         "musikcube",
         options,
         Box::new(move |cc| {
+            #[cfg(target_os = "macos")]
+            disable_window_animation(cc);
             cc.egui_ctx.set_zoom_factor(0.9);
             if browse {
                 Ok(Box::new(browser::Browser::new(

@@ -291,10 +291,7 @@ fn draw_search(frame: &mut Frame, area: Rect, text: &str, focused: bool, regex: 
         })
         .map(|grapheme| grapheme.symbol)
         .collect();
-    frame.render_widget(
-        padded_input(&tail, area.width.saturating_sub(2), 0).block(outline(hint, focused)),
-        area,
-    );
+    frame.render_widget(Paragraph::new(tail).block(outline(hint, focused)), area);
     if focused && area.width >= 3 && area.height >= 3 {
         frame.set_cursor_position((area.x + 1 + width as u16, area.y + 1));
     }
@@ -638,7 +635,13 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
             draw_commands(frame, rect, app.settings.commands(), mouse);
             return;
         }
-        let entries = app.settings.entries();
+        let width = if app.settings.wide_dialog() {
+            4 * (area.width / 5)
+        } else {
+            52
+        };
+        /* the dialog has a border and one cell of padding on each side. */
+        let entries = app.settings.entries(width.min(area.width).saturating_sub(4));
         if app.settings.showing_equalizer() && !entries.is_empty() {
             let mut rect = centered(area, 46, (entries.len() + 7) as u16);
             rect.y = (area.y + 2).min(area.bottom().saturating_sub(rect.height));
@@ -685,11 +688,6 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
             draw_commands(frame, rect, app.settings.commands(), mouse);
             return;
         }
-        let width = if app.settings.wide_dialog() {
-            4 * (area.width / 5)
-        } else {
-            52
-        };
         let rect = centered(
             area,
             width,
@@ -951,7 +949,7 @@ fn draw_server(
         };
         let column = column.min(u16::MAX as usize) as u16;
         let start = column.saturating_sub(field_width - 1);
-        frame.render_widget(padded_input(&value, input.width, start), input);
+        frame.render_widget(borderless_input(&value, input.width, start), input);
         if focused {
             frame.set_cursor_position((input.x + column - start, input.y));
         }
@@ -1053,7 +1051,10 @@ fn draw_remote(
             } else {
                 0
             };
-            frame.render_widget(padded_input(&text, input_area.width, start).fg(TEXT), input_area);
+            frame.render_widget(
+                borderless_input(&text, input_area.width, start).fg(TEXT),
+                input_area,
+            );
             if focused && input_area.width > 0 {
                 frame.set_cursor_position((input_area.x + caret - start, input_area.y));
             }
@@ -1233,7 +1234,7 @@ fn draw_commands(frame: &mut Frame, dialog: Rect, items: &[(&str, K, &str)], mou
     frame.render_widget(Paragraph::new(Line::from(spans)).right_aligned().fg(KEY).bg(BAR), area);
 }
 
-fn padded_input(value: &str, width: u16, start: u16) -> Paragraph<'static> {
+fn borderless_input(value: &str, width: u16, start: u16) -> Paragraph<'static> {
     let padding =
         (usize::from(width) + usize::from(start)).saturating_sub(Span::raw(value).width());
     Paragraph::new(format!("{value}{}", "_".repeat(padding))).scroll((0, start))
@@ -1256,7 +1257,7 @@ fn draw_dialog_input(
     let column =
         caret.map_or(0, |caret| Span::raw(&value[..caret]).width()).min(u16::MAX as usize) as u16;
     let start = column.saturating_sub(row.width - 1);
-    frame.render_widget(padded_input(value, row.width, start), row);
+    frame.render_widget(borderless_input(value, row.width, start), row);
     if caret.is_some() {
         frame.set_cursor_position((row.x + column - start, row.y));
     }
@@ -1299,3 +1300,24 @@ I  track information   r  rating   Ctrl+L  lyrics
 Space / Ctrl+P  pause/resume   Ctrl+X  stop   j / l  previous / next
 i / k  volume   u / o  seek   m  mute   . repeat   , shuffle
 Ctrl+E  equalizer   v  spectrum   `  logs   Ctrl+D  quit"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn only_borderless_inputs_pad_with_underscores() {
+        let mut terminal = Terminal::new(TestBackend::new(16, 4)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_search(frame, Rect::new(0, 0, 16, 3), "a_b", true, false);
+                frame.render_widget(borderless_input("a_b", 16, 0), Rect::new(0, 3, 16, 1));
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y: u16| (0..16).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        assert_eq!(row(1), "│a_b           │");
+        assert_eq!(row(3), "a_b_____________");
+    }
+}
