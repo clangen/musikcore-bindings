@@ -3169,7 +3169,7 @@ public:
             }
             else {
                 mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
-                options.name = { utf8.data(), utf8.size() };
+                options.name = utf8.c_str();
                 if (source) {
                     options.ownership = MC_PLAYLIST_SOURCE;
                     options.source_id = *source;

@@ -89,15 +89,17 @@ public sealed unsafe partial class Context
         var context = DangerousGetHandle();
         using var borrowed = new LibraryBorrow(library);
         var field = AllocateUtf8(query.Field.Name);
-        var name = AllocateUtf8(query.NameFilter);
-        var anchor = AllocateAnchor(query.AnchorKey);
+        StringView name = default;
+        nint anchor = 0;
         try
         {
+            name = AllocateUtf8(query.NameFilter);
+            anchor = AllocateAnchor(query.AnchorKey);
             var native = new NativeCategoryNameQuery
             {
                 Size = (uint)sizeof(NativeCategoryNameQuery),
-                Field = field,
-                NameFilter = name,
+                Field = field.Data,
+                NameFilter = name.Data,
                 NameMatchMode = query.NameMatchMode,
                 AnchorKey = anchor,
                 Offset = (nuint)query.Offset,
@@ -119,15 +121,16 @@ public sealed unsafe partial class Context
         var context = DangerousGetHandle();
         using var borrowed = new LibraryBorrow(library);
         var field = AllocateUtf8(query.Field.Name);
-        var anchor = AllocateAnchor(query.AnchorKey);
+        nint anchor = 0;
         try
         {
+            anchor = AllocateAnchor(query.AnchorKey);
             return WithLibraryFilter(query.Filter, filter =>
             {
                 var native = new NativeRelatedCategoriesQuery
                 {
                     Size = (uint)sizeof(NativeRelatedCategoriesQuery),
-                    Field = field,
+                    Field = field.Data,
                     Filter = filter,
                     AnchorKey = anchor,
                     Offset = (nuint)query.Offset,
@@ -275,19 +278,36 @@ internal static unsafe partial class Interop
         nint context, nint library, nint callback, nint data, out ulong request);
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct NativeCategorySelection { internal StringView Field; internal long Key; }
+    internal struct NativeCategorySelection
+    {
+        internal nint Field;
+        internal long Key;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeCategoryNameQuery
     {
-        internal uint Size; internal StringView Field; internal StringView NameFilter; internal SearchMode NameMatchMode;
-        internal nint AnchorKey; internal nuint Offset; internal nuint Limit;
+        internal uint Size;
+        internal nint Field;
+        internal nint NameFilter;
+        internal SearchMode NameMatchMode;
+        internal nint AnchorKey;
+        internal nuint Offset;
+        internal nuint Limit;
     }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeRelatedCategoriesQuery
     {
-        internal uint Size; internal StringView Field; internal NativeLibraryFilter Filter;
-        internal long AnchorKey; internal nuint Offset; internal nuint Limit;
+        internal uint Size;
+        internal nint Field;
+        internal NativeLibraryFilter Filter;
+        internal nint AnchorKey;
+        internal nuint Offset;
+        internal nuint Limit;
+        internal nint NameFilter;
     }
+
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_filter_categories_by_name_async(nint context, nint library, in NativeCategoryNameQuery query, nint callback, nint data, out ulong request);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]

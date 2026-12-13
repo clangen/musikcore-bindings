@@ -645,9 +645,8 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
         library->RenamePlaylist(*core, idBefore, name.UTF8String,
                             [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
     } else {
-        std::string title = name.UTF8String;
         mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
-        options.name = {title.data(), title.size()};
+        options.name = name.UTF8String;
         if (owner) {
             options.ownership = MC_PLAYLIST_SOURCE;
             options.source_id = *owner;

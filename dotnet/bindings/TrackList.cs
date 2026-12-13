@@ -218,7 +218,7 @@ public sealed unsafe partial class Context
                     Size = (uint)sizeof(TrackRange),
                     Offset = (nuint)offset,
                     Limit = (nuint)limit,
-                    Fields = (StringView*)address,
+                    Fields = (nint*)address,
                     FieldCount = count
                 };
                 return mc_track_list_read_async(context, result, in range, callback, data, out id);

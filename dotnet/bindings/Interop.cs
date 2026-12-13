@@ -36,7 +36,7 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeLibraryFilter
     {
-        internal StringView TrackFilter;
+        internal nint TrackFilter;
         internal SearchMode TrackMatchMode;
         internal NativeCategorySelection* Selections;
         internal nuint SelectionCount;
@@ -47,7 +47,7 @@ internal static unsafe partial class Interop
     {
         internal uint Size;
         internal NativeLibraryFilter Filter;
-        internal StringView* Fields;
+        internal nint* Fields;
         internal nuint FieldCount;
         internal nuint Offset;
         internal nuint Limit;
@@ -170,7 +170,7 @@ internal static unsafe partial class Interop
         internal uint Size;
         internal nuint Offset;
         internal nuint Limit;
-        internal StringView* Fields;
+        internal nint* Fields;
         internal nuint FieldCount;
     }
 

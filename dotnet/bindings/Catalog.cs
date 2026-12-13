@@ -99,7 +99,7 @@ public sealed unsafe partial class Context
                 {
                     Size = (uint)sizeof(Query),
                     Filter = browse,
-                    Fields = (StringView*)address,
+                    Fields = (nint*)address,
                     FieldCount = count,
                     Offset = (nuint)offset,
                     Limit = (nuint)limit
@@ -120,13 +120,13 @@ public sealed unsafe partial class Context
             for (int i = 0; i < selections.Length; i++)
             {
                 var selection = filter.Selections[i];
-                selections[i] = new NativeCategorySelection { Field = AllocateUtf8(selection.Field.Name), Key = selection.Key };
+                selections[i] = new NativeCategorySelection { Field = AllocateUtf8(selection.Field.Name).Data, Key = selection.Key };
             }
             fixed (NativeCategorySelection* pointer = selections)
             {
                 return action(new NativeLibraryFilter
                 {
-                    TrackFilter = text,
+                    TrackFilter = text.Data,
                     TrackMatchMode = filter.TrackMatchMode,
                     Selections = pointer,
                     SelectionCount = (nuint)selections.Length
@@ -135,7 +135,7 @@ public sealed unsafe partial class Context
         }
         finally
         {
-            foreach (var selection in selections) Marshal.FreeCoTaskMem(selection.Field.Data);
+            foreach (var selection in selections) Marshal.FreeCoTaskMem(selection.Field);
             Marshal.FreeCoTaskMem(text.Data);
         }
     }
@@ -156,15 +156,15 @@ public sealed unsafe partial class Context
         }
 
         TrackField[] keys = fields is { Count: > 0 } ? [.. fields] : [TrackFields.Title];
-        var views = new StringView[keys.Length];
+        var views = new nint[keys.Length];
         try
         {
             for (int i = 0; i < keys.Length; i++)
             {
-                views[i] = AllocateUtf8(keys[i].Name);
+                views[i] = AllocateUtf8(keys[i].Name).Data;
             }
 
-            fixed (StringView* projections = views)
+            fixed (nint* projections = views)
             {
                 var address = (nint)projections;
                 return Submit<TrackPage>(token, (nint callback, nint data, out ulong id) =>
@@ -176,7 +176,7 @@ public sealed unsafe partial class Context
         {
             foreach (var view in views)
             {
-                Marshal.FreeCoTaskMem(view.Data);
+                Marshal.FreeCoTaskMem(view);
             }
         }
     }

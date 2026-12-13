@@ -1,10 +1,15 @@
 use crate::{
     Context, Error, ErrorKind, Request, Result, TrackField,
     context::Pending,
-    error::{check, owned, string, text},
+    error::{c_string, check, owned, string},
     ffi,
 };
-use std::{ffi::c_void, num::NonZeroI64, ptr, rc::Rc};
+use std::{
+    ffi::{CString, c_char, c_void},
+    num::NonZeroI64,
+    ptr,
+    rc::Rc,
+};
 
 /* each native owner has one destructor. the marker keeps thread-affine
 operations on the same thread even when no context is retained. */
@@ -222,14 +227,24 @@ impl<'a> CategorySelection<'a> {
         }
     }
 }
+/* CString owns a separate buffer, so growing the vector keeps every pointer
+valid until the native submission has copied the query. */
+fn store_text(strings: &mut Vec<CString>, value: &str) -> Result<*const c_char> {
+    let text = c_string(value)?;
+    let pointer = text.as_ptr();
+    strings.push(text);
+    Ok(pointer)
+}
+
 fn native_selections(
+    strings: &mut Vec<CString>,
     selections: &[CategorySelection<'_>],
 ) -> Result<Vec<ffi::mc_category_selection>> {
     selections
         .iter()
         .map(|selection| {
             Ok(ffi::mc_category_selection {
-                field: text(selection.field.as_str())?,
+                field: store_text(strings, selection.field.as_str())?,
                 key: selection.key,
             })
         })
@@ -237,11 +252,12 @@ fn native_selections(
 }
 
 fn native_filter(
+    strings: &mut Vec<CString>,
     filter: LibraryFilter<'_>,
     selections: &[ffi::mc_category_selection],
 ) -> Result<ffi::mc_library_filter> {
     Ok(ffi::mc_library_filter {
-        track_filter: text(filter.track_filter)?,
+        track_filter: store_text(strings, filter.track_filter)?,
         track_match_mode: filter.track_match_mode.raw(),
         selections: selections.as_ptr(),
         selection_count: selections.len(),
@@ -495,8 +511,8 @@ pub(crate) unsafe fn slice<'a, T>(data: *const T, count: usize) -> Result<&'a [T
     Ok(unsafe { std::slice::from_raw_parts(data, count) })
 }
 
-fn fields(values: &[TrackField<'_>]) -> Result<Vec<ffi::mc_string_view>> {
-    values.iter().map(|field| text(field.as_str())).collect()
+fn fields(strings: &mut Vec<CString>, values: &[TrackField<'_>]) -> Result<Vec<*const c_char>> {
+    values.iter().map(|field| store_text(strings, field.as_str())).collect()
 }
 
 /* C transfers handle payloads but only lends diagnostics and list storage.
@@ -915,8 +931,9 @@ impl Library {
         search: Search<'_>,
         done: impl FnOnce(Result<TrackList>) + 'static,
     ) -> Result<Request> {
-        let selections = native_selections(search.filter.selections)?;
-        let filter = native_filter(search.filter, &selections)?;
+        let mut strings = Vec::new();
+        let selections = native_selections(&mut strings, search.filter.selections)?;
+        let filter = native_filter(&mut strings, search.filter, &selections)?;
         let options = ffi::mc_track_search {
             struct_size: size_of::<ffi::mc_track_search>() as u32,
             filter,
@@ -942,9 +959,10 @@ impl Library {
         range: TrackRange<'_>,
         done: impl FnOnce(Result<TrackPage>) + 'static,
     ) -> Result<Request> {
-        let keys = fields(range.fields)?;
-        let selections = native_selections(filter.selections)?;
-        let filter = native_filter(filter, &selections)?;
+        let mut strings = Vec::new();
+        let keys = fields(&mut strings, range.fields)?;
+        let selections = native_selections(&mut strings, filter.selections)?;
+        let filter = native_filter(&mut strings, filter, &selections)?;
 
         let query = ffi::mc_track_query {
             struct_size: size_of::<ffi::mc_track_query>() as u32,
@@ -1054,16 +1072,17 @@ impl Library {
         query: &RelatedCategoriesQuery<'_>,
         done: impl FnOnce(Result<CategoryPage>) + 'static,
     ) -> Result<Request> {
-        let selections = native_selections(query.filter.selections)?;
-        let filter = native_filter(query.filter, &selections)?;
+        let mut strings = Vec::new();
+        let selections = native_selections(&mut strings, query.filter.selections)?;
+        let filter = native_filter(&mut strings, query.filter, &selections)?;
         let raw = ffi::mc_related_categories_query {
             struct_size: size_of::<ffi::mc_related_categories_query>() as u32,
-            field: text(query.field.as_str())?,
+            field: store_text(&mut strings, query.field.as_str())?,
             filter,
             anchor_key: query.anchor_key.as_ref().map_or(ptr::null(), |key| key as *const i64),
             offset: query.offset,
             limit: query.limit,
-            name_filter: text(query.name_filter)?,
+            name_filter: store_text(&mut strings, query.name_filter)?,
         };
         context.submit("browse categories", done, |data, id| unsafe {
             ffi::mc_library_get_related_categories_async(
@@ -1083,10 +1102,11 @@ impl Library {
         query: &CategoryNameQuery<'_>,
         done: impl FnOnce(Result<CategoryPage>) + 'static,
     ) -> Result<Request> {
+        let mut strings = Vec::new();
         let raw = ffi::mc_category_name_query {
             struct_size: size_of::<ffi::mc_category_name_query>() as u32,
-            field: text(query.field.as_str())?,
-            name_filter: text(query.name_filter)?,
+            field: store_text(&mut strings, query.field.as_str())?,
+            name_filter: store_text(&mut strings, query.name_filter)?,
             name_match_mode: query.name_match_mode.raw(),
             anchor_key: query.anchor_key.as_ref().map_or(ptr::null(), |key| key as *const i64),
             offset: query.offset,
@@ -1224,9 +1244,10 @@ impl Library {
         }
         let scope = Rc::clone(&self.scope);
         let tracks = self.raw_playlist_tracks(tracks)?;
+        let name = c_string(name)?;
         let options = ffi::mc_playlist_create_options {
             struct_size: size_of::<ffi::mc_playlist_create_options>() as u32,
-            name: text(name)?,
+            name: name.as_ptr(),
             ownership: if source.is_some() {
                 ffi::MC_PLAYLIST_SOURCE
             } else {
@@ -1540,7 +1561,8 @@ impl TrackList {
         range: TrackRange<'_>,
         done: impl FnOnce(Result<TrackPage>) + 'static,
     ) -> Result<Request> {
-        let keys = fields(range.fields)?;
+        let mut strings = Vec::new();
+        let keys = fields(&mut strings, range.fields)?;
 
         let range = ffi::mc_track_range {
             struct_size: size_of::<ffi::mc_track_range>() as u32,
@@ -1587,7 +1609,8 @@ impl TrackRef {
         keys: &[TrackField<'_>],
         done: impl FnOnce(Result<TrackPage>) + 'static,
     ) -> Result<Request> {
-        let keys = fields(keys)?;
+        let mut strings = Vec::new();
+        let keys = fields(&mut strings, keys)?;
         context.submit("read track", done, |data, id| unsafe {
             ffi::mc_track_ref_read_async(
                 context.as_raw(),

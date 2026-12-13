@@ -525,7 +525,7 @@ int main(int argc, const char **argv) {
         });
         auto owner = app->sources.front().id;
         mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
-        options.name = {"Source test", 11};
+        options.name = "Source test";
         options.ownership = MC_PLAYLIST_SOURCE;
         options.source_id = owner;
         app->library->CreatePlaylist(*app->core, options, {},
