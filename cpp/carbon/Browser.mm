@@ -158,6 +158,7 @@ std::filesystem::path runtimePath() {
     sortedWindow.reset();
     rows.reset();
     queue.reset();
+    activeTrack.reset();
     uriPlayer.reset();
     playback.reset();
     playbackListener.UnregisterListener();
@@ -535,6 +536,33 @@ std::filesystem::path runtimePath() {
         [self restoreSelection];
     }
 }
+- (BOOL)isPlayingRow:(NSInteger)row inTable:(NSTableView *)table {
+    if (!activeTrack || row < 0) {
+        return NO;
+    }
+    if (table == tracks) {
+        if (!rows || size_t(row) >= rows->Result().Size()) {
+            return NO;
+        }
+        size_t index = [self sourceRow:row];
+        if (showingQueue) {
+            return queue && index == queue->CurrentIndex();
+        }
+        return activeTrack->Id() && rows->Result().Id(index) == activeTrack->Id();
+    }
+
+    NSUInteger pane = [panes indexOfObjectIdenticalTo:table];
+    if (!row || pane >= categoryStates.size()) {
+        return NO;
+    }
+    const auto &category = categoryStates[pane];
+    const auto name = activeTrack->Value(category.field);
+    size_t index = row - 1;
+    auto page = category.pages.find(index / pageSize * pageSize);
+    return !name.empty() && page != category.pages.end() && index % pageSize < page->second.entries.size() &&
+           page->second.entries[index % pageSize].value == name;
+}
+
 - (NSInteger)sourceRow:(NSInteger)row {
     if (row >= 0 && (size_t)row < displayOrder.size()) {
         return displayOrder[row];

@@ -14,7 +14,10 @@
 static void check(bool condition, const char *why) {
     if (!condition) {
         fprintf(stderr, "FAIL: %s\n", why);
-        exit(1);
+        fflush(stderr);
+        /* a check can fail inside a callback. running static destructors with
+        live workers can unload plugins before their last use. */
+        std::_Exit(EXIT_FAILURE);
     }
 }
 static NSStackView *serverForm(NSView *view) {
@@ -34,16 +37,49 @@ static NSStackView *serverForm(NSView *view) {
 }
 static void waitFor(Browser *app, const char *what, bool (^ready)(void)) {
     NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:8];
-    while (!ready() && limit.timeIntervalSinceNow > 0) {
+    while (limit.timeIntervalSinceNow > 0) {
+        if (ready()) {
+            return;
+        }
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode
                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:.025]];
     }
     if (!ready()) {
         fprintf(stderr, "Carbon status: %s; tracks: %ld\n", app->status.stringValue.UTF8String,
                 app->tracks.numberOfRows);
+        check(false, what);
     }
-    check(ready(), what);
 }
+static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInteger x = 4) {
+    NSRect rect = [table rectOfRow:row];
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil
+                                                                       pixelsWide:NSWidth(rect)
+                                                                       pixelsHigh:NSHeight(rect)
+                                                                    bitsPerSample:8
+                                                                  samplesPerPixel:4
+                                                                         hasAlpha:YES
+                                                                         isPlanar:NO
+                                                                   colorSpaceName:NSCalibratedRGBColorSpace
+                                                                      bytesPerRow:0
+                                                                     bitsPerPixel:0];
+    __block NSColor *expected;
+    [table.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+        NSAffineTransform *transform = [NSAffineTransform transform];
+        [transform translateXBy:0 yBy:-NSMinY(rect)];
+        [transform concat];
+        [table drawRow:row clipRect:rect];
+        expected = [ThemeColor(key) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        [NSGraphicsContext restoreGraphicsState];
+    }];
+    NSColor *actual =
+        [[bitmap colorAtX:x y:bitmap.pixelsHigh / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return actual && expected && std::abs(actual.redComponent - expected.redComponent) < .02 &&
+           std::abs(actual.greenComponent - expected.greenComponent) < .02 &&
+           std::abs(actual.blueComponent - expected.blueComponent) < .02;
+}
+
 static void dragDivider(Browser *app, NSSplitView *split) {
     NSView *first = split.arrangedSubviews.firstObject;
     auto edge = [&] { return split.vertical ? NSMaxX(first.frame) : NSMaxY(first.frame); };
@@ -199,6 +235,7 @@ int main(int argc, const char **argv) {
             return app->tracks.numberOfRows == 150;
         });
         [app->window layoutIfNeeded];
+        [application activate];
         [app->window makeKeyAndOrderFront:nil];
         auto waitForKey = [&](NSWindow *window) {
             waitFor(app, "window receives key status", ^{
@@ -479,10 +516,28 @@ int main(int argc, const char **argv) {
         waitFor(app, "elapsed time and seek slider advance during playback", ^{
             return app->seek.doubleValue >= 1 && ![app->clockLabel.stringValue isEqual:@"0:00"];
         });
+        for (NSString *name in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
+            app->window.appearance = [NSAppearance appearanceNamed:name];
+            [app->tracks deselectAll:nil];
+            check(rowHasColor(app->tracks, 0, @"playing", 0), "playing track uses the theme highlight");
+            [app->tracks selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+            check(rowHasColor(app->tracks, 0, @"playing") && rowHasColor(app->tracks, 0, @"playingText", 0),
+                  "selected playing track keeps the highlight and gains an outline");
+            for (NSTableView *pane in app->panes) {
+                check(pane.numberOfRows == 2 && rowHasColor(pane, 1, @"playing"),
+                      "playing category uses the theme highlight");
+                check(!rowHasColor(pane, 0, @"playing"), "all categories stays unhighlighted");
+            }
+        }
+        app->window.appearance = nil;
         check(app->playback->Control(MC_PLAYBACK_STOP) == MC_OK, "stop tone");
         waitFor(app, "stop reaches transport", ^{
             return app->playButton.state == NSControlStateValueOff;
         });
+        check(!rowHasColor(app->tracks, 0, @"playing"), "stop clears the track highlight");
+        for (NSTableView *pane in app->panes) {
+            check(!rowHasColor(pane, 1, @"playing"), "stop clears the category highlight");
+        }
         check(app->spectrumTimer && ![pixels() isEqual:idle], "stopped analyzer has a visible decay tail");
         waitFor(app, "idle analyzer clears", ^{
             return !app->spectrumTimer && [pixels() isEqual:idle];

@@ -86,6 +86,7 @@ struct Category {
     std::unique_ptr<api::TrackListWindow> rows;
     std::unique_ptr<api::TrackListWindow> sortedWindow;
     std::optional<api::PlayQueue> queue;
+    std::optional<api::Track> activeTrack;
     std::array<Category, 3> categoryStates;
     std::vector<SourcePaneRow> sourcePaneRows;
     std::vector<api::PlaylistEntry> playlists;
@@ -116,6 +117,7 @@ struct Category {
 - (void)install:(api::TrackList)found;
 - (void)loadCategory:(NSUInteger)pane offset:(size_t)offset;
 - (api::LibraryFilter)filterExcept:(NSInteger)pane;
+- (BOOL)isPlayingRow:(NSInteger)row inTable:(NSTableView *)table;
 - (NSInteger)sourceRow:(NSInteger)row;
 - (void)presentError:(NSString *)message;
 - (void)loadLibrary;

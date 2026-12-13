@@ -335,7 +335,20 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
         current ? [@[ Text(current->Artist()), Text(current->Album()) ] componentsJoinedByString:@"  ·  "]
                 : @"";
     art.hidden = art.image == nil;
-    BOOL playing = playbackState && playbackState->transport_state == MC_PLAYBACK_PLAYING;
+    const auto state = playbackState ? playbackState->transport_state : MC_PLAYBACK_STOPPED;
+    BOOL playing = state == MC_PLAYBACK_PLAYING;
+    if (!playing && state != MC_PLAYBACK_PAUSED && state != MC_PLAYBACK_PREPARED) {
+        current.reset();
+    }
+    if (current.has_value() != activeTrack.has_value() ||
+        (current && (current->Id() != activeTrack->Id() || current->Genre() != activeTrack->Genre() ||
+                     current->Artist() != activeTrack->Artist() || current->Album() != activeTrack->Album()))) {
+        activeTrack = std::move(current);
+        tracks.needsDisplay = YES;
+        for (NSTableView *pane in panes) {
+            pane.needsDisplay = YES;
+        }
+    }
     [self setSpectrumPlaying:playing];
     if (playing && !clockTimer) {
         /* playback events report state changes. sample the position while the track plays. */

@@ -22,8 +22,10 @@ try {
             run('cmake', ['-E', 'copy_directory', runtime, dest], root);
         }
         run('cmake', ['-E', 'make_directory', join(contents, 'MacOS')], root);
-        copyFileSync(join(build, name), join(out, name));
-        copyFileSync(join(build, name), join(contents, 'MacOS', name));
+        const executable = join(out, name);
+        run('strip', ['-o', executable, join(build, name)], root);
+        run('codesign', ['--force', '--sign', '-', executable], root);
+        copyFileSync(executable, join(contents, 'MacOS', name));
         for (const dest of [join(out, 'resources/wtl/themes'), join(contents, 'Resources/wtl/themes')]) {
             cpSync(join(example, 'themes'), dest, { recursive: true });
         }

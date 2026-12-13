@@ -226,6 +226,34 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
 @interface ListTable : NSTableView
 @end
 @implementation ListTable
+- (void)drawRow:(NSInteger)row clipRect:(NSRect)clip {
+    if (![(Browser *)self.dataSource isPlayingRow:row inTable:self]) {
+        [super drawRow:row clipRect:clip];
+        return;
+    }
+
+    /* playback takes precedence over selection without changing the selected rows. */
+    [ThemeColor(@"playing") setFill];
+    NSRect rect = [self rectOfRow:row];
+    NSRectFill(rect);
+    if ([self isRowSelected:row]) {
+        [ThemeColor(@"playingText") setFill];
+        NSFrameRectWithWidth(rect, 1);
+    }
+    for (NSInteger column = 0; column < self.numberOfColumns; ++column) {
+        NSRect frame = [self frameOfCellAtColumn:column row:row];
+        if (!NSIntersectsRect(frame, clip)) {
+            continue;
+        }
+        NSTextFieldCell *cell = [[self preparedCellAtColumn:column row:row] copy];
+        cell.highlighted = NO;
+        cell.backgroundStyle = NSBackgroundStyleNormal;
+        cell.font = [NSFont boldSystemFontOfSize:cell.font.pointSize];
+        cell.textColor = ThemeColor(@"playingText");
+        [cell drawWithFrame:frame inView:self];
+    }
+}
+
 - (void)mouseDown:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger column = [self columnAtPoint:point], row = [self rowAtPoint:point];
