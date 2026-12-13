@@ -1,11 +1,6 @@
-use crate::context::{State, live};
-use crate::{Context, Error, ErrorKind, Result, error::check, ffi};
-use std::{
-    cell::RefCell,
-    ffi::c_void,
-    ptr,
-    rc::{Rc, Weak},
-};
+use crate::subscriptions::Registration;
+use crate::{Context, Result, error::check, ffi};
+use std::{cell::RefCell, ffi::c_void, ptr};
 
 /// A saved playlist change. Its ID belongs to the managed local catalog.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,7 +37,11 @@ pub enum ContextEvent {
     EqualizerChanged,
 }
 
-unsafe extern "C" fn library(data: *mut c_void, selection_changed: bool) {
+unsafe extern "C" fn library(data: *mut c_void, raw: *const ffi::mc_library_event) {
+    if unsafe { (*raw).type_ } != ffi::MC_LIBRARY_CHANGED {
+        return;
+    }
+    let selection_changed = unsafe { (*raw).payload.selection_changed };
     unsafe { &*data.cast::<RefCell<Vec<ContextEvent>>>() }.borrow_mut().push(
         ContextEvent::LibraryChanged {
             selection_changed,
@@ -50,13 +49,18 @@ unsafe extern "C" fn library(data: *mut c_void, selection_changed: bool) {
     );
 }
 
-unsafe extern "C" fn playlist(data: *mut c_void, kind: u32, id: i64) {
+unsafe extern "C" fn playlist(data: *mut c_void, raw: *const ffi::mc_playlist_event) {
+    let kind = unsafe { (*raw).type_ };
     let event = match kind {
         ffi::MC_PLAYLIST_CONTENTS_CHANGED => PlaylistEvent::ContentsChanged,
         ffi::MC_PLAYLIST_CREATED => PlaylistEvent::Created,
         ffi::MC_PLAYLIST_RENAMED => PlaylistEvent::Renamed,
         ffi::MC_PLAYLIST_DELETED => PlaylistEvent::Deleted,
         v => PlaylistEvent::Unknown(v),
+    };
+    let id = match event {
+        PlaylistEvent::Unknown(_) => 0,
+        _ => unsafe { (*raw).payload.playlist_id },
     };
     unsafe { &*data.cast::<RefCell<Vec<ContextEvent>>>() }.borrow_mut().push(
         ContextEvent::PlaylistChanged {
@@ -66,20 +70,23 @@ unsafe extern "C" fn playlist(data: *mut c_void, kind: u32, id: i64) {
     );
 }
 
-unsafe extern "C" fn equalizer(data: *mut c_void) {
+unsafe extern "C" fn equalizer(data: *mut c_void, raw: *const ffi::mc_equalizer_event) {
+    if unsafe { (*raw).type_ } != ffi::MC_EQUALIZER_CHANGED {
+        return;
+    }
     unsafe { &*data.cast::<RefCell<Vec<ContextEvent>>>() }
         .borrow_mut()
         .push(ContextEvent::EqualizerChanged);
 }
 
 /// A service event subscription for one Context. Not Clone or Copy. Drop
-/// unsubscribes and discards pending notifications. Only one view may be open;
-/// it does not take over indexer, remote-session, or playback subscriptions.
+/// unsubscribes and discards pending notifications. Each view receives its own events.
 /// It can outlive the context, whose shutdown retires native delivery first.
 pub struct ContextEvents {
-    context: Weak<State>,
+    library: Registration,
+    playlists: Registration,
+    equalizer: Registration,
     events: Box<RefCell<Vec<ContextEvent>>>,
-    registered: u8,
 }
 
 impl Context {
@@ -87,32 +94,37 @@ impl Context {
     /// normally and drain take_events when your event loop wakes.
     pub fn events(&self) -> Result<ContextEvents> {
         self.ensure_running()?;
-        if self.state.events_open.get() {
-            return Err(Error::binding(
-                ErrorKind::Busy,
-                "observe context",
-                "an event view is already active",
-            ));
-        }
         let mut view = ContextEvents {
-            context: Rc::downgrade(&self.state),
+            library: Registration::default(),
+            playlists: Registration::default(),
+            equalizer: Registration::default(),
             events: Box::new(RefCell::new(Vec::new())),
-            registered: 0,
         };
         let data = ptr::from_mut(view.events.as_mut()).cast();
         check("observe library", unsafe {
-            ffi::mc_context_set_library_changed_callback(self.as_raw(), Some(library), data)
+            ffi::mc_library_register_listener(
+                self.as_raw(),
+                Some(library),
+                data,
+                &mut view.library.0,
+            )
         })?;
-        view.registered |= 1;
         check("observe playlists", unsafe {
-            ffi::mc_context_set_playlist_changed_callback(self.as_raw(), Some(playlist), data)
+            ffi::mc_playlist_register_listener(
+                self.as_raw(),
+                Some(playlist),
+                data,
+                &mut view.playlists.0,
+            )
         })?;
-        view.registered |= 2;
         check("observe equalizer", unsafe {
-            ffi::mc_context_set_equalizer_changed_callback(self.as_raw(), Some(equalizer), data)
+            ffi::mc_equalizer_register_listener(
+                self.as_raw(),
+                Some(equalizer),
+                data,
+                &mut view.equalizer.0,
+            )
         })?;
-        view.registered |= 4;
-        self.state.events_open.set(true);
         Ok(view)
     }
 }
@@ -121,45 +133,5 @@ impl ContextEvents {
     /// Take changes delivered since the previous drain.
     pub fn take_events(&self) -> Vec<ContextEvent> {
         self.events.take()
-    }
-}
-
-impl Drop for ContextEvents {
-    fn drop(&mut self) {
-        let Ok(state) = live(&self.context) else {
-            return;
-        };
-
-        /* on partial setup only remove subscriptions that were installed. */
-        let mut status = 0;
-        unsafe {
-            if self.registered & 1 != 0 {
-                status |= ffi::mc_context_set_library_changed_callback(
-                    state.handle.get(),
-                    None,
-                    ptr::null_mut(),
-                );
-            }
-            if self.registered & 2 != 0 {
-                status |= ffi::mc_context_set_playlist_changed_callback(
-                    state.handle.get(),
-                    None,
-                    ptr::null_mut(),
-                );
-            }
-            if self.registered & 4 != 0 {
-                status |= ffi::mc_context_set_equalizer_changed_callback(
-                    state.handle.get(),
-                    None,
-                    ptr::null_mut(),
-                );
-            }
-        }
-        if status != 0 {
-            std::process::abort();
-        }
-        if self.registered == 7 {
-            state.events_open.set(false);
-        }
     }
 }

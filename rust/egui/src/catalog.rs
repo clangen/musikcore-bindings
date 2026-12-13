@@ -181,6 +181,7 @@ pub struct Catalog {
     musikcore: Runtime,
     local: ::musikcore::Library,
     remote: Option<::musikcore::RemoteSession>,
+    remote_subscription: Option<::musikcore::RemoteSubscription>,
     remote_library: Option<::musikcore::Library>,
     // The browser owns playback. Queue views observe that same session.
     playback: Weak<RefCell<::musikcore::Playback>>,
@@ -219,6 +220,7 @@ impl Catalog {
             musikcore,
             local,
             remote: None,
+            remote_subscription: None,
             remote_library: None,
             playback: Rc::downgrade(playback),
             events,
@@ -956,8 +958,8 @@ impl Catalog {
         .map_err(|error| error.to_string())?;
 
         let inbox = self.requests.inbox.clone();
-        remote
-            .set_observer(self.musikcore.core(), move |_| {
+        let subscription = remote
+            .register_listener(self.musikcore.core(), move |_| {
                 inbox.borrow_mut().push(Event::Remote);
             })
             .map_err(|error| error.to_string())?;
@@ -979,6 +981,7 @@ impl Catalog {
             })
             .map_err(|error| error.to_string())?;
         self.requests.active.insert(ticket, (request, Kind::Connect));
+        self.remote_subscription = Some(subscription);
         self.remote = Some(remote);
         self.connecting = true;
         self.report(format!("Connecting to {}…", endpoint.host), false, false);

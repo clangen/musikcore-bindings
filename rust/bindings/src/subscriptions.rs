@@ -112,3 +112,13 @@ impl<T> Drop for Subscription<T> {
         }
     }
 }
+
+/// Disconnect before dropping the storage used by a native callback.
+#[derive(Default)]
+pub(crate) struct Registration(pub(crate) *mut ffi::mc_subscription);
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        unsafe { ffi::mc_unregister_listener(&mut self.0) }
+    }
+}

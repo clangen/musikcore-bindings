@@ -9,10 +9,10 @@
   a later socket-close reason. Other async failures name their action and
   available reason; the frontend displays that message without a duplicate label.
 
-- **Explicit remote lifecycle.** `mc_remote_session_set_callback` observes a
+- **Explicit remote lifecycle.** `mc_remote_session_register_listener` observes a
   session even while the local library is selected. Notifications wake the host
-  and run on context dispatch; removal, replacement, session destruction, and
-  context shutdown retire queued callbacks. The Rust adapter uses this surface.
+  and run on context dispatch. Unregistering, destroying the session, or
+  closing the context cancels pending notifications.
 - **Local-only startup.** `MC_CONTEXT_START_LOCAL` now defers the managed default
   remote connection until selection or explicit reconnect, preserving saved
   settings. No client suppression of the default endpoint is required.

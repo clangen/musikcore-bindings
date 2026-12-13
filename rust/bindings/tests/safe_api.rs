@@ -281,7 +281,7 @@ fn remote_observer_replacement_removal_and_owned_session_lifetime() {
     observer retirement. queued callbacks must not access replaced closures. */
     let _lock = runtime();
     let context = Context::builder().services(Services::NONE).build().unwrap();
-    let mut remote = RemoteSession::new(RemoteOptions {
+    let remote = RemoteSession::new(RemoteOptions {
         host: "127.0.0.1",
         ..Default::default()
     })
@@ -289,19 +289,21 @@ fn remote_observer_replacement_removal_and_owned_session_lifetime() {
     assert_eq!(remote.state(), RemoteState::Disconnected);
     let drops = Rc::new(Cell::new(0));
     let probe = DropProbe(drops.clone());
-    remote
-        .set_observer(&context, move |_| {
+    let first = remote
+        .register_listener(&context, move |_| {
             let _keep = &probe;
             panic!("replaced observer ran");
         })
         .unwrap();
     let states = Rc::new(RefCell::new(Vec::new()));
     let out = states.clone();
-    remote.set_observer(&context, move |state| out.borrow_mut().push(state)).unwrap();
+    let second =
+        remote.register_listener(&context, move |state| out.borrow_mut().push(state)).unwrap();
+    drop(first);
     assert_eq!(drops.get(), 1);
     context.dispatch().unwrap();
     assert_eq!(*states.borrow(), [RemoteState::Disconnected]);
-    remote.clear_observer(&context).unwrap();
+    drop(second);
     context.dispatch().unwrap();
     assert_eq!(states.borrow().len(), 1);
     drop(context);
@@ -512,12 +514,12 @@ fn moved_builder_wakes_the_thread_that_builds_the_context() {
     let builder = Context::builder().services(Services::NONE);
     let elapsed = std::thread::spawn(move || {
         let context = builder.build().unwrap();
-        let mut remote = RemoteSession::new(RemoteOptions {
+        let remote = RemoteSession::new(RemoteOptions {
             host: "127.0.0.1",
             ..Default::default()
         })
         .unwrap();
-        remote.set_observer(&context, |_| {}).unwrap();
+        let _listener = remote.register_listener(&context, |_| {}).unwrap();
         let start = Instant::now();
         std::thread::park_timeout(Duration::from_millis(300));
         start.elapsed()

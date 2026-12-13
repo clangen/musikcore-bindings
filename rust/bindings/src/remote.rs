@@ -1,3 +1,4 @@
+use crate::subscriptions::Registration;
 use crate::{
     Context, Library, Request, Result,
     context::{Panics, Pending},
@@ -69,7 +70,11 @@ struct Observer {
     panics: Panics,
 }
 
-unsafe extern "C" fn changed(data: *mut c_void, state: u32) {
+unsafe extern "C" fn changed(data: *mut c_void, raw: *const ffi::mc_remote_session_event) {
+    if unsafe { (*raw).type_ } != ffi::MC_REMOTE_SESSION_STATE_CHANGED {
+        return;
+    }
+    let state = unsafe { (*raw).payload.state };
     let raw = data.cast::<Observer>();
     /* callbacks can remove or drop the session. keep their own storage alive
     until the current invocation returns, independent of that registration. */
@@ -94,11 +99,10 @@ unsafe extern "C" fn connected(
 }
 
 /// An independent server connection. Not Clone, Copy, Send, or Sync. Drop
-/// disconnects and releases its observer. It can outlive its dispatch Context.
+/// disconnects. It can outlive its dispatch Context.
 /// Opened libraries keep their original connection generation after reconnect.
 pub struct RemoteSession {
     handle: SessionHandle,
-    observer: Option<Rc<Observer>>,
 }
 
 impl RemoteSession {
@@ -123,7 +127,6 @@ impl RemoteSession {
         check("create remote", unsafe { ffi::mc_remote_session_create(&options, &mut raw) })?;
         Ok(Self {
             handle: unsafe { SessionHandle::adopt(raw)? },
-            observer: None,
         })
     }
     /// Read the latest state without dispatching callbacks.
@@ -159,51 +162,48 @@ impl RemoteSession {
         })?;
         unsafe { Library::adopt(raw) }
     }
-    /// Observe this connection, even when another catalog is selected. The
+    /// Observe this connection, even when another library is selected. The
     /// initial and later states arrive on dispatch and may be coalesced.
-    pub fn set_observer(
-        &mut self,
+    pub fn register_listener(
+        &self,
         context: &Context,
         callback: impl Fn(RemoteState) + 'static,
-    ) -> Result<()> {
+    ) -> Result<RemoteSubscription> {
         let observer = Rc::new(Observer {
             callback: Box::new(callback),
             panics: context.state.panics.clone(),
         });
+        let mut registration = Registration::default();
         check("observe remote", unsafe {
-            ffi::mc_remote_session_set_callback(
+            ffi::mc_remote_session_register_listener(
                 context.as_raw(),
                 self.handle.raw,
                 Some(changed),
                 Rc::as_ptr(&observer).cast_mut().cast(),
+                &mut registration.0,
             )
         })?;
-        self.observer = Some(observer);
-        Ok(())
+        Ok(RemoteSubscription {
+            _registration: registration,
+            _observer: observer,
+        })
     }
-    /// Remove the observer and discard queued notifications.
-    pub fn clear_observer(&mut self, context: &Context) -> Result<()> {
-        check("unobserve remote", unsafe {
-            ffi::mc_remote_session_set_callback(
-                context.as_raw(),
-                self.handle.raw,
-                None,
-                ptr::null_mut(),
-            )
-        })?;
-        self.observer = None;
-        Ok(())
-    }
+
     /// Access the native session without transferring ownership.
     pub fn as_raw(&self) -> *mut ffi::mc_remote_session {
         self.handle.as_raw()
     }
 }
-/* release the native registration before dropping its Rust callback storage. */
 impl Drop for RemoteSession {
     fn drop(&mut self) {
         unsafe {
             ffi::mc_remote_session_destroy(&mut self.handle.raw);
         }
     }
+}
+
+/// Drop this subscription to stop receiving remote state changes.
+pub struct RemoteSubscription {
+    _registration: Registration,
+    _observer: Rc<Observer>,
 }

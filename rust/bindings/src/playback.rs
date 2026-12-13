@@ -1,3 +1,4 @@
+use crate::subscriptions::Registration;
 use crate::{
     Context, Error, ErrorKind, Result, TrackList, TrackPage, TrackRef,
     error::check,
@@ -175,7 +176,7 @@ pub enum PlaybackEvent {
 }
 
 impl PlaybackEvent {
-    fn from_raw(raw: ffi::mc_playback_event) -> Self {
+    fn from_raw(raw: ffi::mc_playback_event_type) -> Self {
         match raw {
             ffi::MC_PLAYBACK_CHANGED_TRACK => Self::Track,
             ffi::MC_PLAYBACK_CHANGED_STATE => Self::State,
@@ -304,14 +305,18 @@ struct Notifications {
     queue: Cell<bool>,
 }
 
-unsafe extern "C" fn event(data: *mut c_void, kind: ffi::mc_playback_event) {
+unsafe extern "C" fn event(data: *mut c_void, raw: *const ffi::mc_playback_event) {
+    let kind = unsafe { (*raw).type_ };
     unsafe { &*data.cast::<Notifications>() }
         .events
         .borrow_mut()
         .push(PlaybackEvent::from_raw(kind));
 }
 
-unsafe extern "C" fn queue_changed(data: *mut c_void) {
+unsafe extern "C" fn queue_changed(data: *mut c_void, raw: *const ffi::mc_play_queue_event) {
+    if unsafe { (*raw).type_ } != ffi::MC_PLAY_QUEUE_CHANGED {
+        return;
+    }
     unsafe { &*data.cast::<Notifications>() }.queue.set(true);
 }
 
@@ -319,6 +324,8 @@ unsafe extern "C" fn queue_changed(data: *mut c_void) {
 /// Dropping it removes its subscriptions but does not stop playback. After
 /// context shutdown operations return NotFound and the handle remains droppable.
 pub struct Playback {
+    changes: Registration,
+    queue_changes: Registration,
     handle: PlaybackHandle,
     notifications: Box<Notifications>,
 }
@@ -380,6 +387,8 @@ impl Context {
         check("open playback", unsafe { ffi::mc_context_get_playback(self.as_raw(), &mut raw) })?;
 
         let mut playback = Playback {
+            changes: Registration::default(),
+            queue_changes: Registration::default(),
             handle: unsafe { PlaybackHandle::adopt(raw)? },
             notifications: Box::new(Notifications {
                 events: RefCell::new(Vec::new()),
@@ -388,10 +397,22 @@ impl Context {
         };
         let data = ptr::from_mut(playback.notifications.as_mut()).cast();
         check("observe playback", unsafe {
-            ffi::mc_playback_set_changed_callback(raw, Some(event), data, ptr::null(), 0)
+            ffi::mc_playback_register_listener(
+                raw,
+                Some(event),
+                data,
+                ptr::null(),
+                0,
+                &mut playback.changes.0,
+            )
         })?;
         check("observe queue", unsafe {
-            ffi::mc_playback_set_queue_changed_callback(raw, Some(queue_changed), data)
+            ffi::mc_play_queue_register_listener(
+                raw,
+                Some(queue_changed),
+                data,
+                &mut playback.queue_changes.0,
+            )
         })?;
         Ok(playback)
     }

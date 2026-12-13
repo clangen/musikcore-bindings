@@ -1,8 +1,4 @@
-use crate::{
-    Error, ErrorKind, Result,
-    error::check,
-    ffi,
-};
+use crate::{Error, ErrorKind, Result, error::check, ffi};
 use std::{
     any::Any,
     cell::{Cell, RefCell},
@@ -105,8 +101,6 @@ unsafe extern "C" fn wake(data: *mut c_void) {
 pub(crate) struct State {
     pub(crate) handle: Cell<*mut ffi::mc_context>,
     pub(crate) panics: Panics,
-    pub(crate) indexer_open: Cell<bool>,
-    pub(crate) events_open: Cell<bool>,
     pub(crate) running: Cell<bool>,
     dispatching: Cell<bool>,
 }
@@ -319,8 +313,6 @@ impl<'a> ContextBuilder<'a> {
             state: Rc::new(State {
                 handle: Cell::new(handle),
                 panics,
-                indexer_open: Cell::new(false),
-                events_open: Cell::new(false),
                 running: Cell::new(true),
                 dispatching: Cell::new(false),
             }),
@@ -388,27 +380,6 @@ impl Context {
             return Ok(dispatch);
         }
 
-        /* native shutdown delivers accepted completions after stopping starts.
-        retire observers first, while unsubscription is still accepted, so a
-        completion can drop a view without freeing pending callback storage. */
-        if self.state.events_open.get() {
-            check("retire library observer", unsafe {
-                ffi::mc_context_set_library_changed_callback(self.as_raw(), None, ptr::null_mut())
-            })?;
-            check("retire playlist observer", unsafe {
-                ffi::mc_context_set_playlist_changed_callback(self.as_raw(), None, ptr::null_mut())
-            })?;
-            check("retire equalizer observer", unsafe {
-                ffi::mc_context_set_equalizer_changed_callback(self.as_raw(), None, ptr::null_mut())
-            })?;
-            self.state.events_open.set(false);
-        }
-        if self.state.indexer_open.get() {
-            check("retire indexer observer", unsafe {
-                ffi::mc_indexer_set_callback(self.as_raw(), None, ptr::null_mut())
-            })?;
-            self.state.indexer_open.set(false);
-        }
         self.state.running.set(false);
         Ok(dispatch)
     }

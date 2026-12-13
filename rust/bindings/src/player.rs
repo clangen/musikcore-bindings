@@ -1,8 +1,5 @@
-use crate::{
-    Context, Result,
-    error::check,
-    ffi,
-};
+use crate::subscriptions::Registration;
+use crate::{Context, Result, error::check, ffi};
 use std::{cell::Cell, ffi::c_void, marker::PhantomData, ptr, rc::Rc};
 
 /// State of a URI player's transport.
@@ -63,9 +60,12 @@ impl From<ffi::mc_player_snapshot> for PlayerSnapshot {
     }
 }
 
-unsafe extern "C" fn changed(data: *mut c_void, snapshot: *const ffi::mc_player_snapshot) {
+unsafe extern "C" fn changed(data: *mut c_void, raw: *const ffi::mc_player_event) {
+    if unsafe { (*raw).type_ } != ffi::MC_PLAYER_STATE_CHANGED {
+        return;
+    }
     unsafe {
-        (&*data.cast::<Cell<Option<PlayerSnapshot>>>()).set(Some((*snapshot).into()));
+        (&*data.cast::<Cell<Option<PlayerSnapshot>>>()).set(Some((*raw).payload.snapshot.into()));
     }
 }
 
@@ -74,6 +74,7 @@ unsafe extern "C" fn changed(data: *mut c_void, snapshot: *const ffi::mc_player_
 /// can outlive Context shutdown, but transport calls then return NotFound.
 /// Multiple players own independent transports; this is not an audio mixer.
 pub struct Player {
+    subscription: Registration,
     raw: *mut ffi::mc_player,
     notification: Box<Cell<Option<PlayerSnapshot>>>,
     _thread: PhantomData<Rc<()>>,
@@ -94,6 +95,7 @@ impl Player {
     /// Create a stopped player. No library or indexer is needed.
     pub fn new(context: &Context) -> Result<Self> {
         let mut player = Self {
+            subscription: Registration::default(),
             raw: ptr::null_mut(),
             notification: Box::new(Cell::new(None)),
             _thread: PhantomData,
@@ -102,10 +104,11 @@ impl Player {
             ffi::mc_player_create(context.as_raw(), &mut player.raw)
         })?;
         check("observe player", unsafe {
-            ffi::mc_player_set_callback(
+            ffi::mc_player_register_listener(
                 player.raw,
                 Some(changed),
                 ptr::from_ref(player.notification.as_ref()).cast_mut().cast(),
+                &mut player.subscription.0,
             )
         })?;
         Ok(player)

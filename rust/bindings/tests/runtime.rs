@@ -266,7 +266,10 @@ fn exercise(profile: &Path) {
         layout.save().unwrap();
     }
     let layout = context.named_settings("test.layout").unwrap();
-    assert_eq!(layout.read_custom("columns", SettingValue::Integer(0)).unwrap(), SettingValue::Integer(3));
+    assert_eq!(
+        layout.read_custom("columns", SettingValue::Integer(0)).unwrap(),
+        SettingValue::Integer(3)
+    );
     drop(layout);
     let mut settings = context.settings(SettingScope::Session).unwrap();
     let entries = [
@@ -299,7 +302,8 @@ fn exercise(profile: &Path) {
     assert_eq!(context.read_setting(threads, 1).unwrap(), 3);
     assert_eq!(
         context
-            .settings(threads.scope()).unwrap()
+            .settings(threads.scope())
+            .unwrap()
             .read_custom(threads.as_str(), SettingValue::Integer(1))
             .unwrap(),
         SettingValue::Integer(3)
@@ -330,7 +334,7 @@ fn exercise(profile: &Path) {
     wav(&media.join("Silence.wav"));
     {
         let mut indexer = context.indexer().unwrap();
-        assert_eq!(context.indexer().err().unwrap().kind, ErrorKind::Busy);
+        let other_indexer = context.indexer().unwrap();
         indexer.add_path(media.to_str().unwrap()).unwrap();
         assert!(!indexer.paths().unwrap().is_empty());
         indexer.schedule(Scan::Local).unwrap();
@@ -343,6 +347,12 @@ fn exercise(profile: &Path) {
             *finished.borrow() && indexer.state().unwrap() == IndexerState::Idle
         });
         assert_eq!(indexer.state().unwrap(), IndexerState::Idle);
+        assert!(
+            other_indexer
+                .take_events()
+                .iter()
+                .any(|event| matches!(event, IndexerEvent::Finished(_)))
+        );
         indexer.cancel().unwrap();
     }
     drop(context.indexer().unwrap());
@@ -459,9 +469,9 @@ fn exercise(profile: &Path) {
     assert!(!receive(&context, |done| library.category_fields(&context, done)).unwrap().is_empty());
     assert!(!receive(&context, |done| library.albums(&context, "", done)).unwrap().is_empty());
 
-    /* service event storage is exclusive and follows the context lifetime. */
+    /* two views receive the same changes independently. */
     let events = context.events().unwrap();
-    assert_eq!(context.events().err().unwrap().kind, ErrorKind::Busy);
+    let other_events = context.events().unwrap();
 
     /* saved playlists retain order and duplicates through create, rename,
     append, open and delete, with a useful ID returned to the creator. */
@@ -559,6 +569,7 @@ fn exercise(profile: &Path) {
 
     context.dispatch().unwrap();
     let delivered = events.take_events();
+    assert_eq!(delivered, other_events.take_events());
     assert!(delivered.iter().any(|event| matches!(
         event,
         ContextEvent::PlaylistChanged {

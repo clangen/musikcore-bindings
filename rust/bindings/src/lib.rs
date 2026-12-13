@@ -51,7 +51,7 @@ pub use playback::{
 };
 pub use player::{Player, PlayerSnapshot, PlayerState};
 pub use plugins::{PluginInfo, PluginSetting, Plugins};
-pub use remote::{RemoteOptions, RemoteSession, RemoteState};
+pub use remote::{RemoteOptions, RemoteSession, RemoteState, RemoteSubscription};
 pub use resources::{Locale, PathKind, SPECTRUM_BINS, Spectrum, Visualizers};
 pub use settings::{SettingKey, SettingScope, SettingValue, Settings};
 pub use status::{LibraryConnection, LibraryConnectionError, LibraryStatus, SelectedLibrary};
