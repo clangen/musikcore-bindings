@@ -110,13 +110,13 @@ namespace {
                 else if (HIWORD(w) == CBN_SELCHANGE && selection(id) >= 0) {
                     int i = selection(id);
                     if (id == 2501) {
-                        result = api::SetOutputTransport(i);
+                        result = api::SetOutputTransport(static_cast<mc_output_transport>(i));
                         if (result == MC_OK) {
                             result = api::ReloadOutput();
                         }
                     }
                     if (id == 2502) {
-                        result = mc_playback_set_replay_gain(i);
+                        result = api::SetReplayGain(static_cast<mc_replay_gain_mode>(i));
                     }
                     if (id == IDC_DRIVER) {
                         result = api::SelectOutputDriver(a->output.drivers.at(i));
