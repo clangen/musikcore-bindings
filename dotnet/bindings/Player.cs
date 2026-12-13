@@ -22,7 +22,6 @@ public sealed record PlayerSnapshot(PlayerState State, double Position, double D
 public sealed unsafe class Player : IDisposable
 {
     private readonly Context context;
-    private readonly Context.ObserverSlot observer = new();
     private nint handle;
 
     internal Player(Context context, nint handle)
@@ -70,17 +69,23 @@ public sealed unsafe class Player : IDisposable
         return new PlayerSnapshot(value.State, value.Position, value.Duration, value.Volume);
     }
 
-    /// <summary>Observes copied transport snapshots on Dispatch. Pass null to unsubscribe.</summary>
-    public void SetObserver(Action<PlayerSnapshot>? changed)
+    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    public Subscription RegisterListener(Action<PlayerSnapshot> changed)
     {
+        ArgumentNullException.ThrowIfNull(changed);
         var player = GetHandle();
-        PlayerNotice? callback = changed is null ? null : (_, value) =>
+        PlayerNotice callback = (_, value) =>
         {
-            var snapshot = *value;
+            if (value->Type != 0)
+            {
+                return;
+            }
+            var snapshot = value->Payload;
             context.RunObserver(() => changed(new PlayerSnapshot(snapshot.State, snapshot.Position,
                 snapshot.Duration, snapshot.Volume)));
         };
-        observer.Set(context, callback, value => mc_player_set_callback(player, value, 0));
+        return Subscription.Create(callback, subscription =>
+            mc_player_register_listener(player, callback, 0, ref subscription.Handle));
     }
 
     /// <summary>Stops the player and releases its handle on the context owner thread.</summary>
@@ -88,7 +93,6 @@ public sealed unsafe class Player : IDisposable
     {
         context.VerifyOwner();
         ThrowIfFailed(mc_player_destroy(ref handle));
-        observer.Release(context);
     }
 
     private nint GetHandle()
@@ -160,10 +164,10 @@ internal static unsafe partial class Interop
     internal static extern Status mc_player_get_snapshot(nint player, ref NativePlayerSnapshot snapshot);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void PlayerNotice(nint data, NativePlayerSnapshot* snapshot);
+    internal delegate void PlayerNotice(nint data, NativeEvent<NativePlayerSnapshot>* value);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_player_set_callback(nint player, PlayerNotice? callback, nint data);
+    internal static extern Status mc_player_register_listener(nint player, PlayerNotice callback, nint data, ref nint subscription);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_player_destroy(ref nint player);

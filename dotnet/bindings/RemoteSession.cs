@@ -47,7 +47,6 @@ public sealed class RemoteOptions(string host)
 public sealed class RemoteSession : IDisposable
 {
     internal Context Context { get; }
-    private readonly Context.ObserverSlot observer = new();
     private nint handle;
 
     internal RemoteSession(Context context, nint handle)
@@ -66,13 +65,22 @@ public sealed class RemoteSession : IDisposable
     /// <summary>Disconnects the session and invalidates its previously opened catalogs.</summary>
     public void Disconnect() => ThrowIfFailed(mc_remote_session_disconnect(GetHandle()));
 
-    /// <summary>Observes connection state on Dispatch, even when this library is not selected.</summary>
-    public void SetObserver(Action<RemoteState>? changed)
+    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    public unsafe Subscription RegisterListener(Action<RemoteState> changed)
     {
+        ArgumentNullException.ThrowIfNull(changed);
         var context = Context.DangerousGetHandle();
         var session = GetHandle();
-        RemoteNotice? callback = changed is null ? null : (_, state) => Context.RunObserver(() => changed(state));
-        observer.Set(Context, callback, value => mc_remote_session_set_callback(context, session, value, 0));
+        RemoteNotice callback = (_, value) =>
+        {
+            if (value->Type == 0)
+            {
+                var state = value->Payload;
+                Context.RunObserver(() => changed(state));
+            }
+        };
+        return Subscription.Create(callback, subscription =>
+            mc_remote_session_register_listener(context, session, callback, 0, ref subscription.Handle));
     }
 
     /// <summary>Opens a catalog for the current connection generation.</summary>
@@ -96,7 +104,6 @@ public sealed class RemoteSession : IDisposable
     {
         Context.VerifyOwner();
         mc_remote_session_destroy(ref handle);
-        observer.Release(Context);
     }
 
     internal nint GetHandle()
@@ -216,11 +223,11 @@ internal static unsafe partial class Interop
     internal static extern Status mc_remote_session_disconnect(nint session);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void RemoteNotice(nint data, RemoteState state);
+    internal delegate void RemoteNotice(nint data, NativeEvent<RemoteState>* value);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_remote_session_set_callback(
-        nint context, nint session, RemoteNotice? callback, nint data);
+    internal static extern Status mc_remote_session_register_listener(
+        nint context, nint session, RemoteNotice callback, nint data, ref nint subscription);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_remote_session_open_library(nint session, ref nint library);

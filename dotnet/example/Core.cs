@@ -25,6 +25,7 @@ internal sealed class Core : IDisposable
     private readonly Context musikcore;
     private RemoteSession? remote;
     private Playback? playbackSession;
+    private readonly List<Subscription> subscriptions = [];
     private int scheduled;
     private bool disposed;
     private string remoteCatalogKey = "";
@@ -57,9 +58,9 @@ internal sealed class Core : IDisposable
         try
         {
             playbackSession = musikcore.OpenPlayback();
-            playbackSession.SetChangedObserver(change => PlaybackUpdated?.Invoke(change));
-            playbackSession.SetQueueObserver(() => queue.TryEnqueue(() => QueueUpdated?.Invoke()));
-            musikcore.SetIndexerObserver((change, updates) => IndexerUpdated?.Invoke(change, updates));
+            subscriptions.Add(playbackSession.RegisterListener(change => PlaybackUpdated?.Invoke(change)));
+            subscriptions.Add(playbackSession.RegisterQueueListener(() => queue.TryEnqueue(() => QueueUpdated?.Invoke())));
+            subscriptions.Add(musikcore.RegisterIndexerListener((change, updates) => IndexerUpdated?.Invoke(change, updates)));
             musikcore.EnableSpectrum();
         }
         catch
@@ -352,6 +353,11 @@ internal sealed class Core : IDisposable
             return;
         }
 
+        foreach (var subscription in subscriptions)
+        {
+            subscription.Dispose();
+        }
+        subscriptions.Clear();
         playbackSession?.Dispose();
         remote?.Dispose();
         remote = null;

@@ -26,7 +26,7 @@ public enum IndexerEvent : uint
     Cancelled
 }
 
-/// <summary>An update to a playlist in the managed local catalog.</summary>
+/// <summary>An update to a playlist in the managed local library.</summary>
 public enum PlaylistEvent : uint
 {
     ContentsChanged,
@@ -37,44 +37,75 @@ public enum PlaylistEvent : uint
 
 public sealed unsafe partial class Context
 {
-    private readonly HashSet<ObserverSlot> observers = [];
     private readonly Queue<ExceptionDispatchInfo> observerFailures = [];
-    private readonly ObserverSlot indexerObserver = new();
-    private readonly ObserverSlot libraryObserver = new();
-    private readonly ObserverSlot equalizerObserver = new();
-    private readonly ObserverSlot playlistObserver = new();
 
-    /// <summary>Replaces the indexer observer. It runs on Dispatch. Pass null to unsubscribe.</summary>
-    public void SetIndexerObserver(Action<IndexerEvent, int>? observer)
+    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    public Subscription RegisterIndexerListener(Action<IndexerEvent, int> observer)
     {
+        ArgumentNullException.ThrowIfNull(observer);
         var context = DangerousGetHandle();
-        IndexerNotice? callback = observer is null ? null : (_, change, count) =>
-            RunObserver(() => observer(change, count));
-        indexerObserver.Set(this, callback, value => mc_indexer_set_callback(context, value, 0));
+        IndexerNotice callback = (_, value) =>
+        {
+            var change = (IndexerEvent)value->Type;
+            if (change <= IndexerEvent.Cancelled)
+            {
+                var count = value->Payload;
+                RunObserver(() => observer(change, count));
+            }
+        };
+        return Subscription.Create(callback, subscription =>
+            mc_indexer_register_listener(context, callback, 0, ref subscription.Handle));
     }
 
-    /// <summary>Observes selected-library changes on Dispatch. The flag identifies a selection change.</summary>
-    public void SetLibraryObserver(Action<bool>? observer)
+    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    public Subscription RegisterLibraryListener(Action<bool> observer)
     {
+        ArgumentNullException.ThrowIfNull(observer);
         var context = DangerousGetHandle();
-        LibraryNotice? callback = observer is null ? null : (_, selected) => RunObserver(() => observer(selected != 0));
-        libraryObserver.Set(this, callback, value => mc_context_set_library_changed_callback(context, value, 0));
+        LibraryNotice callback = (_, value) =>
+        {
+            if (value->Type == 0)
+            {
+                var selected = value->Payload != 0;
+                RunObserver(() => observer(selected));
+            }
+        };
+        return Subscription.Create(callback, subscription =>
+            mc_library_register_listener(context, callback, 0, ref subscription.Handle));
     }
 
-    /// <summary>Observes equalizer updates on Dispatch. Pass null to unsubscribe.</summary>
-    public void SetEqualizerObserver(Action? observer)
+    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    public Subscription RegisterEqualizerListener(Action observer)
     {
+        ArgumentNullException.ThrowIfNull(observer);
         var context = DangerousGetHandle();
-        Notice? callback = observer is null ? null : _ => RunObserver(observer);
-        equalizerObserver.Set(this, callback, value => mc_context_set_equalizer_changed_callback(context, value, 0));
+        Notice callback = (_, value) =>
+        {
+            if (value->Type == 0)
+            {
+                RunObserver(observer);
+            }
+        };
+        return Subscription.Create(callback, subscription =>
+            mc_equalizer_register_listener(context, callback, 0, ref subscription.Handle));
     }
 
-    /// <summary>Observes managed local playlist changes on Dispatch. Pass null to unsubscribe.</summary>
-    public void SetPlaylistObserver(Action<PlaylistEvent, long>? observer)
+    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    public Subscription RegisterPlaylistListener(Action<PlaylistEvent, long> observer)
     {
+        ArgumentNullException.ThrowIfNull(observer);
         var context = DangerousGetHandle();
-        PlaylistNotice? callback = observer is null ? null : (_, change, id) => RunObserver(() => observer(change, id));
-        playlistObserver.Set(this, callback, value => mc_context_set_playlist_changed_callback(context, value, 0));
+        PlaylistNotice callback = (_, value) =>
+        {
+            var change = (PlaylistEvent)value->Type;
+            if (change >= PlaylistEvent.ContentsChanged && change <= PlaylistEvent.Deleted)
+            {
+                var id = value->Payload;
+                RunObserver(() => observer(change, id));
+            }
+        };
+        return Subscription.Create(callback, subscription =>
+            mc_playlist_register_listener(context, callback, 0, ref subscription.Handle));
     }
 
     internal void RunObserver(Action action)
@@ -88,118 +119,84 @@ public sealed unsafe partial class Context
             observerFailures.Enqueue(ExceptionDispatchInfo.Capture(error));
         }
     }
-
-    internal sealed class ObserverSlot
-    {
-        private GCHandle root;
-
-        internal void Set<T>(Context owner, T? callback, Func<T?, Status> register) where T : Delegate
-        {
-            var next = callback is null ? default : GCHandle.Alloc(callback);
-            var added = false;
-            try
-            {
-                if (next.IsAllocated)
-                {
-                    added = owner.observers.Add(this);
-                }
-
-                ThrowIfFailed(register(callback));
-            }
-            catch
-            {
-                if (added)
-                {
-                    owner.observers.Remove(this);
-                }
-
-                if (next.IsAllocated)
-                {
-                    next.Free();
-                }
-
-                throw;
-            }
-
-            Free();
-            root = next;
-            if (!next.IsAllocated)
-            {
-                owner.observers.Remove(this);
-            }
-        }
-
-        internal void Release(Context owner)
-        {
-            Free();
-            owner.observers.Remove(this);
-        }
-
-        internal void Free()
-        {
-            if (root.IsAllocated)
-            {
-                root.Free();
-            }
-        }
-    }
 }
 
-public sealed partial class Playback
+public sealed unsafe partial class Playback
 {
-    private readonly Context.ObserverSlot changedObserver = new();
-    private readonly Context.ObserverSlot queueObserver = new();
-
-    /// <summary>Replaces the playback observer. It receives coalesced change kinds on Dispatch.</summary>
-    public void SetChangedObserver(Action<PlaybackEvent>? observer)
+    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    public Subscription RegisterListener(Action<PlaybackEvent> observer)
     {
+        ArgumentNullException.ThrowIfNull(observer);
         var playback = DangerousGetHandle();
-        PlaybackNotice? callback = observer is null ? null : (_, change) => context.RunObserver(() => observer(change));
-        changedObserver.Set(context, callback, value => mc_playback_set_changed_callback(playback, value, 0, 0, 0));
+        PlaybackNotice callback = (_, value) =>
+        {
+            var change = (PlaybackEvent)value->Type;
+            context.RunObserver(() => observer(change));
+        };
+        return Subscription.Create(callback, subscription =>
+            mc_playback_register_listener(playback, callback, 0, 0, 0, ref subscription.Handle));
     }
 
-    /// <summary>Replaces the queue observer. It runs on Dispatch, and changes may be coalesced.</summary>
-    public void SetQueueObserver(Action? observer)
+    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    public Subscription RegisterQueueListener(Action observer)
     {
+        ArgumentNullException.ThrowIfNull(observer);
         var playback = DangerousGetHandle();
-        Notice? callback = observer is null ? null : _ => context.RunObserver(observer);
-        queueObserver.Set(context, callback, value => mc_playback_set_queue_changed_callback(playback, value, 0));
+        Notice callback = (_, value) =>
+        {
+            if (value->Type == 0)
+            {
+                context.RunObserver(observer);
+            }
+        };
+        return Subscription.Create(callback, subscription =>
+            mc_play_queue_register_listener(playback, callback, 0, ref subscription.Handle));
     }
 }
 
 internal static unsafe partial class Interop
 {
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void Notice(nint data);
+    /* Each native event starts with its size and type. Read the payload only
+       for event types that define it, while the native callback is running. */
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeEvent<T> where T : unmanaged
+    {
+        internal uint Size;
+        internal uint Type;
+        internal T Payload;
+    }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void PlaybackNotice(nint data, PlaybackEvent change);
+    internal delegate void Notice(nint data, NativeEvent<ulong>* value);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void IndexerNotice(nint data, IndexerEvent change, int count);
+    internal delegate void PlaybackNotice(nint data, NativeEvent<ulong>* value);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void LibraryNotice(nint data, byte selected);
+    internal delegate void IndexerNotice(nint data, NativeEvent<int>* value);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    internal delegate void PlaylistNotice(nint data, PlaylistEvent change, long playlistId);
+    internal delegate void LibraryNotice(nint data, NativeEvent<byte>* value);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void PlaylistNotice(nint data, NativeEvent<long>* value);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playback_set_changed_callback(
-        nint playback, PlaybackNotice? callback, nint data, nint events, nuint count);
+    internal static extern Status mc_playback_register_listener(
+        nint playback, PlaybackNotice callback, nint data, nint events, nuint count, ref nint subscription);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playback_set_queue_changed_callback(nint playback, Notice? callback, nint data);
+    internal static extern Status mc_play_queue_register_listener(nint playback, Notice callback, nint data, ref nint subscription);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_indexer_set_callback(nint context, IndexerNotice? callback, nint data);
+    internal static extern Status mc_indexer_register_listener(nint context, IndexerNotice callback, nint data, ref nint subscription);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_context_set_library_changed_callback(nint context, LibraryNotice? callback, nint data);
+    internal static extern Status mc_library_register_listener(nint context, LibraryNotice callback, nint data, ref nint subscription);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_context_set_equalizer_changed_callback(nint context, Notice? callback, nint data);
+    internal static extern Status mc_equalizer_register_listener(nint context, Notice callback, nint data, ref nint subscription);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_context_set_playlist_changed_callback(nint context, PlaylistNotice? callback, nint data);
+    internal static extern Status mc_playlist_register_listener(nint context, PlaylistNotice callback, nint data, ref nint subscription);
 }

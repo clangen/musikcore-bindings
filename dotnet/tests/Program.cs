@@ -255,7 +255,9 @@ static void Run(string runtime, string profile)
         }
 
         var notices = new List<PlaylistEvent>();
-        musikcore.SetPlaylistObserver((change, _) => notices.Add(change));
+        using var playlistSubscription = musikcore.RegisterPlaylistListener((change, _) => notices.Add(change));
+        var otherNotices = new List<PlaylistEvent>();
+        using var otherSubscription = musikcore.RegisterPlaylistListener((change, _) => otherNotices.Add(change));
         var playlist = Pump(musikcore, musikcore.CreatePlaylistAsync("Écouter", [retained.GetId(0)]), wake);
         _ = Pump(musikcore, musikcore.RenamePlaylistAsync(playlist, "Écouter en boucle"), wake);
         _ = Pump(musikcore, musikcore.AppendPlaylistAsync(playlist, retained), wake);
@@ -286,7 +288,8 @@ static void Run(string runtime, string profile)
             "Deleting a playlist must update subsequent snapshots.");
         Require(notices.Contains(PlaylistEvent.Created) && notices.Contains(PlaylistEvent.Deleted),
             "Playlist observers must receive creation and deletion on the dispatcher.");
-        musikcore.SetPlaylistObserver(null);
+        if (!notices.SequenceEqual(otherNotices)) throw new Exception("Playlist listeners disagreed.");
+        playlistSubscription.Dispose();
         _ = Pump(musikcore, musikcore.GetCategoryFieldsAsync(), wake);
         RequireThrows<ArgumentOutOfRangeException>(() => musikcore.FilterCategoriesByNameAsync(
             new CategoryNameQuery(TrackFields.Album) { Limit = 0 }));
@@ -365,7 +368,7 @@ static void Run(string runtime, string profile)
         using (var player = musikcore.CreatePlayer())
         {
             var observed = false;
-            player.SetObserver(snapshot => observed |= snapshot.State == PlayerState.Playing);
+            using var playerListener = player.RegisterListener(snapshot => observed |= snapshot.State == PlayerState.Playing);
             player.Play(Path.Combine(folder, "Björk.wav"));
             var playerDeadline = Stopwatch.StartNew();
             while (!observed)
@@ -437,7 +440,6 @@ static void Run(string runtime, string profile)
     Console.WriteLine("Native .NET integration checks passed.");
 }
 
-
 static void CheckWakeFailure(string runtime)
 {
     var failure = new InvalidOperationException("Wake hook failed.");
@@ -477,8 +479,8 @@ static void CheckObserverFailures(Context musikcore)
     using var second = musikcore.CreateRemoteSession(new RemoteOptions("127.0.0.1"));
 
     // Registration queues both initial snapshots before dispatch. No network connection is needed.
-    first.SetObserver(_ => throw firstFailure);
-    second.SetObserver(_ => throw secondFailure);
+    using var firstListener = first.RegisterListener(_ => throw firstFailure);
+    using var secondListener = second.RegisterListener(_ => throw secondFailure);
     try
     {
         musikcore.Dispatch();
@@ -559,7 +561,7 @@ static void CheckRemote(Context musikcore, AutoResetEvent wake, long localTrack)
         });
         Require(remote.State == RemoteState.Disconnected, "Creating a session should leave it disconnected.");
         var connected = false;
-        remote.SetObserver(state => connected |= state == RemoteState.Connected);
+        using var remoteListener = remote.RegisterListener(state => connected |= state == RemoteState.Connected);
         Require(Pump(musikcore, remote.ConnectAsync(), wake) == RemoteState.Connected,
             "The authenticated remote connection must complete on dispatch.");
         musikcore.Dispatch();

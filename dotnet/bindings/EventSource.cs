@@ -103,7 +103,7 @@ public sealed class EventSource<T> : IDisposable
     }
 }
 
-/// <summary>An owned connection to a synchronous event source.</summary>
+/// <summary>An independent callback registration. Dispose it to stop receiving events.</summary>
 public sealed class Subscription : IDisposable
 {
     private readonly int owner;
@@ -116,6 +116,21 @@ public sealed class Subscription : IDisposable
         this.callback = GCHandle.Alloc(callback);
     }
 
+    internal static Subscription Create(Delegate callback, Func<Subscription, Status> register)
+    {
+        var subscription = new Subscription(Environment.CurrentManagedThreadId, callback);
+        try
+        {
+            ThrowIfFailed(register(subscription));
+            return subscription;
+        }
+        catch
+        {
+            subscription.Dispose();
+            throw;
+        }
+    }
+
     internal nint Data => GCHandle.ToIntPtr(callback);
 
     /// <summary>Disconnects on the creating thread. It is safe to disconnect from a subscriber callback.</summary>
@@ -126,7 +141,7 @@ public sealed class Subscription : IDisposable
             throw new InvalidOperationException("Dispose the subscription on its creating thread.");
         }
 
-        mc_subscription_destroy(ref Handle);
+        mc_unregister_listener(ref Handle);
         if (callback.IsAllocated)
         {
             callback.Free();
@@ -153,5 +168,5 @@ internal static unsafe partial class Interop
     internal static extern Status mc_event_source_publish(nint source, nint payload);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern void mc_subscription_destroy(ref nint subscription);
+    internal static extern void mc_unregister_listener(ref nint subscription);
 }

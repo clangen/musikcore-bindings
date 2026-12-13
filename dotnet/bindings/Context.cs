@@ -205,12 +205,6 @@ public sealed unsafe partial class Context : IDisposable
 
     private void ReleaseCallbacks()
     {
-        foreach (var observer in observers)
-        {
-            observer.Free();
-        }
-
-        observers.Clear();
         ReleaseLog();
         if (wakeRoot.IsAllocated)
         {

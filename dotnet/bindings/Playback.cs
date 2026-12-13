@@ -224,8 +224,6 @@ public sealed unsafe partial class Playback : IDisposable
         {
             context.VerifyOwner();
             mc_playback_destroy(ref Handle);
-            changedObserver.Release(context);
-            queueObserver.Release(context);
         }
     }
 }
