@@ -28,7 +28,7 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
         eqEnabled = nil;
         eqPreset = nil;
         eqButton.state = NSControlStateValueOff;
-        [self report:api::SetEqualizerChangedCallback(*core, nullptr)];
+        equalizerListener.UnregisterListener();
         return;
     }
     auto state = api::ReadEqualizer();
@@ -85,9 +85,13 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
     [equalizer.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     [bands.widthAnchor constraintEqualToAnchor:equalizer.widthAnchor constant:-16].active = YES;
     eqButton.state = NSControlStateValueOn;
-    [self report:api::SetEqualizerChangedCallback(
-                     *core, [](void *owner) { [(__bridge Browser *)owner refreshEqualizer]; },
-                     (__bridge void *)self)];
+    try {
+        equalizerListener = api::RegisterEqualizerListener(*core, [owner = (__bridge void *)self](const mc_equalizer_event &) {
+            [(__bridge Browser *)owner refreshEqualizer];
+        });
+    } catch (const std::exception &error) {
+        [self presentError:Text(error.what())];
+    }
     [self refreshEqualizer];
 }
 - (void)refreshEqualizer {

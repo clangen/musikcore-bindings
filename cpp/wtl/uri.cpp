@@ -13,6 +13,8 @@ namespace {
         std::wstring source;
         std::unique_ptr<api::Context> context;
         std::unique_ptr<api::Player> player;
+        api::Listener stateListener;
+
         void Init(HWND h) {
             wchar_t dll[32768] {};
             if (!GetModuleFileNameW(GetModuleHandleW(L"musikcore.dll"), dll, 32768)) {
@@ -28,18 +30,20 @@ namespace {
             options.wakeup_user_data = h;
             context = std::make_unique<api::Context>(options);
             player = std::make_unique<api::Player>(*context);
-            player->SetCallback(
-                [](void* user, const mc_player_snapshot* s) {
-                    auto h = (HWND) user;
+            stateListener = player->RegisterListener(
+                [h](const mc_player_event& notification) {
+                    if (notification.type != MC_PLAYER_STATE_CHANGED) {
+                        return;
+                    }
+                    const auto& snapshot = notification.payload.snapshot;
                     const wchar_t* states[] = { L"Stopped", L"Buffering", L"Playing", L"Paused", L"Finished",
                         L"Failed" };
-                    SetDlgItemTextW(h, 2905, s->state <= MC_PLAYER_FAILED ? states[s->state] : L"Unknown");
+                    SetDlgItemTextW(h, 2905, snapshot.state <= MC_PLAYER_FAILED ? states[snapshot.state] : L"Unknown");
                     if (GetCapture() != GetDlgItem(h, 2906)) {
                         SendDlgItemMessage(
-                            h, 2906, TBM_SETPOS, TRUE, s->duration > 0 ? (int) (1000 * s->position / s->duration) : 0);
+                            h, 2906, TBM_SETPOS, TRUE, snapshot.duration > 0 ? (int) (1000 * snapshot.position / snapshot.duration) : 0);
                     }
-                },
-                h);
+                });
             SetDlgItemTextW(h, 2901, source.c_str());
             SendDlgItemMessage(h, 2906, TBM_SETRANGE, TRUE, MAKELONG(0, 1000));
             ConfigureTransportBar(GetDlgItem(h, 2906));

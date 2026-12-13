@@ -387,44 +387,40 @@ public:
             server = LoadServer();
             musikcore = std::make_unique<api::Context>(options);
             playback = std::make_unique<api::Playback>(musikcore->GetPlayback());
-            playback->SetChangedCallback(
-                [](void* user, mc_playback_event event) {
-                    auto* self = static_cast<MainWindow*>(user);
-                    self->UpdatePlayback();
-                    if (event == MC_PLAYBACK_CHANGED_TRACK) {
-                        self->ReadCover();
+            playbackListener = playback->RegisterListener(
+                [this](const mc_playback_event& notification) {
+                    this->UpdatePlayback();
+                    if (notification.type == MC_PLAYBACK_CHANGED_TRACK) {
+                        this->ReadCover();
                     }
-                },
-                this);
-            playback->SetQueueChangedCallback(
-                [](void* user) {
-                    auto* self = static_cast<MainWindow*>(user);
-                    if (self->showQueue) {
-                        self->RefreshQueue();
+                });
+            queueListener = playback->RegisterQueueListener(
+                [this](const mc_play_queue_event&) {
+                    if (this->showQueue) {
+                        this->RefreshQueue();
                     }
-                },
-                this);
+                });
             indexer = std::make_unique<api::Indexer>(*musikcore);
-            indexer->SetCallback(
-                [](void* user, mc_indexer_event event, int updates) {
-                    auto* self = static_cast<MainWindow*>(user);
-                    auto text = L"Indexing: " + std::to_wstring(updates) + L" tracks processed";
-                    self->status.SetWindowText(text.c_str());
-                    if (event == MC_INDEXER_FINISHED || event == MC_INDEXER_CANCELLED) {
-                        self->RefreshCategories();
-                        if (self->selectedPlaylist && !self->remote) {
-                            self->OpenSelectedPlaylist();
+            indexerListener = indexer->RegisterListener(
+                [this](const mc_indexer_event& notification) {
+                    if (notification.type > MC_INDEXER_CANCELLED) {
+                        return;
+                    }
+                    auto text = L"Indexing: " + std::to_wstring(notification.payload.updates) + L" tracks processed";
+                    this->status.SetWindowText(text.c_str());
+                    if (notification.type == MC_INDEXER_FINISHED || notification.type == MC_INDEXER_CANCELLED) {
+                        this->RefreshCategories();
+                        if (this->selectedPlaylist && !this->remote) {
+                            this->OpenSelectedPlaylist();
                         }
                         else {
-                            self->Refresh();
+                            this->Refresh();
                         }
                     }
-                },
-                this);
-            musikcore->SetPlaylistChangedCallback([](void* user, mc_playlist_event, int64_t) {
-                    static_cast<MainWindow*>(user)->RefreshPlaylists();
-                },
-                this);
+                });
+            playlistListener = musikcore->RegisterPlaylistListener([this](const mc_playlist_event&) {
+                this->RefreshPlaylists();
+            });
             LoadCollection();
             UpdatePlayback();
             ReadCover();
@@ -1436,6 +1432,10 @@ public:
         ++trackList.generation;
         ResetSummary();
         trackList.window.reset();
+        playbackListener.UnregisterListener();
+        queueListener.UnregisterListener();
+        indexerListener.UnregisterListener();
+        playlistListener.UnregisterListener();
         indexer.reset();
         playback.reset();
         musikcore.reset();
@@ -4518,6 +4518,11 @@ private:
     std::unique_ptr<api::Context> musikcore;
     std::unique_ptr<api::Playback> playback;
     std::unique_ptr<api::Indexer> indexer;
+    api::Listener playbackListener;
+    api::Listener queueListener;
+    api::Listener indexerListener;
+    api::Listener playlistListener;
+
     bool showQueue = false, selectCurrentQueueRow = false;
     bool revealStartupTrack = true, trackResultReady = false;
     bool pendingSourceRefresh = false;

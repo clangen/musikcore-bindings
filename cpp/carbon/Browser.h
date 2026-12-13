@@ -75,6 +75,12 @@ struct Category {
     std::unique_ptr<api::Context> core;
     std::unique_ptr<api::Playback> playback;
     std::unique_ptr<api::Indexer> indexer;
+    api::Listener playbackListener;
+    api::Listener queueListener;
+    api::Listener indexerListener;
+    api::Listener playlistListener;
+    api::Listener equalizerListener;
+
     std::optional<api::Library> library;
     std::shared_ptr<api::RemoteSession> remote;
     std::unique_ptr<api::TrackListWindow> rows;

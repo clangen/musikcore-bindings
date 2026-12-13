@@ -78,46 +78,43 @@ std::filesystem::path runtimePath() {
         playback = std::make_unique<api::Playback>(core->GetPlayback());
         indexer = std::make_unique<api::Indexer>(*core);
         void *owner = (__bridge void *)self;
-        playback->SetChangedCallback(
-            [](void *p, mc_playback_event event) {
-                [host(p) updateTransport];
-                if (event == MC_PLAYBACK_CHANGED_TRACK) {
-                    [host(p) updateArt];
+        playbackListener = playback->RegisterListener(
+            [owner](const mc_playback_event& notification) {
+                [host(owner) updateTransport];
+                if (notification.type == MC_PLAYBACK_CHANGED_TRACK) {
+                    [host(owner) updateArt];
                 }
-            },
-            owner);
-        playback->SetQueueChangedCallback(
-            [](void *p) {
-                if (host(p)->showingQueue) {
-                    [host(p) refreshQueue];
+            });
+        queueListener = playback->RegisterQueueListener(
+            [owner](const mc_play_queue_event&) {
+                if (host(owner)->showingQueue) {
+                    [host(owner) refreshQueue];
                 }
-            },
-            owner);
-        indexer->SetCallback(
-            [](void *p, mc_indexer_event event, int count) {
-                Browser *app = host(p);
+            });
+        indexerListener = indexer->RegisterListener(
+            [owner](const mc_indexer_event& notification) {
+                Browser *app = host(owner);
                 if (app->closing) {
                     return;
                 }
-                if (event == MC_INDEXER_FINISHED || event == MC_INDEXER_CANCELLED) {
+                if (notification.type == MC_INDEXER_FINISHED || notification.type == MC_INDEXER_CANCELLED) {
                     [app refreshSidebar];
                     [app refresh];
-                } else {
-                    app->status.stringValue = [NSString stringWithFormat:@"Indexing · %d tracks", count];
+                } else if (notification.type == MC_INDEXER_STARTED || notification.type == MC_INDEXER_PROGRESS) {
+                    app->status.stringValue = [NSString stringWithFormat:@"Indexing · %d tracks", notification.payload.updates];
                 }
-            },
-            owner);
-        core->SetPlaylistChangedCallback([](void *p, mc_playlist_event, int64_t id) {
-                Browser *app = host(p);
-                if (app->closing) {
-                    return;
-                }
-                [app refreshSidebar];
-                if (app->playlist && (!id || id == app->playlist)) {
-                    [app refreshTracks];
-                }
-            },
-            owner);
+            });
+        playlistListener = core->RegisterPlaylistListener([owner](const mc_playlist_event& notification) {
+            Browser *app = host(owner);
+            if (app->closing || notification.type > MC_PLAYLIST_DELETED) {
+                return;
+            }
+            [app refreshSidebar];
+            const auto playlistId = notification.payload.playlist_id;
+            if (app->playlist && (!playlistId || playlistId == app->playlist)) {
+                [app refreshTracks];
+            }
+        });
         [self loadLibrary];
         [self startSpectrum];
 
@@ -153,6 +150,11 @@ std::filesystem::path runtimePath() {
     queue.reset();
     uriPlayer.reset();
     playback.reset();
+    playbackListener.UnregisterListener();
+    queueListener.UnregisterListener();
+    indexerListener.UnregisterListener();
+    playlistListener.UnregisterListener();
+    equalizerListener.UnregisterListener();
     indexer.reset();
     library.reset();
     remote.reset();
