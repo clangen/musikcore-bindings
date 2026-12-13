@@ -103,6 +103,7 @@ fn owned_context_defaults_selection_errors_and_idempotent_close() {
     assert_eq!(musikcore::Player::new(&context).err().unwrap().kind, ErrorKind::Unsupported);
     context.close().unwrap();
     assert_eq!(context.dispatch().unwrap_err().kind, ErrorKind::Closed);
+    assert_eq!(context.wait_and_dispatch().unwrap_err().kind, ErrorKind::Closed);
     assert_eq!(context.library().err().unwrap().kind, ErrorKind::Closed);
     context.close().unwrap();
 }
@@ -256,7 +257,8 @@ fn cancellation_and_callback_panic_leave_dispatcher_usable() {
         })
         .unwrap();
     request.cancel().unwrap();
-    until(&context, || request.is_finished());
+    context.wait(&request).unwrap();
+    context.wait(&request).unwrap();
     assert_eq!(code.get(), Some(Some(ErrorKind::Cancelled)));
     let request = fixture
         .library()
@@ -616,6 +618,7 @@ fn reentrant_dispatch_preserves_live_service_subscriptions() {
         .library()
         .search(&context, Search::default(), move |_| {
             assert_eq!(nested.dispatch().unwrap_err().kind, ErrorKind::Busy);
+            assert_eq!(nested.wait_and_dispatch().unwrap_err().kind, ErrorKind::Busy);
         })
         .unwrap();
     until(&context, || request.is_finished());
@@ -627,4 +630,35 @@ fn reentrant_dispatch_preserves_live_service_subscriptions() {
             .iter()
             .any(|event| matches!(event, musikcore::ContextEvent::LibraryChanged { .. }))
     );
+}
+
+#[test]
+fn waits_deliver_once_and_reject_an_old_contexts_request() {
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let mut context = Context::builder().services(Services::NONE).build().unwrap();
+    let calls = Rc::new(Cell::new(0));
+    let seen = calls.clone();
+    let request = fixture
+        .library()
+        .search(&context, Search::default(), move |result| {
+            result.unwrap();
+            seen.set(seen.get() + 1);
+        })
+        .unwrap();
+    while !request.is_finished() {
+        context.wait_and_dispatch().unwrap();
+    }
+    context.wait(&request).unwrap();
+    assert_eq!(calls.get(), 1);
+    context.close().unwrap();
+    assert_eq!(context.wait(&request).unwrap_err().kind, ErrorKind::Closed);
+
+    // A fresh context can issue the same numeric ID.
+    let other = Context::builder().services(Services::NONE).build().unwrap();
+    let current = fixture.library().search(&other, Search::default(), |_| {}).unwrap();
+    assert_eq!(other.wait(&request).unwrap_err().kind, ErrorKind::InvalidArgument);
+    assert!(!current.is_finished());
+    other.wait(&current).unwrap();
+    assert!(current.is_finished());
 }

@@ -70,13 +70,31 @@ promptly. The integration executable uses a wait handle, and WinUI uses its
 dispatcher queue. If signaling throws, `LastWakeFailure` records the error
 and `ContextOptions.WakeFailureHandler` can notify the host on the signaling
 thread. The host can recover by dispatching manually on the owner thread.
-Cancellation requests are processed on the next dispatch, and the task reports
-the terminal native outcome. Disposing the context also settles accepted work.
+Cancelling a token signals the native request even when the owner is blocked
+in a wait. The task reports the terminal native outcome. A result that already
+won the race is still delivered. Disposing the context also settles accepted work.
 Managed track pages can be read after disposal.
 Dispatcher observers run on the owner thread. A single observer failure is
 re-thrown after native dispatch returns. Multiple failures in one dispatch
 produce an `AggregateException`. Use `EventSource<T>` for independent,
 synchronous delivery on its creating thread.
+
+### Blocking hosts
+
+With an SDK that exports `mc_context_wait_and_dispatch` and `mc_request_wait`,
+a console host can wait on its owner thread without a wake hook.
+
+```csharp
+using var musikcore = new Context(new ContextOptions { StartLocal = true });
+var page = musikcore.Wait(musikcore.QueryTracksAsync("Björk"));
+```
+
+Pass the original task returned by this context. `Wait` runs other callbacks
+as needed and propagates the task's result, cancellation or error. An unrelated
+pending task is rejected. A completed task is observed immediately. To wait
+for one dispatch pass, use `WaitAndDispatch()` and recheck your exit condition.
+Keep UI hosts on their own event loop. Never block in a callback or hold a
+lock that a callback needs.
 
 ## Build the sample and run the tests
 

@@ -51,6 +51,9 @@ public sealed record ContextOptions
 /// <summary>Owns the runtime on its creating thread. Dispose on that thread before exiting.</summary>
 public sealed unsafe partial class Context : IDisposable
 {
+    [ThreadStatic]
+    private static bool signaling;
+
     private readonly int owner = Environment.CurrentManagedThreadId;
     private readonly Action? signal;
     private readonly Action<Exception>? wakeFailureHandler;
@@ -156,20 +159,48 @@ public sealed unsafe partial class Context : IDisposable
         return handle;
     }
 
-    /// <summary>Processes pending cancellations and delivers ready completions on the owner thread.</summary>
-    public void Dispatch()
-    {
-        var context = DangerousGetHandle();
-        foreach (var request in pending)
-        {
-            if (request.Token.IsCancellationRequested && !request.CancellationSent)
-            {
-                _ = mc_request_cancel(context, request.Id);
-                request.CancellationSent = true;
-            }
-        }
+    /// <summary>Delivers ready completions on the owner thread.</summary>
+    public void Dispatch() => FinishDispatch(mc_context_dispatch(DangerousGetHandle()));
 
-        ThrowIfFailed(mc_context_dispatch(context));
+    /// <summary>
+    /// Blocks on the owner thread until work arrives, then runs one dispatch pass.
+    /// Check your exit condition after each pass. Never wait in a callback or while holding a lock it needs.
+    /// </summary>
+    public void WaitAndDispatch() => FinishDispatch(mc_context_wait_and_dispatch(DangerousGetHandle()));
+
+    /// <summary>
+    /// Runs the owner thread's dispatcher until a request completes. Other callbacks may run.
+    /// Pass the original task returned by this context. Completed tasks are observed immediately.
+    /// Propagates the task's error or cancellation. A failed dispatch does not cancel the task.
+    /// </summary>
+    public void Wait(Task task)
+    {
+        WaitForDelivery(task);
+        task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>Dispatches until the original request task completes and returns its result.</summary>
+    public T Wait<T>(Task<T> task)
+    {
+        WaitForDelivery(task);
+        return task.GetAwaiter().GetResult();
+    }
+
+    private void WaitForDelivery(Task task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        var context = DangerousGetHandle();
+        if (!task.IsCompleted)
+        {
+            var request = pending.Find(candidate => ReferenceEquals(candidate.Task, task))
+                ?? throw new ArgumentException("Expected a pending request from this context.", nameof(task));
+            FinishDispatch(mc_request_wait(context, request.Id));
+        }
+    }
+
+    private void FinishDispatch(Status status)
+    {
+        ThrowIfFailed(status);
         if (observerFailures.Count > 1)
         {
             var failures = observerFailures.Select(failure => failure.SourceException).ToArray();
@@ -214,6 +245,10 @@ public sealed unsafe partial class Context : IDisposable
 
     internal void VerifyOwner()
     {
+        if (signaling)
+        {
+            throw new MusikcoreException(Status.Busy, "A wake callback can only signal the host loop.");
+        }
         if (Environment.CurrentManagedThreadId != owner)
         {
             throw new InvalidOperationException("Use the musikcore context on its creating thread.");
@@ -225,6 +260,8 @@ public sealed unsafe partial class Context : IDisposable
 
     private void Signal()
     {
+        var previous = signaling;
+        signaling = true;
         try
         {
             signal?.Invoke();
@@ -240,6 +277,10 @@ public sealed unsafe partial class Context : IDisposable
             {
                 Volatile.Write(ref lastWakeFailure, new AggregateException(failure, handlerFailure));
             }
+        }
+        finally
+        {
+            signaling = previous;
         }
     }
 }

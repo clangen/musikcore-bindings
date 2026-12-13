@@ -38,12 +38,12 @@ is enough for a standalone URI `Player`, with no catalog or indexer.
 
 Async methods return `Result<Request>`. Rejected submissions return an error
 immediately and never invoke the callback. Accepted callbacks run exactly once
-on `Context::dispatch`, or while the context shuts down. They receive an owned
+during dispatch, a blocking wait, or shutdown. They receive an owned
 `Result<T>` rather than native pointers or callback-scoped diagnostics.
 
 ```rust,no_run
 use musikcore::{Context, Search, TrackRange, track_fields};
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc};
 
 let mut musikcore = Context::builder()
     .plugin_directory(musikcore::default_plugin_directory())
@@ -60,12 +60,7 @@ let request = library.query(
     move |result| *output.borrow_mut() = Some(result),
 )?;
 
-while !request.is_finished() {
-    musikcore.dispatch()?;
-    if !request.is_finished() {
-        std::thread::park_timeout(Duration::from_millis(10));
-    }
-}
+musikcore.wait(&request)?;
 
 let page = completed.borrow_mut().take().unwrap()?;
 for row in page.rows() {
@@ -76,6 +71,13 @@ for row in page.rows() {
 musikcore.close()?;
 # Ok::<(), musikcore::Error>(())
 ```
+
+Use an SDK that exports `mc_context_wait_and_dispatch` and `mc_request_wait`.
+`wait(&request)` drives the owning context until the callback returns. The
+callback receives the operation result, including cancellation. Other callbacks
+can run while waiting. To block for one pass, use `wait_and_dispatch()?` and
+check your exit condition again. UI hosts can keep calling `dispatch()?`
+from their event loop.
 
 The default wake hook unparks the thread that calls build, even if the builder
 was configured on another thread. UI hosts can supply

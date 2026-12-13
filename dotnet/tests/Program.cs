@@ -396,7 +396,7 @@ static void Run(string runtime, string profile)
         Task.Run(running.Cancel).GetAwaiter().GetResult();
         try
         {
-            _ = Pump(musikcore, request, wake);
+            _ = musikcore.Wait(request);
         }
         catch (OperationCanceledException error) when (error.CancellationToken == running.Token)
         {
@@ -436,8 +436,56 @@ static void Run(string runtime, string profile)
             "Retained search membership must remain readable after context shutdown.");
     }
 
+    CheckBlockingWaits(runtime);
     CheckWakeFailure(runtime);
     Console.WriteLine("Native .NET integration checks passed.");
+}
+
+static void CheckBlockingWaits(string runtime)
+{
+    // A console host can wait without installing a wake hook or polling.
+    using var musikcore = new Context(new ContextOptions
+    {
+        Services = Services.Library,
+        StartLocal = true,
+        PluginDirectory = Path.Combine(runtime, "plugins")
+    });
+    var query = musikcore.QueryTracksAsync();
+    var page = musikcore.Wait(query);
+    Require(ReferenceEquals(page, musikcore.Wait(query)), "Repeated waits must preserve the original result.");
+    var next = musikcore.QueryTracksAsync();
+    while (!next.IsCompleted)
+    {
+        musikcore.WaitAndDispatch();
+    }
+    musikcore.Wait((Task)next);
+
+    // The server accepts a connection but never replies. A cancellation
+    // from another thread must wake the native wait without a managed hook.
+    using var listener = new TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    using (var remote = musikcore.CreateRemoteSession(new RemoteOptions("127.0.0.1")
+    {
+        WebSocketPort = (ushort)((IPEndPoint)listener.LocalEndpoint).Port
+    }))
+    using (var stop = new CancellationTokenSource())
+    {
+        var connect = remote.ConnectAsync(stop.Token);
+        var cancel = Task.Run(() =>
+        {
+            using var client = listener.AcceptTcpClient();
+            stop.Cancel();
+        });
+        RequireThrows<OperationCanceledException>(() => musikcore.Wait(connect));
+        cancel.GetAwaiter().GetResult();
+    }
+
+    // An unrelated pending task cannot be advanced by this dispatcher.
+    var foreign = new TaskCompletionSource();
+    RequireThrows<ArgumentException>(() => musikcore.Wait(foreign.Task));
+    Task.Run(() => RequireThrows<InvalidOperationException>(musikcore.WaitAndDispatch)).GetAwaiter().GetResult();
+    musikcore.Shutdown();
+    RequireStatus(Status.Busy, musikcore.WaitAndDispatch);
 }
 
 static void CheckWakeFailure(string runtime)
@@ -483,7 +531,7 @@ static void CheckObserverFailures(Context musikcore)
     using var secondListener = second.RegisterListener(_ => throw secondFailure);
     try
     {
-        musikcore.Dispatch();
+        musikcore.WaitAndDispatch();
         throw new InvalidOperationException("Dispatch should report the observer failures.");
     }
     catch (AggregateException error)

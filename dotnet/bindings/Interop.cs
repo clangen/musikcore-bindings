@@ -88,6 +88,12 @@ internal static unsafe partial class Interop
     internal static extern Status mc_context_dispatch(nint context);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_context_wait_and_dispatch(nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_request_wait(nint context, ulong request);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_context_bind_dispatcher(nint context);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]

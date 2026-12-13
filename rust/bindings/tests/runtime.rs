@@ -32,7 +32,7 @@ fn receive<T: 'static>(
     let result = Rc::new(RefCell::new(None));
     let out = result.clone();
     let request = submit(Box::new(move |value| *out.borrow_mut() = Some(value)))?;
-    until(context, || request.is_finished());
+    context.wait(&request)?;
     result.borrow_mut().take().expect("completion did not run")
 }
 /* generate silent PCM instead of downloading fixtures or requiring ffmpeg. */
@@ -124,7 +124,6 @@ fn server_settings_round_trip() {
             )
             .unwrap();
         plugins.apply_settings(SERVER_ID).unwrap();
-        drop(plugins);
         context.shutdown().unwrap();
         return;
     }
@@ -767,7 +766,7 @@ fn source_scopes(context: &Context, library: &Library) {
             .any(|source| source.id == files.id)
     );
 
-    let foreign = Library::local(&directory).unwrap();
+    let foreign = Library::local(directory).unwrap();
     assert_eq!(foreign.set_scope(&selected).unwrap_err().kind, ErrorKind::InvalidArgument);
     assert_eq!(foreign.scope().unwrap(), LibraryScope::default());
     assert_eq!(
@@ -794,7 +793,7 @@ fn source_scopes(context: &Context, library: &Library) {
             context,
             &empty.id,
             "Wrong source",
-            &[track.clone()],
+            std::slice::from_ref(&track),
             done
         ))
         .unwrap_err()

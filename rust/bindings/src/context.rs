@@ -301,13 +301,12 @@ impl<'a> ContextBuilder<'a> {
         unsafe { ffi::mc_error_destroy(&mut error) };
         result?;
         // A context without services needs its dispatcher before observers can register.
-        if self.services.0 == ffi::MC_SERVICE_NONE {
-            if let Err(error) =
+        if self.services.0 == ffi::MC_SERVICE_NONE
+            && let Err(error) =
                 check("bind context dispatcher", unsafe { ffi::mc_context_bind_dispatcher(handle) })
-            {
-                unsafe { ffi::mc_context_destroy(&mut handle) };
-                return Err(error);
-            }
+        {
+            unsafe { ffi::mc_context_destroy(&mut handle) };
+            return Err(error);
         }
         Ok(Context {
             state: Rc::new(State {
@@ -343,10 +342,42 @@ impl Context {
     /// Runs ready callbacks on this thread. A panicking Rust callback resumes
     /// unwinding here only after its native call stack has returned.
     pub fn dispatch(&self) -> Result<()> {
-        dispatch_boundary("dispatch")?;
+        self.drive("dispatch", |handle| unsafe { ffi::mc_context_dispatch(handle) })
+    }
+
+    /// Block until work arrives and run one dispatch pass on this thread.
+    /// A pass can deliver several callbacks or none. Check your exit condition
+    /// after each pass. Never wait inside a callback or while holding a lock it needs.
+    pub fn wait_and_dispatch(&self) -> Result<()> {
+        self.drive("wait and dispatch", |handle| unsafe {
+            ffi::mc_context_wait_and_dispatch(handle)
+        })
+    }
+
+    /// Dispatch until this context has delivered the request's callback.
+    /// Other callbacks may run. Waiting again returns immediately. Success
+    /// means delivery finished, even if the callback received an error or
+    /// cancellation. A failed wait leaves the request scheduled.
+    pub fn wait(&self, request: &Request) -> Result<()> {
+        if !request.state.ptr_eq(&Rc::downgrade(&self.state)) {
+            return Err(Error::binding(
+                ErrorKind::InvalidArgument,
+                "wait for request",
+                "request belongs to another context",
+            ));
+        }
+        self.drive("wait for request", |handle| unsafe { ffi::mc_request_wait(handle, request.id) })
+    }
+
+    fn drive(
+        &self,
+        operation: &'static str,
+        run: impl FnOnce(*mut ffi::mc_context) -> i32,
+    ) -> Result<()> {
+        dispatch_boundary(operation)?;
         self.ensure_running()?;
         let dispatch = DispatchGuard::enter(&self.state.dispatching)?;
-        let result = check("dispatch", unsafe { ffi::mc_context_dispatch(self.as_raw()) });
+        let result = check(operation, run(self.as_raw()));
         drop(dispatch);
         self.state.panics.resume();
         result
@@ -456,7 +487,7 @@ impl Drop for Context {
     }
 }
 
-/// A cancellation handle, not ownership of the operation. Dropping it leaves
+/// A handle for waiting and cancellation. Dropping it leaves
 /// the callback scheduled. Cancellation still delivers one terminal completion;
 /// InFlight/OutcomeUnknown must not be interpreted as a rolled back mutation.
 /// Not Clone or Copy; it can outlive its Context and reports Closed safely.
@@ -538,6 +569,7 @@ mod tests {
                     let mut owner = owner.borrow_mut();
                     let context = owner.as_mut().unwrap();
                     assert_eq!(context.dispatch().unwrap_err().kind, ErrorKind::Busy);
+                    assert_eq!(context.wait_and_dispatch().unwrap_err().kind, ErrorKind::Busy);
                     assert_eq!(context.shutdown().unwrap_err().kind, ErrorKind::Busy);
                     assert_eq!(context.close().unwrap_err().kind, ErrorKind::Busy);
                 });

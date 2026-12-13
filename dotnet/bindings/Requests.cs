@@ -22,17 +22,18 @@ public sealed unsafe partial class Context
 
         var request = new PendingRequest<T>(this, token, read, release);
         var root = GCHandle.Alloc(request);
+        ulong id;
         try
         {
             pending.Add(request);
-            if (signal is not null)
+            if (token.CanBeCanceled)
             {
-                request.Registration = token.Register(Signal);
+                request.Registration = token.Register(request.Cancel);
             }
 
             delegate* unmanaged[Cdecl]<Status, nint, nint, nint, void> callback = &CompleteRequest;
             ThrowIfFailed(submit(callbackAddress == 0 ? (nint)callback : callbackAddress,
-                GCHandle.ToIntPtr(root), out request.Id));
+                GCHandle.ToIntPtr(root), out id));
         }
         catch (Exception error)
         {
@@ -40,8 +41,15 @@ public sealed unsafe partial class Context
             request.Registration.Dispose();
             root.Free();
             request.Fail(error);
+            return request.Task;
         }
 
+        // A token can fire before native submission returns the request ID.
+        Interlocked.Exchange(ref request.Id, id);
+        if (token.IsCancellationRequested)
+        {
+            request.Cancel();
+        }
         return request.Task;
     }
 
@@ -75,7 +83,18 @@ public sealed unsafe partial class Context
         internal CancellationToken Token { get; } = token;
         internal CancellationTokenRegistration Registration;
         internal ulong Id;
-        internal bool CancellationSent;
+        internal abstract Task Task { get; }
+
+        // Native cancellation wakes a blocked dispatcher. Completion disposes
+        // the registration before the owning context can release its handle.
+        internal void Cancel()
+        {
+            var id = Volatile.Read(ref Id);
+            if (id != 0)
+            {
+                _ = Interop.mc_request_cancel(Owner.handle, id);
+            }
+        }
 
         internal abstract void Complete(Status status, nint payload, nint error);
         internal abstract void Fail(Exception error);
@@ -87,7 +106,7 @@ public sealed unsafe partial class Context
     {
         private readonly TaskCompletionSource<T> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        internal Task<T> Task => completion.Task;
+        internal override Task<T> Task => completion.Task;
 
         internal override void Complete(Status status, nint payload, nint error)
         {
