@@ -487,7 +487,10 @@ fn exercise(profile: &Path) {
     })
     .unwrap();
     let playlist = playlist.unwrap();
-    let other = context.library().unwrap();
+    let alias = context.library().unwrap();
+    assert!(alias.same_library(&library));
+    assert_eq!(alias.track_id_from_raw(id).unwrap(), track_id);
+    let other = Library::open_local(profile, LibraryAccess::ReadOnly).unwrap();
     let foreign_track = other.track_id_from_raw(id).unwrap();
     assert_eq!(
         library

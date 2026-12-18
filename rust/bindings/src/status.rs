@@ -1,5 +1,5 @@
 use crate::{
-    Context, Result,
+    Context, Library, Result,
     error::{check, copy_c_string},
     ffi,
 };
@@ -49,18 +49,47 @@ pub enum LibraryConnectionError {
     Unknown(u32),
 }
 
+/// Operations supported by a library, independent of the current connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LibraryCapabilities(u32);
+
+impl LibraryCapabilities {
+    /// Read tracks and metadata.
+    pub const READ: Self = Self(ffi::MC_LIBRARY_CAPABILITY_READ);
+    /// Submit rating and playlist edits.
+    pub const WRITE: Self = Self(ffi::MC_LIBRARY_CAPABILITY_WRITE);
+    /// Start local scans through the owning context.
+    pub const INDEX: Self = Self(ffi::MC_LIBRARY_CAPABILITY_INDEX);
+    /// Observe changes to this library’s playlists.
+    pub const PLAYLIST_EVENTS: Self = Self(ffi::MC_LIBRARY_CAPABILITY_PLAYLIST_EVENTS);
+
+    /// Whether the library supports all of the requested operations.
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+impl std::ops::BitOr for LibraryCapabilities {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
 /// An owned status snapshot. Endpoint and server_version remain valid after
 /// this call and can be shown when a server rejects the client's version.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryStatus {
     /// The category of this result.
     pub kind: SelectedLibrary,
-    /// Selected library connectivity.
+    /// Library connectivity.
     pub connection: LibraryConnection,
-    /// Last selected remote connection failure, if any.
+    /// Last remote connection failure, if any.
     pub error: LibraryConnectionError,
-    /// Whether the selected library has a configuration.
+    /// True for an open view. For a host-configured selection, indicates
+    /// whether local scan paths or remote settings are present.
     pub configured: bool,
+    /// Supported operations. Check connectivity separately.
+    pub capabilities: LibraryCapabilities,
     /// Remote endpoint; empty for local libraries.
     pub endpoint: String,
     /// Version reported by the remote server, when available.
@@ -97,6 +126,7 @@ unsafe extern "C" fn read(data: *mut c_void, value: *const ffi::mc_library_statu
                 v => LibraryConnectionError::Unknown(v),
             },
             configured: value.configured,
+            capabilities: LibraryCapabilities(value.capabilities),
             endpoint: copy_c_string(value.endpoint)?,
             server_version: copy_c_string(value.server_version)?,
         })
@@ -112,20 +142,27 @@ impl Context {
     pub fn library_status(&self) -> Result<LibraryStatus> {
         self.ensure_running()?;
 
-        let mut out = Ok(None);
-        check("read library status", unsafe {
-            ffi::mc_context_read_library_status(
-                self.as_raw(),
-                Some(read),
-                ptr::from_mut(&mut out).cast(),
-            )
-        })?;
-        out?.ok_or_else(|| {
-            crate::Error::binding(
-                crate::ErrorKind::InvalidResponse,
-                "read library status",
-                "missing inline result",
-            )
+        read_status(|data| unsafe {
+            ffi::mc_context_read_library_status(self.as_raw(), Some(read), data)
         })
     }
+}
+
+impl Library {
+    /// Read this view’s status without selecting it.
+    pub fn status(&self) -> Result<LibraryStatus> {
+        read_status(|data| unsafe { ffi::mc_library_read_status(self.as_raw(), Some(read), data) })
+    }
+}
+
+fn read_status(call: impl FnOnce(*mut c_void) -> i32) -> Result<LibraryStatus> {
+    let mut out: Result<Option<LibraryStatus>> = Ok(None);
+    check("read library status", call(ptr::from_mut(&mut out).cast()))?;
+    out?.ok_or_else(|| {
+        crate::Error::binding(
+            crate::ErrorKind::InvalidResponse,
+            "read library status",
+            "missing inline result",
+        )
+    })
 }

@@ -75,7 +75,13 @@ static void Run(string runtime, string profile)
             using (var a = new Context(new ContextOptions { Services = Services.None }, () => wake.Set()))
             {
                 a.SetLibrary(right);
+                Require(view.SameLibrary(left) && !view.SameLibrary(right), "Library identities must follow the database.");
+                Require(view.GetStatus().Capabilities == (LibraryCapabilities.Read | LibraryCapabilities.Write |
+                    LibraryCapabilities.PlaylistEvents), "Incorrect writable library capabilities.");
+                int changes = 0;
+                using var listener = a.RegisterPlaylistListener((_, _) => changes++, view);
                 _ = Pump(a, a.CreatePlaylistAsync("Shared", library: left), wake);
+                Require(changes == 1, "A listener on a background library must receive its changes.");
                 Require(Pump(a, a.GetPlaylistsAsync(), wake).Count == 0, "An explicit write changed the selected library.");
             }
             musikcore.SetLibrary(left);

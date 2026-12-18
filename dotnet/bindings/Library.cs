@@ -32,9 +32,20 @@ public enum LibraryConnectionError : uint
     IncompatibleVersion
 }
 
-/// <summary>A copied snapshot of the selected library and its connectivity.</summary>
+/// <summary>Supported library operations, independent of connectivity.</summary>
+[Flags]
+public enum LibraryCapabilities : uint
+{
+    None = 0,
+    Read = 1 << 0,
+    Write = 1 << 1,
+    Index = 1 << 2,
+    PlaylistEvents = 1 << 3
+}
+
+/// <summary>A copied snapshot of a library and its connectivity.</summary>
 public sealed record LibraryStatus(LibraryKind Kind, LibraryConnection Connection, LibraryConnectionError Error,
-    bool IsConfigured, string Endpoint, string ServerVersion);
+    bool IsConfigured, string Endpoint, string ServerVersion, LibraryCapabilities Capabilities);
 
 /// <summary>Choose whether to create or modify the local database.</summary>
 public enum LibraryAccess : uint
@@ -78,6 +89,16 @@ public sealed class Library : SafeHandleZeroOrMinusOneIsInvalid
         return library;
     }
 
+    /// <summary>Reads this view’s status without selecting it.</summary>
+    public LibraryStatus GetStatus() => Context.ReadStatus(read => mc_library_read_status(this, read, 0));
+
+    /// <summary>Returns whether both views share IDs, even if their filters differ.</summary>
+    public bool SameLibrary(Library other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return mc_library_is_same(this, other);
+    }
+
     protected override bool ReleaseHandle()
     {
         mc_library_destroy(ref handle);
@@ -119,22 +140,26 @@ public sealed unsafe partial class Context
         ThrowIfFailed(mc_context_reconnect_remote_library(DangerousGetHandle()));
 
     /// <summary>Reads the current library and connection status.</summary>
-    public LibraryStatus GetLibraryStatus()
+    public LibraryStatus GetLibraryStatus() =>
+        ReadStatus(read => mc_context_read_library_status(DangerousGetHandle(), read, 0));
+
+    internal static LibraryStatus ReadStatus(Func<ReadLibraryStatus, Status> read)
     {
         LibraryStatus? result = null;
         System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
-        ThrowIfFailed(mc_context_read_library_status(DangerousGetHandle(), (_, native) =>
+        ThrowIfFailed(read((_, native) =>
         {
             try
             {
                 result = new LibraryStatus(native->Kind, native->Connection, native->Error,
-                    native->Configured != 0, Marshal.PtrToStringUTF8(native->Endpoint) ?? "", Marshal.PtrToStringUTF8(native->ServerVersion) ?? "");
+                    native->Configured != 0, Marshal.PtrToStringUTF8(native->Endpoint) ?? "", Marshal.PtrToStringUTF8(native->ServerVersion) ?? "",
+                    native->Capabilities);
             }
             catch (Exception error)
             {
                 failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
             }
-        }, 0));
+        }));
         failure?.Throw();
         return result ?? throw new InvalidOperationException("musikcore did not return a library status.");
     }
@@ -167,6 +192,7 @@ internal static unsafe partial class Interop
         internal byte Configured;
         internal nint Endpoint;
         internal nint ServerVersion;
+        internal LibraryCapabilities Capabilities;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -177,6 +203,13 @@ internal static unsafe partial class Interop
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_context_reconnect_remote_library(nint context);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    internal static extern bool mc_library_is_same(Musikcore.Library first, Musikcore.Library second);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_library_read_status(Musikcore.Library library, ReadLibraryStatus read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_context_read_library_status(nint context, ReadLibraryStatus read, nint data);

@@ -349,12 +349,25 @@ fn writable_views_share_edits_across_contexts() {
     let right = Library::open_local(&second, LibraryAccess::ReadWrite).unwrap();
     let view = Library::open_local(&first, LibraryAccess::ReadWrite).unwrap();
     a.set_library(Some(&right)).unwrap();
+    let changes = view.playlist_events(&a).unwrap();
+    assert!(left.same_library(&view));
+    assert!(!left.same_library(&right));
+    assert!(left.status().unwrap().capabilities.contains(
+        musikcore::LibraryCapabilities::WRITE | musikcore::LibraryCapabilities::PLAYLIST_EVENTS
+    ));
+    assert_eq!(left.track_id_from_raw(1).unwrap(), view.track_id_from_raw(1).unwrap());
+    assert_ne!(left.track_id_from_raw(1).unwrap(), right.track_id_from_raw(1).unwrap());
     let save = left
         .create_playlist(&a, "Shared", &[], |saved| {
             assert!(saved.unwrap().is_some());
         })
         .unwrap();
     a.wait(&save).unwrap();
+    let delivered = changes.take_events();
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0].0, musikcore::PlaylistEvent::Created);
+    let id = delivered[0].1.as_ref().unwrap();
+    assert_eq!(id, &left.playlist_id_from_raw(id.as_raw()).unwrap());
     drop(a);
     b.set_library(Some(&left)).unwrap();
     let shared = view

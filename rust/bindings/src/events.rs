@@ -1,8 +1,8 @@
 use crate::subscriptions::Registration;
-use crate::{Context, Result, error::check, ffi};
+use crate::{Context, Library, PlaylistId, Result, error::check, ffi};
 use std::{cell::RefCell, ffi::c_void, ptr};
 
-/// A saved playlist change. Its ID belongs to the managed local library.
+/// A saved playlist change. Its ID belongs to the observed library.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlaylistEvent {
     /// The playlist's ordered track contents changed.
@@ -26,11 +26,11 @@ pub enum ContextEvent {
         /// True when library identity changed, rather than only connectivity.
         selection_changed: bool,
     },
-    /// A managed local playlist changed.
+    /// A playlist in the selected library changed.
     PlaylistChanged {
         /// The kind of playlist change.
         event: PlaylistEvent,
-        /// ID in the managed local library.
+        /// ID in the observed library.
         id: i64,
     },
     /// Equalizer settings changed; reread its state.
@@ -50,7 +50,17 @@ unsafe extern "C" fn library(data: *mut c_void, raw: *const ffi::mc_library_even
 }
 
 unsafe extern "C" fn playlist(data: *mut c_void, raw: *const ffi::mc_playlist_event) {
-    let kind = unsafe { (*raw).type_ };
+    let (event, id) = decode_playlist(unsafe { &*raw });
+    unsafe { &*data.cast::<RefCell<Vec<ContextEvent>>>() }.borrow_mut().push(
+        ContextEvent::PlaylistChanged {
+            event,
+            id,
+        },
+    );
+}
+
+fn decode_playlist(raw: &ffi::mc_playlist_event) -> (PlaylistEvent, i64) {
+    let kind = raw.type_;
     let event = match kind {
         ffi::MC_PLAYLIST_CONTENTS_CHANGED => PlaylistEvent::ContentsChanged,
         ffi::MC_PLAYLIST_CREATED => PlaylistEvent::Created,
@@ -60,14 +70,54 @@ unsafe extern "C" fn playlist(data: *mut c_void, raw: *const ffi::mc_playlist_ev
     };
     let id = match event {
         PlaylistEvent::Unknown(_) => 0,
-        _ => unsafe { (*raw).payload.playlist_id },
+        _ => unsafe { raw.payload.playlist_id },
     };
-    unsafe { &*data.cast::<RefCell<Vec<ContextEvent>>>() }.borrow_mut().push(
-        ContextEvent::PlaylistChanged {
-            event,
-            id,
-        },
-    );
+    (event, id)
+}
+
+/// Playlist changes for one library, delivered through a chosen context.
+/// Dropping the subscription stops delivery and discards any remaining changes.
+pub struct PlaylistEvents {
+    registration: Registration,
+    events: Box<RefCell<Vec<(PlaylistEvent, i64)>>>,
+    library: Library,
+}
+
+impl PlaylistEvents {
+    /// Drain the delivered changes. An unknown event has no known ID payload.
+    pub fn take_events(&self) -> Vec<(PlaylistEvent, Option<PlaylistId>)> {
+        self.events
+            .take()
+            .into_iter()
+            .map(|(event, id)| (event, self.library.playlist_id_from_raw(id).ok()))
+            .collect()
+    }
+}
+
+impl Library {
+    /// Watch this library even while the context is browsing a different one.
+    pub fn playlist_events(&self, context: &Context) -> Result<PlaylistEvents> {
+        unsafe extern "C" fn receive(data: *mut c_void, raw: *const ffi::mc_playlist_event) {
+            let queue = unsafe { &*data.cast::<RefCell<Vec<(PlaylistEvent, i64)>>>() };
+            queue.borrow_mut().push(decode_playlist(unsafe { &*raw }));
+        }
+        context.ensure_running()?;
+        let mut view = PlaylistEvents {
+            registration: Registration::default(),
+            events: Box::default(),
+            library: self.retain(),
+        };
+        check("observe library playlists", unsafe {
+            ffi::mc_playlist_register_listener(
+                context.as_raw(),
+                self.as_raw(),
+                Some(receive),
+                ptr::from_mut(view.events.as_mut()).cast(),
+                &mut view.registration.0,
+            )
+        })?;
+        Ok(view)
+    }
 }
 
 unsafe extern "C" fn equalizer(data: *mut c_void, raw: *const ffi::mc_equalizer_event) {
@@ -112,6 +162,7 @@ impl Context {
         check("observe playlists", unsafe {
             ffi::mc_playlist_register_listener(
                 self.as_raw(),
+                ptr::null(),
                 Some(playlist),
                 data,
                 &mut view.playlists.0,

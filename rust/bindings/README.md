@@ -132,12 +132,20 @@ Each page observes the library when that request runs, so refresh loaded
 pages when the library or search changes.
 
 Playlist reads and writes use `PlaylistId`, and playlist entries use `TrackId`.
-Keep the originating `Library` for subsequent operations. IDs obtained from its
-results retain that origin, including through `TrackRef::library`. A separately
-opened library has its own identity. If restoring a stored raw ID, establish
+These IDs and `SourceId` keep their originating library alive. You can use
+them with another view when `library.same_library(&other)` returns true.
+Views sharing a writer or a remote connection match, even when their filters
+differ. Independent read-only opens have separate identities.
+If restoring a stored raw ID, establish
 which library it belongs to before using the library's explicit conversion
 method. Use `create_playlist` to name a new list and `replace_playlist_tracks`
 to replace the contents of an existing list while retaining its name.
+
+Use `library.status()?.capabilities.contains(LibraryCapabilities::PLAYLIST_EVENTS)`
+to check for playlist notifications. Keep the result of
+`library.playlist_events(&context)?` with the tab and call `take_events()`
+after dispatch. It continues to receive edits while another tab is selected.
+Drop the subscription and outstanding IDs when closing the library.
 
 `Context::read_setting` and `Context::write_setting` accept application-defined
 `SettingKey<T>` values. Each key determines its value

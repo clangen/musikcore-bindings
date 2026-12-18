@@ -51,6 +51,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .clang_arg(format!("-I{}", includes.display()))
         .allowlist_function("mc_.*")
         .allowlist_var("MC_.*")
+        // named bit groups are independent of the integer mask used in the ABI.
+        .allowlist_type("mc_library_capability")
         .prepend_enum_name(false)
         .derive_default(true)
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))

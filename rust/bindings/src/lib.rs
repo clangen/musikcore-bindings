@@ -31,7 +31,7 @@ mod status;
 pub use context::{Context, ContextBuilder, QueryLimits, Request, Services};
 pub use equalizer::{EQUALIZER_BAND_COUNT, Equalizer, EqualizerBand, EqualizerState};
 pub use error::{Error, ErrorKind, Result};
-pub use events::{ContextEvent, ContextEvents, PlaylistEvent};
+pub use events::{ContextEvent, ContextEvents, PlaylistEvent, PlaylistEvents};
 pub use indexer::{Indexer, IndexerEvent, IndexerState, Scan};
 pub use library::{
     Album, Category, CategoryNameQuery, CategoryPage, CategorySelection, Library, LibraryAccess,
@@ -54,7 +54,9 @@ pub use plugins::{PluginInfo, PluginSetting, Plugins};
 pub use remote::{RemoteOptions, RemoteSession, RemoteState, RemoteSubscription};
 pub use resources::{Locale, PathKind, SPECTRUM_BINS, Spectrum, Visualizers};
 pub use settings::{SettingKey, SettingScope, SettingValue, Settings};
-pub use status::{LibraryConnection, LibraryConnectionError, LibraryStatus, SelectedLibrary};
+pub use status::{
+    LibraryCapabilities, LibraryConnection, LibraryConnectionError, LibraryStatus, SelectedLibrary,
+};
 
 /// C ABI version used to generate this binding. Context creation requests it
 /// explicitly so a mismatched runtime fails before services are exposed.

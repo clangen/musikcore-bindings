@@ -26,7 +26,7 @@ public enum IndexerEvent : uint
     Cancelled
 }
 
-/// <summary>An update to a playlist in the managed local library.</summary>
+/// <summary>An update to a playlist in a local library.</summary>
 public enum PlaylistEvent : uint
 {
     ContentsChanged,
@@ -90,8 +90,9 @@ public sealed unsafe partial class Context
             mc_equalizer_register_listener(context, callback, 0, ref subscription.Handle));
     }
 
-    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
-    public Subscription RegisterPlaylistListener(Action<PlaylistEvent, long> observer)
+    /// <summary>Watch one library across tab changes or omit it to follow the selection.
+    /// Dispose the subscription to stop delivery on the context dispatcher.</summary>
+    public Subscription RegisterPlaylistListener(Action<PlaylistEvent, long> observer, Library? library = null)
     {
         ArgumentNullException.ThrowIfNull(observer);
         var context = DangerousGetHandle();
@@ -104,8 +105,9 @@ public sealed unsafe partial class Context
                 RunObserver(() => observer(change, id));
             }
         };
+        using var borrowed = new LibraryBorrow(library);
         return Subscription.Create(callback, subscription =>
-            mc_playlist_register_listener(context, callback, 0, ref subscription.Handle));
+            mc_playlist_register_listener(context, borrowed.Handle, callback, 0, ref subscription.Handle));
     }
 
     internal void RunObserver(Action action)
@@ -198,5 +200,5 @@ internal static unsafe partial class Interop
     internal static extern Status mc_equalizer_register_listener(nint context, Notice callback, nint data, ref nint subscription);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playlist_register_listener(nint context, PlaylistNotice callback, nint data, ref nint subscription);
+    internal static extern Status mc_playlist_register_listener(nint context, nint library, PlaylistNotice callback, nint data, ref nint subscription);
 }

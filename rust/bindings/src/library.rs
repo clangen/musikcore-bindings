@@ -20,7 +20,7 @@ macro_rules! handle {
         pub struct $name {
             pub(crate) raw: *mut ffi::$native,
             _thread: std::marker::PhantomData<std::rc::Rc<()>>,
-            $( $scope: std::rc::Rc<()>, )?
+            $( $scope: Option<Rc<LibraryHandle>>, )?
         }
         impl $name {
             pub(crate) unsafe fn adopt(raw: *mut ffi::$native) -> Result<Self> {
@@ -34,7 +34,7 @@ macro_rules! handle {
                 Ok(Self {
                     raw,
                     _thread: std::marker::PhantomData,
-                    $( $scope: std::rc::Rc::new(()), )?
+                    $( $scope: None, )?
                 })
             }
             /// Access the native handle without transferring ownership.
@@ -61,13 +61,50 @@ pub enum LibraryAccess {
     ReadWrite,
 }
 
-handle!(
-    Library,
-    mc_library,
-    mc_library_destroy,
-    "A library view. Accepted requests retain it after this handle is dropped.",
-    scope
-);
+handle!(LibraryHandle, mc_library, mc_library_destroy, "Shared origin for library-scoped IDs.");
+
+impl std::fmt::Debug for LibraryHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Library")
+    }
+}
+
+impl PartialEq for LibraryHandle {
+    fn eq(&self, other: &Self) -> bool {
+        unsafe { ffi::mc_library_is_same(self.raw, other.raw) }
+    }
+}
+impl Eq for LibraryHandle {}
+
+/// An owned library view. Tracks, scoped IDs and pending requests can retain
+/// its library after this handle is dropped. Not Clone, Copy, Send or Sync.
+pub struct Library {
+    scope: Rc<LibraryHandle>,
+}
+
+impl Library {
+    pub(crate) unsafe fn adopt(raw: *mut ffi::mc_library) -> Result<Self> {
+        Ok(Self {
+            scope: Rc::new(unsafe { LibraryHandle::adopt(raw)? }),
+        })
+    }
+
+    /// Borrow the native handle without transferring ownership.
+    pub fn as_raw(&self) -> *mut ffi::mc_library {
+        self.scope.as_raw()
+    }
+
+    pub(crate) fn retain(&self) -> Self {
+        Self {
+            scope: self.scope.clone(),
+        }
+    }
+
+    /// Whether both views accept the same IDs, independently of their filters.
+    pub fn same_library(&self, other: &Self) -> bool {
+        self.scope == other.scope
+    }
+}
 handle!(
     TrackList,
     mc_track_list,
@@ -79,8 +116,7 @@ handle!(
     TrackRef,
     mc_track_ref,
     mc_track_ref_destroy,
-    "One track in its originating library. Use this to keep track IDs with their library.",
-    scope
+    "One track in its originating library. Use this to keep track IDs with their library."
 );
 handle!(
     TrackPage,
@@ -358,11 +394,11 @@ macro_rules! library_id {
         #[derive(Clone, Debug)]
         pub struct $name {
             value: NonZeroI64,
-            scope: Rc<()>,
+            scope: Rc<LibraryHandle>,
         }
 
         impl $name {
-            fn new(value: i64, scope: &Rc<()>) -> Result<Self> {
+            fn new(value: i64, scope: &Rc<LibraryHandle>) -> Result<Self> {
                 let value =
                     NonZeroI64::new(value).filter(|value| value.get() > 0).ok_or_else(|| {
                         Error::binding(
@@ -382,14 +418,14 @@ macro_rules! library_id {
                 self.value.get()
             }
 
-            fn in_scope(&self, scope: &Rc<()>) -> Result<i64> {
-                if Rc::ptr_eq(&self.scope, scope) {
+            fn in_scope(&self, scope: &Rc<LibraryHandle>) -> Result<i64> {
+                if &self.scope == scope {
                     Ok(self.as_raw())
                 } else {
                     Err(Error::binding(
                         ErrorKind::InvalidArgument,
                         "library ID",
-                        "ID belongs to another library handle or connection",
+                        "ID belongs to another library or connection",
                     ))
                 }
             }
@@ -397,7 +433,7 @@ macro_rules! library_id {
 
         impl PartialEq for $name {
             fn eq(&self, other: &Self) -> bool {
-                self.value == other.value && Rc::ptr_eq(&self.scope, &other.scope)
+                self.value == other.value && self.scope == other.scope
             }
         }
         impl Eq for $name {}
@@ -407,14 +443,14 @@ macro_rules! library_id {
 library_id!(PlaylistId, "A saved playlist ID scoped to its originating library.");
 library_id!(TrackId, "A track ID scoped to its originating library.");
 
-/// A source ID scoped to the library handle that supplied it. Zero represents files.
+/// A source ID scoped to its originating library. Zero represents files.
 #[derive(Clone, Debug)]
 pub struct SourceId {
     value: i32,
-    library: Rc<()>,
+    library: Rc<LibraryHandle>,
 }
 impl SourceId {
-    fn new(value: i32, library: &Rc<()>) -> Result<Self> {
+    fn new(value: i32, library: &Rc<LibraryHandle>) -> Result<Self> {
         if value < 0 {
             return Err(Error::binding(
                 ErrorKind::InvalidArgument,
@@ -428,12 +464,12 @@ impl SourceId {
         })
     }
 
-    fn in_scope(&self, library: &Rc<()>) -> Result<i32> {
-        if !Rc::ptr_eq(&self.library, library) {
+    fn in_scope(&self, library: &Rc<LibraryHandle>) -> Result<i32> {
+        if &self.library != library {
             return Err(Error::binding(
                 ErrorKind::InvalidArgument,
                 "source ID",
-                "source ID belongs to another library handle or connection",
+                "source ID belongs to another library or connection",
             ));
         }
         Ok(self.value)
@@ -446,7 +482,7 @@ impl SourceId {
 }
 impl PartialEq for SourceId {
     fn eq(&self, other: &Self) -> bool {
-        self.value == other.value && Rc::ptr_eq(&self.library, &other.library)
+        self.value == other.value && self.library == other.library
     }
 }
 impl Eq for SourceId {}
@@ -752,7 +788,7 @@ impl Context {
         self.ensure_running()?;
 
         check("set library", unsafe {
-            ffi::mc_context_set_library(self.as_raw(), library.map_or(ptr::null(), |l| l.raw))
+            ffi::mc_context_set_library(self.as_raw(), library.map_or(ptr::null(), |l| l.as_raw()))
         })
     }
     /// Select a host-configured library, including its playback connection.
@@ -802,7 +838,7 @@ impl Library {
             |data, request| unsafe {
                 ffi::mc_library_list_sources_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     Some(sources_done),
                     data,
                     request,
@@ -815,7 +851,9 @@ impl Library {
     /// and stays readable after another scope update or library destruction.
     pub fn scope(&self) -> Result<LibraryScope> {
         let mut snapshot = ptr::null_mut();
-        check("get library scope", unsafe { ffi::mc_library_get_scope(self.raw, &mut snapshot) })?;
+        check("get library scope", unsafe {
+            ffi::mc_library_get_scope(self.as_raw(), &mut snapshot)
+        })?;
         let result = (|| unsafe {
             let scope = ffi::mc_library_scope_read(snapshot).as_ref().ok_or_else(|| {
                 Error::binding(
@@ -870,7 +908,7 @@ impl Library {
                 ptr::null()
             },
         };
-        check("set library scope", unsafe { ffi::mc_library_set_scope(self.raw, &native) })
+        check("set library scope", unsafe { ffi::mc_library_set_scope(self.as_raw(), &native) })
     }
 
     /// Bind a numeric track ID known to belong to this library.
@@ -897,7 +935,7 @@ impl Library {
             operation,
             move |result: Result<TrackList>| {
                 done(result.map(|mut tracks| {
-                    tracks.scope = scope;
+                    tracks.scope = Some(scope);
                     tracks
                 }));
             },
@@ -927,10 +965,10 @@ impl Library {
     pub fn make_tracks(&self, ids: &[i64]) -> Result<TrackList> {
         let mut raw = ptr::null_mut();
         check("make tracks", unsafe {
-            ffi::mc_library_make_track_list(self.raw, ids.as_ptr(), ids.len(), &mut raw)
+            ffi::mc_library_make_track_list(self.as_raw(), ids.as_ptr(), ids.len(), &mut raw)
         })?;
         let mut tracks = unsafe { TrackList::adopt(raw)? };
-        tracks.scope = Rc::clone(&self.scope);
+        tracks.scope = Some(Rc::clone(&self.scope));
         Ok(tracks)
     }
     /// Search asynchronously. `done` runs once during context dispatch or shutdown,
@@ -952,7 +990,7 @@ impl Library {
         self.submit_tracks(context, "search tracks", done, |data, id| unsafe {
             ffi::mc_library_open_track_search_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 &options,
                 Some(result_done),
                 data,
@@ -986,7 +1024,7 @@ impl Library {
         context.submit("query tracks", done, |data, id| unsafe {
             ffi::mc_library_query_tracks_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 &query,
                 Some(page_done),
                 data,
@@ -1006,7 +1044,7 @@ impl Library {
         self.submit_tracks(context, "playlist", done, |data, id| unsafe {
             ffi::mc_library_open_playlist_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 playlist,
                 Some(result_done),
                 data,
@@ -1028,7 +1066,7 @@ impl Library {
         self.submit_tracks(context, "category", done, |data, id| unsafe {
             ffi::mc_library_open_category_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 field.as_ptr(),
                 category,
                 sort.raw(),
@@ -1050,7 +1088,7 @@ impl Library {
         self.submit_tracks(context, "directory", done, |data, id| unsafe {
             ffi::mc_library_open_directory_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 directory.as_ptr(),
                 Some(result_done),
                 data,
@@ -1068,7 +1106,7 @@ impl Library {
         context.submit("category fields", done, |data, id| unsafe {
             ffi::mc_library_list_category_fields_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 Some(fields_done),
                 data,
                 id,
@@ -1097,7 +1135,7 @@ impl Library {
         context.submit("browse categories", done, |data, id| unsafe {
             ffi::mc_library_get_related_categories_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 &raw,
                 Some(categories_done),
                 data,
@@ -1125,7 +1163,7 @@ impl Library {
         context.submit("lookup categories", done, |data, id| unsafe {
             ffi::mc_library_filter_categories_by_name_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 &raw,
                 Some(categories_done),
                 data,
@@ -1146,7 +1184,7 @@ impl Library {
         context.submit("albums", done, |data, id| unsafe {
             ffi::mc_library_list_albums_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 filter.as_ptr(),
                 Some(albums_done),
                 data,
@@ -1165,7 +1203,7 @@ impl Library {
         context.submit("thumbnail", done, |data, id| unsafe {
             ffi::mc_library_read_thumbnail_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 thumbnail,
                 Some(thumbnail_done),
                 data,
@@ -1200,7 +1238,7 @@ impl Library {
             |data, id| unsafe {
                 ffi::mc_library_list_playlists_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     Some(playlists_done),
                     data,
                     id,
@@ -1278,7 +1316,7 @@ impl Library {
             |data, request| unsafe {
                 ffi::mc_library_create_playlist_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     &options,
                     tracks.as_ptr(),
                     tracks.len(),
@@ -1320,7 +1358,7 @@ impl Library {
         context.submit("save playlist", done, |data, id| unsafe {
             ffi::mc_library_save_playlist_async(
                 context.as_raw(),
-                self.raw,
+                self.as_raw(),
                 playlist,
                 name.as_ptr(),
                 tracks.as_ptr(),
@@ -1348,7 +1386,7 @@ impl Library {
             |data, id| unsafe {
                 ffi::mc_library_rename_playlist_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     playlist,
                     name.as_ptr(),
                     Some(write_done),
@@ -1373,7 +1411,7 @@ impl Library {
             |data, id| unsafe {
                 ffi::mc_library_delete_playlist_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     playlist,
                     Some(write_done),
                     data,
@@ -1399,7 +1437,7 @@ impl Library {
             |data, id| unsafe {
                 ffi::mc_library_append_playlist_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     playlist,
                     tracks.as_ptr(),
                     tracks.len(),
@@ -1426,7 +1464,7 @@ impl Library {
             |data, id| unsafe {
                 ffi::mc_library_save_playlist_from_tracks_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     playlist,
                     c"".as_ptr(),
                     tracks.raw,
@@ -1453,7 +1491,7 @@ impl Library {
             |data, id| unsafe {
                 ffi::mc_library_append_tracks_to_playlist_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     playlist,
                     tracks.raw,
                     Some(write_done),
@@ -1481,7 +1519,7 @@ impl Library {
             |data, id| unsafe {
                 ffi::mc_library_move_playlist_rows_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     playlist,
                     rows.as_ptr(),
                     rows.len(),
@@ -1509,7 +1547,7 @@ impl Library {
             |data, id| unsafe {
                 ffi::mc_library_remove_playlist_rows_async(
                     context.as_raw(),
-                    self.raw,
+                    self.as_raw(),
                     playlist,
                     rows.as_ptr(),
                     rows.len(),
@@ -1523,9 +1561,13 @@ impl Library {
 }
 
 impl TrackList {
-    /// A typed track ID that can only be submitted to its originating library handle.
+    /// A track ID usable with any view of its originating library.
     pub fn track_id(&self, row: usize) -> Option<TrackId> {
-        self.id(row).and_then(|id| TrackId::new(id, &self.scope).ok())
+        match &self.scope {
+            Some(scope) => TrackId::new(self.id(row)?, scope).ok(),
+            // playback supplies a list without a Rust library handle.
+            None => self.track(row).ok()?.track_id().ok(),
+        }
     }
 
     /// Number of tracks, including repeated IDs.
@@ -1558,9 +1600,7 @@ impl TrackList {
     pub fn track(&self, row: usize) -> Result<TrackRef> {
         let mut raw = ptr::null_mut();
         check("get track", unsafe { ffi::mc_track_list_get_ref(self.raw, row, &mut raw) })?;
-        let mut track = unsafe { TrackRef::adopt(raw)? };
-        track.scope = Rc::clone(&self.scope);
-        Ok(track)
+        unsafe { TrackRef::adopt(raw) }
     }
     /// Read current metadata on dispatch. Removed tracks keep their IDs but
     /// have no values. The accepted request retains this selection.
@@ -1595,7 +1635,7 @@ impl TrackList {
 impl TrackRef {
     /// The scoped ID of this track, for use with a playlist in its library.
     pub fn track_id(&self) -> Result<TrackId> {
-        TrackId::new(self.id(), &self.scope)
+        self.library()?.track_id_from_raw(self.id())
     }
 
     /// ID in this track's library, not a globally unique ID.
@@ -1606,9 +1646,7 @@ impl TrackRef {
     pub fn library(&self) -> Result<Library> {
         let mut raw = ptr::null_mut();
         check("get track library", unsafe { ffi::mc_track_ref_get_library(self.raw, &mut raw) })?;
-        let mut library = unsafe { Library::adopt(raw)? };
-        library.scope = Rc::clone(&self.scope);
-        Ok(library)
+        unsafe { Library::adopt(raw) }
     }
     /// Read metadata on dispatch; a missing or hidden track returns NotFound.
     pub fn read(

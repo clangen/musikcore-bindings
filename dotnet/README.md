@@ -38,6 +38,13 @@ keys are opaque, scoped to their category field, and can be zero. Each page obse
 the library when it runs, so edits can shift later offsets.
 Track metadata pages likewise expose the originating result's `TotalCount`.
 
+Use `library.GetStatus().Capabilities` to check whether a view supports
+`LibraryCapabilities.PlaylistEvents`. Call
+`context.RegisterPlaylistListener(callback, library)` for that tab or omit
+the library to follow the current selection. Dispose the subscription when
+the tab closes. Use `library.SameLibrary(other)` before sharing track or
+playlist IDs between views.
+
 Use `Seek(TimeSpan)` for a playback position and `SetVolume(double)` for a
 fraction from zero to one. `CreatePlaylistAsync` and
 `ReplacePlaylistTracksAsync` name the two playlist operations. Application-defined
