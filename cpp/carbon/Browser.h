@@ -66,8 +66,7 @@ struct Category {
     id playlistClickMonitor;
     NSMenu *trackMenu;
     NSStackView *equalizer;
-    NSButton *transportVisualizerButton, *visualizerButton, *eqEnabled, *eqButton, *globalPlaylistAdd,
-        *sourcePlaylistAdd;
+    NSButton *visualizerButton, *eqEnabled, *eqButton, *globalPlaylistAdd, *sourcePlaylistAdd;
     NSPanel *settingsPanel;
     NSPopUpButton *eqPreset, *appearanceChoice, *visualizerChoice;
     NSArray<NSSlider *> *eqSliders;

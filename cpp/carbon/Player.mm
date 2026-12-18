@@ -205,9 +205,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     search.controlSize = NSControlSizeSmall;
     visualizerButton =
         button(self, @"view-media-visualization", @"Show or hide visualizer", @selector(visualize:));
-    transportVisualizerButton =
-        button(self, @"view-media-visualization", @"Show or hide visualizer", @selector(visualize:));
-    NSStackView *modes = stack(@[ shuffleButton, repeatButton, muteButton, transportVisualizerButton ], NO);
+    NSStackView *modes = stack(@[ shuffleButton, repeatButton, muteButton, visualizerButton ], NO);
     NSStackView *actions = stack(
         @[
             button(self, @"media-skip-backward", @"Previous", @selector(command:), MC_PLAYBACK_PREVIOUS),
@@ -253,7 +251,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     NSStackView *tools = stack(
         @[
             libraryChoice, space, button(self, @"folder-music", @"Music folders", @selector(folders:)),
-            visualizerButton, eqButton, button(self, @"configure", @"Settings", @selector(settingsMenu:))
+            eqButton, button(self, @"configure", @"Settings", @selector(settingsMenu:))
         ],
         NO);
     for (NSView *view in tools.arrangedSubviews) {
@@ -604,13 +602,13 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     if (result == MC_OK) {
         [visualizerTimer invalidate];
         visualizerTimer = nil;
-        visualizerButton.state = transportVisualizerButton.state = !visible;
+        visualizerButton.state = !visible;
         if (!visible) {
             /* the plugin window can close itself. check its visibility only while it is open. */
             visualizerTimer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
                 bool open = false;
                 if (mc_visualizer_is_visible(core->Get(), &open) == MC_OK && !open) {
-                    visualizerButton.state = transportVisualizerButton.state = NSControlStateValueOff;
+                    visualizerButton.state = NSControlStateValueOff;
                     [timer invalidate];
                     visualizerTimer = nil;
                 }

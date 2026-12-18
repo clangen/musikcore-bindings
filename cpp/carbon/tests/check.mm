@@ -189,9 +189,14 @@ int main(int argc, const char **argv) {
         auto top = (NSStackView *)app->shuffleButton.superview;
         auto bottom = (NSStackView *)app->playButton.superview;
         check(top.arrangedSubviews.count == 4 && bottom.arrangedSubviews.count == 4 &&
-                  top.arrangedSubviews.lastObject == app->transportVisualizerButton,
+                  top.arrangedSubviews.lastObject == app->visualizerButton,
               "two rows of four transport buttons");
-        check(app->visualizerButton.superview != top, "toolbar retains its visualizer button");
+        for (NSView *view in app->eqButton.superview.subviews) {
+            if ([view isKindOfClass:NSButton.class]) {
+                check(((NSButton *)view).action != app->visualizerButton.action,
+                      "toolbar does not duplicate the transport visualizer");
+            }
+        }
         [app configureOutput:nil];
         check([app->settingsPanel.title isEqual:@"Audio Settings"], "audio dialog opens");
         auto deviceConfig = api::ReadOutputConfiguration(*app->core);
@@ -682,10 +687,10 @@ int main(int argc, const char **argv) {
         [app dock:@"player" index:1];
         check(app->root.arrangedSubviews.lastObject == app->transport, "playback dock");
         [app->visualizerButton performClick:nil];
-        check(app->visualizerButton.state && app->transportVisualizerButton.state, "both visualizer buttons show active");
-        check(api::HideVisualizer(*app->core) == MC_OK, "visualizer closes independently of Carbon's buttons");
-        waitFor(app, "both visualizer buttons clear after external close", ^{
-            return !app->visualizerButton.state && !app->transportVisualizerButton.state;
+        check(app->visualizerButton.state, "transport visualizer button shows active");
+        check(api::HideVisualizer(*app->core) == MC_OK, "visualizer closes independently of Carbon");
+        waitFor(app, "transport visualizer button clears after external close", ^{
+            return !app->visualizerButton.state;
         });
         const auto windowNumber = app->window.windowNumber;
         auto onScreen = [windowNumber] {
