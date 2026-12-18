@@ -604,7 +604,7 @@ fn exercise(profile: &Path) {
     player.stop().unwrap();
 
     /* authenticated loopback reads exercise the actual safe remote binding,
-    including invalidation of an opened library after disconnect. */
+    including reuse of the same library and playlist after reconnect. */
     let metadata = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let audio = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let metadata_port = metadata.local_addr().unwrap().port();
@@ -668,10 +668,49 @@ fn exercise(profile: &Path) {
         .len(),
         1
     );
+    let old_track = remote_tracks.track(0).unwrap().track_id().unwrap();
+    let playlist = receive(&context, |done| {
+        remote_library.create_playlist(
+            &context,
+            "Reconnect",
+            std::slice::from_ref(&old_track),
+            done,
+        )
+    })
+    .unwrap()
+    .unwrap();
     remote.disconnect().unwrap();
     assert!(
         receive(&context, |done| remote_library.search(&context, Search::default(), done)).is_err()
     );
+    assert_eq!(
+        receive(&context, |done| remote.connect(&context, done)).unwrap(),
+        RemoteState::Connected
+    );
+    assert!(remote_library.same_library(&remote.library().unwrap()));
+    let filters = remote_library.scope().unwrap().sources.unwrap();
+    assert_eq!(filters[0].as_raw(), 0);
+    let refreshed =
+        receive(&context, |done| remote_library.search(&context, Search::default(), done)).unwrap();
+    assert_eq!(refreshed.track_id(0).unwrap(), old_track);
+    /* request the first typed ID from this list only after reconnecting. */
+    assert_eq!(remote_tracks.track_id(0).unwrap(), old_track);
+    assert_eq!(remote_tracks.track(0).unwrap().track_id().unwrap(), old_track);
+    receive(&context, |done| {
+        remote_library.rename_playlist(&context, &playlist, "Still here", done)
+    })
+    .unwrap();
+    let saved =
+        receive(&context, |done| remote_library.playlist(&context, &playlist, done)).unwrap();
+    assert_eq!(saved.track_id(0), refreshed.track_id(0));
+    receive(&context, |done| remote_library.delete_playlist(&context, &playlist, done)).unwrap();
+    let reused = receive(&context, |done| {
+        remote_library.create_playlist(&context, "Retained track", &[old_track], done)
+    })
+    .unwrap()
+    .unwrap();
+    receive(&context, |done| remote_library.delete_playlist(&context, &reused, done)).unwrap();
+    remote.disconnect().unwrap();
     {
         let mut plugins = context.plugins();
         plugins

@@ -100,8 +100,11 @@ remote write may have applied, so reread before retrying it.
   explicitly empty text is `Some("")`. Multivalue metadata remains available.
 - Callback-scoped lists and artwork are copied into owned Rust values. Page
   strings and queue IDs can be read without copying.
-- A remote session has its own lifetime. Opened libraries retain their original
-  connection generation and become unusable after that generation disconnects.
+- A remote session has its own lifetime. Keep the browsing view across
+  reconnects to the same database. Its filters survive. A database change
+  permanently disconnects the old view. Playlist IDs, track IDs, track lists
+  and references remain usable on the same database. Interrupted writes
+  are never replayed automatically.
 - `ContextEvents` and `Indexer` can be stored beside their context without
   self-references. Dropping them unsubscribes while that context is running.
   Context shutdown unsubscribes before delivering terminal request callbacks,

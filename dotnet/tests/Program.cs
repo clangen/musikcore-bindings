@@ -661,6 +661,17 @@ static void CheckRemote(Context musikcore, AutoResetEvent wake, long localTrack)
         remote.Disconnect();
         Require(remote.State == RemoteState.Disconnected, "Disconnect should update the session state.");
         RequireStatus(Status.Io, () => Pump(musikcore, musikcore.SearchTracksAsync(library: remoteLibrary), wake));
+        Require(Pump(musikcore, remote.ConnectAsync(), wake) == RemoteState.Connected,
+            "Reconnecting to the same database should succeed.");
+        using var fresh = remote.OpenLibrary();
+        using var originalTrack = tracks.OpenTrack(0);
+        using var origin = originalTrack.OpenLibrary();
+        Require(origin.SameLibrary(fresh), "A retained track should still belong to the same database.");
+        Require(remoteLibrary.SameLibrary(fresh), "Existing views must follow the authenticated library.");
+        using var refreshed = Pump(musikcore, musikcore.SearchTracksAsync(library: remoteLibrary), wake);
+        Require(refreshed.GetIds().SequenceEqual(tracks.GetIds()), "The original view should issue new queries.");
+        Require(Pump(musikcore, musikcore.ReadTracksAsync(tracks), wake).Rows.Count == 1,
+            "Retained tracks should be readable after reconnecting to the same database.");
         using var local = Pump(musikcore, musikcore.SearchTracksAsync(), wake);
         Require(local.GetIds().SequenceEqual([localTrack]), "Switching back must restore local selection.");
     }

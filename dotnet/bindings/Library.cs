@@ -56,7 +56,7 @@ public enum LibraryAccess : uint
     ReadWrite
 }
 
-/// <summary>An owned library view. Remote identities retain the connection generation they were opened against.</summary>
+/// <summary>An owned view that retains its filters across reconnects to the same database.</summary>
 public sealed class Library : SafeHandleZeroOrMinusOneIsInvalid
 {
     private Library(nint value) : base(ownsHandle: true) => SetHandle(value);

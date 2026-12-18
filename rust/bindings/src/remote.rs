@@ -100,7 +100,8 @@ unsafe extern "C" fn connected(
 
 /// An independent server connection. Not Clone, Copy, Send, or Sync. Drop
 /// disconnects. It can outlive its dispatch Context.
-/// Opened libraries keep their original connection generation after reconnect.
+/// Views follow this session across reconnects to the same database.
+/// Retained track lists and references remain usable after such a reconnect.
 pub struct RemoteSession {
     handle: SessionHandle,
 }
@@ -150,7 +151,7 @@ impl RemoteSession {
             )
         })
     }
-    /// Close the connection and invalidate its libraries for future requests.
+    /// Close the connection. Browsing views retain their filters while offline.
     pub fn disconnect(&mut self) -> Result<()> {
         check("disconnect remote", unsafe { ffi::mc_remote_session_disconnect(self.handle.raw) })
     }

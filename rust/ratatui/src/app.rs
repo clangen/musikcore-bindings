@@ -495,8 +495,8 @@ impl App {
                 ContextEvent::LibraryChanged {
                     selection_changed,
                 } => {
-                    // a remote handle describes the connection that produced it.
-                    // reconnect can retire that handle without changing library type.
+                    // a remote session can switch databases without changing library type.
+                    // reload the screen on any remote notification for now.
                     if selection_changed
                         || self
                             .context

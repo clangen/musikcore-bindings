@@ -36,9 +36,10 @@
   Remote compatibility queries can require additional requests and may read
   the full category result before returning a page.
 - **Playback from an explicit remote library.** The demo passes its remote
-  library to `mc_context_set_library`. The managed playback service follows
-  the selected library and rejects handles from retired connection generations.
-  The selected library reports disconnect through the managed context.
+  library to `mc_context_set_library`. Changing the browsing selection leaves
+  the local playback queue on its original library. The queue survives a
+  reconnect to the same database. A different database retires the old
+  handles and clears that queue.
 
 ## Rust binding decisions
 

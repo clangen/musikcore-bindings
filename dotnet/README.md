@@ -18,8 +18,11 @@ The native ABI and playlist fields are unchanged.
 
 The .NET API uses tasks with cancellation tokens, disposable handles, and managed
 snapshots. Calls that accept a library use the current selection by default.
-Pass `library:` with an owned `Library` to target a specific library or remote
-connection generation. Remote generations become unusable after disconnect.
+Pass `library:` with an owned `Library` to target a specific view. A remote
+view keeps its filters when the session reconnects to the same database.
+Keep using playlist IDs, track lists and track references after such a
+reconnect. Open a new view after a database change. Interrupted writes
+are never replayed automatically.
 Borrowed native handles and `NativeRuntime.GetExport` support additional C
 interop using the matching SDK headers.
 
