@@ -294,6 +294,11 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     }
 }
 - (void)command:(id)sender {
+    /* AppKit can advance even a momentary button's state. our custom drawing uses it for selection. */
+    if ([sender tag] == MC_PLAYBACK_STOP) {
+        [sender setState:NSControlStateValueOff];
+    }
+
     if (!playback) {
         return;
     }

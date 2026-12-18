@@ -530,7 +530,10 @@ int main(int argc, const char **argv) {
             }
         }
         app->window.appearance = nil;
-        check(app->playback->Control(MC_PLAYBACK_STOP) == MC_OK, "stop tone");
+        auto *stop = (NSButton *)[bottom viewWithTag:MC_PLAYBACK_STOP];
+        check(stop != nil, "transport includes Stop");
+        [stop performClick:nil];
+        check(stop.state == NSControlStateValueOff, "Stop releases after a click");
         waitFor(app, "stop reaches transport", ^{
             return app->playButton.state == NSControlStateValueOff;
         });
