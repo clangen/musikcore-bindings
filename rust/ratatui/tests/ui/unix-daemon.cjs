@@ -45,6 +45,7 @@ async function main() {
     await terminal.expect('playback toggle pause');
     terminal.send('\r');
     await terminal.expect('press a key for playback toggle pause');
+    await terminal.expect('ESC  cancel', { timeoutMs: 2000 });
     const editor = terminal.screen.text().split('\n');
     const command = editor.findIndex(line => /ENTER.*save.*ESC.*cancel/.test(line));
     assert.ok(command >= 2);
@@ -53,13 +54,12 @@ async function main() {
     assert.equal(editor[command - 1].slice(start + 1, end).trim(), '');
     assert.match(editor[command - 2].slice(start + 1, end), /_/);
     terminal.send('\x1b');
-    await terminal.expect('playback toggle pause', { absent: 'press a key' });
+    await terminal.expect('ESC  close', { absent: 'press a key', timeoutMs: 2000 });
     terminal.send('\x1b');
-    await terminal.expect('library type: local');
-    terminal.send('s');
-    await terminal.expect('library type: local');
+    await terminal.expect('library type: local', { absent: 'ESC  close', timeoutMs: 2000 });
     terminal.send('\r');
     await terminal.expect('select library type');
+    await terminal.expect('ESC  cancel', { timeoutMs: 2000 });
     const lines = terminal.screen.text().split('\n');
     const remote = lines.findIndex(line => /│ remote\s+│/.test(line));
     assert.ok(remote >= 0);

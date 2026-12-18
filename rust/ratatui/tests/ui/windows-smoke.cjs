@@ -17,6 +17,13 @@ async function main() {
   fs.mkdirSync(build, { recursive: true });
   const runtime = fs.mkdtempSync(path.join(build, 'ratatui-profile-'));
   const sdkBin = path.join(sdk, 'bin');
+  /* Ninja writes directly to the output directory. Visual Studio adds the configuration. */
+  const hostDir = path.join(native, 'tests/ui/bin');
+  const hostName = 'musikcube_conpty_host.exe';
+  const windowsHost = fs.existsSync(path.join(hostDir, hostName))
+    ? path.join(hostDir, hostName)
+    : path.join(hostDir, 'Release', hostName);
+  assert.ok(fs.existsSync(windowsHost), 'Build musikcube_conpty_host before the smoke test.');
 
   // the shared terminal driver launches this filename inside the pseudo-terminal.
   fs.copyFileSync(executable, path.join(runtime, 'musikcube-cmd.exe'));
@@ -87,7 +94,7 @@ async function main() {
   const offline = new Terminal(runtime, {
     ...env, APPDATA: offlineProfile, USERPROFILE: offlineProfile, HOME: offlineProfile,
   }, 28, 130, {
-    windowsHost: path.join(native, 'tests/ui/bin/Release/musikcube_conpty_host.exe'),
+    windowsHost,
   });
   try {
     await offline.expect('playback is stopped');
@@ -103,7 +110,7 @@ async function main() {
   }
   let server;
   const terminal = new Terminal(runtime, env, 28, 130, {
-    windowsHost: path.join(native, 'tests/ui/bin/Release/musikcube_conpty_host.exe'),
+    windowsHost,
   });
   try {
     const first = 'Artist 001 - Album 01 - Track 01';
@@ -324,7 +331,7 @@ async function main() {
     server = new Terminal(runtime, {
       ...env, APPDATA: serverProfile, USERPROFILE: serverProfile, HOME: serverProfile,
     }, 28, 130, {
-      windowsHost: path.join(native, 'tests/ui/bin/Release/musikcube_conpty_host.exe'),
+      windowsHost,
     });
     await server.expect('playback is stopped');
     await new Promise((resolve, reject) => {
