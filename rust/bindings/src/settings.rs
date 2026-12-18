@@ -193,18 +193,30 @@ impl Context {
         self.ensure_running()?;
         let mut store = ptr::null_mut();
         check("open settings", unsafe { ffi::mc_settings_open(scope.raw(), &mut store) })?;
-        Ok(Settings { context: self, store })
+        Ok(Settings {
+            context: self,
+            store,
+        })
     }
 
     /// Open an app-owned settings store. Save before dropping the last handle to persist edits.
     pub fn named_settings(&self, name: &str) -> Result<Settings<'_>> {
         self.ensure_running()?;
         let name = std::ffi::CString::new(name).map_err(|_| {
-            Error::binding(ErrorKind::InvalidArgument, "open named settings", "name contains a NUL byte")
+            Error::binding(
+                ErrorKind::InvalidArgument,
+                "open named settings",
+                "name contains a NUL byte",
+            )
         })?;
         let mut store = ptr::null_mut();
-        check("open named settings", unsafe { ffi::mc_settings_open_named(name.as_ptr(), &mut store) })?;
-        Ok(Settings { context: self, store })
+        check("open named settings", unsafe {
+            ffi::mc_settings_open_named(name.as_ptr(), &mut store)
+        })?;
+        Ok(Settings {
+            context: self,
+            store,
+        })
     }
 }
 
@@ -245,10 +257,20 @@ impl Settings<'_> {
     pub fn write_custom(&mut self, entries: &[(&str, SettingValue)]) -> Result<()> {
         self.context.ensure_running()?;
 
-        let keys = entries.iter().map(|(key, _)| crate::error::c_string(key)).collect::<Result<Vec<_>>>()?;
-        let entries = entries.iter().zip(&keys).map(|((_, value), key)| {
-            Ok(ffi::mc_setting_entry { key: key.as_ptr(), value: value.raw()? })
-        }).collect::<Result<Vec<_>>>()?;
+        let keys = entries
+            .iter()
+            .map(|(key, _)| crate::error::c_string(key))
+            .collect::<Result<Vec<_>>>()?;
+        let entries = entries
+            .iter()
+            .zip(&keys)
+            .map(|((_, value), key)| {
+                Ok(ffi::mc_setting_entry {
+                    key: key.as_ptr(),
+                    value: value.raw()?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         check("write settings", unsafe {
             ffi::mc_settings_store_write(self.store, entries.as_ptr(), entries.len())
         })

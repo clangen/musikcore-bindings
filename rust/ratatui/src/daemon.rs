@@ -1,5 +1,5 @@
-use crate::setting_keys as keys;
 use crate::server::PLUGIN_ID;
+use crate::setting_keys as keys;
 use musikcore::{
     Context, Error, ErrorKind, LibraryKind, PlaybackCommand, PlaybackDestination, Result,
     SettingScope, SettingValue as Value,

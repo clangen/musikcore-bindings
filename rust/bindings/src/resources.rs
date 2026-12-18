@@ -163,7 +163,9 @@ impl Locale<'_> {
         let key = crate::error::c_string(key)?;
 
         let mut out = 0;
-        check("read locale integer", unsafe { ffi::mc_locale_read_integer(key.as_ptr(), &mut out) })?;
+        check("read locale integer", unsafe {
+            ffi::mc_locale_read_integer(key.as_ptr(), &mut out)
+        })?;
         Ok(out)
     }
 }

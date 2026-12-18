@@ -1,9 +1,4 @@
-use crate::{
-    Context, Error, ErrorKind, Result,
-    error::check,
-    ffi,
-    library::slice,
-};
+use crate::{Context, Error, ErrorKind, Result, error::check, ffi, library::slice};
 use std::{ffi::c_void, ptr};
 
 /// How adjacent tracks transition.
@@ -146,7 +141,9 @@ impl Output<'_> {
         };
         let driver = crate::error::c_string(driver)?;
         let id = crate::error::c_string(id)?;
-        check("select output device", unsafe { ffi::mc_output_select_device(driver.as_ptr(), id.as_ptr()) })?;
+        check("select output device", unsafe {
+            ffi::mc_output_select_device(driver.as_ptr(), id.as_ptr())
+        })?;
         self.reload()
     }
     /// Configure the next output reload. Unsupported combinations are rejected.

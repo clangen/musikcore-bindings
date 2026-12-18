@@ -149,10 +149,20 @@ impl Plugins<'_> {
         self.context.ensure_running()?;
 
         let id = crate::error::c_string(id)?;
-        let keys = settings.iter().map(|(key, _)| crate::error::c_string(key)).collect::<Result<Vec<_>>>()?;
-        let entries = settings.iter().zip(&keys).map(|((_, value), key)| {
-            Ok(ffi::mc_setting_entry { key: key.as_ptr(), value: value.raw()? })
-        }).collect::<Result<Vec<_>>>()?;
+        let keys = settings
+            .iter()
+            .map(|(key, _)| crate::error::c_string(key))
+            .collect::<Result<Vec<_>>>()?;
+        let entries = settings
+            .iter()
+            .zip(&keys)
+            .map(|((_, value), key)| {
+                Ok(ffi::mc_setting_entry {
+                    key: key.as_ptr(),
+                    value: value.raw()?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         check("write plugin settings", unsafe {
             ffi::mc_plugin_write_settings(id.as_ptr(), entries.as_ptr(), entries.len())
         })

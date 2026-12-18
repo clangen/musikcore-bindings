@@ -74,7 +74,9 @@ impl Context {
         let tag = crate::error::c_string(tag)?;
 
         let message = crate::error::c_string(message)?;
-        check("write log", unsafe { ffi::mc_log_write(level.raw(), tag.as_ptr(), message.as_ptr()) })
+        check("write log", unsafe {
+            ffi::mc_log_write(level.raw(), tag.as_ptr(), message.as_ptr())
+        })
     }
     /// Take diagnostics delivered during dispatch. This is empty if logging
     /// was not enabled when the Context was created.

@@ -167,7 +167,8 @@ pub(crate) unsafe fn copy_c_string(value: *const std::ffi::c_char) -> Result<Str
     if value.is_null() {
         return Err(Error::binding(ErrorKind::InvalidResponse, "read text", "missing string"));
     }
-    unsafe { std::ffi::CStr::from_ptr(value) }.to_str()
+    unsafe { std::ffi::CStr::from_ptr(value) }
+        .to_str()
         .map(str::to_owned)
         .map_err(|error| Error::binding(ErrorKind::InvalidUtf8, "read text", error.to_string()))
 }

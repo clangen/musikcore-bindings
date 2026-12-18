@@ -365,7 +365,14 @@ pub fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
         ui.painter().rect_stroke(
             rect.shrink(0.5),
             4,
-            Stroke::new(1.0, if selected { ACCENT } else { TEXT }),
+            Stroke::new(
+                1.0,
+                if selected {
+                    ACCENT
+                } else {
+                    TEXT
+                },
+            ),
             egui::StrokeKind::Inside,
         );
     }
