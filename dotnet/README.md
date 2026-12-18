@@ -38,6 +38,12 @@ keys are opaque, scoped to their category field, and can be zero. Each page obse
 the library when it runs, so edits can shift later offsets.
 Track metadata pages likewise expose the originating result's `TotalCount`.
 
+Use `library.GetStatus().Uuid` to recognize a database across restarts.
+Lazy read-only views return `null`. Use `SameLibrary` for live IDs. Switching
+views keeps playback running. Inserting tracks from a different library into
+a populated queue fails with `Status.LibraryMismatch`. Play now replaces the
+queue and adopts the new source. Keep the remote session alive while streaming.
+
 Use `library.GetStatus().Capabilities` to check whether a view supports
 `LibraryCapabilities.PlaylistEvents`. Call
 `context.RegisterPlaylistListener(callback, library)` for that tab or omit

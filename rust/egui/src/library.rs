@@ -191,7 +191,6 @@ pub struct Library {
     remote_key: String,
     control_playback_on_server: bool,
     playback_key: Option<String>,
-    restoring_local_playback: bool,
     queue_snapshot: Option<Queue>,
     pub using_remote: bool,
     pub connecting: bool,
@@ -229,7 +228,6 @@ impl Library {
             remote_key: String::new(),
             control_playback_on_server: false,
             playback_key: None,
-            restoring_local_playback: true,
             queue_snapshot: None,
             using_remote: false,
             connecting: false,
@@ -789,7 +787,14 @@ impl Library {
                 let _ = id.cancel();
             }
         }
-        if ids != self.window.ids {
+        let same_source = self.window.tracks.as_ref().is_some_and(|old| {
+            let origin = |list: &Tracks| list.track(0).and_then(|track| track.library()).ok();
+            matches!((origin(old), origin(&tracks)), (Some(a), Some(b)) if a.same_library(&b))
+        });
+        if !same_source {
+            self.window.rows.clear();
+        }
+        if !same_source || ids != self.window.ids {
             /* carry metadata by identity across a reorder; positional caches cannot
             be reused directly because duplicates and moved rows have new indices. */
             let cache: HashMap<_, _> =
@@ -909,7 +914,6 @@ impl Library {
                 },
             );
         self.playback_key = None;
-        self.restoring_local_playback = false;
         self.update_player();
         self.browse.page = View::Library;
         self.browse.categories = Default::default();
@@ -1193,7 +1197,8 @@ impl Library {
                                         self.play_result(&result)
                                     }
                                     CategoryAction::Queue(position) => {
-                                        self.queue_ids(&ids, position)
+                                        let result = self.make_result(&ids)?;
+                                        self.insert(&result, position)
                                     }
                                     CategoryAction::Append(playlist) => {
                                         self.append_tracks(playlist, &ids, false)
@@ -1397,14 +1402,14 @@ impl Library {
     pub fn ids(&self) -> &[i64] {
         &self.window.ids
     }
+    fn local_key() -> String {
+        format!("local:{}", std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| "default".into()))
+    }
     fn selected_key(&self) -> String {
         if self.using_remote {
             self.remote_key.clone()
         } else {
-            format!(
-                "local:{}",
-                std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| "default".into())
-            )
+            Self::local_key()
         }
     }
     pub fn playing_in_view(&self) -> bool {
@@ -1545,12 +1550,11 @@ impl Library {
                 .play(self.window.tracks.as_ref().ok_or("No track result")?, row)
                 .map_err(|e| e.to_string())?;
         }
-        self.playback_key = Some(self.selected_key());
         Ok(())
     }
 
     fn validate_queue(&self, queue: &Queue) -> Result<()> {
-        if queue.ids() != self.window.ids {
+        if !self.queue_snapshot.as_ref().is_some_and(|shown| queue.same_rows(shown)) {
             return Err("The queue changed. Try the action again.".into());
         }
         Ok(())
@@ -1558,17 +1562,42 @@ impl Library {
 
     fn play_result(&mut self, tracks: &Tracks) -> Result<()> {
         self.playback()?.borrow_mut().play(tracks, 0).map_err(|e| e.to_string())?;
-        self.playback_key = Some(self.selected_key());
         Ok(())
     }
+    fn selection_origin(&self) -> Result<::musikcore::Library> {
+        if self.browse.page == View::Queue {
+            self.validate_queue(&self.queue()?)?;
+        }
+        self.window
+            .tracks
+            .as_ref()
+            .ok_or("No track selection")?
+            .track(0)
+            .and_then(|track| track.library())
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn check_playlist_selection(&self) -> Result<()> {
+        if !self.selection_origin()?.same_library(self.library()) {
+            return Err("Choose a playlist in the tracks’ own library.".into());
+        }
+        Ok(())
+    }
+
+    fn selection(&self, ids: &[i64]) -> Result<Tracks> {
+        self.selection_origin()?.make_tracks(ids).map_err(|error| error.to_string())
+    }
+
     pub fn play_ids(&mut self, ids: &[i64]) -> Result<()> {
-        let tracks = self.make_result(ids)?;
+        let tracks = self.selection(ids)?;
         self.play_result(&tracks)
     }
     pub fn queue_ids(&mut self, ids: &[i64], position: ::musikcore::InsertPosition) -> Result<()> {
-        let result = self.make_result(ids)?;
-        self.playback()?.borrow_mut().insert(&result, position).map_err(|e| e.to_string())?;
-        self.playback_key = Some(self.selected_key());
+        let result = self.selection(ids)?;
+        self.insert(&result, position)
+    }
+    fn insert(&mut self, tracks: &Tracks, position: ::musikcore::InsertPosition) -> Result<()> {
+        self.playback()?.borrow_mut().insert(tracks, position).map_err(|e| e.to_string())?;
         Ok(())
     }
     pub fn remove_rows(&mut self, rows: &[usize]) -> Result<()> {
@@ -1787,12 +1816,22 @@ impl Library {
                 })
             })
             .unwrap_or_default();
-        if self.restoring_local_playback && self.has_active_track() {
-            self.restoring_local_playback = false;
-            if self.playback_key.is_none() {
-                self.playback_key = Some(self.selected_key());
-            }
-        }
+        self.playback_key =
+            playback.borrow().current_track().and_then(|track| track.library()).ok().and_then(
+                |origin| {
+                    if origin.same_library(&self.local) {
+                        Some(Self::local_key())
+                    } else if self
+                        .remote_library
+                        .as_ref()
+                        .is_some_and(|remote| origin.same_library(remote))
+                    {
+                        Some(self.remote_key.clone())
+                    } else {
+                        None
+                    }
+                },
+            );
     }
 
     fn update_cover(&mut self) -> Result<()> {

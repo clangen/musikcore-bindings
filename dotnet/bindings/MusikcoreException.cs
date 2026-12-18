@@ -18,7 +18,8 @@ public enum Status
     InFlight = 12,
     OutcomeUnknown = 13,
     WrongThread = 14,
-    RequestTooLarge = 15
+    RequestTooLarge = 15,
+    LibraryMismatch = 16
 }
 
 /// <summary>A native failure with diagnostics copied into managed memory.</summary>

@@ -141,6 +141,15 @@ which library it belongs to before using the library's explicit conversion
 method. Use `create_playlist` to name a new list and `replace_playlist_tracks`
 to replace the contents of an existing list while retaining its name.
 
+Use `library.status()?.uuid` to recognize a database across restarts. A lazy
+read-only view has no UUID. Use `same_library` for live IDs, since two open
+connections to the same database still have independent lifetimes.
+
+Changing the selected view keeps playback running. A populated play queue
+rejects insertions from a different library with `ErrorKind::LibraryMismatch`.
+Play now replaces the queue and adopts the new source. Keep the remote
+session alive while streaming from a server.
+
 Use `library.status()?.capabilities.contains(LibraryCapabilities::PLAYLIST_EVENTS)`
 to check for playlist notifications. Keep the result of
 `library.playlist_events(&context)?` with the tab and call `take_events()`

@@ -45,7 +45,7 @@ public enum LibraryCapabilities : uint
 
 /// <summary>A copied snapshot of a library and its connectivity.</summary>
 public sealed record LibraryStatus(LibraryKind Kind, LibraryConnection Connection, LibraryConnectionError Error,
-    bool IsConfigured, string Endpoint, string ServerVersion, LibraryCapabilities Capabilities);
+    bool IsConfigured, string Endpoint, string ServerVersion, LibraryCapabilities Capabilities, Guid? Uuid);
 
 /// <summary>Choose whether to create or modify the local database.</summary>
 public enum LibraryAccess : uint
@@ -153,7 +153,7 @@ public sealed unsafe partial class Context
             {
                 result = new LibraryStatus(native->Kind, native->Connection, native->Error,
                     native->Configured != 0, Marshal.PtrToStringUTF8(native->Endpoint) ?? "", Marshal.PtrToStringUTF8(native->ServerVersion) ?? "",
-                    native->Capabilities);
+                    native->Capabilities, Guid.TryParse(Marshal.PtrToStringUTF8(native->Uuid), out var uuid) ? uuid : null);
             }
             catch (Exception error)
             {
@@ -193,6 +193,7 @@ internal static unsafe partial class Interop
         internal nint Endpoint;
         internal nint ServerVersion;
         internal LibraryCapabilities Capabilities;
+        internal nint Uuid;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

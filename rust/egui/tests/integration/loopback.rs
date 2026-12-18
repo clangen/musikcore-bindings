@@ -150,10 +150,33 @@ pub fn run(
                 && c.artwork.texture.is_some()
                 && c.artwork_check_state().2
         })?;
+        /* the server exposes the same database as the local tab. numeric IDs and
+        UUIDs match, but playback must keep using the authenticated connection. */
+        let origin = playback
+            .borrow()
+            .current_track()
+            .and_then(|track| track.library())
+            .map_err(|error| error.to_string())?;
+        c.select(false)?;
+        assert!(!c.playing_in_view());
+        c.navigate(crate::model::Page::Queue)?;
+        let selection = c.ids()[..2].to_vec();
+        assert!(c.check_playlist_selection().is_err());
+        c.play_ids(&selection)?;
+        let queue = playback.borrow().queue().map_err(|error| error.to_string())?;
+        let replayed = queue
+            .tracks()
+            .and_then(|tracks| tracks.track(0))
+            .and_then(|track| track.library())
+            .map_err(|error| error.to_string())?;
+        assert!(origin.same_library(&replayed));
+        assert!(c.play_ids(&selection).is_err());
+        println!("ok: multi-row playback preserves the queue origin and rejects stale selections");
         playback
             .borrow_mut()
             .control(::musikcore::PlaybackCommand::Stop)
             .map_err(|e| e.to_string())?;
+        c.select(true)?;
         until(c, ui, "stop fixture stream", |c| {
             c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
         })?;

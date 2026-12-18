@@ -350,6 +350,10 @@ fn writable_views_share_edits_across_contexts() {
     let view = Library::open_local(&first, LibraryAccess::ReadWrite).unwrap();
     a.set_library(Some(&right)).unwrap();
     let changes = view.playlist_events(&a).unwrap();
+    let uuid = left.status().unwrap().uuid.unwrap();
+    assert_eq!(uuid.len(), 36);
+    assert_eq!(uuid, view.status().unwrap().uuid.unwrap());
+    assert_ne!(uuid, right.status().unwrap().uuid.unwrap());
     assert!(left.same_library(&view));
     assert!(!left.same_library(&right));
     assert!(left.status().unwrap().capabilities.contains(

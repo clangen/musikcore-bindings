@@ -94,6 +94,8 @@ pub struct LibraryStatus {
     pub endpoint: String,
     /// Version reported by the remote server, when available.
     pub server_version: String,
+    /// Persistent database UUID, if available. Use `same_library` to check live IDs.
+    pub uuid: Option<String>,
 }
 
 unsafe extern "C" fn read(data: *mut c_void, value: *const ffi::mc_library_status) {
@@ -129,6 +131,10 @@ unsafe extern "C" fn read(data: *mut c_void, value: *const ffi::mc_library_statu
             capabilities: LibraryCapabilities(value.capabilities),
             endpoint: copy_c_string(value.endpoint)?,
             server_version: copy_c_string(value.server_version)?,
+            uuid: match copy_c_string(value.uuid)? {
+                uuid if uuid.is_empty() => None,
+                uuid => Some(uuid),
+            },
         })
     })();
     unsafe {

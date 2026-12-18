@@ -87,9 +87,10 @@ public sealed partial class MainWindow
 
     private void TrackDragLeave(object sender, DragEventArgs args) => ClearInsertionMarker();
 
-    private async Task ChoosePlaylist(long trackId)
+    private async Task ChoosePlaylist(TrackList result, int row)
     {
-        var options = new ComboBox { Header = "Playlist", ItemsSource = await core!.Playlists(), DisplayMemberPath = "Name" };
+        using var track = result.OpenTrack(row);
+        var options = new ComboBox { Header = "Playlist", ItemsSource = await core!.Playlists(track), DisplayMemberPath = "Name" };
         if (options.Items.Count == 0)
         {
             await Dialog("Add to playlist", "Create a playlist first.");
@@ -98,13 +99,13 @@ public sealed partial class MainWindow
         options.SelectedIndex = 0;
         if (await Dialog("Add to playlist", options, "Add") == ContentDialogResult.Primary && options.SelectedItem is Choice target)
         {
-            await AppendToPlaylist(target, trackId);
+            await AppendToPlaylist(target, track);
         }
     }
 
-    private async Task AppendToPlaylist(Choice target, long trackId, bool reportSuccess = true)
+    private async Task AppendToPlaylist(Choice target, TrackReference track, bool reportSuccess = true)
     {
-        await core!.AppendPlaylist(target.Id, trackId);
+        await core!.AppendPlaylist(target.Id, track);
         if (reportSuccess)
         {
             Report($"Added to {target.Name}.", InfoBarSeverity.Success);
@@ -168,9 +169,13 @@ public sealed partial class MainWindow
             args.Handled = true;
             DispatcherQueue.TryEnqueue(async () =>
             {
-                if (drag.LibraryKey == core?.LibraryKey)
+                if (drag.LibraryKey == core?.LibraryKey && drag.Result == shown)
                 {
-                    await Run(() => AppendToPlaylist(target, drag.Track.Id, reportSuccess: false));
+                    await Run(async () =>
+                    {
+                        using var track = drag.Result.OpenTrack(drag.Track.Row);
+                        await AppendToPlaylist(target, track, reportSuccess: false);
+                    });
                 }
             });
         }
@@ -240,14 +245,21 @@ public sealed partial class MainWindow
         {
             if (drag.Page == Page.Queue)
             {
-                core!.MoveQueueTrack(ids, from, to);
+                if (shownQueue is null)
+                {
+                    return;
+                }
+                core!.MoveQueueTrack(shownQueue, from, to);
                 if (trackItems is { } items && shown == drag.Result)
                 {
-                    var candidate = core.Queue();
+                    var snapshot = core.Queue();
+                    var candidate = snapshot.OpenTracks();
                     if (candidate.Count == drag.Result.Count)
                     {
                         // Rebind existing positions before the queued native notification can refresh them.
                         items.AdoptOrder(candidate, realizedTracks.Values);
+                        shownQueue.Dispose();
+                        shownQueue = snapshot;
                         shown = candidate;
                         drag.Result.Dispose();
                         foreach (var row in realizedTracks.Values.Where(row => !row.IsLoaded).ToArray())
@@ -257,6 +269,7 @@ public sealed partial class MainWindow
                     }
                     else
                     {
+                        snapshot.Dispose();
                         candidate.Dispose();
                     }
                 }

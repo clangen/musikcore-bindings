@@ -351,7 +351,7 @@ public sealed partial class MainWindow
             }
             items.RebindRow(row);
             realizedTracks[container] = row;
-            row.SetPlaying(nowPlaying?.Id ?? 0);
+            row.SetPlaying(PlayingId);
             items.ViewportChanged();
             bool Visible() => row.Result == shown && realizedTracks.TryGetValue(container, out var current) &&
                 ReferenceEquals(current, row);

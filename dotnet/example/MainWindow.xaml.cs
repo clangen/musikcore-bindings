@@ -28,11 +28,11 @@ public sealed partial class MainWindow : Window
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer playlistNoticeTimer;
     private Core? core;
     private TrackList? shown;
+    private PlayQueue? shownQueue;
     private NowPlaying? nowPlaying;
     private readonly Dictionary<ListView, CategoryPages> categoryPages = [];
     private readonly List<ListView> categorySelectionOrder = [];
     private static readonly string[] CategoryRankBrushes = ["Accent", "SecondCategory", "ThirdCategory"];
-    private Album[] covers = [];
     private Choice? playlist;
     private Page page;
     private bool applying, updatingPlayer;
@@ -40,7 +40,7 @@ public sealed partial class MainWindow : Window
     private bool indexLibraryDirty, indexRefreshInFlight, sawIndexProgress, scanFinished;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer indexRefreshTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer visualizerStatusTimer;
-    private string artworkAlbum = "", artworkArtist = "";
+    private (Guid? Library, long Thumbnail) artworkKey;
 
     private enum Page { Library, Playlist, Queue }
 
@@ -89,6 +89,8 @@ public sealed partial class MainWindow : Window
             RetireTrackItems();
             shown?.Dispose();
             shown = null;
+            shownQueue?.Dispose();
+            shownQueue = null;
             var runtime = core;
             core = null;
             runtime?.Dispose();
@@ -268,11 +270,10 @@ public sealed partial class MainWindow : Window
         {
             requestRevision++;
         }
-        var coverTask = Optional(runtime.Albums());
         var listTask = Optional(runtime.Playlists());
         try
         {
-            await Task.WhenAll(coverTask, listTask);
+            await listTask;
         }
         catch when (revision != libraryRevision)
         {
@@ -283,7 +284,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        covers = await coverTask;
         applying = true;
         try
         {
@@ -293,7 +293,6 @@ public sealed partial class MainWindow : Window
         {
             applying = false;
         }
-        artworkAlbum = "";
         UpdatePlayer();
         if (refreshTracks)
         {
@@ -379,7 +378,10 @@ public sealed partial class MainWindow : Window
     private static Choice? Selected(ListView list) =>
         list.SelectedItem is CategoryItem { Choice.Id: not All } item ? item.Choice : null;
 
+    private long PlayingId => page == Page.Queue || nowPlaying?.InSelectedLibrary == true ? nowPlaying?.Id ?? 0 : 0;
+
     private string PlayingCategory(ListView list) =>
+        nowPlaying?.InSelectedLibrary != true ? "" :
         (list == Genres ? nowPlaying?.Genre : list == Artists ? nowPlaying?.Artist : nowPlaying?.Album) ?? "";
 
     private void UpdateCategoryRanks()
@@ -543,7 +545,7 @@ public sealed partial class MainWindow : Window
         nowPlaying = now;
         foreach (var row in realizedTracks.Values)
         {
-            row.SetPlaying(now.Id);
+            row.SetPlaying(PlayingId);
         }
         foreach (var list in new[] { Genres, Artists, Albums })
         {
@@ -608,11 +610,12 @@ public sealed partial class MainWindow : Window
         var revision = ++requestRevision;
         var selectedPage = page;
         TrackList? candidate = null;
+        PlayQueue? snapshot = null;
         try
         {
             candidate = selectedPage switch
             {
-                Page.Queue => runtime.Queue(),
+                Page.Queue => (snapshot = runtime.Queue()).OpenTracks(),
                 Page.Playlist when playlist is not null => await runtime.OpenPlaylist(playlist.Id),
                 _ => await OpenBrowse(runtime, revision)
             };
@@ -620,12 +623,15 @@ public sealed partial class MainWindow : Window
             {
                 return;
             }
-            if (selectedPage == Page.Queue && shown is not null && candidate.GetIds().SequenceEqual(shown.GetIds()))
+            if (snapshot is not null && shownQueue is not null && snapshot.HasSameEntries(shownQueue))
             {
                 return;
             }
             RetireTrackItems();
             var previous = shown;
+            shownQueue?.Dispose();
+            shownQueue = snapshot;
+            snapshot = null;
             shown = candidate;
             candidate = null;
             previous?.Dispose();
@@ -639,6 +645,8 @@ public sealed partial class MainWindow : Window
                 RetireTrackItems();
                 shown?.Dispose();
                 shown = null;
+                shownQueue?.Dispose();
+                shownQueue = null;
                 trackItems = null;
                 TrackList.ItemsSource = null;
             }
@@ -649,6 +657,7 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            snapshot?.Dispose();
             candidate?.Dispose();
         }
     }
@@ -790,6 +799,8 @@ public sealed partial class MainWindow : Window
         TrackList.ItemsSource = null;
         shown?.Dispose();
         shown = null;
+        shownQueue?.Dispose();
+        shownQueue = null;
         page = next;
         UpdateColumnHeaders();
         PageTitle.Text = next switch { Page.Queue => "Play queue", Page.Playlist => playlist?.Name ?? "Playlist", _ => "Library" };
@@ -847,7 +858,10 @@ public sealed partial class MainWindow : Window
         {
             if (page == Page.Queue)
             {
-                core.PlayQueueEntry(row.Track.Row, row.Track.Id);
+                if (shownQueue is not null)
+                {
+                    core.PlayQueueEntry(shownQueue, row.Track.Row);
+                }
             }
             else
             {
@@ -964,30 +978,24 @@ public sealed partial class MainWindow : Window
             }
             if (now is not null)
             {
-                _ = ShowArtwork(now.Album, now.Artist);
+                _ = ShowArtwork(now);
             }
         });
     }
 
-    private async Task ShowArtwork(string album, string artist)
+    private async Task ShowArtwork(NowPlaying playing)
     {
-        if (core is null || (artworkAlbum == album && artworkArtist == artist))
+        var key = (playing.LibraryUuid, playing.ThumbnailId);
+        if (core is null || artworkKey == key)
         {
             return;
         }
         var runtime = core;
-        artworkAlbum = album;
-        artworkArtist = artist;
+        artworkKey = key;
         var revision = ++artworkRevision;
         CoverImage.Source = null;
         TransportArtwork.Visibility = Visibility.Collapsed;
-        var chosen = covers.FirstOrDefault(item => item.Cover > 0 && item.Name == album && item.Artist == artist);
-        var albumMatches = covers.Where(item => item.Cover > 0 && item.Name == album).Take(2).ToArray();
-        if (chosen is null && albumMatches.Length == 1)
-        {
-            chosen = albumMatches[0];
-        }
-        if (chosen is null)
+        if (playing.LibraryUuid is null || playing.ThumbnailId <= 0)
         {
             return;
         }
@@ -997,7 +1005,7 @@ public sealed partial class MainWindow : Window
             var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "musikcube-winui", "artwork");
             Directory.CreateDirectory(directory);
-            var cacheKey = $"{runtime.LibraryKey}:{chosen.Cover}:{chosen.Name}:{chosen.Artist}";
+            var cacheKey = $"{playing.LibraryUuid}:{playing.ThumbnailId}";
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cacheKey)));
             var path = Path.Combine(directory, hash + ".image");
             byte[] bytes;
@@ -1007,7 +1015,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                bytes = await runtime.Cover(chosen.Cover);
+                bytes = await runtime.Cover(playing);
                 await File.WriteAllBytesAsync(path, bytes);
             }
 

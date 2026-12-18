@@ -552,7 +552,13 @@ impl Browser {
             !loading && self.library.browse.page == Page::Queue,
         );
         let source = self.library.source_revision();
-        let allowed = |drag: &DraggedTrack| !loading && drag.source == source;
+        let allowed = |drag: &DraggedTrack| {
+            !loading
+                && drag.source == source
+                && (drag.category.is_some()
+                    || (drag.page == self.library.browse.page
+                        && drag.revision == self.library.browse.revision))
+        };
         if let Some(drag) = queue.dnd_hover_payload::<DraggedTrack>() {
             if allowed(&drag) {
                 ui.painter().rect_stroke(
@@ -638,10 +644,14 @@ impl Browser {
                         )
                     });
                     let library_revision = self.library.source_revision();
+                    let revision = self.library.browse.revision;
+                    let page = self.library.browse.page;
                     let writable = !self.library.writing();
                     let owner = playlist.source.as_ref().map(|source| source.as_raw());
                     let allowed = |drag: &DraggedTrack| {
                         drag.source == library_revision
+                            && (drag.category.is_some()
+                                || (drag.page == page && drag.revision == revision))
                             && writable
                             && owner.is_none_or(|id| drag.source_id == Some(id))
                     };
@@ -709,7 +719,9 @@ impl Browser {
                                 CategoryAction::Append(playlist.id.as_raw()),
                             )
                         } else {
-                            self.library.append_tracks(playlist.id.as_raw(), &drag.ids, false)
+                            self.library.check_playlist_selection().and_then(|()| {
+                                self.library.append_tracks(playlist.id.as_raw(), &drag.ids, false)
+                            })
                         };
                         self.library.action(result);
                     }
@@ -1623,6 +1635,11 @@ impl Browser {
                                 ui.close();
                             }
                             if ui.button("Add to playlist").clicked() {
+                                if let Err(error) = self.library.check_playlist_selection() {
+                                    self.library.action(Err(error));
+                                    ui.close();
+                                    return;
+                                }
                                 self.dialogs.open(Editor::AddToPlaylist {
                                     tracks: self.selection_ids(),
                                     source: self.selection_source(

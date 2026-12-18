@@ -290,12 +290,18 @@ public sealed partial class MainWindow
         void Add(string title, Func<Task> action)
         {
             var item = new MenuFlyoutItem { Text = title };
-            item.Click += async (_, _) => await Run(action);
+            item.Click += async (_, _) =>
+            {
+                if (row.Result == shown)
+                {
+                    await Run(action);
+                }
+            };
             menu.Items.Add(item);
         }
         Add("Play", () => { PlaySelected(); return Task.CompletedTask; });
-        Add("Play next", () => { core.PlayNext(row.Track.Id); return Task.CompletedTask; });
-        Add("Add to playlist", () => ChoosePlaylist(row.Track.Id));
+        Add("Play next", () => { core.PlayNext(row.Result, row.Track.Row); return Task.CompletedTask; });
+        Add("Add to playlist", () => ChoosePlaylist(row.Result, row.Track.Row));
         if (page == Page.Playlist && playlist is not null)
         {
             var id = playlist.Id;

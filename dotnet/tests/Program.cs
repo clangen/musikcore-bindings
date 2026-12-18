@@ -76,6 +76,8 @@ static void Run(string runtime, string profile)
             {
                 a.SetLibrary(right);
                 Require(view.SameLibrary(left) && !view.SameLibrary(right), "Library identities must follow the database.");
+                Require(view.GetStatus().Uuid is Guid uuid && uuid == left.GetStatus().Uuid && uuid != right.GetStatus().Uuid,
+                    "Expected distinct database UUIDs and a shared UUID for aliases.");
                 Require(view.GetStatus().Capabilities == (LibraryCapabilities.Read | LibraryCapabilities.Write |
                     LibraryCapabilities.PlaylistEvents), "Incorrect writable library capabilities.");
                 int changes = 0;
@@ -383,6 +385,11 @@ static void Run(string runtime, string profile)
         Require(playback.GetState().TransportState == PlaybackTransportState.Stopped, "Stop should update transport state.");
         using (var oldQueue = playback.GetQueue())
         {
+            using var other = Library.OpenLocal(Path.Combine(folder, "other-library"), LibraryAccess.ReadWrite);
+            using var sameIds = musikcore.CreateTrackList(retained.GetIds(), other);
+            RequireStatus(Status.LibraryMismatch, () => playback.InsertTracks(sameIds, QueueInsertion.Append));
+            using var unchanged = playback.GetQueue();
+            Require(unchanged.HasSameEntries(oldQueue), "A rejected insert must preserve queue identity.");
             playback.InsertTracks(retained, QueueInsertion.Append);
             using var newQueue = playback.GetQueue();
             Require(newQueue.Count == 2 && newQueue.GetIds().Length == 2 && newQueue.Revision != oldQueue.Revision && !newQueue.HasSameEntries(oldQueue),

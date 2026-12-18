@@ -7,9 +7,9 @@ internal record Choice(long Id, string Name)
 {
     public override string ToString() => Name;
 }
-internal sealed record Album(long Id, string Name, string Artist, long Cover);
 internal sealed record Track(int Row, long Id, string Title, string Artist, string Album, string Duration);
-internal sealed record NowPlaying(long Id, string Title, string Artist, string Album, string Genre);
+internal sealed record NowPlaying(long Id, string Title, string Artist, string Album, string Genre,
+    bool InSelectedLibrary, Guid? LibraryUuid, long ThumbnailId);
 internal sealed record OutputDevice(string Id, string Name)
 {
     public override string ToString() => Name;
@@ -208,13 +208,39 @@ internal sealed class Core : IDisposable
     internal Task<CategoryPage> Categories(RelatedCategoriesQuery query, CancellationToken token) =>
         musikcore.GetRelatedCategoriesAsync(query, cancellationToken: token);
 
-    internal async Task<Album[]> Albums() =>
-        (await musikcore.GetAlbumsAsync()).Select(album => new Album(album.Id, album.Title, album.Artist, album.ThumbnailId)).ToArray();
+    internal async Task<byte[]> Cover(NowPlaying playing)
+    {
+        using var current = playbackSession!.OpenCurrentTrack();
+        using var origin = current?.OpenLibrary();
+        if (origin is null || current!.Id != playing.Id || origin.GetStatus().Uuid != playing.LibraryUuid)
+        {
+            throw new MusikcoreException(Status.StaleSnapshot, "Playback changed.");
+        }
+        return await musikcore.ReadArtworkAsync(playing.ThumbnailId, origin);
+    }
 
-    internal Task<byte[]> Cover(long id) => musikcore.ReadArtworkAsync(id);
+    internal async Task<Choice[]> Playlists(TrackReference? track = null)
+    {
+        using var origin = track?.OpenLibrary();
+        if (origin is not null && !IsSelected(origin))
+        {
+            throw new MusikcoreException(Status.LibraryMismatch, "Choose a playlist in the track's own library.");
+        }
+        return (await musikcore.GetPlaylistsAsync(origin)).Select(entry => new Choice(entry.Id, entry.Name)).ToArray();
+    }
 
-    internal async Task<Choice[]> Playlists() =>
-        (await musikcore.GetPlaylistsAsync()).Select(entry => new Choice(entry.Id, entry.Name)).ToArray();
+    private bool IsSelected(Library origin)
+    {
+        try
+        {
+            using var selected = musikcore.OpenSelectedLibrary();
+            return origin.SameLibrary(selected);
+        }
+        catch (MusikcoreException error) when (error.Status == Status.NotFound)
+        {
+            return false;
+        }
+    }
 
     internal Task<long> CreatePlaylist(string name) => musikcore.CreatePlaylistAsync(name);
 
@@ -224,7 +250,15 @@ internal sealed class Core : IDisposable
 
     internal Task<long> DeletePlaylist(long id) => musikcore.DeletePlaylistAsync(id);
 
-    internal Task<long> AppendPlaylist(long id, long trackId) => musikcore.AppendPlaylistAsync(id, [trackId]);
+    internal Task<long> AppendPlaylist(long id, TrackReference track)
+    {
+        using var origin = track.OpenLibrary();
+        if (!IsSelected(origin))
+        {
+            throw new MusikcoreException(Status.LibraryMismatch, "Choose a playlist in the track's own library.");
+        }
+        return musikcore.AppendPlaylistAsync(id, [track.Id], origin);
+    }
 
     internal TrackList MakeResult(long[] ids) => musikcore.CreateTrackList(ids);
 
@@ -238,11 +272,7 @@ internal sealed class Core : IDisposable
             First(page, index, TrackFields.Album), First(page, index, TrackFields.Duration))).ToArray();
     }
 
-    internal TrackList Queue()
-    {
-        using var queue = playbackSession!.GetQueue();
-        return queue.OpenTracks();
-    }
+    internal PlayQueue Queue() => playbackSession!.GetQueue();
 
     internal void Play(TrackList result, int row, long expectedId)
     {
@@ -252,33 +282,15 @@ internal sealed class Core : IDisposable
         }
         playbackSession!.Play(result, row);
     }
-    internal void PlayQueueEntry(int row, long expectedId)
+    internal void PlayQueueEntry(PlayQueue queue, int row) => playbackSession!.PlayQueueEntry(queue, row);
+
+    internal void MoveQueueTrack(PlayQueue queue, int from, int to) =>
+        playbackSession!.MoveQueueRow(queue, from, to);
+
+    internal void PlayNext(TrackList result, int row)
     {
-        using var queue = playbackSession!.GetQueue();
-        var tracks = queue.GetIds();
-        if (row < 0 || row >= tracks.Length || tracks[row] != expectedId)
-        {
-            throw new MusikcoreException(Status.StaleSnapshot, "The queue changed. Select the track again.");
-        }
-
-        playbackSession.PlayQueueEntry(queue, row);
-    }
-
-    internal void MoveQueueTrack(long[] expected, int from, int to)
-    {
-        using var queue = playbackSession!.GetQueue();
-        if (!queue.GetIds().SequenceEqual(expected))
-        {
-            throw new MusikcoreException(Status.StaleSnapshot, "The queue changed. Try the move again.");
-        }
-
-        playbackSession.MoveQueueRow(queue, from, to);
-    }
-
-    internal void PlayNext(long trackId)
-    {
-        using var result = MakeResult([trackId]);
-        playbackSession!.InsertTracks(result, QueueInsertion.Next);
+        using var track = result.OpenTrack(row);
+        playbackSession!.UseTrack(track, TrackAction.Next);
     }
 
     internal void ReloadOutput() => musikcore.ReloadOutput();
@@ -296,11 +308,15 @@ internal sealed class Core : IDisposable
         var page = playbackSession!.GetCurrentTrackMetadata();
         if (page is null || page.Rows.Count == 0)
         {
-            return new(0, "", "", "", "");
+            return new(0, "", "", "", "", false, null, 0);
         }
 
+        using var current = playbackSession.OpenCurrentTrack();
+        using var origin = current?.OpenLibrary();
+        long.TryParse(First(page, 0, TrackFields.ThumbnailId), out var thumbnailId);
         return new(page.Rows[0].Id, First(page, 0, TrackFields.Title),
-            First(page, 0, TrackFields.Artist), First(page, 0, TrackFields.Album), First(page, 0, TrackFields.Genre));
+            First(page, 0, TrackFields.Artist), First(page, 0, TrackFields.Album), First(page, 0, TrackFields.Genre),
+            origin is not null && IsSelected(origin), origin?.GetStatus().Uuid, thumbnailId);
     }
 
     private static string First(TrackPage page, int row, TrackField field) =>
