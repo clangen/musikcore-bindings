@@ -215,7 +215,6 @@ public sealed unsafe partial class Context
             {
                 var range = new TrackRange
                 {
-                    Size = (uint)sizeof(TrackRange),
                     Offset = (nuint)offset,
                     Limit = (nuint)limit,
                     Fields = (nint*)address,

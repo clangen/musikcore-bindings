@@ -82,13 +82,7 @@ public sealed unsafe partial class Context
         nint value = 0;
         try
         {
-            var options = new NativeLibraryOptions
-            {
-                Size = (uint)sizeof(NativeLibraryOptions),
-                Kind = LibraryKind.Local,
-                Locator = path.Data
-            };
-            ThrowIfFailed(mc_library_create(in options, ref value));
+            ThrowIfFailed(mc_library_open_local(path.Data, ref value));
             return Library.Adopt(ref value);
         }
         finally
@@ -154,14 +148,6 @@ public sealed unsafe partial class Context
 internal static unsafe partial class Interop
 {
     [StructLayout(LayoutKind.Sequential)]
-    internal struct NativeLibraryOptions
-    {
-        internal uint Size;
-        internal LibraryKind Kind;
-        internal nint Locator;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     internal struct NativeLibraryStatus
     {
         internal LibraryKind Kind;
@@ -176,7 +162,7 @@ internal static unsafe partial class Interop
     internal delegate void ReadLibraryStatus(nint data, NativeLibraryStatus* status);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_library_create(in NativeLibraryOptions options, ref nint library);
+    internal static extern Status mc_library_open_local(nint directory, ref nint library);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_context_reconnect_remote_library(nint context);

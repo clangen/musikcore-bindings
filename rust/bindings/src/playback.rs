@@ -276,30 +276,6 @@ pub enum PlaybackCommand {
     SetVolume(Volume),
 }
 
-impl PlaybackCommand {
-    fn raw(self) -> (u32, f64) {
-        match self {
-            Self::TogglePause => (ffi::MC_PLAYBACK_TOGGLE_PAUSE, 0.0),
-            Self::Stop => (ffi::MC_PLAYBACK_STOP, 0.0),
-            Self::Next => (ffi::MC_PLAYBACK_NEXT, 0.0),
-            Self::Previous => (ffi::MC_PLAYBACK_PREVIOUS, 0.0),
-            Self::SeekBack => (ffi::MC_PLAYBACK_SEEK_BACK, 0.0),
-            Self::SeekForward => (ffi::MC_PLAYBACK_SEEK_FORWARD, 0.0),
-            Self::SeekBackProportional => (ffi::MC_PLAYBACK_SEEK_BACK_PROPORTIONAL, 0.0),
-            Self::SeekForwardProportional => (ffi::MC_PLAYBACK_SEEK_FORWARD_PROPORTIONAL, 0.0),
-            Self::VolumeUp => (ffi::MC_PLAYBACK_VOLUME_UP, 0.0),
-            Self::VolumeDown => (ffi::MC_PLAYBACK_VOLUME_DOWN, 0.0),
-            Self::ToggleMute => (ffi::MC_PLAYBACK_TOGGLE_MUTE, 0.0),
-            Self::ToggleRepeat => (ffi::MC_PLAYBACK_TOGGLE_REPEAT, 0.0),
-            Self::ToggleShuffle => (ffi::MC_PLAYBACK_TOGGLE_SHUFFLE, 0.0),
-            Self::Pause => (ffi::MC_PLAYBACK_PAUSE, 0.0),
-            Self::Resume => (ffi::MC_PLAYBACK_RESUME, 0.0),
-            Self::SeekTo(position) => (ffi::MC_PLAYBACK_SET_POSITION, position.as_secs_f64()),
-            Self::SetVolume(volume) => (ffi::MC_PLAYBACK_SET_VOLUME, volume.fraction()),
-        }
-    }
-}
-
 struct Notifications {
     events: RefCell<Vec<PlaybackEvent>>,
     queue: Cell<bool>,
@@ -421,10 +397,7 @@ impl Context {
 impl Playback {
     /// Sample the destination and its availability without waiting for network I/O.
     pub fn status(&self) -> Result<PlaybackStatus> {
-        let mut native = ffi::mc_playback_status {
-            struct_size: size_of::<ffi::mc_playback_status>() as u32,
-            ..Default::default()
-        };
+        let mut native = ffi::mc_playback_status::default();
         check("read playback status", unsafe {
             ffi::mc_playback_get_status(self.handle.raw, &mut native)
         })?;
@@ -442,10 +415,7 @@ impl Playback {
 
     /// Read current transport state without querying the catalog.
     pub fn state(&self) -> Result<PlaybackState> {
-        let mut value = ffi::mc_playback_state {
-            struct_size: size_of::<ffi::mc_playback_state>() as u32,
-            ..Default::default()
-        };
+        let mut value = ffi::mc_playback_state::default();
         check("read playback", unsafe { ffi::mc_playback_get_state(self.handle.raw, &mut value) })?;
         Ok(PlaybackState {
             transport_state: PlaybackTransportState::from_raw(value.transport_state),
@@ -469,10 +439,35 @@ impl Playback {
     }
     /// Apply a transport operation on this thread.
     pub fn control(&mut self, command: PlaybackCommand) -> Result<()> {
-        let (command, value) = command.raw();
-        check("control playback", unsafe {
-            ffi::mc_playback_control(self.handle.raw, command, value)
-        })
+        let playback = self.handle.raw;
+        let operation = match command {
+            PlaybackCommand::SeekTo(position) => {
+                return check("seek playback", unsafe {
+                    ffi::mc_playback_seek(playback, position.as_secs_f64())
+                });
+            }
+            PlaybackCommand::SetVolume(volume) => {
+                return check("set playback volume", unsafe {
+                    ffi::mc_playback_set_volume(playback, volume.fraction())
+                });
+            }
+            PlaybackCommand::TogglePause => ffi::MC_PLAYBACK_TOGGLE_PAUSE,
+            PlaybackCommand::Stop => ffi::MC_PLAYBACK_STOP,
+            PlaybackCommand::Next => ffi::MC_PLAYBACK_NEXT,
+            PlaybackCommand::Previous => ffi::MC_PLAYBACK_PREVIOUS,
+            PlaybackCommand::SeekBack => ffi::MC_PLAYBACK_SEEK_BACK,
+            PlaybackCommand::SeekForward => ffi::MC_PLAYBACK_SEEK_FORWARD,
+            PlaybackCommand::SeekBackProportional => ffi::MC_PLAYBACK_SEEK_BACK_PROPORTIONAL,
+            PlaybackCommand::SeekForwardProportional => ffi::MC_PLAYBACK_SEEK_FORWARD_PROPORTIONAL,
+            PlaybackCommand::VolumeUp => ffi::MC_PLAYBACK_VOLUME_UP,
+            PlaybackCommand::VolumeDown => ffi::MC_PLAYBACK_VOLUME_DOWN,
+            PlaybackCommand::ToggleMute => ffi::MC_PLAYBACK_TOGGLE_MUTE,
+            PlaybackCommand::ToggleRepeat => ffi::MC_PLAYBACK_TOGGLE_REPEAT,
+            PlaybackCommand::ToggleShuffle => ffi::MC_PLAYBACK_TOGGLE_SHUFFLE,
+            PlaybackCommand::Pause => ffi::MC_PLAYBACK_PAUSE,
+            PlaybackCommand::Resume => ffi::MC_PLAYBACK_RESUME,
+        };
+        check("control playback", unsafe { ffi::mc_playback_control(playback, operation) })
     }
     /// Capture the ordered queue without changing playback.
     pub fn queue(&self) -> Result<PlayQueue> {

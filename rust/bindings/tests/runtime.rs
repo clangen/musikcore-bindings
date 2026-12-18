@@ -563,6 +563,9 @@ fn exercise(profile: &Path) {
     });
     assert_eq!(playback.current_track().unwrap().id(), id);
     assert_eq!(playback.current_metadata().unwrap().len(), 1);
+    playback.control(PlaybackCommand::SetVolume(musikcore::Volume::new(0.375).unwrap())).unwrap();
+    assert_eq!(playback.state().unwrap().volume, 0.375);
+    playback.control(PlaybackCommand::SeekTo(std::time::Duration::ZERO)).unwrap();
     playback.control(PlaybackCommand::Stop).unwrap();
     receive(&context, |done| library.delete_playlist(&context, &playlist, done)).unwrap();
 

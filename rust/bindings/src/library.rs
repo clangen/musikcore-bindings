@@ -850,7 +850,6 @@ impl Library {
             })
             .transpose()?;
         let filter = ffi::mc_library_source_filter {
-            struct_size: size_of::<ffi::mc_library_source_filter>() as u32,
             ids: ids.as_ref().map_or(ptr::null(), |ids| ids.as_ptr()),
             count: ids.as_ref().map_or(0, Vec::len),
         };
@@ -904,13 +903,8 @@ impl Library {
         })?;
 
         let path = crate::error::c_string(path)?;
-        let options = ffi::mc_library_options {
-            struct_size: size_of::<ffi::mc_library_options>() as u32,
-            kind: ffi::MC_LIBRARY_LOCAL,
-            locator: path.as_ptr(),
-        };
         let mut raw = ptr::null_mut();
-        check("open library", unsafe { ffi::mc_library_create(&options, &mut raw) })?;
+        check("open library", unsafe { ffi::mc_library_open_local(path.as_ptr(), &mut raw) })?;
         unsafe { Self::adopt(raw) }
     }
     /// Build a selection without a query. Order and duplicate IDs are preserved.
@@ -1246,7 +1240,6 @@ impl Library {
         let tracks = self.raw_playlist_tracks(tracks)?;
         let name = c_string(name)?;
         let options = ffi::mc_playlist_create_options {
-            struct_size: size_of::<ffi::mc_playlist_create_options>() as u32,
             name: name.as_ptr(),
             ownership: if source.is_some() {
                 ffi::MC_PLAYLIST_SOURCE
@@ -1565,7 +1558,6 @@ impl TrackList {
         let keys = fields(&mut strings, range.fields)?;
 
         let range = ffi::mc_track_range {
-            struct_size: size_of::<ffi::mc_track_range>() as u32,
             offset: range.offset,
             limit: range.limit,
             fields: keys.as_ptr(),

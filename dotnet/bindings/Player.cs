@@ -64,7 +64,7 @@ public sealed unsafe class Player : IDisposable
     /// <summary>Reads the latest transport snapshot. A nonpositive duration means unknown.</summary>
     public PlayerSnapshot GetSnapshot()
     {
-        var value = new NativePlayerSnapshot { Size = (uint)sizeof(NativePlayerSnapshot) };
+        var value = new NativePlayerSnapshot();
         ThrowIfFailed(mc_player_get_snapshot(GetHandle(), ref value));
         return new PlayerSnapshot(value.State, value.Position, value.Duration, value.Volume);
     }
@@ -132,7 +132,6 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativePlayerSnapshot
     {
-        internal uint Size;
         internal PlayerState State;
         internal double Position;
         internal double Duration;

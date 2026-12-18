@@ -103,7 +103,7 @@ public sealed unsafe partial class Context
     public EqualizerState GetEqualizer()
     {
         _ = DangerousGetHandle();
-        var native = new NativeEqualizer { Size = (uint)sizeof(NativeEqualizer) };
+        var native = new NativeEqualizer();
         ThrowIfFailed(mc_equalizer_get_state(ref native));
         var bands = new EqualizerBand[EqualizerBandCount];
         for (int i = 0; i < bands.Length; i++)
@@ -175,7 +175,6 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeEqualizer
     {
-        internal uint Size;
         internal byte Enabled;
         internal EqualizerBands Bands;
     }

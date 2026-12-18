@@ -39,10 +39,7 @@ impl Equalizer<'_> {
     pub fn state(&self) -> Result<EqualizerState> {
         self.context.ensure_running()?;
 
-        let mut state = ffi::mc_equalizer_state {
-            struct_size: size_of::<ffi::mc_equalizer_state>() as u32,
-            ..Default::default()
-        };
+        let mut state = ffi::mc_equalizer_state::default();
         check("read equalizer", unsafe { ffi::mc_equalizer_get_state(&mut state) })?;
         Ok(EqualizerState {
             enabled: state.enabled,

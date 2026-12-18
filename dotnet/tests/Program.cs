@@ -205,7 +205,7 @@ static void Run(string runtime, string profile)
         playback.SetVolume(0.35);
         RequireThrows<ArgumentOutOfRangeException>(() => playback.SetVolume(double.NaN));
         RequireThrows<ArgumentOutOfRangeException>(() => playback.Seek(TimeSpan.FromSeconds(-1)));
-        RequireThrows<ArgumentOutOfRangeException>(() => playback.Control((PlaybackCommand)15));
+        RequireThrows<ArgumentOutOfRangeException>(() => playback.Control((PlaybackCommand)0));
         Require(Math.Abs(playback.GetState().Volume - 0.35) < 0.02, "Volume must round-trip on playback.");
         musikcore.EnableSpectrum();
         Require(!musikcore.TryReadSpectrum(new float[Context.SpectrumBinCount], out _),
@@ -353,6 +353,10 @@ static void Run(string runtime, string profile)
             wake.WaitOne(15);
         }
 
+        playback.Control(PlaybackCommand.Pause);
+        Require(playback.GetState().TransportState == PlaybackTransportState.Paused, "Pause must reach the native transport.");
+        playback.Control(PlaybackCommand.Resume);
+        Require(playback.GetState().TransportState == PlaybackTransportState.Playing, "Resume must restart the paused track.");
         playback.Control(PlaybackCommand.Stop);
         Require(playback.GetState().TransportState == PlaybackTransportState.Stopped, "Stop should update transport state.");
         using (var oldQueue = playback.GetQueue())
@@ -615,7 +619,11 @@ static void CheckRemote(Context musikcore, AutoResetEvent wake, long localTrack)
         musikcore.Dispatch();
         Require(connected, "The observer must receive the connection state on dispatch.");
         using var remoteCatalog = remote.OpenLibrary();
+        var selectionChanged = false;
+        using var libraryListener = musikcore.RegisterLibraryListener(changed => selectionChanged |= changed);
         musikcore.SelectRemoteLibrary(remote);
+        musikcore.Dispatch();
+        Require(selectionChanged, "The library event payload must identify a selection change.");
         Require(musikcore.GetLibraryStatus().Kind == LibraryKind.Remote, "Remote selection must be visible in the status.");
         using var tracks = Pump(musikcore, musikcore.SearchTracksAsync(), wake);
         Require(Pump(musikcore, musikcore.ReadTracksAsync(tracks), wake).Rows.Count == 1,

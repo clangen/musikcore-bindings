@@ -306,12 +306,12 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
 }
 - (void)seek:(id)sender {
     if (playback) {
-        [self report:playback->Control(MC_PLAYBACK_SET_POSITION, seek.doubleValue)];
+        [self report:playback->Seek(seek.doubleValue)];
     }
 }
 - (void)volume:(id)sender {
     if (playback) {
-        [self report:playback->Control(MC_PLAYBACK_SET_VOLUME, volume.doubleValue)];
+        [self report:playback->SetVolume(volume.doubleValue)];
     }
 }
 - (void)displayTime:(const mc_playback_state &)playbackState {

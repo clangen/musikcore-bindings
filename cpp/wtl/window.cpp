@@ -3490,14 +3490,14 @@ public:
                     transport.elapsed.SetWindowText(PlaybackPanel::Time(target).c_str());
                 }
                 else {
-                    Report(playback->Control(MC_PLAYBACK_SET_POSITION, target));
+                    Report(playback->Seek(target));
                 }
             }
         }
         else if ((HWND) control == transport.volume.m_hWnd) {
             const int percent = this->transport.volume.GetPos();
             this->transport.DisplayVolume(percent);
-            this->Report(this->playback->Control(MC_PLAYBACK_SET_VOLUME, percent / 100.0));
+            this->Report(this->playback->SetVolume(percent / 100.0));
         }
         return 0;
     }

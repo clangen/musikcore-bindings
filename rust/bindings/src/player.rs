@@ -127,10 +127,7 @@ impl Player {
     pub fn snapshot(&self) -> Result<PlayerSnapshot> {
         self.ensure_open()?;
 
-        let mut snapshot = ffi::mc_player_snapshot {
-            struct_size: size_of::<ffi::mc_player_snapshot>() as u32,
-            ..Default::default()
-        };
+        let mut snapshot = ffi::mc_player_snapshot::default();
         check("read player", unsafe { ffi::mc_player_get_snapshot(self.raw, &mut snapshot) })?;
         Ok(snapshot.into())
     }

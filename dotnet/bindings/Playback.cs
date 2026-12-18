@@ -38,8 +38,8 @@ public enum PlaybackCommand : uint
     ToggleMute,
     ToggleRepeat,
     ToggleShuffle,
-    Pause = 16,
-    Resume = 17
+    Pause,
+    Resume
 }
 
 /// <summary>The transport's current state.</summary>
@@ -119,7 +119,7 @@ public sealed unsafe partial class Playback : IDisposable
     /// <summary>Reads the selected destination and its availability.</summary>
     public PlaybackStatus GetStatus()
     {
-        var native = new NativePlaybackStatus { Size = (uint)sizeof(NativePlaybackStatus) };
+        var native = new NativePlaybackStatus();
         ThrowIfFailed(mc_playback_get_status(DangerousGetHandle(), ref native));
         return new(native.Destination, native.Availability, native.Result);
     }
@@ -127,7 +127,7 @@ public sealed unsafe partial class Playback : IDisposable
     /// <summary>Samples transport, stream, volume, and queue mode state.</summary>
     public PlaybackState GetState()
     {
-        var native = new NativePlaybackState { Size = (uint)sizeof(NativePlaybackState) };
+        var native = new NativePlaybackState();
         ThrowIfFailed(mc_playback_get_state(DangerousGetHandle(), ref native));
         return new PlaybackState(native.TransportState, native.Position, native.Duration, native.Volume,
             native.Muted != 0, native.Stream, native.Repeat, native.Shuffled != 0, native.HasReplayGain != 0);
@@ -155,9 +155,6 @@ public sealed unsafe partial class Playback : IDisposable
         }
     }
 
-    private const PlaybackCommand SetPositionCommand = (PlaybackCommand)14;
-    private const PlaybackCommand SetVolumeCommand = (PlaybackCommand)15;
-
     /// <summary>Applies a transport command that takes no argument.</summary>
     public void Control(PlaybackCommand command)
     {
@@ -166,14 +163,14 @@ public sealed unsafe partial class Playback : IDisposable
             throw new ArgumentOutOfRangeException(nameof(command));
         }
 
-        ApplyCommand(command, 0);
+        ThrowIfFailed(mc_playback_control(DangerousGetHandle(), command));
     }
 
     /// <summary>Seeks to a nonnegative position in the active track.</summary>
     public void Seek(TimeSpan position)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(position, TimeSpan.Zero);
-        ApplyCommand(SetPositionCommand, position.TotalSeconds);
+        ThrowIfFailed(mc_playback_seek(DangerousGetHandle(), position.TotalSeconds));
     }
 
     /// <summary>Sets the normalized playback volume from zero to one.</summary>
@@ -184,11 +181,8 @@ public sealed unsafe partial class Playback : IDisposable
             throw new ArgumentOutOfRangeException(nameof(volume), "Volume must be between zero and one.");
         }
 
-        ApplyCommand(SetVolumeCommand, volume);
+        ThrowIfFailed(mc_playback_set_volume(DangerousGetHandle(), volume));
     }
-
-    private void ApplyCommand(PlaybackCommand command, double value) =>
-        ThrowIfFailed(mc_playback_control(DangerousGetHandle(), command, value));
 
     /// <summary>
     /// Replaces the queue with tracks from the currently selected catalog, then plays from the given index.

@@ -57,7 +57,6 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativePlaybackState
     {
-        internal uint Size;
         internal PlaybackTransportState TransportState;
         internal double Position;
         internal double Duration;
@@ -106,7 +105,13 @@ internal static unsafe partial class Interop
     internal static extern void mc_playback_destroy(ref nint playback);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_playback_control(nint playback, PlaybackCommand command, double value);
+    internal static extern Status mc_playback_control(nint playback, PlaybackCommand command);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_playback_seek(nint playback, double seconds);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_playback_set_volume(nint playback, double volume);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_playback_get_state(nint playback, ref NativePlaybackState state);
@@ -141,7 +146,6 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativePlaybackStatus
     {
-        internal uint Size;
         internal PlaybackDestination Destination;
         internal PlaybackAvailability Availability;
         internal Status Result;
@@ -173,7 +177,6 @@ internal static unsafe partial class Interop
     [StructLayout(LayoutKind.Sequential)]
     internal struct TrackRange
     {
-        internal uint Size;
         internal nuint Offset;
         internal nuint Limit;
         internal nint* Fields;
