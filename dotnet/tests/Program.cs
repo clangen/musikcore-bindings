@@ -66,8 +66,25 @@ static void Run(string runtime, string profile)
         RequireStatus(Status.NotFound, () => musikcore.QueryTracksAsync().GetAwaiter().GetResult());
         RequireStatus(Status.Unsupported, () => musikcore.GetMusicFolders());
         RequireStatus(Status.Unsupported, () => musikcore.OpenPlayback());
-        RequireStatus(Status.Busy, () => new Context(new ContextOptions { Services = Services.None }).Dispose(),
-            "A context is already active");
+        var first = Path.Combine(profile, "música-a");
+        var second = Path.Combine(profile, "música-b");
+        using (var a = new Context(new ContextOptions { Services = Services.None }))
+        {
+            a.OpenLocalLibraryWritable(first).Dispose();
+            using var left = a.OpenLocalLibraryWritable(first);
+            a.SetLibrary(left);
+            using (var b = new Context(new ContextOptions { Services = Services.None }))
+            {
+                RequireStatus(Status.Busy, () => b.OpenLocalLibraryWritable(first).Dispose());
+                RequireStatus(Status.InvalidArgument, () => b.SetLibrary(left));
+                using var right = b.OpenLocalLibraryWritable(second);
+                b.SetLibrary(right);
+                Require(b.GetLibraryStatus().Kind == LibraryKind.Local, "The second context must stay local.");
+            }
+            Require(a.GetLibraryStatus().Kind == LibraryKind.Local, "Closing a sibling must preserve selection.");
+            Require(File.Exists(Path.Combine(first, "musik.db")) && File.Exists(Path.Combine(second, "musik.db")),
+                "Each writer needs its own database.");
+        }
 
         // A rejected cross-thread dispose leaves the context usable on its owner.
         bool rejected = false;
@@ -104,6 +121,7 @@ static void Run(string runtime, string profile)
         LogObserver = diagnostics.Add
     }, () => wake.Set()))
     {
+        RequireStatus(Status.Busy, () => new Context().Dispose(), "The default engine is already active");
         Require(musikcore.EnabledServices == Services.All, "Playback and indexing must enable their dependencies.");
         musikcore.Log(LogLevel.Info, "dotnet integration", "Unicode diagnostic ✓");
         var logDeadline = Stopwatch.StartNew();

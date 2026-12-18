@@ -1,6 +1,6 @@
 mod support;
 
-/* these tests use service-free contexts and a private SQLite fixture. they
+/* these tests use private library directories and SQLite fixtures. they
 exercise the installed C ABI without starting plugins or reading user settings. */
 use musikcore::{
     Context, ErrorKind, Library, RemoteOptions, RemoteSession, RemoteState, Search, Services,
@@ -21,8 +21,7 @@ use std::{
 static RUNTIME: Mutex<()> = Mutex::new(());
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-/* the native runtime allows one context per process; serialize these cases
-rather than making their outcomes depend on Cargo's test worker scheduling. */
+/* serialize cases that modify process-wide test state. */
 fn runtime() -> MutexGuard<'static, ()> {
     RUNTIME.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -63,7 +62,7 @@ impl Fixture {
     }
     /* open an independent catalog identity without starting runtime services. */
     fn library(&self) -> Library {
-        Library::local(&self.0).unwrap()
+        Library::local_read_only(&self.0).unwrap()
     }
 }
 impl Drop for Fixture {
@@ -339,13 +338,33 @@ fn embedded_nul_is_rejected_before_native_submission() {
 }
 
 #[test]
-fn second_context_error_owns_diagnostic_and_preserves_first_context() {
-    /* a creation failure must destroy its error allocation without touching
-    the existing owner or leaving a dangling pointer in the Rust diagnostic. */
+fn writable_libraries_are_bound_to_independent_contexts() {
+    let _lock = runtime();
+    let fixture = Fixture::new();
+    let first = fixture.0.join("música");
+    let second = fixture.0.join("second");
+    let a = Context::builder().services(Services::NONE).build().unwrap();
+    let b = Context::builder().services(Services::NONE).build().unwrap();
+    drop(Library::local_writable(&a, &first).unwrap());
+    let left = Library::local_writable(&a, &first).unwrap();
+    a.set_library(Some(&left)).unwrap();
+    let error = Library::local_writable(&b, &first).err().unwrap();
+    assert_eq!(error.kind, ErrorKind::Busy);
+    assert_eq!(b.set_library(Some(&left)).unwrap_err().kind, ErrorKind::InvalidArgument);
+    let right = Library::local_writable(&b, &second).unwrap();
+    b.set_library(Some(&right)).unwrap();
+    drop(a);
+    assert!(first.join("musik.db").is_file() && second.join("musik.db").is_file());
+    b.library().unwrap();
+    b.dispatch().unwrap();
+}
+
+#[test]
+fn creation_error_owns_diagnostic_and_preserves_first_context() {
     let _lock = runtime();
     let context = Context::builder().services(Services::NONE).build().unwrap();
-    let error = Context::builder().services(Services::NONE).build().err().unwrap();
-    assert_eq!(error.kind, ErrorKind::Busy);
+    let error = Context::builder().services(Services::NONE).logging(true).build().err().unwrap();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
     assert!(!error.message.is_empty());
     context.dispatch().unwrap();
     drop(context);
@@ -457,7 +476,7 @@ fn async_failure_keeps_operation_and_copies_diagnostic_before_callback_returns()
     let fixture = Fixture::new();
     let empty = fixture.0.join("empty");
     std::fs::create_dir(&empty).unwrap();
-    let library = Library::local(&empty).unwrap();
+    let library = Library::local_read_only(&empty).unwrap();
     let context = Context::builder().services(Services::NONE).build().unwrap();
     let error = Rc::new(RefCell::new(None));
     let out = error.clone();
@@ -654,7 +673,7 @@ fn waits_deliver_once_and_reject_an_old_contexts_request() {
     context.close().unwrap();
     assert_eq!(context.wait(&request).unwrap_err().kind, ErrorKind::Closed);
 
-    // A fresh context can issue the same numeric ID.
+    // A request remains tied to its original context after shutdown.
     let other = Context::builder().services(Services::NONE).build().unwrap();
     let current = fixture.library().search(&other, Search::default(), |_| {}).unwrap();
     assert_eq!(other.wait(&request).unwrap_err().kind, ErrorKind::InvalidArgument);

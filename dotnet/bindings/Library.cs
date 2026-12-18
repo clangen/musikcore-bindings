@@ -73,16 +73,28 @@ public sealed unsafe partial class Context
         }
     }
 
-    /// <summary>Opens the identity of an existing local database directory.</summary>
-    public Library OpenLocalLibrary(string directory)
+    /// <summary>Inspect an existing local database without creating or migrating it.</summary>
+    public Library OpenLocalLibraryReadOnly(string directory) => OpenLocalLibrary(directory, writable: false);
+
+    /// <summary>
+    /// Open or create a writable library in a Services.None context. Use SetLibrary to select it.
+    /// The context keeps the writer until shutdown. Opening can migrate older databases.
+    /// Reopening the same database returns another handle to that writer.
+    /// Newer or unrecognized schemas and files with multiple hard links return Status.Unsupported.
+    /// </summary>
+    public Library OpenLocalLibraryWritable(string directory) => OpenLocalLibrary(directory, writable: true);
+
+    private Library OpenLocalLibrary(string directory, bool writable)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(directory);
         var path = AllocateUtf8(directory);
         nint value = 0;
         try
         {
-            ThrowIfFailed(mc_library_open_local(path.Data, ref value));
+            ThrowIfFailed(writable
+                ? mc_library_open_local_writable(context, path.Data, ref value)
+                : mc_library_open_local_read_only(path.Data, ref value));
             return Library.Adopt(ref value);
         }
         finally
@@ -162,7 +174,10 @@ internal static unsafe partial class Interop
     internal delegate void ReadLibraryStatus(nint data, NativeLibraryStatus* status);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_library_open_local(nint directory, ref nint library);
+    internal static extern Status mc_library_open_local_read_only(nint directory, ref nint library);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_library_open_local_writable(nint context, nint directory, ref nint library);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_context_reconnect_remote_library(nint context);

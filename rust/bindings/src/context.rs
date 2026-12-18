@@ -232,7 +232,7 @@ impl<'a> ContextBuilder<'a> {
         self.wake = Some(wake);
         self
     }
-    /// Create the runtime on this thread. A second live context returns Busy.
+    /// Create the runtime on this thread. Multiple Services::NONE contexts may share the process with one default engine.
     pub fn build(self) -> Result<Context> {
         let panics = Panics::default();
         let mut signal = Box::new(Signal {

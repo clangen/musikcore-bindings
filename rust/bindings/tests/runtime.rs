@@ -769,7 +769,7 @@ fn source_scopes(context: &Context, library: &Library) {
             .any(|source| source.id == files.id)
     );
 
-    let foreign = Library::local(directory).unwrap();
+    let foreign = Library::local_read_only(directory).unwrap();
     assert_eq!(foreign.set_scope(&selected).unwrap_err().kind, ErrorKind::InvalidArgument);
     assert_eq!(foreign.scope().unwrap(), LibraryScope::default());
     assert_eq!(

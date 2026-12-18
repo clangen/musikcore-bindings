@@ -896,15 +896,37 @@ impl Library {
         )
     }
 
-    /// Open a local database identity. This does not start an indexer or player.
-    pub fn local(directory: &std::path::Path) -> Result<Self> {
+    /// Inspect an existing local database without creating or migrating it.
+    pub fn local_read_only(directory: &std::path::Path) -> Result<Self> {
+        Self::open_local(None, directory)
+    }
+
+    /// Open or create a writable library in a Services::NONE context. Use
+    /// set_library to select it. The context keeps the writer until shutdown.
+    /// Reopening the same database returns another handle to that writer.
+    /// Opening can migrate older libraries. Newer or unrecognized schemas
+    /// and files with multiple hard links return Unsupported.
+    pub fn local_writable(context: &Context, directory: &std::path::Path) -> Result<Self> {
+        context.ensure_running()?;
+        Self::open_local(Some(context), directory)
+    }
+
+    fn open_local(context: Option<&Context>, directory: &std::path::Path) -> Result<Self> {
         let path = directory.to_str().ok_or_else(|| {
             Error::binding(ErrorKind::InvalidUtf8, "open library", "path must be UTF-8")
         })?;
 
         let path = crate::error::c_string(path)?;
         let mut raw = ptr::null_mut();
-        check("open library", unsafe { ffi::mc_library_open_local(path.as_ptr(), &mut raw) })?;
+        let status = unsafe {
+            match context {
+                Some(owner) => {
+                    ffi::mc_library_open_local_writable(owner.as_raw(), path.as_ptr(), &mut raw)
+                }
+                None => ffi::mc_library_open_local_read_only(path.as_ptr(), &mut raw),
+            }
+        };
+        check("open library", status)?;
         unsafe { Self::adopt(raw) }
     }
     /// Build a selection without a query. Order and duplicate IDs are preserved.
