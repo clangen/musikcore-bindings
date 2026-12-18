@@ -93,7 +93,6 @@ public sealed unsafe partial class Context
     /// <summary>Validates and persists a group of plugin settings together.</summary>
     public void SetPluginSettings(string pluginId, IReadOnlyDictionary<string, SettingValue> settings)
     {
-        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(pluginId);
         ArgumentNullException.ThrowIfNull(settings);
         var entries = new NativeSettingEntry[settings.Count];
@@ -109,7 +108,8 @@ public sealed unsafe partial class Context
             }
             fixed (NativeSettingEntry* data = entries)
             {
-                ThrowIfFailed(mc_plugin_write_settings(context, id.Data, data, (nuint)entries.Length));
+                // Caller-supplied enumeration can dispose the context.
+                ThrowIfFailed(mc_plugin_write_settings(DangerousGetHandle(), id.Data, data, (nuint)entries.Length));
             }
         }
         finally

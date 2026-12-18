@@ -226,6 +226,9 @@ static void Run(string runtime, string profile)
             RequireStatus(Status.Unsupported, () => tab.SetEqualizerEnabled(!equalizer.Enabled));
             Require(musikcore.GetEqualizer().Enabled == equalizer.Enabled,
                 "A request-only context changed the engine's equalizer.");
+
+            var disposingSettings = new DisposingSettings(tab) { ["enabled"] = new SettingValue.Boolean(true) };
+            RequireThrows<ObjectDisposedException>(() => tab.SetPluginSettings("test", disposingSettings));
         }
 
         var gains = new double[Context.EqualizerBandCount];
@@ -763,4 +766,14 @@ static void WriteWave(string path)
     output.Write("data"u8);
     output.Write(bytes);
     output.Write(new byte[bytes]);
+}
+
+// The caller can close the context while its settings are being enumerated.
+sealed class DisposingSettings(Context context) : Dictionary<string, SettingValue>, IReadOnlyDictionary<string, SettingValue>
+{
+    IEnumerator<KeyValuePair<string, SettingValue>> IEnumerable<KeyValuePair<string, SettingValue>>.GetEnumerator()
+    {
+        context.Dispose();
+        return GetEnumerator();
+    }
 }
