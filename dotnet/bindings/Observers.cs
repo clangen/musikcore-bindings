@@ -74,7 +74,10 @@ public sealed unsafe partial class Context
             mc_library_register_listener(context, callback, 0, ref subscription.Handle));
     }
 
-    /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
+    /// <summary>
+    /// Registers a listener on the dispatcher of a context with <see cref="Services.Plugins"/>.
+    /// Dispose the returned subscription to disconnect.
+    /// </summary>
     public Subscription RegisterEqualizerListener(Action observer)
     {
         ArgumentNullException.ThrowIfNull(observer);

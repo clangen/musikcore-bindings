@@ -177,32 +177,40 @@ impl Visualizers<'_> {
 
         let mut out = Ok(Vec::new());
         check("list visualizers", unsafe {
-            ffi::mc_visualizer_list(Some(visualizers), ptr::from_mut(&mut out).cast())
+            ffi::mc_visualizer_list(
+                self.context.as_raw(),
+                Some(visualizers),
+                ptr::from_mut(&mut out).cast(),
+            )
         })?;
         out
     }
     /// Show a visualizer by its index in list().
     pub fn show(&mut self, index: usize) -> Result<()> {
         self.context.ensure_running()?;
-        check("show visualizer", unsafe { ffi::mc_visualizer_show(index) })
+        check("show visualizer", unsafe { ffi::mc_visualizer_show(self.context.as_raw(), index) })
     }
     /// Hide an open native visualizer. None open returns NotFound.
     pub fn hide(&mut self) -> Result<()> {
         self.context.ensure_running()?;
-        check("hide visualizer", unsafe { ffi::mc_visualizer_hide() })
+        check("hide visualizer", unsafe { ffi::mc_visualizer_hide(self.context.as_raw()) })
     }
     /// Whether a native visualizer is visible.
     pub fn is_visible(&self) -> Result<bool> {
         self.context.ensure_running()?;
 
         let mut out = false;
-        check("read visualizer visibility", unsafe { ffi::mc_visualizer_is_visible(&mut out) })?;
+        check("read visualizer visibility", unsafe {
+            ffi::mc_visualizer_is_visible(self.context.as_raw(), &mut out)
+        })?;
         Ok(out)
     }
     /// Enable FFT capture for the managed player. Disabled by default.
     pub fn set_spectrum_enabled(&mut self, enabled: bool) -> Result<()> {
         self.context.ensure_running()?;
-        check("enable spectrum", unsafe { ffi::mc_visualizer_set_spectrum_enabled(enabled) })
+        check("enable spectrum", unsafe {
+            ffi::mc_visualizer_set_spectrum_enabled(self.context.as_raw(), enabled)
+        })
     }
     /// Copy a complete FFT frame. NotFound means none is ready; Busy means
     /// capture changed during the copy and the caller should try again later.
@@ -215,6 +223,7 @@ impl Visualizers<'_> {
         };
         check("read spectrum", unsafe {
             ffi::mc_visualizer_read_spectrum(
+                self.context.as_raw(),
                 out.bins.as_mut_ptr(),
                 out.bins.len(),
                 &mut out.sample_rate_hz,

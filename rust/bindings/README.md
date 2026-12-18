@@ -10,6 +10,11 @@ All engine services are enabled by default. A service selection is fixed when
 its context is created, and musikcore adds required dependencies automatically.
 For example, playback enables library and plugin services, but not indexing.
 
+Use the context with `Services::PLUGINS` for plugin management, equalizer,
+live output, visualizer and spectrum operations. Other contexts return
+`ErrorKind::Unsupported`. Their event streams omit equalizer notifications.
+Rebuild against the matching native SDK.
+
 ```rust,no_run
 use musikcore::{Context, Services};
 

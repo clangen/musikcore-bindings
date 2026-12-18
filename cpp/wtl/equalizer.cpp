@@ -17,6 +17,9 @@ namespace api = musik::core::api;
 namespace {
     constexpr int Slider = 3200, Readout = 3300, Frequency = 3400;
     struct EqualizerDialog {
+        explicit EqualizerDialog(api::Context& context) : context(context), state(api::ReadEqualizer(context)) {}
+
+        api::Context& context;
         std::optional<mc_equalizer_state> state;
         bool owned = false;
         HWND tooltip = nullptr;
@@ -395,7 +398,7 @@ namespace {
                 const auto selected = id == 2624 ? 1 : SendDlgItemMessageW(dialog, IDC_EQ_PRESET, CB_GETCURSEL, 0, 0);
                 if (selected > 0 && selected <= static_cast<LRESULT>(std::size(Presets))) {
                     const auto gains = PresetGains(*state, Presets[selected - 1]);
-                    if (api::SetEqualizerGains(gains) == MC_OK) {
+                    if (api::SetEqualizerGains(data->context, gains) == MC_OK) {
                         for (int i = 0; i < MC_EQUALIZER_BAND_COUNT; ++i) {
                             state->bands[i].gain = gains[i];
                             ShowGain(dialog, i, gains[i]);
@@ -407,7 +410,7 @@ namespace {
             }
             if (id == IDC_ENABLE && state) {
                 bool enabled = IsDlgButtonChecked(dialog, id) == BST_CHECKED;
-                if (api::SetEqualizerEnabled(enabled) == MC_OK) {
+                if (api::SetEqualizerEnabled(data->context, enabled) == MC_OK) {
                     state->enabled = enabled;
                 }
                 CheckDlgButton(dialog, id, state->enabled);
@@ -424,7 +427,7 @@ namespace {
                 gains[j] = state->bands[j].gain;
             }
             gains[i] = (200 - int(SendMessageW((HWND) l, TBM_GETPOS, 0, 0))) / 10.;
-            if (api::SetEqualizerGains(gains) == MC_OK) {
+            if (api::SetEqualizerGains(data->context, gains) == MC_OK) {
                 state->bands[i].gain = gains[i];
             }
             SelectMatchingPreset(dialog, *state);
@@ -435,14 +438,13 @@ namespace {
         return FALSE;
     }
 }
-void EqualizerSettings(HWND parent) {
-    EqualizerDialog data { api::ReadEqualizer(), false };
+void EqualizerSettings(api::Context& context, HWND parent) {
+    EqualizerDialog data(context);
     DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(2623), parent, EqualizerProc, (LPARAM) &data);
 }
 
-HWND CreateDockedEqualizer(HWND parent) {
-    auto data = std::make_unique<EqualizerDialog>();
-    data->state = api::ReadEqualizer();
+HWND CreateDockedEqualizer(api::Context& context, HWND parent) {
+    auto data = std::make_unique<EqualizerDialog>(context);
     HWND window = CreateDialogParamW(
         GetModuleHandleW(nullptr), MAKEINTRESOURCEW(2625), parent, EqualizerProc, reinterpret_cast<LPARAM>(data.get()));
     if (window) {

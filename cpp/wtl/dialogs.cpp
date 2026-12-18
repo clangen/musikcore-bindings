@@ -40,9 +40,10 @@ namespace {
     }
 
     struct Audio {
+        api::Context& context;
         api::OutputConfiguration output;
         void PopulateOutput(HWND h) {
-            output = api::ReadOutputConfiguration();
+            output = api::ReadOutputConfiguration(context);
             auto add = [&](int id, const std::string& name, bool selected) {
                 auto i = SendDlgItemMessageW(h, id, CB_ADDSTRING, 0, (LPARAM) Wide(name).c_str());
                 if (selected) {
@@ -105,30 +106,30 @@ namespace {
                     result = mc_playback_set_preamp(gain);
                 }
                 else if (id == IDC_ENABLE) {
-                    EqualizerSettings(h);
+                    EqualizerSettings(a->context, h);
                 }
                 else if (HIWORD(w) == CBN_SELCHANGE && selection(id) >= 0) {
                     int i = selection(id);
                     if (id == 2501) {
                         result = api::SetOutputTransport(static_cast<mc_output_transport>(i));
                         if (result == MC_OK) {
-                            result = api::ReloadOutput();
+                            result = api::ReloadOutput(a->context);
                         }
                     }
                     if (id == 2502) {
                         result = api::SetReplayGain(static_cast<mc_replay_gain_mode>(i));
                     }
                     if (id == IDC_DRIVER) {
-                        result = api::SelectOutputDriver(a->output.drivers.at(i));
+                        result = api::SelectOutputDriver(a->context, a->output.drivers.at(i));
                         if (result == MC_OK) {
-                            result = api::ReloadOutput();
+                            result = api::ReloadOutput(a->context);
                         }
                         a->PopulateOutput(h);
                     }
                     if (id == IDC_DEVICE) {
-                        result = api::SelectOutputDevice(a->output.selectedDriver, a->output.devices.at(i).id);
+                        result = api::SelectOutputDevice(a->context, a->output.selectedDriver, a->output.devices.at(i).id);
                         if (result == MC_OK) {
-                            result = api::ReloadOutput();
+                            result = api::ReloadOutput(a->context);
                         }
                         a->PopulateOutput(h);
                     }
@@ -157,7 +158,7 @@ std::optional<std::wstring> PlaylistName(HWND parent, std::wstring initial) {
     return {};
 }
 
-void AudioSettings(HWND parent) {
-    Audio audio {};
+void AudioSettings(api::Context& context, HWND parent) {
+    Audio audio { context };
     DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_AUDIO), parent, AudioProc, (LPARAM) &audio);
 }

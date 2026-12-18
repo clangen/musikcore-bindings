@@ -34,17 +34,17 @@ public sealed unsafe partial class Context
     /// <summary>Applies the current output configuration.</summary>
     public void ReloadOutput()
     {
-        _ = DangerousGetHandle();
-        ThrowIfFailed(mc_output_reload());
+        var context = DangerousGetHandle();
+        ThrowIfFailed(mc_output_reload(context));
     }
 
     /// <summary>Copies the output configuration on the context owner thread.</summary>
     public OutputConfiguration GetOutputConfiguration()
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         OutputConfiguration? result = null;
         ExceptionDispatchInfo? failure = null;
-        ThrowIfFailed(mc_output_read_configuration((_, native) =>
+        ThrowIfFailed(mc_output_read_configuration(context, (_, native) =>
         {
             try
             {
@@ -75,7 +75,7 @@ public sealed unsafe partial class Context
     /// <summary>Selects a device for the active driver. An empty device ID restores the driver default.</summary>
     public void SelectOutputDevice(string driver, string deviceId)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(driver);
         ArgumentNullException.ThrowIfNull(deviceId);
         var name = AllocateUtf8(driver);
@@ -83,7 +83,7 @@ public sealed unsafe partial class Context
         try
         {
             device = AllocateUtf8(deviceId);
-            ThrowIfFailed(mc_output_select_device(name.Data, device.Data));
+            ThrowIfFailed(mc_output_select_device(context, name.Data, device.Data));
         }
         finally
         {
@@ -102,9 +102,9 @@ public sealed unsafe partial class Context
     /// <summary>Copies the current equalizer state. Throws if the runtime has no equalizer.</summary>
     public EqualizerState GetEqualizer()
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         var native = new NativeEqualizer();
-        ThrowIfFailed(mc_equalizer_get_state(ref native));
+        ThrowIfFailed(mc_equalizer_get_state(context, ref native));
         var bands = new EqualizerBand[EqualizerBandCount];
         for (int i = 0; i < bands.Length; i++)
         {
@@ -117,17 +117,17 @@ public sealed unsafe partial class Context
     /// <summary>Enables or disables the equalizer.</summary>
     public void SetEqualizerEnabled(bool enabled)
     {
-        _ = DangerousGetHandle();
-        ThrowIfFailed(mc_equalizer_set_enabled(enabled ? (byte)1 : (byte)0));
+        var context = DangerousGetHandle();
+        ThrowIfFailed(mc_equalizer_set_enabled(context, enabled ? (byte)1 : (byte)0));
     }
 
     /// <summary>Applies 18 ordered gains in decibels. Each must be finite and within -20 to 20.</summary>
     public void SetEqualizerGains(ReadOnlySpan<double> gains)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         fixed (double* values = gains)
         {
-            ThrowIfFailed(mc_equalizer_set_gains(values, (nuint)gains.Length));
+            ThrowIfFailed(mc_equalizer_set_gains(context, values, (nuint)gains.Length));
         }
     }
 
@@ -180,20 +180,20 @@ internal static unsafe partial class Interop
     }
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_output_read_configuration(ReadOutput read, nint data);
+    internal static extern Status mc_output_read_configuration(nint context, ReadOutput read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_output_select_device(nint driver, nint device);
+    internal static extern Status mc_output_select_device(nint context, nint driver, nint device);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_output_set_transport(OutputTransport transport);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_equalizer_get_state(ref NativeEqualizer state);
+    internal static extern Status mc_equalizer_get_state(nint context, ref NativeEqualizer state);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_equalizer_set_enabled(byte enabled);
+    internal static extern Status mc_equalizer_set_enabled(nint context, byte enabled);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_equalizer_set_gains(double* gains, nuint count);
+    internal static extern Status mc_equalizer_set_gains(nint context, double* gains, nuint count);
 }

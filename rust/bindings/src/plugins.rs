@@ -107,7 +107,11 @@ impl Plugins<'_> {
 
         let mut out = Ok(Vec::new());
         check("list plugins", unsafe {
-            ffi::mc_plugins_list(Some(plugin), ptr::from_mut(&mut out).cast())
+            ffi::mc_plugins_list(
+                self.context.as_raw(),
+                Some(plugin),
+                ptr::from_mut(&mut out).cast(),
+            )
         })?;
         out
     }
@@ -116,7 +120,9 @@ impl Plugins<'_> {
         self.context.ensure_running()?;
 
         let filename = crate::error::c_string(filename)?;
-        check("enable plugin", unsafe { ffi::mc_plugin_set_enabled(filename.as_ptr(), enabled) })
+        check("enable plugin", unsafe {
+            ffi::mc_plugin_set_enabled(self.context.as_raw(), filename.as_ptr(), enabled)
+        })
     }
     /// Read exposed settings by plugin ID. No schema returns Unsupported.
     pub fn settings(&self, id: &str) -> Result<Vec<PluginSetting>> {
@@ -126,7 +132,12 @@ impl Plugins<'_> {
 
         let mut out = Ok(Vec::new());
         check("read plugin settings", unsafe {
-            ffi::mc_plugin_read_settings(id.as_ptr(), Some(setting), ptr::from_mut(&mut out).cast())
+            ffi::mc_plugin_read_settings(
+                self.context.as_raw(),
+                id.as_ptr(),
+                Some(setting),
+                ptr::from_mut(&mut out).cast(),
+            )
         })?;
         out
     }
@@ -141,7 +152,9 @@ impl Plugins<'_> {
             key: key.as_ptr(),
             value: value.raw()?,
         };
-        check("write plugin setting", unsafe { ffi::mc_plugin_write_setting(id.as_ptr(), &entry) })
+        check("write plugin setting", unsafe {
+            ffi::mc_plugin_write_setting(self.context.as_raw(), id.as_ptr(), &entry)
+        })
     }
 
     /// Validate and save several settings together. No values are saved if validation fails.
@@ -164,7 +177,12 @@ impl Plugins<'_> {
             })
             .collect::<Result<Vec<_>>>()?;
         check("write plugin settings", unsafe {
-            ffi::mc_plugin_write_settings(id.as_ptr(), entries.as_ptr(), entries.len())
+            ffi::mc_plugin_write_settings(
+                self.context.as_raw(),
+                id.as_ptr(),
+                entries.as_ptr(),
+                entries.len(),
+            )
         })
     }
 
@@ -173,6 +191,8 @@ impl Plugins<'_> {
         self.context.ensure_running()?;
 
         let id = crate::error::c_string(id)?;
-        check("apply plugin settings", unsafe { ffi::mc_plugin_apply_settings(id.as_ptr()) })
+        check("apply plugin settings", unsafe {
+            ffi::mc_plugin_apply_settings(self.context.as_raw(), id.as_ptr())
+        })
     }
 }

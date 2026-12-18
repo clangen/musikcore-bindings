@@ -217,6 +217,17 @@ static void Run(string runtime, string profile)
         Require(musikcore.GetGainSettings() == new GainSettings(1.5, ReplayGain.Track),
             "Gain settings must round-trip with the configured mode.");
         var equalizer = musikcore.GetEqualizer();
+        using (var tab = new Context(new ContextOptions { Services = Services.None }))
+        {
+            RequireStatus(Status.Unsupported, () => tab.GetPlugins());
+            RequireStatus(Status.Unsupported, () => tab.ReloadOutput());
+            RequireStatus(Status.Unsupported, () => tab.EnableSpectrum());
+            RequireStatus(Status.Unsupported, () => tab.RegisterEqualizerListener(() => { }));
+            RequireStatus(Status.Unsupported, () => tab.SetEqualizerEnabled(!equalizer.Enabled));
+            Require(musikcore.GetEqualizer().Enabled == equalizer.Enabled,
+                "A request-only context changed the engine's equalizer.");
+        }
+
         var gains = new double[Context.EqualizerBandCount];
         gains[0] = 2;
         musikcore.SetEqualizerGains(gains);

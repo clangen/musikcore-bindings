@@ -7,10 +7,10 @@
 class PlaybackPanel {
 public:
     static constexpr UINT SpectrumTimer = 2, ClockTimer = 3;
-    void TickSpectrum(CWindow frame, CWindow status);
-    void StopTimers(CWindow frame);
+    void TickSpectrum(musik::core::api::Context& context, CWindow frame, CWindow status);
+    void StopTimers(musik::core::api::Context& context, CWindow frame);
     Spectrum spectrum;
-    void Update(musik::core::api::Playback& playback, CWindow frame, CWindow status);
+    void Update(musik::core::api::Context& context, musik::core::api::Playback& playback, CWindow frame, CWindow status);
     void DisplayTime(const mc_playback_state& playbackState);
     void DisplayVolume(int percent);
     void DrawCredits(HDC dc, RECT bounds, HFONT regular, HFONT bold) const;

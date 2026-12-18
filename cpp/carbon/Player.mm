@@ -586,11 +586,11 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
 }
 - (void)visualize:(id)sender {
     bool visible = false;
-    mc_result result = mc_visualizer_is_visible(&visible);
+    mc_result result = mc_visualizer_is_visible(core->Get(), &visible);
     if (result == MC_OK && visible) {
-        result = api::HideVisualizer();
+        result = api::HideVisualizer(*core);
     } else if (result == MC_OK) {
-        auto names = api::ListVisualizers();
+        auto names = api::ListVisualizers(*core);
         if (names.empty()) {
             [self presentError:@"No visualizer installed"];
             return;
@@ -598,7 +598,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
         NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"CarbonVisualizer"];
         auto it =
             std::find_if(names.begin(), names.end(), [&](auto &name) { return [Text(name) isEqual:saved]; });
-        result = api::ShowVisualizer(it == names.end() ? 0 : it - names.begin());
+        result = api::ShowVisualizer(*core, it == names.end() ? 0 : it - names.begin());
     }
     [self report:result];
     if (result == MC_OK) {
@@ -609,7 +609,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
             /* the plugin window can close itself. check its visibility only while it is open. */
             visualizerTimer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
                 bool open = false;
-                if (mc_visualizer_is_visible(&open) == MC_OK && !open) {
+                if (mc_visualizer_is_visible(core->Get(), &open) == MC_OK && !open) {
                     visualizerButton.state = transportVisualizerButton.state = NSControlStateValueOff;
                     [timer invalidate];
                     visualizerTimer = nil;

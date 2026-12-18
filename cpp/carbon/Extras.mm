@@ -5,7 +5,7 @@
     NSInteger bands;
     NSTimeInterval lastUpdate;
 }
-- (BOOL)updateFrame:(BOOL)playing;
+- (BOOL)updateFrame:(BOOL)playing context:(const mc_context *)context;
 - (void)clear;
 @end
 @implementation Spectrum
@@ -13,10 +13,10 @@
     levels.fill(0);
     self.needsDisplay = YES;
 }
-- (BOOL)updateFrame:(BOOL)playing {
+- (BOOL)updateFrame:(BOOL)playing context:(const mc_context *)context {
     std::array<float, MC_VISUALIZER_SPECTRUM_BINS> bins{};
     uint32_t rate = 0;
-    auto result = playing ? mc_visualizer_read_spectrum(bins.data(), bins.size(), &rate) : MC_ERROR_NOT_FOUND;
+    auto result = playing ? mc_visualizer_read_spectrum(context, bins.data(), bins.size(), &rate) : MC_ERROR_NOT_FOUND;
     if (result == MC_ERROR_BUSY) {
         return YES;
     }
@@ -77,7 +77,7 @@
     if (!spectrumView || spectrumCapturing == playing) {
         return;
     }
-    if (mc_visualizer_set_spectrum_enabled(playing) != MC_OK) {
+    if (mc_visualizer_set_spectrum_enabled(core->Get(), playing) != MC_OK) {
         return;
     }
     spectrumCapturing = playing;
@@ -91,7 +91,7 @@
                                                  if (spectrumCapturing && !view.window.visible) {
                                                      return;
                                                  }
-                                                 BOOL active = [view updateFrame:spectrumCapturing];
+                                                 BOOL active = [view updateFrame:spectrumCapturing context:core->Get()];
                                                  if (!spectrumCapturing && !active) {
                                                      [timer invalidate];
                                                      spectrumTimer = nil;

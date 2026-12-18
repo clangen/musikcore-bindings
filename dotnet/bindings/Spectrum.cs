@@ -11,8 +11,8 @@ public sealed unsafe partial class Context
     /// <summary>Starts or stops collecting playback spectrum data.</summary>
     public void EnableSpectrum(bool enabled = true)
     {
-        _ = DangerousGetHandle();
-        ThrowIfFailed(mc_visualizer_set_spectrum_enabled(enabled ? (byte)1 : (byte)0));
+        var context = DangerousGetHandle();
+        ThrowIfFailed(mc_visualizer_set_spectrum_enabled(context, enabled ? (byte)1 : (byte)0));
     }
 
     /// <summary>
@@ -22,12 +22,12 @@ public sealed unsafe partial class Context
     /// </summary>
     public bool TryReadSpectrum(Span<float> bins, out uint sampleRate)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentOutOfRangeException.ThrowIfLessThan(bins.Length, SpectrumBinCount, nameof(bins));
         uint rate = 0;
         fixed (float* buffer = bins)
         {
-            var status = mc_visualizer_read_spectrum(buffer, (nuint)bins.Length, &rate);
+            var status = mc_visualizer_read_spectrum(context, buffer, (nuint)bins.Length, &rate);
             if (status is not (Status.NotFound or Status.Busy))
             {
                 ThrowIfFailed(status);

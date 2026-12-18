@@ -201,6 +201,21 @@ fn exercise(profile: &Path) {
         .unwrap();
     assert!(context.services().unwrap().contains(Services::ALL));
 
+    /* the request dispatcher must not borrow another context's engine. */
+    {
+        let tab = Context::builder().services(Services::NONE).build().unwrap();
+        let _events = tab.events().unwrap();
+        assert_eq!(tab.plugins().list().unwrap_err().kind, ErrorKind::Unsupported);
+        assert_eq!(tab.output().reload().unwrap_err().kind, ErrorKind::Unsupported);
+        assert_eq!(
+            tab.visualizers().set_spectrum_enabled(true).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+        let enabled = context.equalizer().state().unwrap().enabled;
+        assert_eq!(tab.equalizer().set_enabled(!enabled).unwrap_err().kind, ErrorKind::Unsupported);
+        assert_eq!(context.equalizer().state().unwrap().enabled, enabled);
+    }
+
     /* diagnostics are copied during dispatch, not retained as native views. */
     context.log(LogLevel::Info, "rust-bindings", "owned diagnostic").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);

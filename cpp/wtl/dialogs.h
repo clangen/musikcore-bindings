@@ -4,11 +4,11 @@
 #include <string>
 std::optional<std::wstring> PlaylistName(HWND parent, std::wstring initial);
 #include <musikcore/playback.hpp>
-void AudioSettings(HWND parent);
+void AudioSettings(musik::core::api::Context& context, HWND parent);
 
-void EqualizerSettings(HWND parent);
-HWND CreateDockedEqualizer(HWND parent);
-void ConfigurePlugins(HWND parent);
+void EqualizerSettings(musik::core::api::Context& context, HWND parent);
+HWND CreateDockedEqualizer(musik::core::api::Context& context, HWND parent);
+void ConfigurePlugins(musik::core::api::Context& context, HWND parent);
 
 #include <musikcore/indexer.hpp>
 void ManageFolders(HWND parent, musik::core::api::Indexer& indexer);

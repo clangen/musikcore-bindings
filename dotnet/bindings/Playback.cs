@@ -94,12 +94,12 @@ public sealed unsafe partial class Context
     /// <summary>Selects an available output driver by name. Reload playback to apply it to the current stream.</summary>
     public void SelectOutputDriver(string name)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(name);
         var view = AllocateUtf8(name);
         try
         {
-            ThrowIfFailed(mc_output_select_driver(view.Data));
+            ThrowIfFailed(mc_output_select_driver(context, view.Data));
         }
         finally
         {

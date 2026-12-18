@@ -4,6 +4,11 @@
 [`example/`](example/README.md) is the WinUI sample. It references the library
 in this checkout. `tests/` exercises the installed native SDK in an isolated profile.
 
+Use the context with `Services.Plugins` for plugin management, equalizer
+controls and listeners, live output configuration, visualizers and spectrum.
+A library tab with `Services.None` receives `Status.Unsupported` for those calls.
+Rebuild against the matching native SDK.
+
 The managed API covers the same subsystems as the Rust bindings:
 
 - Contexts, service selection, request cancellation, diagnostics, and dispatcher observers.

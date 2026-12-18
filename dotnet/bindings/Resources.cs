@@ -75,10 +75,10 @@ public sealed unsafe partial class Context
     /// <summary>Returns the visualizers available in the current runtime in display order.</summary>
     public IReadOnlyList<string> GetVisualizers()
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         IReadOnlyList<string> names = [];
         ExceptionDispatchInfo? failure = null;
-        ThrowIfFailed(mc_visualizer_list((_, values, count) =>
+        ThrowIfFailed(mc_visualizer_list(context, (_, values, count) =>
         {
             try
             {
@@ -102,16 +102,16 @@ public sealed unsafe partial class Context
     /// <summary>Opens a visualizer by its zero-based position in GetVisualizers.</summary>
     public void ShowVisualizer(int index)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentOutOfRangeException.ThrowIfNegative(index);
-        ThrowIfFailed(mc_visualizer_show((nuint)index));
+        ThrowIfFailed(mc_visualizer_show(context, (nuint)index));
     }
 
     /// <summary>Hides the current visualizer. Returns false if no visualizer is open.</summary>
     public bool HideVisualizer()
     {
-        _ = DangerousGetHandle();
-        var status = mc_visualizer_hide();
+        var context = DangerousGetHandle();
+        var status = mc_visualizer_hide(context);
         if (status == Status.NotFound)
         {
             return false;
@@ -126,8 +126,8 @@ public sealed unsafe partial class Context
     {
         get
         {
-            _ = DangerousGetHandle();
-            ThrowIfFailed(mc_visualizer_is_visible(out var visible));
+            var context = DangerousGetHandle();
+            ThrowIfFailed(mc_visualizer_is_visible(context, out var visible));
             return visible != 0;
         }
     }
@@ -198,14 +198,14 @@ internal static unsafe partial class Interop
     internal static extern Status mc_locale_read_integer(nint key, out int value);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_visualizer_list(ReadVisualizers read, nint data);
+    internal static extern Status mc_visualizer_list(nint context, ReadVisualizers read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_visualizer_show(nuint index);
+    internal static extern Status mc_visualizer_show(nint context, nuint index);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_visualizer_hide();
+    internal static extern Status mc_visualizer_hide(nint context);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_visualizer_is_visible(out byte visible);
+    internal static extern Status mc_visualizer_is_visible(nint context, out byte visible);
 }

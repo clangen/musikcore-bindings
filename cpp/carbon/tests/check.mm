@@ -181,7 +181,7 @@ int main(int argc, const char **argv) {
                                isEqual:i == 2 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua],
                   "toolbar switches appearance");
         }
-        check(app->visualizerChoice.numberOfItems == api::ListVisualizers().size(),
+        check(app->visualizerChoice.numberOfItems == api::ListVisualizers(*app->core).size(),
               "visualizer selector lists installed providers");
         check(app->sidebar.rowHeight == 26, "source rows match WTL height");
         check(NSHeight(app->summaryPanel.frame) == 26, "spectrum strip matches WTL height");
@@ -194,8 +194,8 @@ int main(int argc, const char **argv) {
         check(app->visualizerButton.superview != top, "toolbar retains its visualizer button");
         [app configureOutput:nil];
         check([app->settingsPanel.title isEqual:@"Audio Settings"], "audio dialog opens");
-        auto deviceConfig = api::ReadOutputConfiguration();
-        check(api::SelectOutputDevice(deviceConfig.selectedDriver, "") == MC_OK, "select system default");
+        auto deviceConfig = api::ReadOutputConfiguration(*app->core);
+        check(api::SelectOutputDevice(*app->core, deviceConfig.selectedDriver, "") == MC_OK, "select system default");
         auto devicePicker = [&]() -> NSPopUpButton * {
             [app configureOutput:nil];
             NSGridView *grid = (NSGridView *)app->settingsPanel.contentView.subviews.firstObject;
@@ -208,13 +208,13 @@ int main(int argc, const char **argv) {
         auto concrete = std::find_if(deviceConfig.devices.rbegin(), deviceConfig.devices.rend(),
                                      [](const auto &d) { return !d.id.empty(); });
         check(concrete != deviceConfig.devices.rend(), "test driver has a named device");
-        check(api::SelectOutputDevice(deviceConfig.selectedDriver, concrete->id) == MC_OK, "pin named device");
+        check(api::SelectOutputDevice(*app->core, deviceConfig.selectedDriver, concrete->id) == MC_OK, "pin named device");
         picker = devicePicker();
         check([picker.selectedItem.representedObject[1] isEqual:Text(concrete->id)],
               "named device selected by ID");
         [picker selectItemWithTitle:@"System Default"];
         [NSApp sendAction:picker.action to:app from:picker];
-        check(api::ReadOutputConfiguration().selectedDevice.id.empty(), "picker restores system default");
+        check(api::ReadOutputConfiguration(*app->core).selectedDevice.id.empty(), "picker restores system default");
         [app plugins:nil];
         check([app->settingsPanel.title isEqual:@"Plugin Settings"], "plugin dialog opens");
         [app librarySettings:nil];
@@ -225,7 +225,7 @@ int main(int argc, const char **argv) {
               "equalizer pane opens");
         [app->eqPreset selectItemAtIndex:2];
         [NSApp sendAction:app->eqPreset.action to:app from:app->eqPreset];
-        check(api::ReadEqualizer()->bands[0].gain > 4, "preset updates DSP");
+        check(api::ReadEqualizer(*app->core)->bands[0].gain > 4, "preset updates DSP");
         [app->eqButton performClick:nil];
         check(!app->equalizer, "equalizer pane closes");
         check(app->core && app->library, "local library opens");
@@ -495,12 +495,12 @@ int main(int argc, const char **argv) {
         waitFor(app, "click current rating clears it", ^{
             return [ratingText() isEqual:@"•••••"];
         });
-        auto output = api::ReadOutputConfiguration();
+        auto output = api::ReadOutputConfiguration(*app->core);
         auto silent = std::find_if(output.drivers.begin(), output.drivers.end(), [](auto &name) {
             return [Text(name) localizedCaseInsensitiveContainsString:@"null"];
         });
         check(output.drivers.size() == 1 && silent != output.drivers.end() &&
-                  api::SelectOutputDriver(*silent) == MC_OK && api::ReloadOutput() == MC_OK,
+                  api::SelectOutputDriver(*app->core, *silent) == MC_OK && api::ReloadOutput(*app->core) == MC_OK,
               "silent playback device");
         auto pixels = ^NSData * {
             NSView *v = app->spectrumView;
@@ -683,7 +683,7 @@ int main(int argc, const char **argv) {
         check(app->root.arrangedSubviews.lastObject == app->transport, "playback dock");
         [app->visualizerButton performClick:nil];
         check(app->visualizerButton.state && app->transportVisualizerButton.state, "both visualizer buttons show active");
-        check(api::HideVisualizer() == MC_OK, "visualizer closes independently of Carbon's buttons");
+        check(api::HideVisualizer(*app->core) == MC_OK, "visualizer closes independently of Carbon's buttons");
         waitFor(app, "both visualizer buttons clear after external close", ^{
             return !app->visualizerButton.state && !app->transportVisualizerButton.state;
         });

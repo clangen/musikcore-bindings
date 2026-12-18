@@ -40,7 +40,9 @@ impl Equalizer<'_> {
         self.context.ensure_running()?;
 
         let mut state = ffi::mc_equalizer_state::default();
-        check("read equalizer", unsafe { ffi::mc_equalizer_get_state(&mut state) })?;
+        check("read equalizer", unsafe {
+            ffi::mc_equalizer_get_state(self.context.as_raw(), &mut state)
+        })?;
         Ok(EqualizerState {
             enabled: state.enabled,
             bands: state.bands.map(|b| EqualizerBand {
@@ -52,14 +54,16 @@ impl Equalizer<'_> {
     /// Enable or bypass processing, retaining the current gains.
     pub fn set_enabled(&mut self, enabled: bool) -> Result<()> {
         self.context.ensure_running()?;
-        check("enable equalizer", unsafe { ffi::mc_equalizer_set_enabled(enabled) })
+        check("enable equalizer", unsafe {
+            ffi::mc_equalizer_set_enabled(self.context.as_raw(), enabled)
+        })
     }
     /// Set all gains in dB. Values must be finite and between -20 and +20.
     /// The fixed array prevents accidentally passing the wrong number of bands.
     pub fn set_gains(&mut self, gains: &[f64; EQUALIZER_BAND_COUNT]) -> Result<()> {
         self.context.ensure_running()?;
         check("set equalizer gains", unsafe {
-            ffi::mc_equalizer_set_gains(gains.as_ptr(), gains.len())
+            ffi::mc_equalizer_set_gains(self.context.as_raw(), gains.as_ptr(), gains.len())
         })
     }
 }

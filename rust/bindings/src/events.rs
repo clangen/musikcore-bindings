@@ -1,5 +1,5 @@
 use crate::subscriptions::Registration;
-use crate::{Context, Library, PlaylistId, Result, error::check, ffi};
+use crate::{Context, Library, PlaylistId, Result, Services, error::check, ffi};
 use std::{cell::RefCell, ffi::c_void, ptr};
 
 /// A saved playlist change. Its ID belongs to the observed library.
@@ -140,8 +140,8 @@ pub struct ContextEvents {
 }
 
 impl Context {
-    /// Subscribe to library, playlist, and equalizer changes. Drive dispatch
-    /// normally and drain take_events when your event loop wakes.
+    /// Subscribe to library and playlist changes. Contexts with plugin services
+    /// also receive equalizer changes. Drain take_events after dispatch.
     pub fn events(&self) -> Result<ContextEvents> {
         self.ensure_running()?;
         let mut view = ContextEvents {
@@ -168,14 +168,16 @@ impl Context {
                 &mut view.playlists.0,
             )
         })?;
-        check("observe equalizer", unsafe {
-            ffi::mc_equalizer_register_listener(
-                self.as_raw(),
-                Some(equalizer),
-                data,
-                &mut view.equalizer.0,
-            )
-        })?;
+        if self.services()?.contains(Services::PLUGINS) {
+            check("observe equalizer", unsafe {
+                ffi::mc_equalizer_register_listener(
+                    self.as_raw(),
+                    Some(equalizer),
+                    data,
+                    &mut view.equalizer.0,
+                )
+            })?;
+        }
         Ok(view)
     }
 }

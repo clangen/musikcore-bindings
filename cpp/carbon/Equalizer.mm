@@ -31,7 +31,7 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
         equalizerListener.UnregisterListener();
         return;
     }
-    auto state = api::ReadEqualizer();
+    auto state = api::ReadEqualizer(*core);
     if (!state) {
         [self presentError:@"Equalizer unavailable"];
         return;
@@ -98,7 +98,7 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
     if (!equalizer || closing) {
         return;
     }
-    auto state = api::ReadEqualizer();
+    auto state = api::ReadEqualizer(*core);
     if (!state) {
         return;
     }
@@ -119,20 +119,20 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
     [eqPreset selectItemAtIndex:match];
 }
 - (void)selectPreset:(NSPopUpButton *)sender {
-    auto state = api::ReadEqualizer();
+    auto state = api::ReadEqualizer(*core);
     NSInteger index = sender.indexOfSelectedItem - 1;
     if (state && index >= 0 && index < (NSInteger)std::size(curves)) {
-        [self report:api::SetEqualizerGains(gainsFor(*state, index))];
+        [self report:api::SetEqualizerGains(*core, gainsFor(*state, index))];
     }
 }
 - (void)enableEq:(NSButton *)button {
-    [self report:api::SetEqualizerEnabled(button.state == NSControlStateValueOn)];
+    [self report:api::SetEqualizerEnabled(*core, button.state == NSControlStateValueOn)];
 }
 - (void)gain:(NSSlider *)slider {
     api::EqualizerGains gains;
     for (size_t i = 0; i < gains.size(); ++i) {
         gains[i] = std::round(eqSliders[i].doubleValue * 10) / 10;
     }
-    [self report:api::SetEqualizerGains(gains)];
+    [self report:api::SetEqualizerGains(*core, gains)];
 }
 @end

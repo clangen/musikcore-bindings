@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-bool Spectrum::Update(int logicalWidth, bool playing) {
+bool Spectrum::Update(const mc_context* context, int logicalWidth, bool playing) {
     auto now = std::chrono::steady_clock::now();
     float elapsed = std::chrono::duration<float>(now - last).count();
     last = now;
@@ -12,7 +12,7 @@ bool Spectrum::Update(int logicalWidth, bool playing) {
     levels.resize(count);
     float bins[MC_VISUALIZER_SPECTRUM_BINS] {};
     uint32_t rate = 0;
-    bool frame = playing && mc_visualizer_read_spectrum(bins, MC_VISUALIZER_SPECTRUM_BINS, &rate) == MC_OK && rate;
+    bool frame = playing && mc_visualizer_read_spectrum(context, bins, MC_VISUALIZER_SPECTRUM_BINS, &rate) == MC_OK && rate;
     if (frame && (edges.size() != count + 1 || rate != sampleRate)) {
         sampleRate = rate;
         edges.resize(count + 1);

@@ -40,7 +40,7 @@ void PlaybackPanel::DisplayTime(const mc_playback_state& playbackState) {
     }
 }
 
-void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow status) {
+void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWindow frame, CWindow status) {
     auto playbackState = playback.State();
     if (!playbackState) {
         return;
@@ -62,7 +62,7 @@ void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow statu
             frame.KillTimer(ClockTimer);
         }
     }
-    if (playing != spectrumActive && mc_visualizer_set_spectrum_enabled(playing) == MC_OK) {
+    if (playing != spectrumActive && mc_visualizer_set_spectrum_enabled(context.Get(), playing) == MC_OK) {
         spectrumActive = playing;
         frame.SetTimer(SpectrumTimer, 67);
     }
@@ -140,21 +140,21 @@ void PlaybackPanel::Update(api::Playback& playback, CWindow frame, CWindow statu
 }
 
 
-void PlaybackPanel::TickSpectrum(CWindow frame, CWindow status) {
+void PlaybackPanel::TickSpectrum(api::Context& context, CWindow frame, CWindow status) {
     RECT bounds {};
     status.GetClientRect(&bounds);
-    bool active = spectrum.Update(MulDiv(bounds.right, 96, GetDpiForWindow(frame)), spectrumActive);
+    bool active = spectrum.Update(context.Get(), MulDiv(bounds.right, 96, GetDpiForWindow(frame)), spectrumActive);
     status.Invalidate(FALSE);
     if (!spectrumActive && !active) {
         frame.KillTimer(SpectrumTimer);
     }
 }
 
-void PlaybackPanel::StopTimers(CWindow frame) {
+void PlaybackPanel::StopTimers(api::Context& context, CWindow frame) {
     frame.KillTimer(ClockTimer);
     frame.KillTimer(SpectrumTimer);
     if (spectrumActive) {
-        mc_visualizer_set_spectrum_enabled(false);
+        mc_visualizer_set_spectrum_enabled(context.Get(), false);
     }
 }
 

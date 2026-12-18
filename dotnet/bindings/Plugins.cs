@@ -17,10 +17,10 @@ public sealed unsafe partial class Context
     /// <summary>Lists installed plugins, including disabled plugins.</summary>
     public IReadOnlyList<PluginInfo> GetPlugins()
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         var plugins = new List<PluginInfo>();
         ExceptionDispatchInfo? failure = null;
-        ThrowIfFailed(mc_plugins_list((_, native) =>
+        ThrowIfFailed(mc_plugins_list(context, (_, native) =>
         {
             try
             {
@@ -39,12 +39,12 @@ public sealed unsafe partial class Context
     /// <summary>Persists the enabled state by installed filename. Existing instances remain valid.</summary>
     public void SetPluginEnabled(string filename, bool enabled)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(filename);
         var name = AllocateUtf8(filename);
         try
         {
-            ThrowIfFailed(mc_plugin_set_enabled(name.Data, enabled ? (byte)1 : (byte)0));
+            ThrowIfFailed(mc_plugin_set_enabled(context, name.Data, enabled ? (byte)1 : (byte)0));
         }
         finally
         {
@@ -55,14 +55,14 @@ public sealed unsafe partial class Context
     /// <summary>Copies the settings schema for a plugin. A plugin without a schema reports Unsupported.</summary>
     public IReadOnlyList<PluginSetting> GetPluginSettings(string pluginId)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(pluginId);
         var id = AllocateUtf8(pluginId);
         try
         {
             var settings = new List<PluginSetting>();
             ExceptionDispatchInfo? failure = null;
-            ThrowIfFailed(mc_plugin_read_settings(id.Data, (_, native) =>
+            ThrowIfFailed(mc_plugin_read_settings(context, id.Data, (_, native) =>
             {
                 try
                 {
@@ -93,7 +93,7 @@ public sealed unsafe partial class Context
     /// <summary>Validates and persists a group of plugin settings together.</summary>
     public void SetPluginSettings(string pluginId, IReadOnlyDictionary<string, SettingValue> settings)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(pluginId);
         ArgumentNullException.ThrowIfNull(settings);
         var entries = new NativeSettingEntry[settings.Count];
@@ -109,7 +109,7 @@ public sealed unsafe partial class Context
             }
             fixed (NativeSettingEntry* data = entries)
             {
-                ThrowIfFailed(mc_plugin_write_settings(id.Data, data, (nuint)entries.Length));
+                ThrowIfFailed(mc_plugin_write_settings(context, id.Data, data, (nuint)entries.Length));
             }
         }
         finally
@@ -126,17 +126,17 @@ public sealed unsafe partial class Context
     /// <summary>Asks a running plugin to apply its saved settings.</summary>
     public void ApplyPluginSettings(string pluginId)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(pluginId);
         var id = AllocateUtf8(pluginId);
-        try { ThrowIfFailed(mc_plugin_apply_settings(id.Data)); }
+        try { ThrowIfFailed(mc_plugin_apply_settings(context, id.Data)); }
         finally { Marshal.FreeCoTaskMem(id.Data); }
     }
 
     /// <summary>Validates and persists a setting declared by the plugin.</summary>
     public void SetPluginSetting(string pluginId, string key, SettingValue value)
     {
-        _ = DangerousGetHandle();
+        var context = DangerousGetHandle();
         ArgumentException.ThrowIfNullOrEmpty(pluginId);
         ArgumentException.ThrowIfNullOrEmpty(key);
         var id = AllocateUtf8(pluginId);
@@ -145,7 +145,7 @@ public sealed unsafe partial class Context
         {
             entry.Key = AllocateUtf8(key).Data;
             entry.Value = EncodeSetting(value);
-            ThrowIfFailed(mc_plugin_write_setting(id.Data, in entry));
+            ThrowIfFailed(mc_plugin_write_setting(context, id.Data, in entry));
         }
         finally
         {
@@ -188,20 +188,20 @@ internal static unsafe partial class Interop
     internal delegate void ReadPluginSetting(nint data, NativePluginSetting* setting);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugins_list(ReadPlugin read, nint data);
+    internal static extern Status mc_plugins_list(nint context, ReadPlugin read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_set_enabled(nint filename, byte enabled);
+    internal static extern Status mc_plugin_set_enabled(nint context, nint filename, byte enabled);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_read_settings(nint id, ReadPluginSetting read, nint data);
+    internal static extern Status mc_plugin_read_settings(nint context, nint id, ReadPluginSetting read, nint data);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_write_setting(nint id, in NativeSettingEntry entry);
+    internal static extern Status mc_plugin_write_setting(nint context, nint id, in NativeSettingEntry entry);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_write_settings(nint id, NativeSettingEntry* entries, nuint count);
+    internal static extern Status mc_plugin_write_settings(nint context, nint id, NativeSettingEntry* entries, nuint count);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_plugin_apply_settings(nint id);
+    internal static extern Status mc_plugin_apply_settings(nint context, nint id);
 }

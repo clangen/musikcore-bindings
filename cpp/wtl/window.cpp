@@ -425,7 +425,7 @@ public:
             UpdatePlayback();
             ReadCover();
             if (frameLayout.flexible && frameLayout.tree.Contains(DockItem::Equalizer)) {
-                equalizer = CreateDockedEqualizer(m_hWnd);
+                equalizer = CreateDockedEqualizer(*musikcore, m_hWnd);
                 if (!equalizer) {
                     frameLayout.tree.Remove(DockItem::Equalizer);
                 }
@@ -1426,7 +1426,9 @@ public:
             }
         }
         KillTimer(CategoryRetryTimer);
-        transport.StopTimers(m_hWnd);
+        if (musikcore) {
+            transport.StopTimers(*musikcore, m_hWnd);
+        }
         cover.Clear();
         ++categories.categoryGeneration;
         ++trackList.generation;
@@ -1827,7 +1829,7 @@ public:
             }
         }
         if (id == PlaybackPanel::SpectrumTimer) {
-            transport.TickSpectrum(m_hWnd, status);
+            transport.TickSpectrum(*musikcore, m_hWnd, status);
         }
         if (id == 4) {
             KillTimer(4);
@@ -1935,7 +1937,7 @@ public:
         connectionDraft = settings;
         Server endpoint = settings;
         if (settings.connectLocal) {
-            const auto fields = api::ReadPluginSettings("9fc897a3-dfd5-4524-a0fc-b02f46aea4a9");
+            const auto fields = api::ReadPluginSettings(*musikcore, "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9");
             if (!fields) {
                 status.SetWindowText(L"The local server plugin is unavailable.");
                 return;
@@ -2169,7 +2171,7 @@ public:
                 equalizer = nullptr;
             }
             else {
-                equalizer = CreateDockedEqualizer(m_hWnd);
+                equalizer = CreateDockedEqualizer(*musikcore, m_hWnd);
                 if (equalizer) {
                     frameLayout.tree.Move(DockItem::Equalizer, DockItem::Tracks, DockEdge::Bottom);
                 }
@@ -2235,7 +2237,7 @@ public:
             }
             else {
                 int index = 0;
-                for (const auto& name : api::ListVisualizers()) {
+                for (const auto& name : api::ListVisualizers(*musikcore)) {
                     AppendMenuW(menu, MF_STRING, ++index, Wide(name).c_str());
                 }
             }
@@ -2248,7 +2250,7 @@ public:
                 PostMessage(WM_COMMAND, command);
             }
             else if (command) {
-                Report(api::ShowVisualizer(command - 1));
+                Report(api::ShowVisualizer(*musikcore, command - 1));
             }
         }
         catch (const api::Error& error) {
@@ -2271,10 +2273,10 @@ public:
     }
     LRESULT OnSettings(WORD, WORD id, HWND, BOOL&) {
         if (id == 2500) {
-            ConfigurePlugins(m_hWnd);
+            ConfigurePlugins(*musikcore, m_hWnd);
         }
         else {
-            AudioSettings(m_hWnd);
+            AudioSettings(*musikcore, m_hWnd);
         }
         return 0;
     }
@@ -4109,7 +4111,7 @@ private:
         try {
             auto previousId = transport.playingId;
             auto hadActiveTrack = transport.hasActiveTrack;
-            transport.Update(*playback, m_hWnd, status);
+            transport.Update(*musikcore, *playback, m_hWnd, status);
             if (transport.playingId != previousId || transport.hasActiveTrack != hadActiveTrack) {
                 for (auto* list : { &trackList.control, &categories.artists, &categories.albums, &categories.genres }) {
                     list->Invalidate(FALSE);

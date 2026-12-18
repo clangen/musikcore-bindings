@@ -144,7 +144,7 @@ std::filesystem::path runtimePath() {
     [clockTimer invalidate];
     [visualizerTimer invalidate];
     if (core) {
-        mc_visualizer_set_spectrum_enabled(false);
+        mc_visualizer_set_spectrum_enabled(core->Get(), false);
     }
     ++generation;
     ++libraryGeneration;

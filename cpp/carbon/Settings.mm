@@ -61,7 +61,7 @@ static void redraw(NSView *view) {
     [well.widthAnchor constraintEqualToConstant:52].active = YES;
     [well.heightAnchor constraintEqualToConstant:25].active = YES;
     visualizerChoice = choices(@[], self, @selector(providerChanged:));
-    for (auto &name : api::ListVisualizers()) {
+    for (auto &name : api::ListVisualizers(*core)) {
         [visualizerChoice addItemWithTitle:Text(name)];
     }
     NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"CarbonVisualizer"];
@@ -98,7 +98,7 @@ static void redraw(NSView *view) {
     [NSUserDefaults.standardUserDefaults setObject:sender.titleOfSelectedItem forKey:@"CarbonVisualizer"];
 }
 - (void)configureOutput:(id)sender {
-    auto output = api::ReadOutputConfiguration();
+    auto output = api::ReadOutputConfiguration(*core);
     NSPopUpButton *driver = choices(@[], self, @selector(driverChanged:));
     for (auto &name : output.drivers) {
         [driver addItemWithTitle:Text(name)];
@@ -138,15 +138,15 @@ static void redraw(NSView *view) {
     [self settings:@"Audio" fields:fields];
 }
 - (void)reloadOutput:(mc_result)result {
-    [self report:result == MC_OK ? api::ReloadOutput() : result];
+    [self report:result == MC_OK ? api::ReloadOutput(*core) : result];
     [self configureOutput:nil];
 }
 - (void)driverChanged:(NSPopUpButton *)v {
-    [self reloadOutput:api::SelectOutputDriver(v.titleOfSelectedItem.UTF8String)];
+    [self reloadOutput:api::SelectOutputDriver(*core, v.titleOfSelectedItem.UTF8String)];
 }
 - (void)deviceChanged:(NSPopUpButton *)v {
     NSArray *info = v.selectedItem.representedObject;
-    [self reloadOutput:api::SelectOutputDevice([info[0] UTF8String], [info[1] UTF8String])];
+    [self reloadOutput:api::SelectOutputDevice(*core, [info[0] UTF8String], [info[1] UTF8String])];
 }
 - (void)modeChanged:(NSPopUpButton *)v {
     [self reloadOutput:api::SetOutputTransport((mc_output_transport)v.indexOfSelectedItem)];
@@ -159,7 +159,7 @@ static void redraw(NSView *view) {
 }
 - (void)plugins:(id)sender {
     NSMutableArray *fields = [NSMutableArray array];
-    for (auto &p : api::ListPlugins()) {
+    for (auto &p : api::ListPlugins(*core)) {
         NSButton *button = [NSButton checkboxWithTitle:Text(p.name.empty() ? p.filename : p.name)
                                                 target:self
                                                 action:@selector(pluginChanged:)];
@@ -173,7 +173,7 @@ static void redraw(NSView *view) {
     [self settings:@"Plugin" fields:fields];
 }
 - (void)pluginChanged:(NSButton *)v {
-    auto result = api::SetPluginEnabled(v.identifier.UTF8String, v.state == NSControlStateValueOn);
+    auto result = api::SetPluginEnabled(*core, v.identifier.UTF8String, v.state == NSControlStateValueOn);
     if (result != MC_OK) {
         v.state = !v.state;
         [self report:result];

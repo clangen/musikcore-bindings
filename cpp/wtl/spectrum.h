@@ -1,11 +1,12 @@
 #pragma once
 #include <windows.h>
+#include <musikcore/context.h>
 #include <vector>
 #include <chrono>
 
 class Spectrum {
 public:
-    bool Update(int logicalWidth, bool playing);
+    bool Update(const mc_context* context, int logicalWidth, bool playing);
     void Draw(HDC dc, RECT rect) const;
 
 private:

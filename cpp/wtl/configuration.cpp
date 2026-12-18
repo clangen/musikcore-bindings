@@ -16,6 +16,7 @@ namespace api = musik::core::api;
 namespace {
     constexpr int Editor = 3000, Viewport = 2512, Scrollbar = 2513;
     struct Configuration {
+        api::Context& context;
         std::vector<api::PluginInfo> plugins;
         std::vector<api::SettingField> fields;
         std::vector<HWND> controls;
@@ -226,7 +227,7 @@ namespace {
             auto& p = c.plugins.at(c.plugin);
             CheckDlgButton(h, 2506, p.enabled);
             if (!p.id.empty()) {
-                if (auto schema = api::ReadPluginSettings(p.id)) {
+                if (auto schema = api::ReadPluginSettings(c.context, p.id)) {
                     c.fields = std::move(*schema);
                 }
             }
@@ -274,12 +275,12 @@ namespace {
             }
         }
         const auto& plugin = c.plugins.at(c.plugin);
-        auto status = api::WritePluginSetting(plugin.id, field.key, value);
+        auto status = api::WritePluginSetting(c.context, plugin.id, field.key, value);
         if (status != MC_OK) {
             throw api::Error(status);
         }
         field.value = value;
-        status = api::ApplyPluginSettings(plugin.id);
+        status = api::ApplyPluginSettings(c.context, plugin.id);
         if (status != MC_OK) {
             throw api::Error(status);
         }
@@ -307,7 +308,7 @@ namespace {
                     SetWindowSubclass(control, SettingsInput, 1, reinterpret_cast<DWORD_PTR>(c));
                 }
                 SetWindowLongPtrW(h, DWLP_USER, l);
-                c->plugins = api::ListPlugins();
+                c->plugins = api::ListPlugins(c->context);
                 for (auto& p : c->plugins) {
                     SendDlgItemMessageW(h, 2505, CB_ADDSTRING, 0, (LPARAM) Wide(p.name.empty() ? p.filename : p.name).c_str());
                 }
@@ -335,7 +336,7 @@ namespace {
             else if (id == 2506 && c->plugin >= 0) {
                 auto& p = c->plugins.at(c->plugin);
                 bool enabled = IsDlgButtonChecked(h, id) == BST_CHECKED;
-                auto status = api::SetPluginEnabled(p.filename, enabled);
+                auto status = api::SetPluginEnabled(c->context, p.filename, enabled);
                 if (status == MC_OK) {
                     p.enabled = enabled;
                 }
@@ -362,7 +363,7 @@ namespace {
         return TRUE;
     }
 }
-void ConfigurePlugins(HWND parent) {
-    Configuration configuration;
+void ConfigurePlugins(api::Context& context, HWND parent) {
+    Configuration configuration { context };
     DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(2500), parent, Proc, (LPARAM) &configuration);
 }

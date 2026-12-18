@@ -141,7 +141,7 @@ internal static unsafe partial class Interop
     internal static extern Status mc_playback_get_status(nint playback, ref NativePlaybackStatus status);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_output_reload();
+    internal static extern Status mc_output_reload(nint context);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativePlaybackStatus
@@ -152,7 +152,7 @@ internal static unsafe partial class Interop
     }
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_output_select_driver(nint driver);
+    internal static extern Status mc_output_select_driver(nint context, nint driver);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_request_cancel(nint context, ulong request);
@@ -260,8 +260,8 @@ internal static unsafe partial class Interop
     internal static extern Status mc_indexer_cancel(nint context);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_visualizer_set_spectrum_enabled(byte enabled);
+    internal static extern Status mc_visualizer_set_spectrum_enabled(nint context, byte enabled);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern Status mc_visualizer_read_spectrum(float* bins, nuint capacity, uint* sampleRate);
+    internal static extern Status mc_visualizer_read_spectrum(nint context, float* bins, nuint capacity, uint* sampleRate);
 }

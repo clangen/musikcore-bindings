@@ -101,7 +101,7 @@ impl Output<'_> {
     /// Apply the current output configuration.
     pub fn reload(&self) -> Result<()> {
         self.context.ensure_running()?;
-        check("reload output", unsafe { ffi::mc_output_reload() })
+        check("reload output", unsafe { ffi::mc_output_reload(self.context.as_raw()) })
     }
 
     /// Read available drivers/devices and the effective fallback selection.
@@ -111,7 +111,11 @@ impl Output<'_> {
         let mut out =
             Err(Error::binding(ErrorKind::InvalidResponse, "read output", "missing inline result"));
         check("read output", unsafe {
-            ffi::mc_output_read_configuration(Some(configuration), ptr::from_mut(&mut out).cast())
+            ffi::mc_output_read_configuration(
+                self.context.as_raw(),
+                Some(configuration),
+                ptr::from_mut(&mut out).cast(),
+            )
         })?;
         out
     }
@@ -120,7 +124,9 @@ impl Output<'_> {
         self.context.ensure_running()?;
 
         let driver = crate::error::c_string(driver)?;
-        check("select output driver", unsafe { ffi::mc_output_select_driver(driver.as_ptr()) })
+        check("select output driver", unsafe {
+            ffi::mc_output_select_driver(self.context.as_raw(), driver.as_ptr())
+        })
     }
     /// Select a device on the given driver and request a reload of local playback.
     /// If the active driver changed since it was read, returns NotFound.
@@ -142,7 +148,7 @@ impl Output<'_> {
         let driver = crate::error::c_string(driver)?;
         let id = crate::error::c_string(id)?;
         check("select output device", unsafe {
-            ffi::mc_output_select_device(driver.as_ptr(), id.as_ptr())
+            ffi::mc_output_select_device(self.context.as_raw(), driver.as_ptr(), id.as_ptr())
         })?;
         self.reload()
     }
