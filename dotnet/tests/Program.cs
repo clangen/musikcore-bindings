@@ -44,11 +44,15 @@ catch (Exception error)
 
 static void Run(string runtime, string profile)
 {
+    const string nullDriver = "Null Output";
     Require(!Directory.Exists(profile), "Use a new directory for an isolated native profile.");
     Directory.CreateDirectory(profile);
+    var config = Path.Combine(profile, "musikcube");
+    Directory.CreateDirectory(config);
     // A mounted audio CD is outside the isolated test library.
-    Directory.CreateDirectory(Path.Combine(profile, "musikcube"));
-    File.WriteAllText(Path.Combine(profile, "musikcube", "plugins.json"), "{\"cddadecoder.dll\":false}");
+    File.WriteAllText(Path.Combine(config, "plugins.json"), "{\"cddadecoder.dll\":false}");
+    // Select the driver before the transport starts so playback needs no audio device.
+    File.WriteAllText(Path.Combine(config, "playback.json"), $$"""{"OutputPlugin":"{{nullDriver}}"}""");
     RequireThrows<DllNotFoundException>(() => NativeRuntime.LoadFromDirectory(Path.Combine(profile, "missing-runtime")));
     NativeRuntime.LoadFromDirectory(runtime);
     if (OperatingSystem.IsWindows())
@@ -205,13 +209,12 @@ static void Run(string runtime, string profile)
         Require(playback.GetStatus() == new PlaybackStatus(PlaybackDestination.Local, PlaybackAvailability.Ready, Status.Success),
             "Existing playback handles must follow the selected destination.");
         Require(playback.GetState().TransportState == PlaybackTransportState.Stopped, "Playback should start stopped.");
-        var nullDriver = musikcore.GetOutputConfiguration().Drivers.Single(driver =>
-            driver.Contains("Null", StringComparison.OrdinalIgnoreCase));
+        Require(musikcore.GetOutputConfiguration().SelectedDriver == nullDriver,
+            "The isolated profile must select Null Output before playback starts.");
         musikcore.SelectOutputDriver(nullDriver);
         var output = musikcore.GetOutputConfiguration();
         Require(output.Drivers.Contains(nullDriver) && output.SelectedDriver == nullDriver,
             "Output settings must preserve the selected driver and copy the driver list.");
-        musikcore.ReloadOutput();
         musikcore.SetPreamp(1.5);
         musikcore.SetReplayGain(ReplayGain.Track);
         Require(musikcore.GetGainSettings() == new GainSettings(1.5, ReplayGain.Track),
