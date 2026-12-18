@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const NULL_OUTPUT: &str = "Null Output";
+
 /* drive completions without an executor, with a bound for broken callbacks. */
 #[track_caller]
 fn until(context: &Context, ready: impl Fn() -> bool) {
@@ -168,6 +170,10 @@ fn runtime_contracts() {
         .join(std::process::id().to_string());
     let config = profile.join("musikcube");
     std::fs::create_dir_all(&config).unwrap();
+    /* the transport selects its driver at startup. set the preference before
+    starting the child so playback does not require an audio device. */
+    std::fs::write(config.join("playback.json"), format!(r#"{{"OutputPlugin":"{NULL_OUTPUT}"}}"#))
+        .unwrap();
     std::fs::write(
         config.join("plugin_musikcubeserver(wss,http).json"),
         r#"{"websocket_server_enabled":false,"http_server_enabled":false}"#,
@@ -248,13 +254,16 @@ fn exercise(profile: &Path) {
     assert_eq!(context.gain_settings().unwrap().preamp_db, 1.0);
     assert_eq!(context.gain_settings().unwrap().replay_gain, ReplayGain::Album);
 
-    /* use a real Null output so no test can play audio through the speakers. */
+    /* verify the fixture selected Null before exercising output settings. */
     let output = context.output().configuration().unwrap();
-    let null = output.drivers.iter().find(|name| name.to_lowercase().contains("null")).unwrap();
-    context.output().select_driver(null).unwrap();
-    assert_eq!(context.output().configuration().unwrap().selected_driver, *null);
+    assert_eq!(output.selected_driver, NULL_OUTPUT);
+    context.output().select_driver(NULL_OUTPUT).unwrap();
     assert_eq!(
-        context.output().select_device(null, OutputDeviceSelection::Device("")).unwrap_err().kind,
+        context
+            .output()
+            .select_device(NULL_OUTPUT, OutputDeviceSelection::Device(""))
+            .unwrap_err()
+            .kind,
         ErrorKind::InvalidArgument
     );
     assert_eq!(
@@ -265,7 +274,7 @@ fn exercise(profile: &Path) {
             .kind,
         ErrorKind::NotFound
     );
-    context.output().select_device(null, OutputDeviceSelection::SystemDefault).unwrap();
+    context.output().select_device(NULL_OUTPUT, OutputDeviceSelection::SystemDefault).unwrap();
     assert_eq!(context.output().configuration().unwrap().selected_device, None);
     assert_eq!(
         context.output().select_driver("not a driver").unwrap_err().kind,
