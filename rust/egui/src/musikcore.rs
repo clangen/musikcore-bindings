@@ -1,4 +1,4 @@
-/* application setup chooses either a catalog runtime or a standalone URI
+/* application setup chooses either a library runtime or a standalone URI
 player. ownership, dispatch, and native callbacks stay in the binding crate;
 this adapter converts errors to text for presentation. */
 pub use ::musikcore::{PlayerSnapshot as Snapshot, Wake};
@@ -23,7 +23,7 @@ impl Runtime {
             core,
         })
     }
-    pub fn catalog(plugins: &Path, wake: Wake) -> Result<Self> {
+    pub fn library(plugins: &Path, wake: Wake) -> Result<Self> {
         let core = ::musikcore::Context::builder()
             .start_local(true)
             .plugin_directory(plugins)

@@ -23,7 +23,7 @@ public sealed record ContextOptions
     /// <summary>Indexing and playback automatically enable their prerequisites.</summary>
     public Services Services { get; init; } = Services.All;
 
-    /// <summary>Open the local catalog without connecting to a saved remote server.</summary>
+    /// <summary>Open the local library without connecting to a saved remote server.</summary>
     public bool StartLocal { get; init; }
 
     /// <summary>Override the directory used for native plugin discovery.</summary>

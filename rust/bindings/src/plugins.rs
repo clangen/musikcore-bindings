@@ -9,7 +9,7 @@ use std::{ffi::c_void, ptr};
 /// Use the filename to re-enable one for the next session.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PluginInfo {
-    /// Identifier scoped to the originating catalog, driver, or plugin.
+    /// Plugin identifier. Empty for skipped binaries.
     pub id: String,
     /// Human-readable display name.
     pub name: String,

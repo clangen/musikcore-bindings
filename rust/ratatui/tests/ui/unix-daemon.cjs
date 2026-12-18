@@ -11,7 +11,7 @@ async function main() {
   const [source, executable, frontend] = args.map(arg => path.resolve(arg));
   const { Terminal } = require(path.join(source, 'tests/ui/support/terminal'));
   const { daemonPorts } = require(path.join(source, 'tests/ui/scenarios/local-daemon'));
-  const { DOWN, UP } = require(path.join(source, 'tests/ui/support/catalog'));
+  const { DOWN, UP } = require(path.join(source, 'tests/ui/support/library'));
   const build = path.resolve(__dirname, '../../../build');
   fs.mkdirSync(build, { recursive: true });
   const root = fs.mkdtempSync(path.join(build, 'ratatui-daemon-'));

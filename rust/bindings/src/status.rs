@@ -4,20 +4,20 @@ use crate::{
     ffi,
 };
 use std::{ffi::c_void, ptr};
-/// Selected catalog type, including an empty selection.
+/// Selected library type, including an empty selection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SelectedLibrary {
     /// No selection or failure is present.
     None,
-    /// The host's local catalog or local scan paths.
+    /// The host's local library or local scan paths.
     Local,
-    /// A remote server catalog.
+    /// A remote server library.
     Remote,
     /// An unrecognized native value, retained for diagnostics and forward compatibility.
     Unknown(u32),
 }
 
-/// Connectivity of the selected catalog.
+/// Connectivity of the selected library.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LibraryConnection {
     /// No connection is active.
@@ -32,7 +32,7 @@ pub enum LibraryConnection {
     Unknown(u32),
 }
 
-/// Reason for the last selected remote catalog connection failure.
+/// Reason for the last selected remote library connection failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LibraryConnectionError {
     /// No selection or failure is present.
@@ -55,13 +55,13 @@ pub enum LibraryConnectionError {
 pub struct LibraryStatus {
     /// The category of this result.
     pub kind: SelectedLibrary,
-    /// Selected catalog connectivity.
+    /// Selected library connectivity.
     pub connection: LibraryConnection,
     /// Last selected remote connection failure, if any.
     pub error: LibraryConnectionError,
-    /// Whether the selected catalog has a configuration.
+    /// Whether the selected library has a configuration.
     pub configured: bool,
-    /// Remote endpoint; empty for local catalogs.
+    /// Remote endpoint; empty for local libraries.
     pub endpoint: String,
     /// Version reported by the remote server, when available.
     pub server_version: String,
@@ -107,7 +107,7 @@ unsafe extern "C" fn read(data: *mut c_void, value: *const ffi::mc_library_statu
 }
 
 impl Context {
-    /// Read the selected catalog's connection details without starting a
+    /// Read the selected library's connection details without starting a
     /// connection or changing the selection. Strings are copied into the result.
     pub fn library_status(&self) -> Result<LibraryStatus> {
         self.ensure_running()?;

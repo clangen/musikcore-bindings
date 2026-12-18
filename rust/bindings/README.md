@@ -8,7 +8,7 @@ an operation needs direct C interoperability.
 
 All engine services are enabled by default. A service selection is fixed when
 its context is created, and musikcore adds required dependencies automatically.
-For example, playback enables catalog and plugin services, but not indexing.
+For example, playback enables library and plugin services, but not indexing.
 
 ```rust,no_run
 use musikcore::{Context, Services};
@@ -29,10 +29,10 @@ Metadata budgets are also fixed at creation. Use
 to permit larger pages or wider projections. Defaults are 100 rows per page,
 1000 maximum rows, and 64 keys; zero selects the native default for a field.
 
-`start_local(true)` opens the local catalog without connecting the saved remote.
+`start_local(true)` opens the local library without connecting the saved remote.
 `Services::NONE` starts only request processing: callers can open a local database
 identity or connect an explicit `RemoteSession` themselves. `Services::PLUGINS`
-is enough for a standalone URI `Player`, with no catalog or indexer.
+is enough for a standalone URI `Player`, with no library or indexer.
 
 ## Submit work and receive results
 
@@ -100,7 +100,7 @@ remote write may have applied, so reread before retrying it.
   explicitly empty text is `Some("")`. Multivalue metadata remains available.
 - Callback-scoped lists and artwork are copied into owned Rust values. Page
   strings and queue IDs can be read without copying.
-- A remote session has its own lifetime. Opened catalogs retain their original
+- A remote session has its own lifetime. Opened libraries retain their original
   connection generation and become unusable after that generation disconnects.
 - `ContextEvents` and `Indexer` can be stored beside their context without
   self-references. Dropping them unsubscribes while that context is running.
@@ -118,7 +118,7 @@ remote write may have applied, so reread before retrying it.
 Use `Duration` for playback seeks and `Volume::new(fraction)?` for normalized
 volume from 0.0 through 1.0.
 
-Use `TrackField::custom` for catalog-specific metadata. A named read returns an
+Use `TrackField::custom` for library-specific metadata. A named read returns an
 error if the field was omitted from the projection, and `None` if a projected
 field has no value. `values_named` reads every value for a projected field.
 
@@ -128,14 +128,14 @@ to request a bounded page of artist values. Set `filter.track_filter` and
 `CategoryPage` includes the returned entries, the total count, and an
 optional anchor position. Use `CategoryNameQuery` and `Library::filter_categories_by_name`
 for name filtering independent of track membership. Dispatch the context to deliver the callback.
-Each page observes the catalog when that request runs, so refresh loaded
-pages when the catalog or search changes.
+Each page observes the library when that request runs, so refresh loaded
+pages when the library or search changes.
 
 Playlist reads and writes use `PlaylistId`, and playlist entries use `TrackId`.
 Keep the originating `Library` for subsequent operations. IDs obtained from its
 results retain that origin, including through `TrackRef::library`. A separately
 opened library has its own identity. If restoring a stored raw ID, establish
-which catalog it belongs to before using the library's explicit conversion
+which library it belongs to before using the library's explicit conversion
 method. Use `create_playlist` to name a new list and `replace_playlist_tracks`
 to replace the contents of an existing list while retaining its name.
 
@@ -154,7 +154,7 @@ when the driver follows the system default.
 
 The safe layer covers contexts and service selection; requests and cancellation;
 local and remote libraries; searches, categories, albums, artwork and
-playlists; track references and metadata pages; catalog playback and queue edits;
+playlists; track references and metadata pages; library playback and queue edits;
 URI players; indexing; settings; output; equalizer; plugin configuration;
 server configuration; runtime paths; locale lookup; spectrum/native visualizer
 controls; logging; and lyrics/Last.fm requests.
@@ -165,7 +165,7 @@ context dispatcher. The C delivery-scope functions are implementation hooks for
 cross-language subscriptions; Rust callers use publish rather than pairing them
 manually.
 
-The egui example uses the safe layer throughout, including catalog operations,
+The egui example uses the safe layer throughout, including library operations,
 settings, playback, and observers. It has no direct musikcore FFI calls. UI filters, viewport
 caches, credentials, and artwork textures stay in the example.
 

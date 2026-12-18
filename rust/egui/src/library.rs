@@ -1,6 +1,6 @@
 /* coordinate typed requests and presentation caches on the UI thread. the
 binding layer owns native callbacks and handles; rendering never waits for
-catalog or network I/O. */
+library or network I/O. */
 use crate::{
     model::{self, CATEGORY_PAGE_SIZE, Category, Choice, Page as View, Row, Viewport},
     musikcore::{Result, Runtime},
@@ -176,8 +176,8 @@ impl Requests {
 }
 
 /* coordinates runtime services with browsing, request, row and artwork state.
-callbacks run only during dispatch on the thread that created the catalog. */
-pub struct Catalog {
+callbacks run only during dispatch on the thread that created the library. */
+pub struct Library {
     musikcore: Runtime,
     local: ::musikcore::Library,
     remote: Option<::musikcore::RemoteSession>,
@@ -209,7 +209,7 @@ pub struct Catalog {
     pub artwork: Artwork,
     pub browse: Browsing,
 }
-impl Catalog {
+impl Library {
     pub fn new(musikcore: Runtime, playback: &Rc<RefCell<::musikcore::Playback>>) -> Result<Self> {
         let local = musikcore.core().library().map_err(|e| e.to_string())?;
         let events = musikcore.core().events().map_err(|e| e.to_string())?;
@@ -267,7 +267,7 @@ impl Catalog {
     }
     fn library(&self) -> &::musikcore::Library {
         if self.using_remote {
-            self.remote_library.as_ref().expect("selected remote catalog")
+            self.remote_library.as_ref().expect("selected remote library")
         } else {
             &self.local
         }
@@ -611,18 +611,18 @@ impl Catalog {
         let anchor = self.browse.categories[field].selected.first().map(|choice| choice.id);
         self.request(
             Kind::Category(field, offset),
-            |catalog, done| {
+            |view, done| {
                 let mut query = ::musikcore::RelatedCategoriesQuery::new(CATEGORY_FIELDS[field]);
                 query.filter = ::musikcore::LibraryFilter {
                     track_filter: &text,
                     selections: &selections,
                     ..Default::default()
                 };
-                query.name_filter = &catalog.browse.categories[field].name_filter;
+                query.name_filter = &view.browse.categories[field].name_filter;
                 query.anchor_key = anchor;
                 query.offset = offset;
                 query.limit = CATEGORY_PAGE_SIZE;
-                catalog.library().get_related_categories(catalog.core(), &query, done)
+                view.library().get_related_categories(view.core(), &query, done)
             },
             Payload::Choices,
         )?;
@@ -824,7 +824,7 @@ impl Catalog {
             })
             .map_err(|error| error.to_string())?;
         self.browse.source = source;
-        /* the catalog identity stays the same. retire browsing requests through
+        /* the library identity stays the same. retire browsing requests through
         their query generation, preserving queue and artwork deliveries. */
         self.browse.categories = Default::default();
         self.browse.category_order.clear();
@@ -881,7 +881,7 @@ impl Catalog {
             return Err("Connect to a remote library first.".into());
         }
         let library = if remote {
-            self.remote_library.as_ref().expect("connected catalog")
+            self.remote_library.as_ref().expect("connected library")
         } else {
             &self.local
         };
@@ -1681,7 +1681,7 @@ impl Catalog {
             .iter()
             .find(|playlist| playlist.id.as_raw() == id)
             .map(|playlist| playlist.id.clone())
-            .ok_or_else(|| "This playlist is no longer in the selected catalog.".into())
+            .ok_or_else(|| "This playlist is no longer in the selected library.".into())
     }
 
     fn track_ids_for_edit(&self, ids: &[i64]) -> Result<Vec<::musikcore::TrackId>> {
@@ -1810,8 +1810,8 @@ impl Catalog {
         if self.playing.id == 0 {
             return Ok(());
         }
-        /* artwork follows the playing track's catalog, even while browsing
-        another source. IDs must never cross catalog generations. */
+        /* artwork follows the playing track's library, even while browsing
+        another source. IDs must never cross library generations. */
         let Ok(track) = self.playback()?.borrow().current_track() else {
             return Ok(());
         };
@@ -1862,7 +1862,7 @@ impl Catalog {
         self.request(
             Kind::Thumbnail(id, epoch),
             |c, done| {
-                c.artwork.library.as_ref().expect("artwork catalog").thumbnail(c.core(), id, done)
+                c.artwork.library.as_ref().expect("artwork library").thumbnail(c.core(), id, done)
             },
             Payload::Image,
         )?;
@@ -1896,7 +1896,7 @@ impl Catalog {
         self.refresh_index()
     }
 }
-impl Drop for Catalog {
+impl Drop for Library {
     fn drop(&mut self) {
         let _ = self.core().visualizers().set_spectrum_enabled(false);
         self.remote_library = None;

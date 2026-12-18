@@ -1,4 +1,4 @@
-use crate::catalog::{Pending, Position, RowKind, TrackWindow, cell};
+use crate::library::{Pending, Position, RowKind, TrackWindow, cell};
 use crate::mouse::{Action as MouseAction, Target};
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use musikcore::{
@@ -379,7 +379,7 @@ impl App {
     }
 
     fn queue_window(queue: &PlayQueue) -> Result<Option<TrackWindow>> {
-        // a queue can exist before the selected catalog can supply its tracks.
+        // a queue can exist before the selected library can supply its tracks.
         Ok(available(queue.tracks())?.map(|tracks| TrackWindow::new(tracks, false)))
     }
 

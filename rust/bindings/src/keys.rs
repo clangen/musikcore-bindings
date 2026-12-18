@@ -5,7 +5,7 @@ use crate::ffi;
 pub struct TrackField<'a>(&'a str);
 
 impl<'a> TrackField<'a> {
-    /// Opt in to a tag defined by the catalog.
+    /// Opt in to a tag defined by the library.
     pub fn custom(name: &'a str) -> crate::Result<Self> {
         if name.is_empty() || name.contains('\0') {
             return Err(crate::Error::binding(
@@ -17,7 +17,7 @@ impl<'a> TrackField<'a> {
         Ok(Self(name))
     }
 
-    /// The exact key understood by the native catalog.
+    /// The exact key understood by the native library.
     pub const fn as_str(self) -> &'a str {
         self.0
     }
@@ -33,7 +33,7 @@ const fn key(bytes: &[u8]) -> &str {
     }
 }
 
-/// Built-in metadata keys. Catalogs can also expose additional tag keys.
+/// Built-in metadata keys. Libraries can also expose additional tag keys.
 pub mod track_fields {
     use super::{TrackField, ffi, key};
 

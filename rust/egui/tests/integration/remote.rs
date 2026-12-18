@@ -1,7 +1,7 @@
 /* read-only checks against the connection explicitly configured in the preview.
 settings are loaded through the same path as the app. */
 use crate::{
-    catalog::Catalog,
+    library::Library,
     musikcore::{Result, Wake},
     settings::Server,
 };
@@ -12,10 +12,10 @@ use std::{
 };
 /* keep dispatch and visible-range reads moving while the remote responds. */
 fn until(
-    c: &mut Catalog,
+    c: &mut Library,
     ui: &egui::Context,
     label: &str,
-    predicate: impl Fn(&Catalog) -> bool,
+    predicate: impl Fn(&Library) -> bool,
 ) -> Result<()> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(60) {
@@ -41,11 +41,11 @@ pub fn run(plugins: &Path) -> Result<()> {
     server.validate()?;
     let ui = egui::Context::default();
     let runtime =
-        crate::musikcore::Runtime::catalog(plugins, Wake::Thread(std::thread::current()))?;
+        crate::musikcore::Runtime::library(plugins, Wake::Thread(std::thread::current()))?;
     let playback = std::rc::Rc::new(std::cell::RefCell::new(
         runtime.core().playback().map_err(|e| e.to_string())?,
     ));
-    let mut c = Catalog::new(runtime, &playback)?;
+    let mut c = Library::new(runtime, &playback)?;
     c.connect(&server)?;
     until(&mut c, &ui, "remote connection and library", |c| {
         c.using_remote

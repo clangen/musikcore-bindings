@@ -27,7 +27,7 @@ The executable is named `musikcube-egui`. The SDK/library remains `musikcore`.
 The macOS development build embeds its SDK search path; it needs no
 `DYLD_LIBRARY_PATH`. This does not create a distributable `.app` bundle.
 
-For an isolated catalog and settings:
+For an isolated library and settings:
 
 ```sh
 XDG_CONFIG_HOME="$PWD/../build/my-profile" cargo run --locked

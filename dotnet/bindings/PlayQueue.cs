@@ -18,7 +18,7 @@ public sealed unsafe class PlayQueue : SafeHandleZeroOrMinusOneIsInvalid
 {
     internal PlayQueue(nint value) : base(ownsHandle: true) => SetHandle(value);
 
-    /// <summary>Number of captured entries, including tracks without accessible library IDs.</summary>
+    /// <summary>Number of captured entries, including tracks without a track ID in the library.</summary>
     public int Count => checked((int)mc_play_queue_get_count(this));
 
     /// <summary>Revision of the captured entries.</summary>
@@ -59,7 +59,7 @@ public sealed unsafe class PlayQueue : SafeHandleZeroOrMinusOneIsInvalid
         return mc_play_queue_same_entries(this, other) != 0;
     }
 
-    /// <summary>Opens the captured tracks through the catalog associated with this snapshot.</summary>
+    /// <summary>Opens the captured tracks through the library associated with this snapshot.</summary>
     public TrackList OpenTracks()
     {
         nint result = 0;

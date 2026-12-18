@@ -413,7 +413,7 @@ impl Playback {
         })
     }
 
-    /// Read current transport state without querying the catalog.
+    /// Read current transport state without querying the library.
     pub fn state(&self) -> Result<PlaybackState> {
         let mut value = ffi::mc_playback_state::default();
         check("read playback", unsafe { ffi::mc_playback_get_state(self.handle.raw, &mut value) })?;
@@ -483,7 +483,7 @@ impl Playback {
         })?;
         unsafe { TrackRef::adopt(raw) }
     }
-    /// Read already loaded metadata without catalog I/O.
+    /// Read already loaded metadata without library I/O.
     pub fn current_metadata(&self) -> Result<TrackPage> {
         let mut raw = ptr::null_mut();
         check("current metadata", unsafe {
@@ -495,7 +495,7 @@ impl Playback {
     pub fn play(&mut self, tracks: &TrackList, row: usize) -> Result<()> {
         check("play", unsafe { ffi::mc_playback_play_result(self.handle.raw, tracks.raw, row) })
     }
-    /// Play or insert a track in its originating catalog.
+    /// Play or insert a track in its originating library.
     pub fn use_track(&mut self, track: &TrackRef, action: TrackAction) -> Result<()> {
         check("use track", unsafe {
             ffi::mc_playback_use_track(self.handle.raw, track.raw, action.raw())
@@ -580,7 +580,7 @@ impl PlayQueue {
     pub fn same_rows(&self, previous: &Self) -> bool {
         unsafe { ffi::mc_play_queue_same_entries(self.raw, previous.raw) }
     }
-    /// Retain this snapshot's ordered selection and catalog.
+    /// Retain this snapshot's ordered selection and library.
     pub fn tracks(&self) -> Result<TrackList> {
         let mut raw = ptr::null_mut();
         check("read queue tracks", unsafe { ffi::mc_play_queue_get_tracks(self.raw, &mut raw) })?;

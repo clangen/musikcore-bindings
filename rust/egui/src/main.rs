@@ -6,9 +6,9 @@
 mod app_icon;
 mod artwork;
 mod browser;
-mod catalog;
 mod dialogs;
 mod geometry;
+mod library;
 mod model;
 mod musikcore;
 #[cfg(any(not(target_os = "windows"), test))]

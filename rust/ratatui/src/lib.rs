@@ -1,10 +1,10 @@
 mod app;
-mod catalog;
 mod daemon;
 #[cfg(all(windows, feature = "desktop"))]
 mod desktop;
 mod diagnostics;
 mod hotkeys;
+mod library;
 mod mouse;
 mod remote;
 mod schema;

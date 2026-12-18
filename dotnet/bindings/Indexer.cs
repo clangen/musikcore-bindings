@@ -24,7 +24,7 @@ public enum ScanMode : uint
 
 public sealed unsafe partial class Context
 {
-    /// <summary>The local indexer's state, even when a remote catalog is selected.</summary>
+    /// <summary>The local indexer's state, even when a remote library is selected.</summary>
     public IndexerState IndexerState
     {
         get

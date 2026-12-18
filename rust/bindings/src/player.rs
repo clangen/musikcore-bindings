@@ -69,7 +69,7 @@ unsafe extern "C" fn changed(data: *mut c_void, raw: *const ffi::mc_player_event
     }
 }
 
-/// A URI player independent of catalogs and indexing. Requires plugin services.
+/// A URI player independent of libraries and indexing. Requires plugin services.
 /// Move-only, not Clone, Copy, Send, or Sync. Drop stops its workers. A player
 /// can outlive Context shutdown, but transport calls then return NotFound.
 /// Multiple players own independent transports; this is not an audio mixer.

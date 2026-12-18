@@ -18,15 +18,15 @@ If a sibling `milkdrop2-musikcube` checkout is present, the native build include
 
 ## Demo
 
-- **Music folders** lists the indexed local paths, adds or removes folders, and shows scan progress. Start with a seeded or existing catalog for a populated browser.
+- **Music folders** lists the indexed local paths, adds or removes folders, and shows scan progress. Start with a seeded or existing library for a populated browser.
 - **Local** and **Remote** switch libraries. **Remote** asks for a server on first use, and **Server settings** changes the connection. Enter the metadata WebSocket and HTTP audio ports and password. The default ports are 7905 and 7906. The last successful connection is saved using Windows user encryption. Remote reconnects to that server after a restart.
 - Pick a genre, then optionally an artist and album. Search combines with the selected categories. Double-click a track or press Enter to play it. Scroll the full result, click a header to sort the library, or drag a header to move its column. Right-click for playback and playlist actions.
 - Create a playlist in the sidebar, then drag a track onto its name. **Add to playlist** also works with a selected track. Drag rows to reorder a playlist or the play queue. Use **Edit playlist** to rename a playlist. Right-click a playlist to delete it after confirmation.
 - **Settings** selects the driver, device, and transport, and renders controls from a plugin’s public settings schema. Select **Equalizer** for an 18-band editor.
 - The inline spectrum shows playback FFT data. **Visualizers** opens or hides a bundled visualizer plugin.
-- Available covers are fetched from the selected catalog, cached under `%LOCALAPPDATA%\musikcube-winui\artwork`, and displayed beside playback.
+- Available covers are fetched from the selected library, cached under `%LOCALAPPDATA%\musikcube-winui\artwork`, and displayed beside playback.
 
-The local catalog and settings default to musikcore’s normal Windows profile. Set `APPDATA` to a temporary root before launching to isolate demo library and plugin changes.
+The local library and settings default to musikcore’s normal Windows profile. Set `APPDATA` to a temporary root before launching to isolate demo library and plugin changes.
 
 ## C API observations
 

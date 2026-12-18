@@ -9,7 +9,7 @@ namespace Musikcube.WinUI;
 
 public sealed partial class MainWindow
 {
-    private sealed record DraggedTrack(UIElement Source, Track Track, Page Page, TrackList Result, string Catalog, Choice? Playlist);
+    private sealed record DraggedTrack(UIElement Source, Track Track, Page Page, TrackList Result, string LibraryKey, Choice? Playlist);
     private BitmapImage? trackDragIcon;
     private DraggedTrack? draggedTrack;
     private Grid? highlightedPlaylist;
@@ -63,7 +63,7 @@ public sealed partial class MainWindow
             args.Cancel = true;
             return;
         }
-        draggedTrack = new(sender, row.Track, page, shown, core.CatalogKey, playlist);
+        draggedTrack = new(sender, row.Track, page, shown, core.LibraryKey, playlist);
         args.Data.SetText(row.Track.Title);
         if (trackDragIcon is { } icon)
         {
@@ -127,7 +127,7 @@ public sealed partial class MainWindow
 
     private void PlaylistDragOver(object sender, DragEventArgs args)
     {
-        if (draggedTrack is { } drag && drag.Catalog == core?.CatalogKey &&
+        if (draggedTrack is { } drag && drag.LibraryKey == core?.LibraryKey &&
             sender is Grid { DataContext: Choice } row)
         {
             if (highlightedPlaylist != row)
@@ -156,7 +156,7 @@ public sealed partial class MainWindow
     private void PlaylistDrop(object sender, DragEventArgs args)
     {
         ClearPlaylistHighlight();
-        if (draggedTrack is { } drag && drag.Catalog == core?.CatalogKey &&
+        if (draggedTrack is { } drag && drag.LibraryKey == core?.LibraryKey &&
             (sender as FrameworkElement)?.DataContext is Choice target)
         {
             if (playlistNoticeTimer.IsRunning)
@@ -168,7 +168,7 @@ public sealed partial class MainWindow
             args.Handled = true;
             DispatcherQueue.TryEnqueue(async () =>
             {
-                if (drag.Catalog == core?.CatalogKey)
+                if (drag.LibraryKey == core?.LibraryKey)
                 {
                     await Run(() => AppendToPlaylist(target, drag.Track.Id, reportSuccess: false));
                 }
@@ -177,7 +177,7 @@ public sealed partial class MainWindow
     }
 
     private bool CanMove(DraggedTrack drag) =>
-        drag.Catalog == core?.CatalogKey && drag.Page == page && page != Page.Library &&
+        drag.LibraryKey == core?.LibraryKey && drag.Page == page && page != Page.Library &&
         drag.Result == shown && (page != Page.Playlist || drag.Playlist?.Id == playlist?.Id);
 
     private (int Position, double LineY)? ReorderTarget(DraggedTrack drag, object sender, DragEventArgs args)

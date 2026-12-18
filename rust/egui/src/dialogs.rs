@@ -1,7 +1,7 @@
 /* modal editors own their drafts. closing an editor cannot leave references into
 an SDK callback, and slow platform dialogs/settings storage run off the UI thread. */
 use crate::{
-    catalog::Catalog,
+    library::Library,
     musikcore::Result,
     settings::{self, Output, Plugin, Server, Setting, Value},
     widgets::*,
@@ -133,7 +133,7 @@ impl Dialogs {
         Ok(())
     }
 
-    pub fn poll(&mut self, catalog: &mut Catalog, ctx: &egui::Context) {
+    pub fn poll(&mut self, library: &mut Library, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Background::Loaded(Ok(Some(loaded))) => {
@@ -149,10 +149,10 @@ impl Dialogs {
                     }
                     self.server = loaded;
                 }
-                Background::Loaded(Err(error)) => catalog.report(error, true, false),
+                Background::Loaded(Err(error)) => library.report(error, true, false),
                 Background::Saved(result) => {
                     if let Err(error) = result {
-                        catalog.report(error, true, false);
+                        library.report(error, true, false);
                     } else {
                         self.saved = true;
                     }
@@ -162,8 +162,8 @@ impl Dialogs {
                     self.picking_folder = false;
                     match result {
                         Ok(Some(path)) if matches!(self.open, Some(Editor::Folders { .. })) => {
-                            let result = catalog.index_path(&path, true);
-                            catalog.action(result);
+                            let result = library.index_path(&path, true);
+                            library.action(result);
                         }
                         Err(error) => self.status = Some(error),
                         _ => {}
@@ -172,8 +172,8 @@ impl Dialogs {
                 _ => {}
             }
         }
-        if catalog.connected_successfully {
-            catalog.connected_successfully = false;
+        if library.connected_successfully {
+            library.connected_successfully = false;
             if let Some(server) = self.pending_save.take() {
                 let tx = self.tx.clone();
                 let ui = ctx.clone();
@@ -183,24 +183,24 @@ impl Dialogs {
                     ui.request_repaint();
                 });
             }
-        } else if !catalog.connecting {
+        } else if !library.connecting {
             self.pending_save = None;
         }
         if self.picking_folder {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
-    pub fn connect_saved(&mut self, catalog: &mut Catalog) -> Result<()> {
+    pub fn connect_saved(&mut self, library: &mut Library) -> Result<()> {
         self.server.validate()?;
-        catalog.connect(&self.server)
+        library.connect(&self.server)
     }
-    pub fn show(&mut self, ctx: &egui::Context, catalog: &mut Catalog) {
-        if self.source_revision != catalog.source_revision() {
-            self.source_revision = catalog.source_revision();
+    pub fn show(&mut self, ctx: &egui::Context, library: &mut Library) {
+        if self.source_revision != library.source_revision() {
+            self.source_revision = library.source_revision();
             /* playlist IDs are source-scoped. never confirm an old editor against
             a newly selected library after an asynchronous disconnect. */
             if matches!(self.open, Some(Editor::Delete(..) | Editor::AddToPlaylist { .. }))
-                || catalog.using_remote && matches!(self.open, Some(Editor::Folders { .. }))
+                || library.using_remote && matches!(self.open, Some(Editor::Folders { .. }))
             {
                 self.open = None;
             }
@@ -337,11 +337,11 @@ impl Dialogs {
                                 ..
                             } => {
                                 ui.label("Playlist");
-                                if catalog.browse.playlists.is_empty() {
+                                if library.browse.playlists.is_empty() {
                                     ui.label("Create a playlist first.");
                                 } else {
                                     if selected.is_none() {
-                                        *selected = catalog
+                                        *selected = library
                                             .browse
                                             .playlists
                                             .iter()
@@ -354,10 +354,10 @@ impl Dialogs {
                                     }
                                     egui::ComboBox::from_id_salt("playlist-target")
                                         .selected_text(selected.map_or_else(String::new, |id| {
-                                            catalog.playlist_name(id)
+                                            library.playlist_name(id)
                                         }))
                                         .show_ui(ui, |ui| {
-                                            for playlist in &catalog.browse.playlists {
+                                            for playlist in &library.browse.playlists {
                                                 ui.add_enabled_ui(
                                                     playlist.source.as_ref().is_none_or(|owner| {
                                                         *source == Some(owner.as_raw())
@@ -386,7 +386,7 @@ impl Dialogs {
                                     .min_scrolled_height(180.0)
                                     .max_height(215.0)
                                     .show(ui, |ui| {
-                                        for (i, folder) in catalog.paths.iter().enumerate() {
+                                        for (i, folder) in library.paths.iter().enumerate() {
                                             if ui
                                                 .add_sized(
                                                     vec2(ui.available_width(), 30.0),
@@ -414,22 +414,22 @@ impl Dialogs {
                                     }
                                     if ui
                                         .add_enabled(
-                                            selected.is_some_and(|i| i < catalog.paths.len()),
+                                            selected.is_some_and(|i| i < library.paths.len()),
                                             egui::Button::new("Remove folder"),
                                         )
                                         .clicked()
                                         && let Some(folder) =
-                                            selected.and_then(|i| catalog.paths.get(i)).cloned()
+                                            selected.and_then(|i| library.paths.get(i)).cloned()
                                     {
-                                        let result = catalog.index_path(&folder, false);
-                                        catalog.action(result);
+                                        let result = library.index_path(&folder, false);
+                                        library.action(result);
                                         *selected = None;
                                     }
                                     let scanning =
-                                        catalog.index_state == ::musikcore::IndexerState::Indexing;
+                                        library.index_state == ::musikcore::IndexerState::Indexing;
                                     if ui
                                         .add_enabled(
-                                            scanning || !catalog.paths.is_empty(),
+                                            scanning || !library.paths.is_empty(),
                                             egui::Button::new(if scanning {
                                                 "Stop scan"
                                             } else {
@@ -439,11 +439,11 @@ impl Dialogs {
                                         .clicked()
                                     {
                                         let result = if scanning {
-                                            catalog.cancel_scan()
+                                            library.cancel_scan()
                                         } else {
-                                            catalog.scan()
+                                            library.scan()
                                         };
-                                        catalog.action(result);
+                                        library.action(result);
                                     }
                                 });
                                 #[cfg(not(target_os = "macos"))]
@@ -453,23 +453,23 @@ impl Dialogs {
                                             .hint_text("Absolute folder path"),
                                     );
                                     if ui.button("Add").clicked() {
-                                        let result = catalog.index_path(path, true);
-                                        catalog.action(result);
+                                        let result = library.index_path(path, true);
+                                        library.action(result);
                                         path.clear();
                                     }
                                 });
                                 #[cfg(target_os = "macos")]
                                 let _ = path;
                                 ui.add_space(8.0);
-                                let running = catalog.index_state
+                                let running = library.index_state
                                     == ::musikcore::IndexerState::Indexing
-                                    || catalog.index_state == ::musikcore::IndexerState::Stopping;
+                                    || library.index_state == ::musikcore::IndexerState::Stopping;
                                 ui.label(if self.picking_folder {
                                     "Choosing a folder…".into()
                                 } else if running {
-                                    format!("Scanning… {} processed", catalog.index_updates)
+                                    format!("Scanning… {} processed", library.index_updates)
                                 } else {
-                                    format!("{} configured.", catalog.paths.len())
+                                    format!("{} configured.", library.paths.len())
                                 });
                             }
                             Editor::Equalizer {
@@ -478,12 +478,12 @@ impl Dialogs {
                             } => {
                                 ui.horizontal(|ui| {
                                     if ui.checkbox(&mut state.enabled, "Enabled").changed() {
-                                        let result = catalog
+                                        let result = library
                                             .core()
                                             .equalizer()
                                             .set_enabled(state.enabled)
                                             .map_err(|e| e.to_string());
-                                        catalog.action(result);
+                                        library.action(result);
                                     }
                                     let old = *preset;
                                     egui::ComboBox::from_id_salt("eq-preset")
@@ -522,8 +522,8 @@ impl Dialogs {
                                                 _ => 0.0,
                                             };
                                         }
-                                        let result = apply_eq(catalog.core(), state);
-                                        catalog.action(result);
+                                        let result = apply_eq(library.core(), state);
+                                        library.action(result);
                                     }
                                 });
                                 ui.add_space(8.0);
@@ -572,8 +572,8 @@ impl Dialogs {
                                 }
                                 if changed {
                                     *preset = 0;
-                                    let result = apply_eq(catalog.core(), state);
-                                    catalog.action(result);
+                                    let result = apply_eq(library.core(), state);
+                                    library.action(result);
                                 }
                             }
                             Editor::Visualizers {
@@ -609,9 +609,9 @@ impl Dialogs {
                                 });
                                 ui.add_space(12.0);
                                 if settings.tab == 0 {
-                                    self.output(ui, catalog.core(), settings);
+                                    self.output(ui, library.core(), settings);
                                 } else {
-                                    self.plugins(ui, catalog.core(), settings);
+                                    self.plugins(ui, library.core(), settings);
                                 }
                             }
                         }
@@ -627,9 +627,9 @@ impl Dialogs {
                             draft,
                             ..
                         } => {
-                            let enabled = !catalog.connecting;
+                            let enabled = !library.connecting;
                             if action(ui, "Connect", true, enabled, pair) || enter && enabled {
-                                match draft.validate().and_then(|()| catalog.connect(draft)) {
+                                match draft.validate().and_then(|()| library.connect(draft)) {
                                     Ok(()) => {
                                         self.server = draft.clone();
                                         self.pending_save = Some(draft.clone());
@@ -641,9 +641,9 @@ impl Dialogs {
                             close |= action(ui, "Cancel", false, true, pair);
                         }
                         Editor::Delete(id, _) => {
-                            let enabled = !catalog.writing();
+                            let enabled = !library.writing();
                             if action(ui, "Delete", true, enabled, pair) || enter && enabled {
-                                match catalog.delete(*id) {
+                                match library.delete(*id) {
                                     Ok(()) => close = true,
                                     Err(error) => self.status = Some(error),
                                 }
@@ -655,11 +655,11 @@ impl Dialogs {
                             selected,
                             ..
                         } => {
-                            let enabled = !catalog.writing() && selected.is_some();
+                            let enabled = !library.writing() && selected.is_some();
                             if (action(ui, "Add", true, enabled, pair) || enter && enabled)
                                 && let Some(id) = selected
                             {
-                                match catalog.append_tracks(*id, tracks, true) {
+                                match library.append_tracks(*id, tracks, true) {
                                     Ok(()) => close = true,
                                     Err(error) => self.status = Some(error),
                                 }
@@ -672,7 +672,7 @@ impl Dialogs {
                         } => {
                             let width = (ui.available_width() - 16.0) / 3.0;
                             if action(ui, "Open", true, !names.is_empty(), width) {
-                                match catalog
+                                match library
                                     .core()
                                     .visualizers()
                                     .show(*selected)
@@ -683,10 +683,10 @@ impl Dialogs {
                                 }
                             }
                             if action(ui, "Hide current", false, true, width) {
-                                if let Err(error) = catalog.core().visualizers().hide()
+                                if let Err(error) = library.core().visualizers().hide()
                                     && error.kind != ::musikcore::ErrorKind::NotFound
                                 {
-                                    catalog.action(Err(error.to_string()));
+                                    library.action(Err(error.to_string()));
                                 }
                                 close = true;
                             }

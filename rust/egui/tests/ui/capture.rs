@@ -1,14 +1,14 @@
 /* warm real asynchronous data and capture only after modal/hover transitions
 settle. unlike the old two-frame hook, the viewport closes through normal teardown.
 this helper is absent from normal builds. */
-use crate::{catalog::Catalog, musikcore::Result};
+use crate::{library::Library, musikcore::Result};
 use eframe::egui;
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
 /* settle the initial viewport before opening the capture window. */
-pub fn prepare(c: &mut Catalog, ctx: &egui::Context) -> Result<()> {
+pub fn prepare(c: &mut Library, ctx: &egui::Context) -> Result<()> {
     if std::env::var_os("MUSIKCUBE_CAPTURE_TO").is_none() {
         return Ok(());
     }

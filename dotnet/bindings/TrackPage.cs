@@ -18,7 +18,7 @@ public sealed class TrackPage
     /// <summary>The projected fields in request order.</summary>
     public IReadOnlyList<TrackField> Fields { get; }
 
-    /// <summary>The matching tracks in catalog order.</summary>
+    /// <summary>The matching tracks in library order.</summary>
     public IReadOnlyList<TrackRow> Rows { get; }
 
     /// <summary>The total number of tracks in the originating result.</summary>
@@ -55,7 +55,7 @@ public sealed class TrackPage
     }
 }
 
-/// <summary>A catalog track and its values in page field order. Missing fields have no values.</summary>
+/// <summary>A library track and its values in page field order. Missing fields have no values.</summary>
 public sealed class TrackRow
 {
     internal TrackRow(long id, IReadOnlyList<IReadOnlyList<string>> values)
@@ -64,7 +64,7 @@ public sealed class TrackRow
         Values = values;
     }
 
-    /// <summary>The ID in the originating catalog.</summary>
+    /// <summary>The ID in the originating library.</summary>
     public long Id { get; }
 
     /// <summary>Values in the same order as the page's Fields.</summary>
@@ -74,7 +74,7 @@ public sealed class TrackRow
 public sealed unsafe partial class Context
 {
     /// <summary>
-    /// Reads a page from the selected catalog. Fields default to title and their order is preserved.
+    /// Reads a page from the selected library. Fields default to title and their order is preserved.
     /// Call on the owner thread and keep dispatching there until the task completes.
     /// </summary>
     public Task<TrackPage> QueryTracksAsync(string search = "", IReadOnlyList<TrackField>? fields = null,

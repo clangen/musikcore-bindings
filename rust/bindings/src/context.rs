@@ -16,13 +16,13 @@ pub struct Services(pub(crate) u32);
 impl Services {
     /// Request processing only; no managed engine services.
     pub const NONE: Self = Self(ffi::MC_SERVICE_NONE);
-    /// Local catalog services.
+    /// Local library services.
     pub const LIBRARY: Self = Self(ffi::MC_SERVICE_LIBRARY);
     /// Provider discovery and URI playback prerequisites.
     pub const PLUGINS: Self = Self(ffi::MC_SERVICE_PLUGINS);
-    /// Local indexing, with catalog and provider prerequisites.
+    /// Local indexing, with library and provider prerequisites.
     pub const INDEXER: Self = Self(ffi::MC_SERVICE_INDEXER);
-    /// Catalog playback, with catalog and provider prerequisites.
+    /// Library playback, with library and provider prerequisites.
     pub const PLAYBACK: Self = Self(ffi::MC_SERVICE_PLAYBACK);
     /// All engine services; the default.
     pub const ALL: Self = Self(ffi::MC_SERVICE_ALL);
@@ -176,7 +176,7 @@ impl Default for QueryLimits {
 
 /// Configures a runtime without exposing C struct sizes or pointer lifetimes.
 /// All services are enabled by default. Use `Services::NONE` for externally
-/// owned libraries and remote sessions; this never starts a local catalog.
+/// owned libraries and remote sessions; this never starts a local library.
 pub struct ContextBuilder<'a> {
     services: Services,
     plugins: Option<&'a Path>,
@@ -222,7 +222,7 @@ impl<'a> ContextBuilder<'a> {
         self.plugins = Some(directory);
         self
     }
-    /// Start with the local catalog without connecting the saved remote.
+    /// Start with the local library without connecting the saved remote.
     pub fn start_local(mut self, enabled: bool) -> Self {
         self.start_local = enabled;
         self

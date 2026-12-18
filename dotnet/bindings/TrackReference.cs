@@ -6,15 +6,15 @@ using static Musikcore.MusikcoreException;
 
 namespace Musikcore;
 
-/// <summary>An owned track identity scoped to the catalog that originally supplied it.</summary>
+/// <summary>An owned track identity scoped to the library that originally supplied it.</summary>
 public sealed class TrackReference : SafeHandleZeroOrMinusOneIsInvalid
 {
     private TrackReference(nint value) : base(ownsHandle: true) => SetHandle(value);
 
-    /// <summary>The track's catalog-scoped ID.</summary>
+    /// <summary>The track's library-scoped ID.</summary>
     public long Id => mc_track_ref_get_id(this);
 
-    /// <summary>Opens the original catalog independently of the current selection.</summary>
+    /// <summary>Opens the original library independently of the current selection.</summary>
     public Library OpenLibrary()
     {
         nint value = 0;
@@ -43,7 +43,7 @@ public sealed class TrackReference : SafeHandleZeroOrMinusOneIsInvalid
     }
 }
 
-/// <summary>How to place a catalog track into playback.</summary>
+/// <summary>How to place a library track into playback.</summary>
 public enum TrackAction : uint
 {
     PlayNow = 1,
@@ -76,7 +76,7 @@ public sealed partial class Playback
         }
     }
 
-    /// <summary>Plays or inserts a track in the context of its original catalog.</summary>
+    /// <summary>Plays or inserts a track in the context of its original library.</summary>
     public void UseTrack(TrackReference track, TrackAction action)
     {
         ArgumentNullException.ThrowIfNull(track);
@@ -86,7 +86,7 @@ public sealed partial class Playback
 
 public sealed unsafe partial class Context
 {
-    /// <summary>Reads a track's current metadata using its original catalog.</summary>
+    /// <summary>Reads a track's current metadata using its original library.</summary>
     public Task<TrackPage> ReadTrackAsync(TrackReference track, IReadOnlyList<TrackField>? fields = null,
         CancellationToken cancellationToken = default)
     {
@@ -97,7 +97,7 @@ public sealed unsafe partial class Context
                 mc_track_ref_read_async(context, track, address, count, callback, data, out id));
     }
 
-    /// <summary>Writes a rating from zero through five in the track's originating catalog.</summary>
+    /// <summary>Writes a rating from zero through five in the track's originating library.</summary>
     public Task SetTrackRatingAsync(TrackReference track, uint rating, CancellationToken cancellationToken = default)
     {
         var context = DangerousGetHandle();

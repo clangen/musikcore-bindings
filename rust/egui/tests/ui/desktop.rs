@@ -193,7 +193,7 @@ impl Driver {
             if predicate(self) {
                 return Ok(());
             }
-            if let Some(error) = self.app.catalog.notice.as_ref().filter(|n| n.error) {
+            if let Some(error) = self.app.library.notice.as_ref().filter(|n| n.error) {
                 return Err(format!("{label}: {}", error.text));
             }
             std::thread::park_timeout(Duration::from_millis(5));
@@ -234,7 +234,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         output: Default::default(),
         size: egui::vec2(1222.0, 780.0),
     };
-    d.until("visible library", |d| d.app.catalog.count() == 72 && d.app.catalog.row(0).is_some())?;
+    d.until("visible library", |d| d.app.library.count() == 72 && d.app.library.row(0).is_some())?;
     for label in ["Search your library", "alignment probe"] {
         if label == "alignment probe" {
             d.command(egui::Key::F);
@@ -251,31 +251,31 @@ pub fn run(plugins: &Path) -> Result<()> {
         );
     }
     d.key(egui::Key::Escape);
-    d.until("source list", |d| !d.app.catalog.browse.sources_loading)?;
+    d.until("source list", |d| !d.app.library.browse.sources_loading)?;
     assert!(d.point("All sources")?.y > d.point("Local")?.y);
     d.click("All sources")?;
     d.until("source popup", |d| d.text("Music files").is_some())?;
     d.click("Music files")?;
     d.until("Files scope", |d| {
-        d.app.catalog.browse.source.as_ref().is_some_and(|id| id.as_raw() == 0)
-            && !d.app.catalog.browse.searching
-            && !d.app.catalog.browse.sources_loading
-            && d.app.catalog.count() == 72
-            && d.app.catalog.row(0).is_some()
+        d.app.library.browse.source.as_ref().is_some_and(|id| id.as_raw() == 0)
+            && !d.app.library.browse.searching
+            && !d.app.library.browse.sources_loading
+            && d.app.library.count() == 72
+            && d.app.library.row(0).is_some()
     })?;
     d.click("Music files")?;
     d.until("source popup reset", |d| d.text("All sources").is_some())?;
     d.click("All sources")?;
     d.until("all sources scope", |d| {
-        d.app.catalog.browse.source.is_none()
-            && !d.app.catalog.browse.searching
-            && d.app.catalog.count() == 72
-            && d.app.catalog.row(0).is_some()
+        d.app.library.browse.source.is_none()
+            && !d.app.library.browse.searching
+            && d.app.library.count() == 72
+            && d.app.library.row(0).is_some()
     })?;
     println!("ok: source selector sits below Local/Remote and filters through real UI clicks");
     playlist_drop_checks(&mut d)?;
-    catalog_action_checks(&mut d)?;
-    let title = d.app.catalog.row(0).unwrap().title.clone();
+    library_action_checks(&mut d)?;
+    let title = d.app.library.row(0).unwrap().title.clone();
     let genres = d.point("Genres")?;
     let artists = d.point("Artists")?;
     let albums = d.point("Albums")?;
@@ -323,7 +323,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     for width in [1000.0, 810.0, 800.0, 1100.0, 1222.0] {
         d.size.x = width;
         d.frame(vec![]);
-        assert_eq!(d.app.catalog.row(0).unwrap().title, title);
+        assert_eq!(d.app.library.row(0).unwrap().title, title);
         let (rect, _) = d.text(&title).ok_or("Track vanished while resizing")?;
         assert!(rect.left() >= 140.0 && rect.right() <= d.size.x);
     }
@@ -333,18 +333,18 @@ pub fn run(plugins: &Path) -> Result<()> {
     let point = d.point(&title)?;
     d.click_at(point, PointerButton::Primary);
     assert_ne!(
-        d.app.catalog.playback_state.transport_state,
+        d.app.library.playback_state.transport_state,
         ::musikcore::PlaybackTransportState::Playing
     );
     d.key(egui::Key::ArrowDown);
     d.key(egui::Key::Enter);
     d.until("keyboard starts second track", |d| {
-        d.app.catalog.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
+        d.app.library.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
     })?;
-    assert_eq!(d.app.catalog.playing.id, d.app.catalog.ids()[1]);
+    assert_eq!(d.app.library.playing.id, d.app.library.ids()[1]);
     println!("ok: click selects; arrow and Enter play the selected row");
     d.frame(vec![]);
-    let second_title = d.app.catalog.row(1).unwrap().title.clone();
+    let second_title = d.app.library.row(1).unwrap().title.clone();
     let second = d.point(&second_title)?;
     let olive = fill_at(&d, second, crate::widgets::SELECTED)
         .ok_or("Selected playing row lost olive selection")?;
@@ -372,21 +372,21 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.key(egui::Key::Escape);
     d.click("Play queue")?;
     d.until("queue view", |d| {
-        d.app.catalog.browse.page == Page::Queue
-            && d.app.catalog.count() == 72
-            && d.app.catalog.row(2).is_some()
+        d.app.library.browse.page == Page::Queue
+            && d.app.library.count() == 72
+            && d.app.library.row(2).is_some()
     })?;
     assert!(d.text("Genres").is_none());
     println!("ok: context menu actions and queue layout");
     hidden_playback_checks(&mut d)?;
-    let before = d.app.catalog.ids().to_vec();
-    let first_title = d.app.catalog.row(0).unwrap().title.clone();
-    let third_title = d.app.catalog.row(2).unwrap().title.clone();
+    let before = d.app.library.ids().to_vec();
+    let first_title = d.app.library.row(0).unwrap().title.clone();
+    let third_title = d.app.library.row(2).unwrap().title.clone();
     let from = d.point(&first_title)?;
     let to = d.point(&third_title)? + egui::vec2(0.0, 6.0);
     d.drag(from, to);
-    assert_eq!(&d.app.catalog.ids()[..3], &[before[1], before[2], before[0]]);
-    assert!(!d.app.catalog.notice.as_ref().is_some_and(|n| n.text == "Playlist updated."));
+    assert_eq!(&d.app.library.ids()[..3], &[before[1], before[2], before[0]]);
+    assert!(!d.app.library.notice.as_ref().is_some_and(|n| n.text == "Playlist updated."));
     println!("ok: pointer drag reorders the exact queue row quietly");
 
     d.click("Remote")?;
@@ -401,12 +401,12 @@ pub fn run(plugins: &Path) -> Result<()> {
     );
 
     d.click("Browse")?;
-    // Switching to a connected catalog clears notices from the previous source.
-    d.app.catalog.notice = None;
+    // Switching to a connected library clears notices from the previous source.
+    d.app.library.notice = None;
     d.frame(vec![]);
     let library_layout = [d.point("Genres")?, d.point("#")?, d.point("Playlists")?];
     // Hold the connecting state so the UI check does not depend on network timing.
-    d.app.catalog.connecting = true;
+    d.app.library.connecting = true;
     for _ in 0..6 {
         d.frame(vec![]);
     }
@@ -422,109 +422,109 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(fill_at(&d, d.point("Remote")?, crate::widgets::SELECTED).is_some());
     d.click("Local")?;
     d.frame(vec![]);
-    assert!(!d.app.catalog.connecting);
+    assert!(!d.app.library.connecting);
     assert!(d.text("Connecting…").is_none());
     println!("ok: pending connection selects Remote, hides local rows, and can be canceled");
 
     d.click("Browse")?;
     d.until("restore library", |d| {
-        d.app.catalog.browse.page == Page::Library && !d.app.catalog.browse.searching
+        d.app.library.browse.page == Page::Library && !d.app.library.browse.searching
     })?;
     d.click("Electronic")?;
     d.until("category filters tracks", |d| {
-        !d.app.catalog.browse.searching && d.app.catalog.count() == 24
+        !d.app.library.browse.searching && d.app.library.count() == 24
     })?;
-    assert!(d.app.catalog.ids().iter().all(|id| *id > 0));
+    assert!(d.app.library.ids().iter().all(|id| *id > 0));
     println!("ok: pointer-driven category selection refreshes the result");
 
     /* later choices narrow downstream lists without rewriting earlier options. */
-    d.until("genre choices settle", |d| !d.app.catalog.categories_loading())?;
+    d.until("genre choices settle", |d| !d.app.library.categories_loading())?;
     d.click("Artist 002")?;
     d.until("genre then artist", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
-    assert_eq!(d.app.catalog.browse.categories[0].choices.len(), 3, "earlier genre list changed");
+    assert_eq!(d.app.library.browse.categories[0].choices.len(), 3, "earlier genre list changed");
     assert!(d.category_border(crate::widgets::ACCENT));
     assert!(d.category_border(crate::widgets::PLAYING));
     d.click("Artist 002 - Album 01")?;
     d.until("third category", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
-    assert_eq!(d.app.catalog.count(), 8);
+    assert_eq!(d.app.library.count(), 8);
     assert!(d.category_border(crate::widgets::RED));
     /* replacing the first choice discards dependent choices and their outlines. */
     d.click("Ambient")?;
     d.until("replace first category", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
-    assert_eq!(d.app.catalog.count(), 24);
-    assert!(d.app.catalog.browse.categories[1].selected.is_empty());
-    assert!(d.app.catalog.browse.categories[2].selected.is_empty());
+    assert_eq!(d.app.library.count(), 24);
+    assert!(d.app.library.browse.categories[1].selected.is_empty());
+    assert!(d.app.library.browse.categories[2].selected.is_empty());
     assert!(!d.category_border(crate::widgets::PLAYING));
     assert!(!d.category_border(crate::widgets::RED));
     d.click("All artists")?;
     d.until("All artists resets the chain", |d| {
-        !d.app.catalog.browse.searching
-            && d.app.catalog.count() == 72
-            && d.app.catalog.browse.categories.iter().all(|category| category.selected.is_empty())
-            && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching
+            && d.app.library.count() == 72
+            && d.app.library.browse.categories.iter().all(|category| category.selected.is_empty())
+            && !d.app.library.categories_loading()
     })?;
     for color in [crate::widgets::ACCENT, crate::widgets::PLAYING, crate::widgets::RED] {
         assert!(!d.category_border(color), "reset retained a category outline");
     }
     d.click("Artist 002")?;
     d.until("artist first", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
     d.click("Electronic")?;
     d.until("artist then genre", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
-    assert_eq!(d.app.catalog.browse.categories[1].choices.len(), 3, "earlier artist list changed");
+    assert_eq!(d.app.library.browse.categories[1].choices.len(), 3, "earlier artist list changed");
     for reset in ["All genres", "All albums"] {
         d.click(reset)?;
         d.until("All resets every category", |d| {
-            !d.app.catalog.browse.searching
-                && d.app.catalog.count() == 72
+            !d.app.library.browse.searching
+                && d.app.library.count() == 72
                 && d.app
-                    .catalog
+                    .library
                     .browse
                     .categories
                     .iter()
                     .all(|category| category.selected.is_empty())
-                && !d.app.catalog.categories_loading()
+                && !d.app.library.categories_loading()
         })?;
         d.click("Electronic")?;
         d.until("select after reset", |d| {
-            !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+            !d.app.library.browse.searching && !d.app.library.categories_loading()
         })?;
     }
     d.click("Play queue")?;
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("toolbar test".into())]);
     d.until("queue search opens library", |d| {
-        d.app.catalog.browse.page == Page::Library && d.app.catalog.browse.filter == "toolbar test"
+        d.app.library.browse.page == Page::Library && d.app.library.browse.filter == "toolbar test"
     })?;
     d.key(egui::Key::Escape);
-    d.until("Escape clears focused toolbar search", |d| d.app.catalog.browse.filter.is_empty())?;
+    d.until("Escape clears focused toolbar search", |d| d.app.library.browse.filter.is_empty())?;
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("keep on queue".into())]);
     d.click("Play queue")?;
-    assert_eq!(d.app.catalog.browse.filter, "keep on queue");
+    assert_eq!(d.app.library.browse.filter, "keep on queue");
     d.click("Browse")?;
-    assert!(d.app.catalog.browse.filter.is_empty());
+    assert!(d.app.library.browse.filter.is_empty());
     d.until("library reset", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
     d.click("Electronic")?;
     d.until("category selection after navigation", |d| {
-        !d.app.catalog.browse.searching && d.app.catalog.count() == 24
+        !d.app.library.browse.searching && d.app.library.count() == 24
     })?;
     println!("ok: progressive categories preserve selection order and every All entry resets");
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("no matches for fixture".into())]);
-    d.until("typed search", |d| !d.app.catalog.browse.searching && d.app.catalog.count() == 0)?;
-    assert!(d.app.catalog.browse.categories[0].selected.len() > 0);
+    d.until("typed search", |d| !d.app.library.browse.searching && d.app.library.count() == 0)?;
+    assert!(d.app.library.browse.categories[0].selected.len() > 0);
     let search = d
         .output
         .shapes
@@ -546,27 +546,27 @@ pub fn run(plugins: &Path) -> Result<()> {
         .ok_or("Search geometry missing")?;
     d.click_at(egui::pos2(search.right() - 14.0, search.center().y), PointerButton::Primary);
     d.until("clear search", |d| {
-        d.app.catalog.browse.filter.is_empty()
-            && !d.app.catalog.browse.searching
-            && d.app.catalog.count() == 24
+        d.app.library.browse.filter.is_empty()
+            && !d.app.library.browse.searching
+            && d.app.library.count() == 24
     })?;
     println!("ok: Command/Ctrl+F, text input and clear preserve active categories");
     /* All is a full reset even when text search currently hides every track. */
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("another absent title".into())]);
     d.until("search before full reset", |d| {
-        !d.app.catalog.browse.searching && d.app.catalog.count() == 0
+        !d.app.library.browse.searching && d.app.library.count() == 0
     })?;
     d.click("All genres")?;
     d.until("All clears text search too", |d| {
-        !d.app.catalog.browse.searching
-            && !d.app.catalog.categories_loading()
-            && d.app.catalog.count() == 72
-            && d.app.catalog.browse.filter.is_empty()
+        !d.app.library.browse.searching
+            && !d.app.library.categories_loading()
+            && d.app.library.count() == 72
+            && d.app.library.browse.filter.is_empty()
     })?;
     d.click("Electronic")?;
     d.until("restore selected genre", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
 
     let divider = d
@@ -576,12 +576,12 @@ pub fn run(plugins: &Path) -> Result<()> {
         .rect
         .center();
     let before = d.app.cell_rects(egui::Rect::from_min_size(egui::Pos2::ZERO, d.size));
-    let order = (d.app.catalog.browse.order, d.app.catalog.browse.descending);
+    let order = (d.app.library.browse.order, d.app.library.browse.descending);
     d.drag(divider, divider + egui::vec2(50.0, 0.0));
     let resized = d.app.cell_rects(egui::Rect::from_min_size(egui::Pos2::ZERO, d.size));
     assert!(resized[0].1.width() > before[0].1.width() + 20.0);
     assert!(resized[1].1.width() < before[1].1.width());
-    assert_eq!(order, (d.app.catalog.browse.order, d.app.catalog.browse.descending));
+    assert_eq!(order, (d.app.library.browse.order, d.app.library.browse.descending));
     let from = d.point("#")?;
     let album = d.ctx.read_response(egui::Id::unique(("column", "Album"))).unwrap().rect;
     let to = egui::pos2(album.right() - 8.0, album.center().y);
@@ -613,16 +613,16 @@ pub fn run(plugins: &Path) -> Result<()> {
             crate::model::Column::Time
         ]
     );
-    assert!(d.app.catalog.row(0).is_some());
+    assert!(d.app.library.row(0).is_some());
     let moved = d.app.cell_rects(egui::Rect::from_min_size(egui::Pos2::ZERO, d.size));
     assert!((moved[3].1.width() - resized[0].1.width()).abs() < 0.01);
     println!("ok: dragging headers reorders columns without discarding metadata");
 
     /* a far-away selected category must be scrolled into view before virtualization,
     since an unrealized row cannot request ScrollIntoView for itself. */
-    d.until("settle category lists", |d| !d.app.catalog.categories_loading())?;
-    let actual = std::mem::take(&mut d.app.catalog.browse.categories[1]);
-    d.app.catalog.browse.categories[1].replace(
+    d.until("settle category lists", |d| !d.app.library.categories_loading())?;
+    let actual = std::mem::take(&mut d.app.library.browse.categories[1]);
+    d.app.library.browse.categories[1].replace(
         (0..100)
             .map(|i| crate::model::Choice {
                 id: i + 1,
@@ -630,13 +630,13 @@ pub fn run(plugins: &Path) -> Result<()> {
             })
             .collect(),
     );
-    d.app.catalog.browse.categories[1].selected =
-        vec![d.app.catalog.browse.categories[1].choices[&94].clone()];
+    d.app.library.browse.categories[1].selected =
+        vec![d.app.library.browse.categories[1].choices[&94].clone()];
     d.app.restore_categories = true;
     d.frame(vec![]);
     d.frame(vec![]);
     assert!(d.text("Fixture artist 094").is_some());
-    d.app.catalog.browse.categories[1] = actual;
+    d.app.library.browse.categories[1] = actual;
     println!("ok: clearing search can reveal an unrealized selected category");
 
     d.app
@@ -645,7 +645,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         .control(::musikcore::PlaybackCommand::Stop)
         .map_err(|e| e.to_string())?;
     d.until("stop before layout checks", |d| {
-        d.app.catalog.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
+        d.app.library.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
     })?;
     d.size = egui::vec2(800.0, 490.0);
     d.frame(vec![]);
@@ -657,10 +657,10 @@ pub fn run(plugins: &Path) -> Result<()> {
     for name in ["folders", "equalizer", "settings", "server", "visualizers"] {
         match name {
             "folders" => d.app.dialogs.folders(),
-            "equalizer" => d.app.dialogs.equalizer(d.app.catalog.core())?,
-            "settings" => d.app.dialogs.settings(d.app.catalog.core())?,
+            "equalizer" => d.app.dialogs.equalizer(d.app.library.core())?,
+            "settings" => d.app.dialogs.settings(d.app.library.core())?,
             "server" => d.app.dialogs.remote(),
-            _ => d.app.dialogs.visualizers(d.app.catalog.core())?,
+            _ => d.app.dialogs.visualizers(d.app.library.core())?,
         }
         for _ in 0..5 {
             d.frame(vec![]);
@@ -684,20 +684,20 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.app.begin_playlist_edit(None, "Must not cross sources".into());
     d.frame(vec![]);
     assert!(d.app.playlist_draft.is_some());
-    d.app.catalog.select(false)?;
+    d.app.library.select(false)?;
     d.frame(vec![]);
     assert!(d.app.dialogs.open.is_none());
     assert!(d.app.playlist_draft.is_none());
     println!("ok: source changes invalidate source-scoped editors");
     d.until("settle source reset", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
 
     /* long and unbroken metadata remains within its own clipped transport region
     across the old collision breakpoint, including when artwork is absent. */
     for width in [800.0, 819.0, 820.0, 832.0, 1222.0] {
         d.size = egui::vec2(width, 780.0);
-        d.app.catalog.playing = crate::model::Row {
+        d.app.library.playing = crate::model::Row {
             id: 1,
             title: "LongTitleWithNoSpaces".repeat(16),
             artist: "An artist with a long name".into(),
@@ -720,7 +720,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         assert!(found, "Long metadata was not rendered");
     }
     println!("ok: long metadata wraps within two clipped lines without control overlap");
-    d.app.catalog.update_player();
+    d.app.library.update_player();
     d.frame(vec![Event::PointerGone]);
     /* worker callbacks can request another frame after shutdown/source changes.
     wait for them to drain rather than assuming ten instantaneous frames suffice. */
@@ -736,34 +736,34 @@ pub fn run(plugins: &Path) -> Result<()> {
 fn playlist_drop_checks(d: &mut Driver) -> Result<()> {
     let other = d
         .app
-        .catalog
+        .library
         .browse
         .sources
         .iter()
         .find(|s| s.id.as_raw() != 0)
-        .ok_or("Drop checks need a second catalog source")?
+        .ok_or("Drop checks need a second library source")?
         .id
         .clone();
     let files =
-        d.app.catalog.browse.sources.iter().find(|s| s.id.as_raw() == 0).unwrap().id.clone();
+        d.app.library.browse.sources.iter().find(|s| s.id.as_raw() == 0).unwrap().id.clone();
     for (source, name) in [
         (Some(other), "Other source playlist"),
         (Some(files), "Music file playlist"),
         (None, "Global drop playlist"),
     ] {
-        d.app.catalog.select_library_source(source)?;
-        d.app.catalog.create_playlist(name, &[], "")?;
+        d.app.library.select_library_source(source)?;
+        d.app.library.create_playlist(name, &[], "")?;
         d.until("create drop target", |d| {
-            !d.app.catalog.writing()
-                && d.app.catalog.browse.playlists.iter().any(|p| p.name == name)
+            !d.app.library.writing()
+                && d.app.library.browse.playlists.iter().any(|p| p.name == name)
         })?;
     }
     d.until("drag track metadata", |d| {
-        !d.app.catalog.browse.searching
-            && d.app.catalog.count() == 72
-            && d.app.catalog.row(0).is_some()
+        !d.app.library.browse.searching
+            && d.app.library.count() == 72
+            && d.app.library.row(0).is_some()
     })?;
-    let title = d.app.catalog.row(0).unwrap().title.clone();
+    let title = d.app.library.row(0).unwrap().title.clone();
     let from = d.point(&title)?;
     let to = d.point("Other source playlist")?;
     d.begin_drag(from, to);
@@ -774,39 +774,39 @@ fn playlist_drop_checks(d: &mut Driver) -> Result<()> {
     );
     d.release_drag(to);
     d.click("Other source playlist")?;
-    d.until("rejected drop leaves playlist empty", |d| !d.app.catalog.browse.searching)?;
-    assert_eq!(d.app.catalog.count(), 0);
+    d.until("rejected drop leaves playlist empty", |d| !d.app.library.browse.searching)?;
+    assert_eq!(d.app.library.count(), 0);
     for name in ["Music file playlist", "Global drop playlist"] {
-        d.app.catalog.navigate(Page::Library)?;
+        d.app.library.navigate(Page::Library)?;
         d.until("restore drag rows", |d| {
-            !d.app.catalog.browse.searching
-                && d.app.catalog.count() == 72
-                && d.app.catalog.row(0).is_some()
+            !d.app.library.browse.searching
+                && d.app.library.count() == 72
+                && d.app.library.row(0).is_some()
         })?;
         let from = d.point(&title)?;
         let to = d.point(name)?;
         d.drag(from, to);
         d.click(name)?;
         d.until("accepted drop adds track", |d| {
-            !d.app.catalog.writing()
-                && !d.app.catalog.browse.searching
-                && d.app.catalog.count() == 1
+            !d.app.library.writing()
+                && !d.app.library.browse.searching
+                && d.app.library.count() == 1
         })?;
     }
     for name in ["Other source playlist", "Music file playlist", "Global drop playlist"] {
         let id =
-            d.app.catalog.browse.playlists.iter().find(|p| p.name == name).unwrap().id.as_raw();
-        d.app.catalog.delete(id)?;
+            d.app.library.browse.playlists.iter().find(|p| p.name == name).unwrap().id.as_raw();
+        d.app.library.delete(id)?;
         d.until("remove drop fixture", |d| {
-            !d.app.catalog.writing()
-                && !d.app.catalog.browse.playlists.iter().any(|p| p.name == name)
+            !d.app.library.writing()
+                && !d.app.library.browse.playlists.iter().any(|p| p.name == name)
         })?;
     }
-    d.app.catalog.navigate(Page::Library)?;
+    d.app.library.navigate(Page::Library)?;
     d.until("restore library after drops", |d| {
-        !d.app.catalog.browse.searching
-            && d.app.catalog.count() == 72
-            && d.app.catalog.row(0).is_some()
+        !d.app.library.browse.searching
+            && d.app.library.count() == 72
+            && d.app.library.row(0).is_some()
     })?;
     println!(
         "ok: incompatible source drops are rejected during hover; matching and global drops succeed"
@@ -817,18 +817,18 @@ fn playlist_drop_checks(d: &mut Driver) -> Result<()> {
 /* a minimized viewport runs App::logic without App::ui. a real SDK completion
 must be able to deliver an owner-thread playback command in that path. */
 fn hidden_playback_checks(d: &mut Driver) -> Result<()> {
-    let expected = d.app.catalog.ids()[0];
+    let expected = d.app.library.ids()[0];
     d.app
         .playback
         .borrow_mut()
         .control(::musikcore::PlaybackCommand::SeekTo(Duration::ZERO))
         .map_err(|e| e.to_string())?;
-    let library = d.app.catalog.core().library().map_err(|e| e.to_string())?;
-    let mut playback = d.app.catalog.core().playback().map_err(|e| e.to_string())?;
+    let library = d.app.library.core().library().map_err(|e| e.to_string())?;
+    let mut playback = d.app.library.core().playback().map_err(|e| e.to_string())?;
     let completed = std::rc::Rc::new(std::cell::RefCell::new(None));
     let reply = completed.clone();
     let request = library
-        .sources(d.app.catalog.core(), move |result| {
+        .sources(d.app.library.core(), move |result| {
             *reply.borrow_mut() =
                 Some(result.and_then(|_| playback.control(::musikcore::PlaybackCommand::Previous)));
         })
@@ -845,7 +845,7 @@ fn hidden_playback_checks(d: &mut Driver) -> Result<()> {
     let mut frame = eframe::Frame::_new_kittest();
     loop {
         let _ = d.ctx.run_logic(&input, |ctx| eframe::App::logic(&mut d.app, ctx, &mut frame));
-        if request.is_finished() && d.app.catalog.playing.id == expected {
+        if request.is_finished() && d.app.library.playing.id == expected {
             break;
         }
         if Instant::now() >= deadline {
@@ -867,16 +867,16 @@ fn hidden_playback_checks(d: &mut Driver) -> Result<()> {
 }
 
 /* exercise the new actions through painted controls and native SDK requests. */
-fn catalog_action_checks(d: &mut Driver) -> Result<()> {
+fn library_action_checks(d: &mut Driver) -> Result<()> {
     let command = Modifiers {
         command: true,
         mac_cmd: cfg!(target_os = "macos"),
         ctrl: !cfg!(target_os = "macos"),
         ..Modifiers::NONE
     };
-    let first = d.app.catalog.row(0).unwrap().title.clone();
-    let third = d.app.catalog.row(2).unwrap().title.clone();
-    let fifth = d.app.catalog.row(4).unwrap().title.clone();
+    let first = d.app.library.row(0).unwrap().title.clone();
+    let third = d.app.library.row(2).unwrap().title.clone();
+    let fifth = d.app.library.row(4).unwrap().title.clone();
     d.click(&first)?;
     d.modified_click(&third, command)?;
     assert_eq!(d.app.selected.rows.iter().copied().collect::<Vec<_>>(), vec![0, 2]);
@@ -894,12 +894,12 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
     d.frame(vec![Event::Text("Inline actions".into())]);
     d.key(egui::Key::Enter);
     d.until("inline playlist creation", |d| {
-        d.app.catalog.browse.playlists.iter().any(|p| p.name == "Inline actions")
+        d.app.library.browse.playlists.iter().any(|p| p.name == "Inline actions")
     })?;
     assert!(d.app.dialogs.open.is_none() && d.app.playlist_draft.is_none());
     let playlist = d
         .app
-        .catalog
+        .library
         .browse
         .playlists
         .iter()
@@ -909,20 +909,20 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         .as_raw();
     d.click(&first)?;
     d.modified_click(&third, command)?;
-    let expected = vec![d.app.catalog.ids()[0], d.app.catalog.ids()[2]];
+    let expected = vec![d.app.library.ids()[0], d.app.library.ids()[2]];
     d.drag(d.point(&first)?, d.point("Inline actions")?);
     d.click("Inline actions")?;
     d.until("batch playlist drop", |d| {
-        !d.app.catalog.writing()
-            && !d.app.catalog.browse.searching
-            && d.app.catalog.ids() == expected
+        !d.app.library.writing()
+            && !d.app.library.browse.searching
+            && d.app.library.ids() == expected
     })?;
-    d.until("batch playlist rows", |d| d.app.catalog.row(1).is_some())?;
+    d.until("batch playlist rows", |d| d.app.library.row(1).is_some())?;
     d.click(&first)?;
     d.modified_click(&third, command)?;
     d.key(egui::Key::Delete);
     d.until("batch removal", |d| {
-        !d.app.catalog.writing() && !d.app.catalog.browse.searching && d.app.catalog.count() == 0
+        !d.app.library.writing() && !d.app.library.browse.searching && d.app.library.count() == 0
     })?;
     d.click_at(d.point("Inline actions")?, PointerButton::Secondary);
     d.frame(vec![]);
@@ -936,53 +936,53 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         Some("Renamed inline")
     );
     d.key(egui::Key::Enter);
-    d.until("inline rename", |d| d.app.catalog.playlist_name(playlist) == "Renamed inline")?;
+    d.until("inline rename", |d| d.app.library.playlist_name(playlist) == "Renamed inline")?;
     d.click("+")?;
     d.frame(vec![Event::Text("Cancelled draft".into())]);
     d.key(egui::Key::Escape);
     assert!(d.app.playlist_draft.is_none());
-    assert!(!d.app.catalog.browse.playlists.iter().any(|p| p.name == "Cancelled draft"));
+    assert!(!d.app.library.browse.playlists.iter().any(|p| p.name == "Cancelled draft"));
     d.click("Browse")?;
     d.until("category action library", |d| {
-        !d.app.catalog.browse.searching
-            && !d.app.catalog.categories_loading()
-            && d.app.catalog.count() == 72
+        !d.app.library.browse.searching
+            && !d.app.library.categories_loading()
+            && d.app.library.count() == 72
     })?;
     d.click("Artist 001")?;
     d.until("first artist selection", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
     d.modified_click("Artist 002", command)?;
     d.until("artist union", |d| {
-        !d.app.catalog.browse.searching
-            && !d.app.catalog.categories_loading()
-            && d.app.catalog.count() == 48
+        !d.app.library.browse.searching
+            && !d.app.library.categories_loading()
+            && d.app.library.count() == 48
     })?;
-    assert_eq!(d.app.catalog.browse.categories[1].selected.len(), 2);
+    assert_eq!(d.app.library.browse.categories[1].selected.len(), 2);
     for letter in "003".chars() {
         d.frame(vec![Event::Text(letter.to_string())]);
     }
     d.until("typed artist narrows other panes", |d| {
-        !d.app.catalog.browse.searching
-            && !d.app.catalog.categories_loading()
-            && d.app.catalog.count() == 24
-            && d.app.catalog.browse.categories[1].choices.len() == 1
+        !d.app.library.browse.searching
+            && !d.app.library.categories_loading()
+            && d.app.library.count() == 24
+            && d.app.library.browse.categories[1].choices.len() == 1
     })?;
-    assert_eq!(d.app.catalog.browse.categories[0].choices[&0].name, "Jazz");
+    assert_eq!(d.app.library.browse.categories[0].choices[&0].name, "Jazz");
     d.key(egui::Key::Backspace);
     d.until("backspace broadens category", |d| {
-        !d.app.catalog.browse.searching && d.app.catalog.count() == 72
+        !d.app.library.browse.searching && d.app.library.count() == 72
     })?;
     d.key(egui::Key::Escape);
     d.until("escape clears category typing", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
     let artist = d.point("Artist 002")?;
     d.click_at(artist, PointerButton::Primary);
     d.click_at(artist, PointerButton::Primary);
     d.until("category double-click playback", |d| {
-        d.app.catalog.playing.artist == "Artist 002"
-            && d.app.catalog.playback_state.transport_state
+        d.app.library.playing.artist == "Artist 002"
+            && d.app.library.playback_state.transport_state
                 == ::musikcore::PlaybackTransportState::Playing
     })?;
     d.app
@@ -991,23 +991,23 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         .control(::musikcore::PlaybackCommand::Pause)
         .map_err(|e| e.to_string())?;
     d.until("pause before revealing the current track", |d| {
-        d.app.catalog.playback_state.transport_state == ::musikcore::PlaybackTransportState::Paused
+        d.app.library.playback_state.transport_state == ::musikcore::PlaybackTransportState::Paused
     })?;
-    let playing = d.app.catalog.playing.id;
+    let playing = d.app.library.playing.id;
     d.command(egui::Key::K);
     d.until("show the paused track in the unfiltered library", |d| {
-        let catalog = &d.app.catalog;
-        !catalog.browse.searching
-            && catalog.count() == 72
-            && d.app.selected.focus.and_then(|row| catalog.ids().get(row)) == Some(&playing)
-            && catalog.browse.categories.iter().all(|category| !category.active())
+        let library = &d.app.library;
+        !library.browse.searching
+            && library.count() == 72
+            && d.app.selected.focus.and_then(|row| library.ids().get(row)) == Some(&playing)
+            && library.browse.categories.iter().all(|category| !category.active())
     })?;
-    let last = d.app.catalog.count() - 1;
-    let playing = d.app.catalog.ids()[last];
-    d.app.catalog.play(last, playing)?;
+    let last = d.app.library.count() - 1;
+    let playing = d.app.library.ids()[last];
+    d.app.library.play(last, playing)?;
     d.until("play the last track", |d| {
-        d.app.catalog.playing.id == playing
-            && d.app.catalog.playback_state.transport_state
+        d.app.library.playing.id == playing
+            && d.app.library.playback_state.transport_state
                 == ::musikcore::PlaybackTransportState::Playing
     })?;
     d.app.scroll_to = Some(0);
@@ -1025,14 +1025,14 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         repeat: false,
         modifiers,
     }]);
-    let source = d.app.catalog.source_revision();
+    let source = d.app.library.source_revision();
     let row = egui::Id::unique(("track-row", source, Page::Library, last));
     let table = egui::Id::unique(("track-list", source, Page::Library));
     for frame in 0..4 {
         let bounds = d.ctx.read_response(table).ok_or("Missing track list")?.rect;
         let rect = d.ctx.read_response(row).ok_or_else(|| format!(
             "Ctrl+K did not render row {last}; viewport {:?}, selection {:?}, searching {}, playing {}",
-            d.app.viewport, d.app.selected.focus, d.app.catalog.browse.searching, d.app.catalog.playing.id
+            d.app.viewport, d.app.selected.focus, d.app.library.browse.searching, d.app.library.playing.id
         ))?.rect;
         assert!(
             bounds.contains(rect.center()),
@@ -1049,32 +1049,32 @@ fn catalog_action_checks(d: &mut Driver) -> Result<()> {
         .control(::musikcore::PlaybackCommand::Stop)
         .map_err(|e| e.to_string())?;
     d.until("stop category playback", |d| {
-        d.app.catalog.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
+        d.app.library.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
     })?;
     d.click("All artists")?;
     d.until("restore category drag", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
     d.drag(d.point("Artist 003")?, d.point("Renamed inline")?);
     d.click("Renamed inline")?;
     d.until("whole artist playlist drop", |d| {
-        !d.app.catalog.writing() && !d.app.catalog.browse.searching && d.app.catalog.count() == 24
+        !d.app.library.writing() && !d.app.library.browse.searching && d.app.library.count() == 24
     })?;
-    d.app.catalog.delete(playlist)?;
+    d.app.library.delete(playlist)?;
     d.until("cleanup action playlist", |d| {
-        !d.app.catalog.writing()
-            && !d.app.catalog.browse.playlists.iter().any(|p| p.id.as_raw() == playlist)
+        !d.app.library.writing()
+            && !d.app.library.browse.playlists.iter().any(|p| p.id.as_raw() == playlist)
     })?;
     d.click("Browse")?;
     d.until("clear category action filters", |d| {
-        !d.app.catalog.browse.searching && !d.app.catalog.categories_loading()
+        !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
     d.click("All artists")?;
     d.until("restore action library", |d| {
-        !d.app.catalog.browse.searching
-            && !d.app.catalog.categories_loading()
-            && d.app.catalog.count() == 72
-            && d.app.catalog.row(4).is_some()
+        !d.app.library.browse.searching
+            && !d.app.library.categories_loading()
+            && d.app.library.count() == 72
+            && d.app.library.row(4).is_some()
     })?;
     println!(
         "ok: multi-selection, batch drops/removal, inline creation/rename/cancel, category typing/playback/drag"

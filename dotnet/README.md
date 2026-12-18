@@ -7,20 +7,24 @@ in this checkout. `tests/` exercises the installed native SDK in an isolated pro
 The managed API covers the same subsystems as the Rust bindings:
 
 - Contexts, service selection, request cancellation, diagnostics, and dispatcher observers.
-- Local and remote catalog identities, retained search results, metadata pages, tracks and ratings, categories, artwork, and playlists.
-- Catalog playback, queue snapshots and edits, independent URI players, output configuration, and equalizer and replay gain settings.
+- Local and remote library identities, retained search results, metadata pages, tracks and ratings, categories, artwork, and playlists.
+- Library playback, queue snapshots and edits, independent URI players, output configuration, and equalizer and replay gain settings.
 - Local indexing, settings, plugins, server settings, paths, locales, visualizers, and spectrum.
 - Lyrics and Last.fm requests, and typed synchronous event sources.
 
+`GetPlaylistsAsync()` now returns `Task<IReadOnlyList<LibraryEntry>>`.
+Use `LibraryEntry` wherever you name the playlist entry type and rebuild callers.
+The native ABI and playlist fields are unchanged.
+
 The .NET API uses tasks with cancellation tokens, disposable handles, and managed
 snapshots. Calls that accept a library use the current selection by default.
-Pass `library:` with an owned `Library` to target a specific catalog or remote
+Pass `library:` with an owned `Library` to target a specific library or remote
 connection generation. Remote generations become unusable after disconnect.
 Borrowed native handles and `NativeRuntime.GetExport` support additional C
 interop using the matching SDK headers.
 
 Use `TrackFields.Title` and other named fields when projecting metadata.
-`TrackField.Custom(name)` opts in to a catalog-specific tag. An omitted or
+`TrackField.Custom(name)` opts in to a library-specific tag. An omitted or
 empty projection defaults to the title. `TryGetValues` returns false when the
 field was outside the projection and returns an empty list when a projected
 field has no values for the row. `TryGetFirstValue` also preserves explicitly
@@ -31,7 +35,7 @@ category values matching a name filter, together with the total count. Use
 `GetRelatedCategoriesAsync` with a `LibraryFilter` to narrow values by track text
 and category selections. An optional anchor key returns the selected value's index;
 keys are opaque, scoped to their category field, and can be zero. Each page observes
-the catalog when it runs, so edits can shift later offsets.
+the library when it runs, so edits can shift later offsets.
 Track metadata pages likewise expose the originating result's `TotalCount`.
 
 Use `Seek(TimeSpan)` for a playback position and `SetVolume(double)` for a
@@ -98,7 +102,7 @@ lock that a callback needs.
 
 ## Build the sample and run the tests
 
-The WinUI sample opens the normal local catalog. Set `APPDATA` before launch
+The WinUI sample opens the normal local library. Set `APPDATA` before launch
 to use a separate profile.
 
 ```powershell

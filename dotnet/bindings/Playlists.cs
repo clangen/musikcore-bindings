@@ -7,8 +7,8 @@ namespace Musikcore;
 
 public sealed unsafe partial class Context
 {
-    /// <summary>Lists the saved playlists in the selected catalog.</summary>
-    public Task<IReadOnlyList<CatalogEntry>> GetPlaylistsAsync(Library? library = null, CancellationToken cancellationToken = default)
+    /// <summary>Lists the saved playlists in the selected library.</summary>
+    public Task<IReadOnlyList<LibraryEntry>> GetPlaylistsAsync(Library? library = null, CancellationToken cancellationToken = default)
     {
         var context = DangerousGetHandle();
         using var borrowed = new LibraryBorrow(library);
@@ -46,8 +46,8 @@ public sealed unsafe partial class Context
             {
                 var address = (nint)ids;
                 return SubmitPlaylistWrite(cancellationToken, library,
-                    (nint context, nint catalog, nint callback, nint data, out ulong id) =>
-                        mc_library_save_playlist_async(context, catalog, playlistId, title.Data, address, count, callback, data, out id));
+                    (nint context, nint libraryHandle, nint callback, nint data, out ulong id) =>
+                        mc_library_save_playlist_async(context, libraryHandle, playlistId, title.Data, address, count, callback, data, out id));
             }
         }
         finally
@@ -65,8 +65,8 @@ public sealed unsafe partial class Context
         try
         {
             return SubmitPlaylistWrite(cancellationToken, library,
-                (nint context, nint catalog, nint callback, nint data, out ulong id) =>
-                    mc_library_rename_playlist_async(context, catalog, playlistId, title.Data, callback, data, out id));
+                (nint context, nint libraryHandle, nint callback, nint data, out ulong id) =>
+                    mc_library_rename_playlist_async(context, libraryHandle, playlistId, title.Data, callback, data, out id));
         }
         finally
         {
@@ -76,8 +76,8 @@ public sealed unsafe partial class Context
 
     /// <summary>Deletes a playlist. Refresh before retrying an OutcomeUnknown error.</summary>
     public Task<long> DeletePlaylistAsync(long playlistId, Library? library = null, CancellationToken cancellationToken = default) =>
-        SubmitPlaylistWrite(cancellationToken, library, (nint context, nint catalog, nint callback, nint data, out ulong id) =>
-            mc_library_delete_playlist_async(context, catalog, playlistId, callback, data, out id));
+        SubmitPlaylistWrite(cancellationToken, library, (nint context, nint libraryHandle, nint callback, nint data, out ulong id) =>
+            mc_library_delete_playlist_async(context, libraryHandle, playlistId, callback, data, out id));
 
     /// <summary>Appends tracks in order. Refresh before retrying an OutcomeUnknown error.</summary>
     public Task<long> AppendPlaylistAsync(long playlistId, ReadOnlySpan<long> trackIds,
@@ -88,8 +88,8 @@ public sealed unsafe partial class Context
         {
             var address = (nint)ids;
             return SubmitPlaylistWrite(cancellationToken, library,
-                (nint context, nint catalog, nint callback, nint data, out ulong id) =>
-                    mc_library_append_playlist_async(context, catalog, playlistId, address, count, callback, data, out id));
+                (nint context, nint libraryHandle, nint callback, nint data, out ulong id) =>
+                    mc_library_append_playlist_async(context, libraryHandle, playlistId, address, count, callback, data, out id));
         }
     }
 
@@ -100,8 +100,8 @@ public sealed unsafe partial class Context
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(playlistId);
         ArgumentNullException.ThrowIfNull(tracks);
         return SubmitPlaylistWrite(cancellationToken, library,
-            (nint context, nint catalog, nint callback, nint data, out ulong id) =>
-                mc_library_save_playlist_from_tracks_async(context, catalog, playlistId, default, tracks, callback, data, out id));
+            (nint context, nint libraryHandle, nint callback, nint data, out ulong id) =>
+                mc_library_save_playlist_from_tracks_async(context, libraryHandle, playlistId, default, tracks, callback, data, out id));
     }
 
     /// <summary>Appends an ordered snapshot from the same library.</summary>
@@ -111,8 +111,8 @@ public sealed unsafe partial class Context
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(playlistId);
         ArgumentNullException.ThrowIfNull(tracks);
         return SubmitPlaylistWrite(cancellationToken, library,
-            (nint context, nint catalog, nint callback, nint data, out ulong id) =>
-                mc_library_append_tracks_to_playlist_async(context, catalog, playlistId, tracks, callback, data, out id));
+            (nint context, nint libraryHandle, nint callback, nint data, out ulong id) =>
+                mc_library_append_tracks_to_playlist_async(context, libraryHandle, playlistId, tracks, callback, data, out id));
     }
 
     private delegate Status PlaylistWrite(nint context, nint library, nint callback, nint data, out ulong id);
@@ -129,9 +129,9 @@ public sealed unsafe partial class Context
         try
         {
             using var selected = library is null ? OpenSelectedLibrary() : null;
-            using var catalog = new LibraryBorrow(library ?? selected);
+            using var borrowed = new LibraryBorrow(library ?? selected);
             return Submit<long>(token, (nint complete, nint data, out ulong id) =>
-                submit(context, catalog.Handle, complete, data, out id),
+                submit(context, borrowed.Handle, complete, data, out id),
                 (ref nint payload) => *(long*)payload, callbackAddress: (nint)callback);
         }
         catch (MusikcoreException error)

@@ -12,7 +12,7 @@ public enum SearchMode : uint
     RegularExpression
 }
 
-/// <summary>The order of tracks in a catalog search or category result.</summary>
+/// <summary>The order of tracks in a library search or category result.</summary>
 public enum TrackSort : uint
 {
     Album,
@@ -33,8 +33,8 @@ public enum TrackSort : uint
 }
 
 /// <summary>
-/// An owned catalog result whose membership and order are retained, including duplicates.
-/// IDs are scoped to the originating catalog. Reading a page resolves current metadata.
+/// An owned library result whose membership and order are retained, including duplicates.
+/// IDs are scoped to the originating library. Reading a page resolves current metadata.
 /// </summary>
 public sealed class TrackList : SafeHandleZeroOrMinusOneIsInvalid
 {
@@ -90,7 +90,7 @@ public sealed class TrackList : SafeHandleZeroOrMinusOneIsInvalid
         return TimeSpan.FromSeconds(mc_track_list_get_album_duration(this, (nuint)row));
     }
 
-    /// <summary>Opens an owned track identity with its original catalog.</summary>
+    /// <summary>Opens an owned track identity with its original library.</summary>
     public TrackReference OpenTrack(int row)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(row);
@@ -115,7 +115,7 @@ public sealed class TrackList : SafeHandleZeroOrMinusOneIsInvalid
 
 public sealed unsafe partial class Context
 {
-    /// <summary>Opens a retained search on the selected catalog. Dispatch on the owner thread to complete it.</summary>
+    /// <summary>Opens a retained search on the selected library. Dispatch on the owner thread to complete it.</summary>
     public Task<TrackList> SearchTracksAsync(string text = "", TrackSort sort = TrackSort.Album,
         SearchMode mode = SearchMode.Substring, Library? library = null, CancellationToken cancellationToken = default, LibraryFilter? filter = null)
     {
@@ -161,7 +161,7 @@ public sealed unsafe partial class Context
             TrackList.DangerousAdopt, mc_track_list_destroy);
     }
 
-    /// <summary>Opens the tracks retained below a directory in the selected catalog.</summary>
+    /// <summary>Opens the tracks retained below a directory in the selected library.</summary>
     public Task<TrackList> OpenDirectoryAsync(string directory, Library? library = null, CancellationToken cancellationToken = default)
     {
         var context = DangerousGetHandle();
@@ -180,18 +180,18 @@ public sealed unsafe partial class Context
         }
     }
 
-    /// <summary>Copies catalog-scoped IDs into a retained result in the order provided.</summary>
+    /// <summary>Copies library-scoped IDs into a retained result in the order provided.</summary>
     public TrackList CreateTrackList(ReadOnlySpan<long> trackIds, Library? library = null)
     {
         _ = DangerousGetHandle();
         using var selected = library is null ? OpenSelectedLibrary() : null;
-        using var catalog = new LibraryBorrow(library ?? selected);
+        using var borrowed = new LibraryBorrow(library ?? selected);
         nint result = 0;
         try
         {
             fixed (long* ids = trackIds)
             {
-                ThrowIfFailed(mc_library_make_track_list(catalog.Handle, ids, (nuint)trackIds.Length, ref result));
+                ThrowIfFailed(mc_library_make_track_list(borrowed.Handle, ids, (nuint)trackIds.Length, ref result));
             }
 
             return TrackList.DangerousAdopt(ref result);

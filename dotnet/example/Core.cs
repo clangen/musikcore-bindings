@@ -28,12 +28,12 @@ internal sealed class Core : IDisposable
     private readonly List<Subscription> subscriptions = [];
     private int scheduled;
     private bool disposed;
-    private string remoteCatalogKey = "";
+    private string remoteLibraryKey = "";
     private bool controlPlaybackOnServer;
     internal bool IsRemote { get; private set; }
     internal string RemoteHost { get; private set; } = "";
     internal bool CanUseRemote => remote?.State == RemoteState.Connected;
-    internal string CatalogKey { get; private set; } = "local";
+    internal string LibraryKey { get; private set; } = "local";
     internal event Action<PlaybackEvent>? PlaybackUpdated;
     internal event Action? QueueUpdated;
     internal event Action<IndexerEvent, int>? IndexerUpdated;
@@ -106,14 +106,14 @@ internal sealed class Core : IDisposable
         }
         musikcore.SelectLocalLibrary();
         IsRemote = false;
-        CatalogKey = "local";
+        LibraryKey = "local";
     }
 
     internal void UseRemote()
     {
         SelectRemote(remote ?? throw new MusikcoreException(Status.NotFound, "Connect to a server first."),
             controlPlaybackOnServer);
-        CatalogKey = remoteCatalogKey;
+        LibraryKey = remoteLibraryKey;
     }
 
     private void SelectRemote(RemoteSession session, bool serverPlayback)
@@ -159,8 +159,8 @@ internal sealed class Core : IDisposable
             remote?.Dispose();
             remote = candidate;
             RemoteHost = settings.Host;
-            remoteCatalogKey = $"remote:{host.ToLowerInvariant()}:{websocketPort}:{audioPort}:{tls}:{allowUntrustedCertificate}";
-            CatalogKey = remoteCatalogKey;
+            remoteLibraryKey = $"remote:{host.ToLowerInvariant()}:{websocketPort}:{audioPort}:{tls}:{allowUntrustedCertificate}";
+            LibraryKey = remoteLibraryKey;
         }
         finally
         {

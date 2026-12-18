@@ -82,12 +82,12 @@ public sealed partial class MainWindow
         ResetCategoryPages();
         if (!core.IsRemote && !string.IsNullOrWhiteSpace(SearchBox.Text))
         {
-            // The retained search can use the local catalog before the sidebar finishes loading.
-            await Task.WhenAll(RefreshTracks(), RefreshCatalog(refreshTracks: false));
+            // The retained search can use the local library before the sidebar finishes loading.
+            await Task.WhenAll(RefreshTracks(), RefreshLibrary(refreshTracks: false));
         }
         else
         {
-            await RefreshCatalog();
+            await RefreshLibrary();
         }
     }
 

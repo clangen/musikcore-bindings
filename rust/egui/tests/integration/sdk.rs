@@ -1,7 +1,7 @@
 /* one process exercises the SDK adapter against real tagged audio. the launcher
 sets an isolated profile before runtime creation; the user's library is untouched. */
 use crate::{
-    catalog::Catalog,
+    library::Library,
     model::{Choice, Page},
     musikcore::{Result, Wake},
     settings::Output,
@@ -14,10 +14,10 @@ use std::{
 
 /* bounded dispatch waits prove async completion without relying on fixed sleeps. */
 fn until(
-    c: &mut Catalog,
+    c: &mut Library,
     ui: &egui::Context,
     label: &str,
-    predicate: impl Fn(&Catalog) -> bool,
+    predicate: impl Fn(&Library) -> bool,
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(25);
     while Instant::now() < deadline {
@@ -46,11 +46,11 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     }
     let ui = egui::Context::default();
     let runtime =
-        crate::musikcore::Runtime::catalog(plugins, Wake::Thread(std::thread::current()))?;
+        crate::musikcore::Runtime::library(plugins, Wake::Thread(std::thread::current()))?;
     let playback = std::rc::Rc::new(std::cell::RefCell::new(
         runtime.core().playback().map_err(|e| e.to_string())?,
     ));
-    let mut c = Catalog::new(runtime, &playback)?;
+    let mut c = Library::new(runtime, &playback)?;
     until(&mut c, &ui, "initial query", |c| !c.browse.searching)?;
     c.index_path(fixture.to_str().ok_or("Invalid fixture path")?, true)?;
     until(&mut c, &ui, "index fixture", |c| {
@@ -105,7 +105,7 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     c.browse.categories = Default::default();
     c.refresh()?;
     until(&mut c, &ui, "restore library", |c| !c.browse.searching && c.count() == 72)?;
-    crate::catalog::adapter_checks::run(&mut c, &ui)?;
+    crate::library::adapter_checks::run(&mut c, &ui)?;
     let ids = c.ids()[..3].to_vec();
     c.create_playlist("Integration playlist", &[ids[0], ids[1], ids[0], ids[2]], "Created.")?;
     until(&mut c, &ui, "create playlist", |c| {
@@ -165,7 +165,7 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     until(&mut c, &ui, "play exact queue row", |c| {
         c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Playing
     })?;
-    crate::catalog::adapter_checks::source_scopes(&mut c, &ui)?;
+    crate::library::adapter_checks::source_scopes(&mut c, &ui)?;
     playback.borrow_mut().control(::musikcore::PlaybackCommand::Stop).map_err(|e| e.to_string())?;
     c.delete(playlist)?;
     until(&mut c, &ui, "delete playlist", |c| {

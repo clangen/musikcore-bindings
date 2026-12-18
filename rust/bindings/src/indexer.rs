@@ -29,7 +29,7 @@ impl Scan {
     }
 }
 
-/// Current local indexer state, independent of the selected catalog.
+/// Current local indexer state, independent of the selected library.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IndexerState {
     /// No scan is running.

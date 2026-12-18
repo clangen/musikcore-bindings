@@ -185,8 +185,8 @@ public sealed unsafe partial class Playback : IDisposable
     }
 
     /// <summary>
-    /// Replaces the queue with tracks from the currently selected catalog, then plays from the given index.
-    /// Native playback retains the queue and the catalog after the call returns.
+    /// Replaces the queue with tracks from the currently selected library, then plays from the given index.
+    /// Native playback retains the queue and the library after the call returns.
     /// </summary>
     public void PlayTracks(ReadOnlySpan<long> trackIds, int startIndex = 0)
     {

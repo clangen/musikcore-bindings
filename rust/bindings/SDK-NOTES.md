@@ -35,7 +35,7 @@
   category API for local and remote libraries; each page includes the total.
   Remote compatibility queries can require additional requests and may read
   the full category result before returning a page.
-- **Playback from an explicit remote catalog.** The demo passes its remote
+- **Playback from an explicit remote library.** The demo passes its remote
   library to `mc_context_set_library`. The managed playback service follows
   the selected library and rejects handles from retired connection generations.
   The selected library reports disconnect through the managed context.

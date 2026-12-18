@@ -62,7 +62,7 @@ public sealed class RemoteSession : IDisposable
     public Task<RemoteState> ConnectAsync(CancellationToken cancellationToken = default) =>
         Context.ConnectRemote(this, cancellationToken);
 
-    /// <summary>Disconnects the session and invalidates its previously opened catalogs.</summary>
+    /// <summary>Disconnects the session and invalidates its previously opened libraries.</summary>
     public void Disconnect() => ThrowIfFailed(mc_remote_session_disconnect(GetHandle()));
 
     /// <summary>Registers an independent listener on the context dispatcher. Dispose the returned subscription to disconnect.</summary>
@@ -83,7 +83,7 @@ public sealed class RemoteSession : IDisposable
             mc_remote_session_register_listener(context, session, callback, 0, ref subscription.Handle));
     }
 
-    /// <summary>Opens a catalog for the current connection generation.</summary>
+    /// <summary>Opens a library for the current connection generation.</summary>
     public Library OpenLibrary()
     {
         var session = GetHandle();
@@ -158,10 +158,10 @@ public sealed unsafe partial class Context
         }
     }
 
-    /// <summary>Switches to the runtime's local catalog.</summary>
+    /// <summary>Switches to the runtime's local library.</summary>
     public void SelectLocalLibrary() => SelectLibrary(LibraryKind.Local);
 
-    /// <summary>Switches to the current catalog generation of a connected session created by this context.</summary>
+    /// <summary>Switches to the current library generation of a connected session created by this context.</summary>
     public void SelectRemoteLibrary(RemoteSession session)
     {
         _ = DangerousGetHandle();

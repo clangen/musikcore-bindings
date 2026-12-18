@@ -2,7 +2,7 @@ use crate::subscriptions::Registration;
 use crate::{Context, Result, error::check, ffi};
 use std::{cell::RefCell, ffi::c_void, ptr};
 
-/// A saved playlist change. Its ID belongs to the managed local catalog.
+/// A saved playlist change. Its ID belongs to the managed local library.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlaylistEvent {
     /// The playlist's ordered track contents changed.
@@ -21,16 +21,16 @@ pub enum PlaylistEvent {
 /// service snapshot; library and equalizer notifications may be coalesced.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextEvent {
-    /// Selected catalog or connection state changed; reread library_status.
+    /// Selected library or connection state changed; reread library_status.
     LibraryChanged {
-        /// True when catalog identity changed, rather than only connectivity.
+        /// True when library identity changed, rather than only connectivity.
         selection_changed: bool,
     },
     /// A managed local playlist changed.
     PlaylistChanged {
         /// The kind of playlist change.
         event: PlaylistEvent,
-        /// ID in the managed local catalog.
+        /// ID in the managed local library.
         id: i64,
     },
     /// Equalizer settings changed; reread its state.

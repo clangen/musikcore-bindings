@@ -88,7 +88,7 @@ public sealed partial class MainWindow
                         runtime.RemoveIndexPath(path);
                         UpdatePaths();
                         runtime.Scan();
-                        status.Text = "Folder removed. Updating the local catalog…";
+                        status.Text = "Folder removed. Updating the local library…";
                     }
                     catch (Exception error)
                     {

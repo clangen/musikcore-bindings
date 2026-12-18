@@ -36,8 +36,8 @@ public sealed partial class MainWindow : Window
     private Choice? playlist;
     private Page page;
     private bool applying, updatingPlayer;
-    private int catalogRevision, requestRevision, artworkRevision;
-    private bool indexCatalogDirty, indexRefreshInFlight, sawIndexProgress, scanFinished;
+    private int libraryRevision, requestRevision, artworkRevision;
+    private bool indexLibraryDirty, indexRefreshInFlight, sawIndexProgress, scanFinished;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer indexRefreshTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer visualizerStatusTimer;
     private string artworkAlbum = "", artworkArtist = "";
@@ -59,7 +59,7 @@ public sealed partial class MainWindow : Window
         playlistNoticeTimer.Tick += (_, _) => DismissFeedback();
         indexRefreshTimer = DispatcherQueue.CreateTimer();
         indexRefreshTimer.Interval = TimeSpan.FromSeconds(3);
-        indexRefreshTimer.Tick += (_, _) => RefreshIndexedCatalog();
+        indexRefreshTimer.Tick += (_, _) => RefreshIndexedLibrary();
         visualizerStatusTimer = DispatcherQueue.CreateTimer();
         visualizerStatusTimer.Interval = TimeSpan.FromMilliseconds(400);
         visualizerStatusTimer.Tick += (_, _) => UpdateVisualizerButton();
@@ -79,7 +79,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             requestRevision++;
-            catalogRevision++;
+            libraryRevision++;
             artworkRevision++;
             playlistNoticeTimer.Stop();
             indexRefreshTimer.Stop();
@@ -146,7 +146,7 @@ public sealed partial class MainWindow : Window
             Try(() => SetToolActive(EqualizerButton, "Equalizer", core.Equalizer().Enabled));
             await LoadTrackDragIcon();
             UpdatePlayer();
-            await RefreshCatalog();
+            await RefreshLibrary();
             if (core is { IsRemote: false } runtime && runtime.IndexPaths().Count == 0)
             {
                 await OpenIndexerDialog();
@@ -188,11 +188,11 @@ public sealed partial class MainWindow : Window
                 animation.Begin();
             }
         }
-        indexCatalogDirty = change != IndexerEvent.Started;
+        indexLibraryDirty = change != IndexerEvent.Started;
         if (scanFinished)
         {
             indexRefreshTimer.Stop();
-            DispatcherQueue.TryEnqueue(RefreshIndexedCatalog);
+            DispatcherQueue.TryEnqueue(RefreshIndexedLibrary);
         }
         else
         {
@@ -203,30 +203,30 @@ public sealed partial class MainWindow : Window
             if (change == IndexerEvent.Progress && !sawIndexProgress)
             {
                 sawIndexProgress = true;
-                DispatcherQueue.TryEnqueue(RefreshIndexedCatalog);
+                DispatcherQueue.TryEnqueue(RefreshIndexedLibrary);
             }
         }
     }
 
-    private async void RefreshIndexedCatalog()
+    private async void RefreshIndexedLibrary()
     {
-        if (!indexCatalogDirty || indexRefreshInFlight || core is not { IsRemote: false })
+        if (!indexLibraryDirty || indexRefreshInFlight || core is not { IsRemote: false })
         {
             return;
         }
 
-        indexCatalogDirty = false;
+        indexLibraryDirty = false;
         indexRefreshInFlight = true;
         try
         {
-            await Run(() => RefreshCatalog());
+            await Run(() => RefreshLibrary());
         }
         finally
         {
             indexRefreshInFlight = false;
-            if (scanFinished && indexCatalogDirty)
+            if (scanFinished && indexLibraryDirty)
             {
-                DispatcherQueue.TryEnqueue(RefreshIndexedCatalog);
+                DispatcherQueue.TryEnqueue(RefreshIndexedLibrary);
             }
         }
     }
@@ -260,10 +260,10 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private async Task RefreshCatalog(bool refreshTracks = true)
+    private async Task RefreshLibrary(bool refreshTracks = true)
     {
         var runtime = core!;
-        var revision = ++catalogRevision;
+        var revision = ++libraryRevision;
         if (refreshTracks)
         {
             requestRevision++;
@@ -274,11 +274,11 @@ public sealed partial class MainWindow : Window
         {
             await Task.WhenAll(coverTask, listTask);
         }
-        catch when (revision != catalogRevision)
+        catch when (revision != libraryRevision)
         {
             return;
         }
-        if (revision != catalogRevision)
+        if (revision != libraryRevision)
         {
             return;
         }
@@ -997,7 +997,7 @@ public sealed partial class MainWindow : Window
             var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "musikcube-winui", "artwork");
             Directory.CreateDirectory(directory);
-            var cacheKey = $"{runtime.CatalogKey}:{chosen.Cover}:{chosen.Name}:{chosen.Artist}";
+            var cacheKey = $"{runtime.LibraryKey}:{chosen.Cover}:{chosen.Name}:{chosen.Artist}";
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cacheKey)));
             var path = Path.Combine(directory, hash + ".image");
             byte[] bytes;

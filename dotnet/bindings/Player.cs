@@ -18,7 +18,7 @@ public enum PlayerState : uint
 /// <summary>URI playback state. Time values are in seconds, and volume ranges from zero to one.</summary>
 public sealed record PlayerSnapshot(PlayerState State, double Position, double Duration, double Volume);
 
-/// <summary>Plays file paths and provider URIs without requiring a catalog.</summary>
+/// <summary>Plays file paths and provider URIs without requiring a library.</summary>
 public sealed unsafe class Player : IDisposable
 {
     private readonly Context context;

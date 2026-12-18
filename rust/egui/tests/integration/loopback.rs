@@ -1,6 +1,6 @@
 /* a disposable server runs against tagged silence. this covers remote
 categories and streamed playback without accessing the user's server or credentials. */
-use crate::{catalog::Catalog, musikcore::Result, settings::Server};
+use crate::{library::Library, musikcore::Result, settings::Server};
 use eframe::egui;
 use std::{
     net::TcpListener,
@@ -8,10 +8,10 @@ use std::{
 };
 /* request dispatch and viewport paging continue until the named boundary settles. */
 fn until(
-    c: &mut Catalog,
+    c: &mut Library,
     ui: &egui::Context,
     label: &str,
-    predicate: impl Fn(&Catalog) -> bool,
+    predicate: impl Fn(&Library) -> bool,
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
@@ -37,7 +37,7 @@ fn until(
 /* keep both ephemeral reservations alive until their distinct port numbers are
 known, then hand the ports to the actual server plugin. */
 pub fn run(
-    c: &mut Catalog,
+    c: &mut Library,
     ui: &egui::Context,
     playback: &std::cell::RefCell<::musikcore::Playback>,
 ) -> Result<()> {
@@ -76,7 +76,7 @@ pub fn run(
             audio_port,
             ..Default::default()
         })?;
-        until(c, ui, "fixture remote catalog", |c| {
+        until(c, ui, "fixture remote library", |c| {
             c.using_remote && !c.browse.searching && c.count() == 72 && !c.categories_loading()
         })?;
         until(c, ui, "remote sources", |c| !c.browse.sources_loading)?;

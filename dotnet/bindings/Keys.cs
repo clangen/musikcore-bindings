@@ -1,16 +1,16 @@
 namespace Musikcore;
 
-/// <summary>A catalog metadata key. Use TrackFields for built-in keys.</summary>
+/// <summary>A library metadata key. Use TrackFields for built-in keys.</summary>
 public readonly record struct TrackField
 {
     private readonly string? name;
 
     internal TrackField(string name) => this.name = name;
 
-    /// <summary>The exact key passed to the native catalog.</summary>
+    /// <summary>The exact key passed to the native library.</summary>
     public string Name => name ?? throw new InvalidOperationException("Choose a built-in or custom metadata field.");
 
-    /// <summary>Creates a field for a custom catalog tag.</summary>
+    /// <summary>Creates a field for a custom library tag.</summary>
     public static TrackField Custom(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -26,7 +26,7 @@ public readonly record struct TrackField
     public override string ToString() => name ?? "";
 }
 
-/// <summary>Built-in catalog metadata keys.</summary>
+/// <summary>Built-in library metadata keys.</summary>
 public static class TrackFields
 {
     public static TrackField Id { get; } = new("id");

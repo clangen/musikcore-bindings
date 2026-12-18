@@ -154,7 +154,7 @@ impl RemoteSession {
     pub fn disconnect(&mut self) -> Result<()> {
         check("disconnect remote", unsafe { ffi::mc_remote_session_disconnect(self.handle.raw) })
     }
-    /// Open the connected catalog. It supports the same operations as local catalogs.
+    /// Open the connected library. It supports the same operations as local libraries.
     pub fn library(&self) -> Result<Library> {
         let mut raw = ptr::null_mut();
         check("open remote library", unsafe {

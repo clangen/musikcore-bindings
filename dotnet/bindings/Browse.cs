@@ -4,14 +4,14 @@ using static Musikcore.Interop;
 
 namespace Musikcore;
 
-/// <summary>A named item whose ID is scoped to its catalog and collection.</summary>
+/// <summary>A named item whose ID is scoped to its library and collection.</summary>
 /// <summary>Indicates whether a playlist belongs to the whole library or one source.</summary>
 public enum PlaylistOwnership : uint { Global = 0, Source = 1 }
 
 /// <summary>A playlist and its library or source ownership.</summary>
-public sealed record CatalogEntry(long Id, string Name, PlaylistOwnership Ownership = PlaylistOwnership.Global, int? SourceId = null);
+public sealed record LibraryEntry(long Id, string Name, PlaylistOwnership Ownership = PlaylistOwnership.Global, int? SourceId = null);
 
-/// <summary>An album with its artist and optional catalog-scoped artwork ID.</summary>
+/// <summary>An album with its artist and optional library-scoped artwork ID.</summary>
 public sealed record Album(long Id, string Title, string Artist, long ThumbnailId);
 
 /// <summary>A field-scoped category key and its display value.</summary>
@@ -206,9 +206,9 @@ public sealed unsafe partial class Context
             }, callbackAddress: (nint)callback);
     }
 
-    private Task<IReadOnlyList<CatalogEntry>> SubmitEntries(CancellationToken token, Submission submit) =>
-        SubmitRows<NativePlaylistEntry, CatalogEntry>(token, submit,
-            entry => new CatalogEntry(entry.Id, entry.Name.Decode() ?? "", entry.Ownership,
+    private Task<IReadOnlyList<LibraryEntry>> SubmitEntries(CancellationToken token, Submission submit) =>
+        SubmitRows<NativePlaylistEntry, LibraryEntry>(token, submit,
+            entry => new LibraryEntry(entry.Id, entry.Name.Decode() ?? "", entry.Ownership,
                 entry.Ownership == PlaylistOwnership.Source ? entry.SourceId : null));
 
     private Task<IReadOnlyList<T>> SubmitRows<TNative, T>(CancellationToken token, Submission submit,

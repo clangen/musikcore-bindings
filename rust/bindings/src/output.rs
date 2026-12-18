@@ -24,7 +24,7 @@ pub enum OutputDeviceSelection<'a> {
 /// An advertised device and its display name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OutputDevice {
-    /// Identifier scoped to the originating catalog, driver, or plugin.
+    /// Device identifier scoped to the output driver.
     pub id: String,
     /// Human-readable display name.
     pub name: String,
@@ -83,7 +83,7 @@ unsafe extern "C" fn configuration(data: *mut c_void, value: *const ffi::mc_outp
 }
 
 /// Configure process-wide audio output on the runtime thread. Not Clone or Copy.
-/// URI players and the catalog player share these settings.
+/// URI players and the library playback service share these settings.
 pub struct Output<'a> {
     context: &'a Context,
 }

@@ -1,8 +1,8 @@
-/* these checks live beneath Catalog so they can hold the replacement-result
+/* these checks live beneath Library so they can hold the replacement-result
 boundary precisely. real SDK requests still supply every metadata completion. */
 use super::*;
 /* drain owner-thread delivery with a bound, including cancelled request cleanup. */
-fn until(c: &mut Catalog, ui: &egui::Context, predicate: impl Fn(&Catalog) -> bool) -> Result<()> {
+fn until(c: &mut Library, ui: &egui::Context, predicate: impl Fn(&Library) -> bool) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         c.dispatch(ui)?;
@@ -14,7 +14,7 @@ fn until(c: &mut Catalog, ui: &egui::Context, predicate: impl Fn(&Catalog) -> bo
     Err("Adapter boundary check timed out.".into())
 }
 /* hold result/cache boundaries precisely while real SDK workers complete reads. */
-pub(crate) fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
+pub(crate) fn run(c: &mut Library, ui: &egui::Context) -> Result<()> {
     until(c, ui, |c| c.requests.active.is_empty())?;
     let original = c.window.ids.clone();
     if original.len() < 2 {
@@ -77,7 +77,7 @@ pub(crate) fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
     }
     println!("ok: index updates replace stale metadata without clearing visible rows");
 
-    /* hold an already delivered SDK completion before Catalog processes it.
+    /* hold an already delivered SDK completion before Library processes it.
     a second keystroke edits the filter during its debounce interval. */
     c.filter_category(1, "h".into());
     c.refresh()?;
@@ -169,7 +169,7 @@ pub(crate) fn run(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
 
 /* an empty source playlist exposes a second source without installing a provider
 or changing music files. this database belongs to the isolated test profile. */
-pub(crate) fn source_scopes(c: &mut Catalog, ui: &egui::Context) -> Result<()> {
+pub(crate) fn source_scopes(c: &mut Library, ui: &egui::Context) -> Result<()> {
     let root = c.core().path(::musikcore::PathKind::Data).map_err(|e| e.to_string())?;
     let databases: Vec<_> = std::fs::read_dir(root)
         .map_err(|e| e.to_string())?

@@ -1,6 +1,6 @@
 use crate::{
     app::{App, CATEGORY_FIELDS, Overlay, View},
-    catalog::{RowKind, cell},
+    library::{RowKind, cell},
     mouse::{ListArea, Mouse, Target},
 };
 use crossterm::event::{KeyCode as K, KeyModifiers as M};
