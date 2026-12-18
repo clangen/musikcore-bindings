@@ -68,22 +68,20 @@ static void Run(string runtime, string profile)
         RequireStatus(Status.Unsupported, () => musikcore.OpenPlayback());
         var first = Path.Combine(profile, "música-a");
         var second = Path.Combine(profile, "música-b");
-        using (var a = new Context(new ContextOptions { Services = Services.None }))
+        using (var left = Library.OpenLocal(first, LibraryAccess.ReadWrite))
+        using (var view = Library.OpenLocal(first, LibraryAccess.ReadWrite))
+        using (var right = Library.OpenLocal(second, LibraryAccess.ReadWrite))
         {
-            a.OpenLocalLibraryWritable(first).Dispose();
-            using var left = a.OpenLocalLibraryWritable(first);
-            a.SetLibrary(left);
-            using (var b = new Context(new ContextOptions { Services = Services.None }))
+            using (var a = new Context(new ContextOptions { Services = Services.None }, () => wake.Set()))
             {
-                RequireStatus(Status.Busy, () => b.OpenLocalLibraryWritable(first).Dispose());
-                RequireStatus(Status.InvalidArgument, () => b.SetLibrary(left));
-                using var right = b.OpenLocalLibraryWritable(second);
-                b.SetLibrary(right);
-                Require(b.GetLibraryStatus().Kind == LibraryKind.Local, "The second context must stay local.");
+                a.SetLibrary(right);
+                _ = Pump(a, a.CreatePlaylistAsync("Shared", library: left), wake);
+                Require(Pump(a, a.GetPlaylistsAsync(), wake).Count == 0, "An explicit write changed the selected library.");
             }
-            Require(a.GetLibraryStatus().Kind == LibraryKind.Local, "Closing a sibling must preserve selection.");
-            Require(File.Exists(Path.Combine(first, "musik.db")) && File.Exists(Path.Combine(second, "musik.db")),
-                "Each writer needs its own database.");
+            musikcore.SetLibrary(left);
+            Require(Pump(musikcore, musikcore.GetPlaylistsAsync(view), wake).Single().Name == "Shared",
+                "Another view must see edits after the writing context closes.");
+            musikcore.SetLibrary(null);
         }
 
         // A rejected cross-thread dispose leaves the context usable on its owner.
@@ -253,13 +251,13 @@ static void Run(string runtime, string profile)
 
         retained = Pump(musikcore, musikcore.SearchTracksAsync(sort: TrackSort.Title), wake);
         Require(retained.Count == 1 && retained.GetId(0) == page.Rows[0].Id,
-            "A retained search must use the selected catalog.");
+            "A retained search must use the selected library.");
         CheckObserverFailures(musikcore);
         using (var track = retained.OpenTrack(0))
         using (var origin = track.OpenLibrary())
         {
             Require(Pump(musikcore, musikcore.ReadTrackAsync(track, [TrackFields.Filename]), wake).Rows[0].Id == track.Id,
-                "Track references must resolve their originating catalog.");
+                "Track references must resolve their originating library.");
             using var originSearch = Pump(musikcore, musikcore.SearchTracksAsync(library: origin), wake);
             Require(originSearch.GetId(0) == track.Id, "An explicit library must be usable without changing selection.");
         }
@@ -636,7 +634,7 @@ static void CheckRemote(Context musikcore, AutoResetEvent wake, long localTrack)
             "The authenticated remote connection must complete on dispatch.");
         musikcore.Dispatch();
         Require(connected, "The observer must receive the connection state on dispatch.");
-        using var remoteCatalog = remote.OpenLibrary();
+        using var remoteLibrary = remote.OpenLibrary();
         var selectionChanged = false;
         using var libraryListener = musikcore.RegisterLibraryListener(changed => selectionChanged |= changed);
         musikcore.SelectRemoteLibrary(remote);
@@ -649,7 +647,7 @@ static void CheckRemote(Context musikcore, AutoResetEvent wake, long localTrack)
         musikcore.SelectLocalLibrary();
         remote.Disconnect();
         Require(remote.State == RemoteState.Disconnected, "Disconnect should update the session state.");
-        RequireStatus(Status.Io, () => Pump(musikcore, musikcore.SearchTracksAsync(library: remoteCatalog), wake));
+        RequireStatus(Status.Io, () => Pump(musikcore, musikcore.SearchTracksAsync(library: remoteLibrary), wake));
         using var local = Pump(musikcore, musikcore.SearchTracksAsync(), wake);
         Require(local.GetIds().SequenceEqual([localTrack]), "Switching back must restore local selection.");
     }

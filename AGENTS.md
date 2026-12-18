@@ -14,4 +14,5 @@
 
 - Keep maintained binding and glue code easy for humans to read, even when generated or repetitive. Use normal target-language formatting, blank lines between distinct steps, and concise comments at ownership or callback handoffs. Avoid packed statements and dense one-line declarations. Keep machine-generated raw declarations separate from the maintained wrapper.
 - When a language has a standard formatter, check in an explicit formatter configuration and run it for maintained source. Include a formatting check in that language's validation workflow so contributors and automation use the same style.
+- Always call the music library a “library”. Never call it a “catalog” in identifiers, filenames, comments, diagnostics, UI text, tests, examples or documentation. This includes local and remote libraries, their databases and their views.
 - Refer to the reusable library as `musikcore` in examples and call sites. Avoid generic aliases such as `engine` that hide which library a caller is using.

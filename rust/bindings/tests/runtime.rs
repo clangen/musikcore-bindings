@@ -589,7 +589,7 @@ fn exercise(profile: &Path) {
     drop(events);
     drop(context.events().unwrap());
 
-    /* URI playback does not need a track result or catalog metadata. */
+    /* URI playback does not need a track result or library metadata. */
     let mut player = Player::new(&context).unwrap();
     assert_eq!(musikcore::Volume::new(f64::NAN).unwrap_err().kind, ErrorKind::InvalidArgument);
     assert_eq!(musikcore::Volume::new(1.01).unwrap_err().kind, ErrorKind::InvalidArgument);
@@ -712,18 +712,18 @@ fn exercise(profile: &Path) {
     drop(retired_events);
 }
 
-/* use the managed catalog, which supports source discovery, in the child's
+/* use the managed library, which supports source discovery, in the child's
 isolated profile. an empty source-owned playlist represents an available source
 with no tracks, without installing a synthetic provider in the user's SDK. */
 fn source_scopes(context: &Context, library: &Library) {
     let directory = context.path(PathKind::Data).unwrap();
-    let catalogs: Vec<_> = std::fs::read_dir(&directory)
+    let libraries: Vec<_> = std::fs::read_dir(&directory)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.join("musik.db").is_file())
         .collect();
-    assert_eq!(catalogs.len(), 1);
-    let directory = &catalogs[0];
+    assert_eq!(libraries.len(), 1);
+    let directory = &libraries[0];
     let database = directory.join("musik.db");
     let sql = |statement: &str| {
         let output = Command::new("sqlite3")
@@ -769,7 +769,7 @@ fn source_scopes(context: &Context, library: &Library) {
             .any(|source| source.id == files.id)
     );
 
-    let foreign = Library::local_read_only(directory).unwrap();
+    let foreign = Library::open_local(directory, LibraryAccess::ReadOnly).unwrap();
     assert_eq!(foreign.set_scope(&selected).unwrap_err().kind, ErrorKind::InvalidArgument);
     assert_eq!(foreign.scope().unwrap(), LibraryScope::default());
     assert_eq!(

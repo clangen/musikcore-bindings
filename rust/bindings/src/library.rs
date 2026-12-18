@@ -52,11 +52,20 @@ macro_rules! handle {
     };
 }
 pub(crate) use handle;
+/// Choose whether a local library may create or modify its database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryAccess {
+    /// Open on first read, without creating or migrating the database.
+    ReadOnly,
+    /// Open or create a writable library and migrate older databases.
+    ReadWrite,
+}
+
 handle!(
     Library,
     mc_library,
     mc_library_destroy,
-    "A catalog identity. Accepted requests retain it after this handle is dropped.",
+    "A library view. Accepted requests retain it after this handle is dropped.",
     scope
 );
 handle!(
@@ -70,7 +79,7 @@ handle!(
     TrackRef,
     mc_track_ref,
     mc_track_ref_destroy,
-    "One track in its originating catalog. Use this rather than passing an ID between catalogs.",
+    "One track in its originating library. Use this to keep track IDs with their library.",
     scope
 );
 handle!(
@@ -192,12 +201,12 @@ pub struct TrackRange<'a> {
     pub fields: &'a [TrackField<'a>],
 }
 
-/// A host-configured catalog to select.
+/// A host-configured library to select.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LibraryKind {
-    /// The host's local catalog or local scan paths.
+    /// The host's local library or local scan paths.
     Local,
-    /// A remote server catalog.
+    /// A remote server library.
     Remote,
 }
 
@@ -334,16 +343,16 @@ pub struct CategoryPage {
     pub anchor_index: Option<usize>,
 }
 
-/// One category value; its ID belongs to the queried catalog and field.
+/// One category value; its ID belongs to the queried library and field.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Category {
-    /// Opaque key scoped to the originating catalog and field. Zero is valid.
+    /// Opaque key scoped to the originating library and field. Zero is valid.
     pub key: i64,
     /// Current value, using the declared type.
     pub value: String,
 }
 
-macro_rules! catalog_id {
+macro_rules! library_id {
     ($name:ident, $doc:literal) => {
         #[doc = $doc]
         #[derive(Clone, Debug)]
@@ -358,8 +367,8 @@ macro_rules! catalog_id {
                     NonZeroI64::new(value).filter(|value| value.get() > 0).ok_or_else(|| {
                         Error::binding(
                             ErrorKind::InvalidArgument,
-                            "catalog ID",
-                            "a catalog ID must be positive",
+                            "library ID",
+                            "a library ID must be positive",
                         )
                     })?;
                 Ok(Self {
@@ -379,7 +388,7 @@ macro_rules! catalog_id {
                 } else {
                     Err(Error::binding(
                         ErrorKind::InvalidArgument,
-                        "catalog ID",
+                        "library ID",
                         "ID belongs to another library handle or connection",
                     ))
                 }
@@ -395,8 +404,8 @@ macro_rules! catalog_id {
     };
 }
 
-catalog_id!(PlaylistId, "A saved playlist ID scoped to its originating library.");
-catalog_id!(TrackId, "A track ID scoped to its originating library.");
+library_id!(PlaylistId, "A saved playlist ID scoped to its originating library.");
+library_id!(TrackId, "A track ID scoped to its originating library.");
 
 /// A source ID scoped to the library handle that supplied it. Zero represents files.
 #[derive(Clone, Debug)]
@@ -442,7 +451,7 @@ impl PartialEq for SourceId {
 }
 impl Eq for SourceId {}
 
-/// An available catalog source, including sources that contain no tracks.
+/// An available library source, including sources that contain no tracks.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibrarySource {
     /// Identifier belonging to the queried library handle.
@@ -460,7 +469,7 @@ pub struct LibraryScope {
     pub sources: Option<Vec<SourceId>>,
 }
 
-/// A saved playlist in the queried catalog.
+/// A saved playlist in the queried library.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Playlist {
     /// Identifier scoped to the originating library.
@@ -472,16 +481,16 @@ pub struct Playlist {
     pub source: Option<SourceId>,
 }
 
-/// An album and its catalog-scoped cover ID. Zero means no cover.
+/// An album and its library-scoped cover ID. Zero means no cover.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Album {
-    /// Identifier scoped to the originating catalog, driver, or plugin.
+    /// Identifier scoped to the originating library, driver, or plugin.
     pub id: i64,
     /// Display title.
     pub title: String,
     /// Display name of the album artist.
     pub artist: String,
-    /// Catalog-scoped cover ID. Zero means no artwork.
+    /// Library-scoped cover ID. Zero means no artwork.
     pub thumbnail_id: i64,
 }
 
@@ -730,7 +739,7 @@ unsafe extern "C" fn rating_done(code: i32, error: *const ffi::mc_error, data: *
 }
 
 impl Context {
-    /// Retain the currently selected catalog. No selection returns NotFound.
+    /// Retain the currently selected library. No selection returns NotFound.
     pub fn library(&self) -> Result<Library> {
         self.ensure_running()?;
 
@@ -738,7 +747,7 @@ impl Context {
         check("get library", unsafe { ffi::mc_context_get_library(self.as_raw(), &mut raw) })?;
         unsafe { Library::adopt(raw) }
     }
-    /// Select a catalog. Clearing is supported only without managed catalogs.
+    /// Select a library. Clearing is supported only without managed libraries.
     pub fn set_library(&self, library: Option<&Library>) -> Result<()> {
         self.ensure_running()?;
 
@@ -746,7 +755,7 @@ impl Context {
             ffi::mc_context_set_library(self.as_raw(), library.map_or(ptr::null(), |l| l.raw))
         })
     }
-    /// Select a host-configured catalog, including its playback connection.
+    /// Select a host-configured library, including its playback connection.
     pub fn select_library(&self, kind: LibraryKind) -> Result<()> {
         self.ensure_running()?;
 
@@ -754,7 +763,7 @@ impl Context {
             ffi::mc_context_select_library(self.as_raw(), kind.raw())
         })
     }
-    /// Retry the host-configured remote catalog using its saved settings.
+    /// Retry the host-configured remote library using its saved settings.
     pub fn reconnect_remote(&self) -> Result<()> {
         self.ensure_running()?;
 
@@ -766,7 +775,7 @@ impl Context {
 
 impl Library {
     /// Enumerate all available sources independently of the active browsing scope.
-    /// Requires a managed library; standalone read-only catalogs return Unsupported.
+    /// Requires a managed library; standalone read-only libraries return Unsupported.
     /// Labels are copied before native callback storage expires. Delivery runs
     /// once during context dispatch or shutdown, including on cancellation.
     pub fn sources(
@@ -896,36 +905,21 @@ impl Library {
         )
     }
 
-    /// Inspect an existing local database without creating or migrating it.
-    pub fn local_read_only(directory: &std::path::Path) -> Result<Self> {
-        Self::open_local(None, directory)
-    }
-
-    /// Open or create a writable library in a Services::NONE context. Use
-    /// set_library to select it. The context keeps the writer until shutdown.
-    /// Reopening the same database returns another handle to that writer.
-    /// Opening can migrate older libraries. Newer or unrecognized schemas
-    /// and files with multiple hard links return Unsupported.
-    pub fn local_writable(context: &Context, directory: &std::path::Path) -> Result<Self> {
-        context.ensure_running()?;
-        Self::open_local(Some(context), directory)
-    }
-
-    fn open_local(context: Option<&Context>, directory: &std::path::Path) -> Result<Self> {
+    /// Open an independent view for use with any context. Read-write opens
+    /// run synchronously and share a writer when the database is already open.
+    /// Each view has its own source filters. Use Context::set_library to select it.
+    pub fn open_local(directory: &std::path::Path, access: LibraryAccess) -> Result<Self> {
         let path = directory.to_str().ok_or_else(|| {
             Error::binding(ErrorKind::InvalidUtf8, "open library", "path must be UTF-8")
         })?;
 
         let path = crate::error::c_string(path)?;
         let mut raw = ptr::null_mut();
-        let status = unsafe {
-            match context {
-                Some(owner) => {
-                    ffi::mc_library_open_local_writable(owner.as_raw(), path.as_ptr(), &mut raw)
-                }
-                None => ffi::mc_library_open_local_read_only(path.as_ptr(), &mut raw),
-            }
+        let mode = match access {
+            LibraryAccess::ReadOnly => ffi::MC_LIBRARY_READ_ONLY,
+            LibraryAccess::ReadWrite => ffi::MC_LIBRARY_READ_WRITE,
         };
+        let status = unsafe { ffi::mc_library_open_local(path.as_ptr(), mode, &mut raw) };
         check("open library", status)?;
         unsafe { Self::adopt(raw) }
     }
@@ -1020,7 +1014,7 @@ impl Library {
             )
         })
     }
-    /// Open tracks belonging to a category in this catalog.
+    /// Open tracks belonging to a category in this library.
     /// Accepted callbacks run once during context dispatch or shutdown.
     pub fn category(
         &self,
@@ -1604,11 +1598,11 @@ impl TrackRef {
         TrackId::new(self.id(), &self.scope)
     }
 
-    /// ID in this track's catalog, not a globally unique ID.
+    /// ID in this track's library, not a globally unique ID.
     pub fn id(&self) -> i64 {
         unsafe { ffi::mc_track_ref_get_id(self.raw) }
     }
-    /// Retain this track's originating catalog.
+    /// Retain this track's originating library.
     pub fn library(&self) -> Result<Library> {
         let mut raw = ptr::null_mut();
         check("get track library", unsafe { ffi::mc_track_ref_get_library(self.raw, &mut raw) })?;
@@ -1722,7 +1716,7 @@ pub struct TrackRow<'a> {
 }
 
 impl<'a> TrackRow<'a> {
-    /// ID in the page's originating catalog.
+    /// ID in the page's originating library.
     pub fn id(self) -> i64 {
         unsafe { ffi::mc_track_page_get_id(self.page.raw, self.index) }
     }

@@ -3,8 +3,8 @@ mod support;
 /* these tests use private library directories and SQLite fixtures. they
 exercise the installed C ABI without starting plugins or reading user settings. */
 use musikcore::{
-    Context, ErrorKind, Library, RemoteOptions, RemoteSession, RemoteState, Search, Services,
-    TrackField, TrackRange, track_fields,
+    Context, ErrorKind, Library, LibraryAccess, RemoteOptions, RemoteSession, RemoteState, Search,
+    Services, TrackField, TrackRange, track_fields,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -60,9 +60,9 @@ impl Fixture {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         Self(root)
     }
-    /* open an independent catalog identity without starting runtime services. */
+    /* open an independent library identity without starting runtime services. */
     fn library(&self) -> Library {
-        Library::local_read_only(&self.0).unwrap()
+        Library::open_local(&self.0, LibraryAccess::ReadOnly).unwrap()
     }
 }
 impl Drop for Fixture {
@@ -94,7 +94,7 @@ impl Drop for DropProbe {
 #[test]
 fn owned_context_defaults_selection_errors_and_idempotent_close() {
     /* a service-free context must not silently start the engine or select a
-    catalog. explicit closure is observable and dropping it again is safe. */
+    library. explicit closure is observable and dropping it again is safe. */
     let _lock = runtime();
     let mut context = Context::builder().services(Services::NONE).build().unwrap();
     assert_eq!(context.services().unwrap(), Services::NONE);
@@ -338,25 +338,33 @@ fn embedded_nul_is_rejected_before_native_submission() {
 }
 
 #[test]
-fn writable_libraries_are_bound_to_independent_contexts() {
+fn writable_views_share_edits_across_contexts() {
     let _lock = runtime();
     let fixture = Fixture::new();
     let first = fixture.0.join("música");
     let second = fixture.0.join("second");
     let a = Context::builder().services(Services::NONE).build().unwrap();
     let b = Context::builder().services(Services::NONE).build().unwrap();
-    drop(Library::local_writable(&a, &first).unwrap());
-    let left = Library::local_writable(&a, &first).unwrap();
-    a.set_library(Some(&left)).unwrap();
-    let error = Library::local_writable(&b, &first).err().unwrap();
-    assert_eq!(error.kind, ErrorKind::Busy);
-    assert_eq!(b.set_library(Some(&left)).unwrap_err().kind, ErrorKind::InvalidArgument);
-    let right = Library::local_writable(&b, &second).unwrap();
-    b.set_library(Some(&right)).unwrap();
+    let left = Library::open_local(&first, LibraryAccess::ReadWrite).unwrap();
+    let right = Library::open_local(&second, LibraryAccess::ReadWrite).unwrap();
+    let view = Library::open_local(&first, LibraryAccess::ReadWrite).unwrap();
+    a.set_library(Some(&right)).unwrap();
+    let save = left
+        .create_playlist(&a, "Shared", &[], |saved| {
+            assert!(saved.unwrap().is_some());
+        })
+        .unwrap();
+    a.wait(&save).unwrap();
     drop(a);
-    assert!(first.join("musik.db").is_file() && second.join("musik.db").is_file());
-    b.library().unwrap();
-    b.dispatch().unwrap();
+    b.set_library(Some(&left)).unwrap();
+    let shared = view
+        .playlists(&b, |rows| {
+            assert_eq!(rows.unwrap()[0].name, "Shared");
+        })
+        .unwrap();
+    let independent = right.playlists(&b, |rows| assert!(rows.unwrap().is_empty())).unwrap();
+    b.wait(&shared).unwrap();
+    b.wait(&independent).unwrap();
 }
 
 #[test]
@@ -476,7 +484,7 @@ fn async_failure_keeps_operation_and_copies_diagnostic_before_callback_returns()
     let fixture = Fixture::new();
     let empty = fixture.0.join("empty");
     std::fs::create_dir(&empty).unwrap();
-    let library = Library::local_read_only(&empty).unwrap();
+    let library = Library::open_local(&empty, LibraryAccess::ReadOnly).unwrap();
     let context = Context::builder().services(Services::NONE).build().unwrap();
     let error = Rc::new(RefCell::new(None));
     let out = error.clone();

@@ -34,10 +34,10 @@ pub use error::{Error, ErrorKind, Result};
 pub use events::{ContextEvent, ContextEvents, PlaylistEvent};
 pub use indexer::{Indexer, IndexerEvent, IndexerState, Scan};
 pub use library::{
-    Album, Category, CategoryNameQuery, CategoryPage, CategorySelection, Library, LibraryFilter,
-    LibraryKind, LibraryScope, LibrarySource, MAX_FILTER_SELECTIONS, Playlist, PlaylistId,
-    RelatedCategoriesQuery, Search, SearchMode, Sort, SourceId, TrackId, TrackList, TrackPage,
-    TrackRange, TrackRef, TrackRow,
+    Album, Category, CategoryNameQuery, CategoryPage, CategorySelection, Library, LibraryAccess,
+    LibraryFilter, LibraryKind, LibraryScope, LibrarySource, MAX_FILTER_SELECTIONS, Playlist,
+    PlaylistId, RelatedCategoriesQuery, Search, SearchMode, Sort, SourceId, TrackId, TrackList,
+    TrackPage, TrackRange, TrackRef, TrackRow,
 };
 pub use logging::{LogEntry, LogLevel};
 pub use online::LastfmLink;
