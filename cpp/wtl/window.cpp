@@ -327,6 +327,9 @@ public:
         transport.nowPlaying.Create(m_hWnd, CWindow::rcDefault, L"Nothing playing",
             WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY, 0, 2404);
         transport.credits.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 2403);
+        for (HWND child : { coverView.m_hWnd, transport.nowPlaying.m_hWnd, transport.credits.m_hWnd }) {
+            SetWindowSubclass(child, BufferedStaticInput, 2, 0);
+        }
         for (HWND child : { transport.nowPlaying.m_hWnd, transport.credits.m_hWnd, transport.elapsed.m_hWnd,
                  transport.durationLabel.m_hWnd })
         {
@@ -390,7 +393,7 @@ public:
             playbackListener = playback->RegisterListener(
                 [this](const mc_playback_event& notification) {
                     this->UpdatePlayback();
-                    if (notification.type == MC_PLAYBACK_CHANGED_TRACK) {
+                    if (notification.type == MC_PLAYBACK_CHANGED_TRACK || notification.type == MC_PLAYBACK_CHANGED_TARGET) {
                         this->ReadCover();
                     }
                 });
@@ -410,7 +413,7 @@ public:
                     this->status.SetWindowText(text.c_str());
                     if (notification.type == MC_INDEXER_FINISHED || notification.type == MC_INDEXER_CANCELLED) {
                         this->RefreshCategories();
-                        if (this->selectedPlaylist && !this->remote) {
+                        if (this->selectedPlaylist && !this->browsingRemote) {
                             this->OpenSelectedPlaylist();
                         }
                         else {
@@ -527,7 +530,7 @@ public:
         // Match the gutter's parity so the toolbar has equal space above and below.
         buttonWidth += (TabPaneEdge() - buttonWidth) & 1;
         int buttonTop = (TabPaneEdge() - buttonWidth) / 2;
-        const bool foldersEnabled = !this->remote && !this->connecting;
+        const bool foldersEnabled = !this->browsingRemote && !this->connecting;
         if (bool(this->folders.IsWindowEnabled()) != foldersEnabled) {
             this->folders.EnableWindow(foldersEnabled);
         }
@@ -537,7 +540,7 @@ public:
             place(tools[i], HWND_TOP, { x, buttonTop, x + buttonWidth, buttonTop + buttonWidth });
         }
         frameLayout.Arrange(m_hWnd, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading, visualsButton }, categories,
-            trackList, transport, BrowseVisible(), showGenres, cover.Available());
+            trackList, transport, BrowseVisible(), showGenres, cover.Reveal());
         RequestVisible();
     }
 
@@ -737,7 +740,7 @@ public:
 
     PlaylistSelection CollectSelection(int anchor) const {
         PlaylistSelection selection;
-        const auto scope = selectedSources[remote ? 1 : 0];
+        const auto scope = selectedSources[browsingRemote ? 1 : 0];
         const bool scopedSearch = scope.has_value() && !selectedPlaylist && !showQueue;
         if (scopedSearch) {
             selection.commonSource = std::to_string(*scope);
@@ -760,7 +763,7 @@ public:
     }
 
     bool CategoryDropCompatible(const api::PlaylistEntry& target) const {
-        auto source = selectedSources[remote ? 1 : 0];
+        auto source = selectedSources[browsingRemote ? 1 : 0];
         return !target.sourceId || (source && *target.sourceId == *source);
     }
 
@@ -843,7 +846,9 @@ public:
         try {
             if (PrepareCategoryAction(header, row)) {
                 QueryCategoryTracks([this](api::TrackList tracks) {
-                    if (tracks.Size() && playback) Report(playback->Play(tracks, 0));
+                    if (tracks.Size() && playback) {
+                        PlayLibraryTracks(tracks, 0);
+                    }
                 });
             }
         }
@@ -1015,6 +1020,14 @@ public:
             return TRUE;
         }
         if (message == WM_SIZE && pane->initial.cx && pane->initial.cy) {
+            if (pane->index == 5 && pane->heading && !pane->children.empty()) {
+                auto& owner = *pane->owner;
+                const int header = owner.Scale(20);
+                ::SetWindowPos(pane->heading, nullptr, 0, 0, LOWORD(l), header, SWP_NOZORDER | SWP_NOACTIVATE);
+                owner.frameLayout.ArrangeFloatingPlayback(hwnd, header, owner.coverView, owner.visualsButton,
+                    owner.transport, owner.cover.Reveal());
+                return 0;
+            }
             struct Placement {
                 HWND child;
                 int x, y, width, height;
@@ -1424,6 +1437,7 @@ public:
             }
         }
         KillTimer(CategoryRetryTimer);
+        KillTimer(ArtworkTimer);
         if (musikcore) {
             transport.StopTimers(*musikcore, m_hWnd);
         }
@@ -1807,6 +1821,10 @@ public:
     }
 
     LRESULT OnTimer(UINT, WPARAM id, LPARAM, BOOL&) {
+        if (id == ArtworkTimer) {
+            this->UpdateArtworkAnimation();
+            return 0;
+        }
         if (id == CategoryRetryTimer) {
             KillTimer(CategoryRetryTimer);
             categories.RetryPages();
@@ -1881,15 +1899,15 @@ public:
         searchRefreshPending = true;
         return 0;
     }
-    void UpdateLibraryToggle() { libraryChoice.SetCurSel(remote || connecting ? 1 : 0); }
+    void UpdateLibraryToggle() { libraryChoice.SetCurSel(browsingRemote ? 1 : 0); }
     LRESULT OnLibraryChoice(int, LPNMHDR, BOOL&) {
         int choice = libraryChoice.GetCurSel();
         if (choice == 0) {
-            if (remote || connecting) {
+            if (browsingRemote || connecting) {
                 SendMessage(WM_COMMAND, 2250);
             }
         }
-        else if (choice == 1 && !remote && !connecting) {
+        else if (choice == 1 && !browsingRemote && !connecting) {
             if ((!server.connectLocal && server.host.empty()) || connectionDraft) {
                 SendMessage(WM_COMMAND, 2251);
             }
@@ -1906,17 +1924,13 @@ public:
                 ++connectionTicket;
                 connecting = false;
                 UpdateLibraryToggle();
-                auto result = remote && server.controlPlaybackOnServer
-                    ? musikcore->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL) : MC_OK;
-                if (result == MC_OK) {
-                    result = musikcore->SelectLibrary(MC_LIBRARY_LOCAL);
-                }
+                const auto result = musikcore->SelectLibrary(MC_LIBRARY_LOCAL);
                 if (result != MC_OK) {
                     Report(result);
                     return 0;
                 }
-                remote.reset();
                 LoadCollection();
+                SaveLibrarySelection();
                 return 0;
             }
             auto settings = EditServer(m_hWnd, connectionDraft.value_or(server));
@@ -1960,6 +1974,16 @@ public:
             }
         }
         const auto ticket = ++connectionTicket;
+        if (remote && connectedEndpoint && connectedEndpoint->MatchesEndpoint(endpoint) &&
+            remote->State() == MC_REMOTE_CONNECTED) {
+            try {
+                SelectRemote(remote, settings, endpoint);
+            }
+            catch (const api::Error& error) {
+                ConnectionFailed(endpoint, error.Result(), error.what());
+            }
+            return;
+        }
         connecting = true;
         UpdateLibraryToggle();
         auto notice = L"Connecting to " + endpoint.host + L"...";
@@ -1984,25 +2008,7 @@ public:
                         return;
                     }
                     try {
-                        auto library = candidate->OpenLibrary();
-                        const auto destination = settings.controlPlaybackOnServer
-                            ? musikcore->ConfigurePlaybackDestination(library)
-                            : musikcore->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
-                        if (destination != MC_OK) {
-                            ConnectionFailed(endpoint, destination, "Could not select the playback destination.");
-                            return;
-                        }
-                        musikcore->SetLibrary(library);
-                        remote = candidate;
-                        server = settings;
-                        connectionDraft.reset();
-                        LoadCollection();
-                        try {
-                            SaveServer(server);
-                        }
-                        catch (const std::exception& e) {
-                            status.SetWindowText(Wide(e.what()).c_str());
-                        }
+                        SelectRemote(candidate, settings, endpoint);
                     }
                     catch (const api::Error& error) {
                         ConnectionFailed(endpoint, error.Result(), error.what());
@@ -2013,6 +2019,51 @@ public:
             ConnectionFailed(endpoint, error.Result(), error.what());
         }
     }
+    void SelectRemote(const std::shared_ptr<api::RemoteSession>& session, const Server& settings, const Server& endpoint) {
+        auto selected = session->OpenLibrary();
+        const auto destination = settings.controlPlaybackOnServer
+            ? musikcore->ConfigurePlaybackDestination(selected)
+            : musikcore->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
+        if (destination != MC_OK) {
+            throw api::Error(destination);
+        }
+        musikcore->SetLibrary(selected);
+        remote = session;
+        connectedEndpoint = endpoint;
+        server = settings;
+        connectionDraft.reset();
+        LoadCollection();
+        try {
+            SaveServer(server);
+            SaveLibrarySelection();
+        }
+        catch (const std::exception& error) {
+            status.SetWindowText(Wide(error.what()).c_str());
+        }
+    }
+
+    static constexpr auto RemoteLibrarySelected = "WtlRemoteLibrarySelected";
+
+    void SaveLibrarySelection() {
+        api::Settings settings(MC_SETTINGS_APPLICATION);
+        settings.SetBool(RemoteLibrarySelected, this->browsingRemote);
+        Report(settings.Save());
+    }
+
+    void RestoreLibrarySelection() {
+        if (!musikcore || (!server.connectLocal && server.host.empty())) {
+            return;
+        }
+        try {
+            if (api::Settings(MC_SETTINGS_APPLICATION).GetBool(RemoteLibrarySelected)) {
+                StartRemote(server);
+            }
+        }
+        catch (const api::Error& error) {
+            Report(error.Result());
+        }
+    }
+
     void ConnectionFailed(const Server& endpoint, mc_result result, std::string_view detail) {
         connecting = false;
         UpdateLibraryToggle();
@@ -2034,17 +2085,18 @@ public:
 
     void LoadCollection() {
         connecting = false;
-        UpdateLibraryToggle();
         library = musikcore->GetLibrary();
         if (!library) {
             throw std::runtime_error("Library unavailable");
         }
+        this->browsingRemote = library->GetStatus().kind == MC_LIBRARY_REMOTE;
+        UpdateLibraryToggle();
         this->ResetTrackSearch();
         categories.constraints.clear();
         categories.ClearFilters();
         categorySelectionChanges = {};
         ++categories.categoryGeneration;
-        auto desired = selectedSources[remote ? 1 : 0];
+        auto desired = selectedSources[browsingRemote ? 1 : 0];
         if (desired) {
             library->SelectSources({ *desired });
         }
@@ -2052,7 +2104,9 @@ public:
             library->ClearScope();
         }
         ResetSummary();
+        ++trackList.generation;
         trackList.window.reset();
+        visibleQueue.reset();
         trackResultReady = false;
         trackList.control.SetItemCountEx(0, 0);
         selectedPlaylist = 0;
@@ -2185,7 +2239,7 @@ public:
                 AppendMenuW(menu, MF_STRING, 2500, Localize(L"plugins_action").c_str());
                 AppendMenuW(menu, MF_STRING, 2251, Localize(L"configure_remote_library_action").c_str());
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                UINT flags = MF_STRING | (remote ? MF_GRAYED : MF_ENABLED);
+                UINT flags = MF_STRING | (browsingRemote ? MF_GRAYED : MF_ENABLED);
                 AppendMenuW(menu, flags, Folders, Localize(L"music_folders_action").c_str());
                 AppendMenuW(menu, flags, Scan, Localize(L"scan_library").c_str());
                 AppendMenuW(menu, flags, CancelScan, Localize(L"stop_scan").c_str());
@@ -2309,7 +2363,7 @@ public:
                 PlaylistWritten(r);
             };
             if (command == IDM_CREATE_PLAYLIST) {
-                BeginPlaylistEdit(-1, 0, selectedSources[remote ? 1 : 0]);
+                BeginPlaylistEdit(-1, 0, selectedSources[browsingRemote ? 1 : 0]);
             }
             else if (target) {
                 if (command == IDM_RENAME_PLAYLIST) {
@@ -2711,6 +2765,13 @@ public:
         return DefSubclassProc(hwnd, message, w, l);
     }
 
+    static LRESULT CALLBACK BufferedStaticInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+        if (message == WM_ERASEBKGND) {
+            return 1;
+        }
+        return DefSubclassProc(hwnd, message, w, l);
+    }
+
     static LRESULT CALLBACK PlaybackDockInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         if (message == WM_LBUTTONDOWN) {
             auto& self = *reinterpret_cast<MainWindow*>(data);
@@ -2811,7 +2872,7 @@ public:
             ReleaseCapture();
             if (activate) {
                 auto source = row == self.globalPlaylistRow ? std::optional<int32_t> {}
-                                                            : self.selectedSources[self.remote ? 1 : 0];
+                                                            : self.selectedSources[self.browsingRemote ? 1 : 0];
                 self.BeginPlaylistEdit(-1, 0, source);
             }
             return 0;
@@ -3034,7 +3095,7 @@ public:
         if (row < 0 || size_t(row) >= sidebarRows.size() || sidebarRows[row].source < 0) {
             return false;
         }
-        auto selected = selectedSources[remote ? 1 : 0];
+        auto selected = selectedSources[browsingRemote ? 1 : 0];
         return selected && sourceEntries[sidebarRows[row].source].first == *selected;
     }
 
@@ -3204,7 +3265,7 @@ public:
                 return (int) i;
             }
         }
-        auto source = selectedSources[remote ? 1 : 0];
+        auto source = selectedSources[browsingRemote ? 1 : 0];
         for (size_t i = 0; i < sidebarRows.size(); ++i) {
             int index = sidebarRows[i].source;
             if (index >= 0 && source == sourceEntries[index].first) {
@@ -3218,7 +3279,7 @@ public:
         if (showQueue || selectedPlaylist) {
             return false;
         }
-        auto selected = selectedSources[remote ? 1 : 0];
+        auto selected = selectedSources[browsingRemote ? 1 : 0];
         for (auto& entry : sourceEntries) {
             if (selected == entry.first && (entry.second == L"Audio CDs" || entry.second == L"Audio CD")) {
                 return false;
@@ -3252,7 +3313,7 @@ public:
         searchText.resize(searchLength);
         add(searchText.empty() ? Localize(L"search_prompt") : Localize(L"active_search_prefix") + searchText, {});
         add(Localize(L"browse_by_source"), { -1, -1, true });
-        auto selectedSource = selectedSources[remote ? 1 : 0];
+        auto selectedSource = selectedSources[browsingRemote ? 1 : 0];
         for (size_t i = 0; i < sourceEntries.size(); ++i) {
             const auto& sourceLabel = sourceEntries[i].second;
             const wchar_t* sourceKey = sourceLabel == L"Music files" ? L"music_files"
@@ -3343,7 +3404,7 @@ public:
     void RevealPlayingTrack() {
         CancelStartupReveal();
         const auto id = transport.hasActiveTrack ? transport.playingId : 0;
-        if (!showQueue && !selectedPlaylist && !selectedSources[remote ? 1 : 0] &&
+        if (!showQueue && !selectedPlaylist && !selectedSources[browsingRemote ? 1 : 0] &&
             !searchRefreshPending && !search.GetWindowTextLength() && categories.constraints.empty() &&
             !categories.HasNameFilter(CategoryField::Genre) && !categories.HasNameFilter(CategoryField::Artist) &&
             !categories.HasNameFilter(CategoryField::Album) && trackResultReady && trackList.window &&
@@ -3398,8 +3459,8 @@ public:
                 else {
                     library->ClearScope();
                 }
-                const bool sourceChanged = selectedSources[remote ? 1 : 0] != source;
-                selectedSources[remote ? 1 : 0] = source;
+                const bool sourceChanged = selectedSources[browsingRemote ? 1 : 0] != source;
+                selectedSources[browsingRemote ? 1 : 0] = source;
                 selectedPlaylist = 0;
                 showQueue = false;
                 categories.constraints.clear();
@@ -3450,7 +3511,11 @@ public:
         return 0;
     }
     LRESULT OnStop(WORD, WORD, HWND, BOOL&) {
-        Report(playback->Control(MC_PLAYBACK_STOP));
+        const auto result = playback->Control(MC_PLAYBACK_STOP);
+        if (result == MC_OK) {
+            this->cover.Dismiss(this->coverView);
+        }
+        Report(result);
         return 0;
     }
     LRESULT OnNext(WORD, WORD, HWND, BOOL&) {
@@ -3605,7 +3670,7 @@ public:
                     Report(playback->PlayQueueEntry(*visibleQueue, trackList.SourceRow(row)));
                 }
                 else {
-                    Report(playback->Play(trackList.window->Result(), trackList.SourceRow(row)));
+                    PlayLibraryTracks(trackList.window->Result(), trackList.SourceRow(row));
                 }
             }
             if (action == 2 || action == 3) {
@@ -4067,6 +4132,11 @@ private:
         RECT rect {};
         GetClientRect(&rect);
         SendMessage(WM_SIZE, 0, MAKELPARAM(rect.right, rect.bottom));
+        if (this->floating[5]) {
+            const auto host = this->floating[5]->window;
+            ::GetClientRect(host, &rect);
+            ::SendMessageW(host, WM_SIZE, 0, MAKELPARAM(rect.right, rect.bottom));
+        }
     }
     void ApplyDividerExtent() {
         if (!pendingDividerExtent || !draggingDivider) {
@@ -4086,25 +4156,32 @@ private:
             }
         }
     }
+    void UpdateArtworkAnimation() {
+        this->cover.Tick(this->coverView);
+        if (this->cover.Reveal() != this->artworkReveal) {
+            this->artworkReveal = this->cover.Reveal();
+            this->Relayout();
+        }
+        if (!this->cover.Animating()) {
+            this->KillTimer(ArtworkTimer);
+        }
+    }
+
     LRESULT OnCoverReady(UINT, WPARAM, LPARAM, BOOL&) {
-        const bool hadCover = cover.Available();
-        cover.Complete(coverView);
-        if (hadCover != cover.Available()) {
-            Relayout();
+        this->cover.Complete(this->coverView);
+        this->UpdateArtworkAnimation();
+        if (this->cover.Animating()) {
+            this->SetTimer(ArtworkTimer, 16);
         }
         return 0;
     }
+
     void ReadCover() {
-        const bool hadCover = cover.Available();
         try {
-            cover.Read(*musikcore, *playback, coverView,
-                remote ? Utf8(server.host) + ":" + std::to_string(server.metadata) : "local");
-            if (hadCover) {
-                Relayout();
-            }
+            this->cover.Read(*this->musikcore, *this->playback, this->coverView);
         }
         catch (const api::Error& error) {
-            Report(error.Result());
+            this->Report(error.Result());
         }
     }
 
@@ -4115,8 +4192,9 @@ private:
         try {
             auto previousId = transport.playingId;
             auto hadActiveTrack = transport.hasActiveTrack;
+            const bool hadTrackLine = previousId || transport.loadingTrack;
             transport.Update(*musikcore, *playback, m_hWnd, status);
-            if (bool(transport.playingId) != bool(previousId)) {
+            if ((transport.playingId || transport.loadingTrack) != hadTrackLine) {
                 Relayout();
             }
             if (transport.playingId != previousId || transport.hasActiveTrack != hadActiveTrack) {
@@ -4131,6 +4209,17 @@ private:
         }
     }
 
+    void PlayLibraryTracks(const api::TrackList& tracks, size_t row) {
+        if (!this->browsingRemote && this->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
+            const auto result = this->musikcore->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
+            if (result != MC_OK) {
+                this->Report(result);
+                return;
+            }
+        }
+        this->Report(this->playback->Play(tracks, row));
+    }
+
     void PlaySelection() {
         int row = trackList.control.GetNextItem(-1, LVNI_SELECTED);
         if (row < 0 || !trackList.window) {
@@ -4142,7 +4231,7 @@ private:
             }
         }
         else {
-            Report(playback->Play(trackList.window->Result(), trackList.SourceRow(row)));
+            PlayLibraryTracks(trackList.window->Result(), trackList.SourceRow(row));
         }
     }
 
@@ -4213,7 +4302,7 @@ private:
                         Report(result);
                         return;
                     }
-                    auto selectedSource = selectedSources[remote ? 1 : 0];
+                    auto selectedSource = selectedSources[browsingRemote ? 1 : 0];
                     if (selectedSource) {
                         sourcePlaylistCache[*selectedSource].clear();
                     }
@@ -4355,7 +4444,7 @@ private:
             return;
         }
         CancelStartupReveal();
-        if (!RevealTrackRow(transport.playingId) && selectedSources[remote ? 1 : 0]) {
+        if (!RevealTrackRow(transport.playingId) && selectedSources[browsingRemote ? 1 : 0]) {
             RevealPlayingTrack();
             return;
         }
@@ -4457,6 +4546,8 @@ private:
     ActivityLog activityLog;
     std::optional<int32_t> selectedSources[2];
     std::shared_ptr<api::RemoteSession> remote;
+    std::optional<Server> connectedEndpoint;
+    bool browsingRemote = false;
     unsigned connectionTicket = 0, collectionTicket = 0;
     std::optional<api::PlayQueue> visibleQueue;
     bool writePending = false;
@@ -4469,6 +4560,7 @@ private:
     int draggingDivider = 0, dragRow = -1;
     static constexpr UINT DividerTimer = 6;
     static constexpr UINT CategoryRetryTimer = 7;
+    static constexpr UINT ArtworkTimer = 8;
     bool dividerTimerPending = false;
     std::optional<int> pendingDividerExtent;
     size_t dragVersion = 0;
@@ -4497,6 +4589,7 @@ private:
     HFONT regularFont = nullptr, boldFont = nullptr;
     ResultSummary summary;
     Artwork cover;
+    double artworkReveal = 0;
     CStatic coverView;
     bool closing = false;
     size_t playlistTicket = 0;
@@ -4564,6 +4657,9 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
     }
     if (!remoteHost.empty()) {
         window.ConnectHost(std::move(remoteHost));
+    }
+    else {
+        window.RestoreLibrarySelection();
     }
     MSG message {};
     while (GetMessage(&message, nullptr, 0, 0) > 0) {

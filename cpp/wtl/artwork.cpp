@@ -91,9 +91,91 @@ Artwork::~Artwork() {
     }
 }
 void Artwork::Clear() {
-    ++revision;
-    image.reset();
+    ++this->revision;
+    this->image.reset();
+    this->previous.reset();
+    this->animationStart = 0;
+    this->reveal = 0;
+    this->collapseAfterFade = false;
 }
+void Artwork::Dismiss(HWND owner) {
+    ++this->revision;
+    this->SetImage(owner, {});
+}
+
+void Artwork::SetImage(HWND owner, Picture next) {
+    if (!next) {
+        this->FadeCover(owner);
+        if (this->previous) {
+            this->collapseAfterFade = true;
+        }
+        else if (this->reveal > 0 && (!this->Animating() || this->targetReveal != 0)) {
+            this->StartTransition(owner, 0);
+        }
+        return;
+    }
+
+    this->collapseAfterFade = false;
+    if (this->image) {
+        this->previous = std::move(this->image);
+        this->previousOpacity = this->blend;
+    }
+    else if (this->previous) {
+        this->previousOpacity *= 1 - this->blend;
+    }
+    this->image = std::move(next);
+    this->StartTransition(owner, 1);
+}
+
+void Artwork::FadeCover(HWND owner) {
+    if (!this->image) {
+        return;
+    }
+    this->collapseAfterFade = false;
+    this->previous = std::move(this->image);
+    this->previousOpacity = this->blend;
+    // Keep the frame at its current width until the lookup confirms there is no cover.
+    this->StartTransition(owner, this->reveal);
+}
+
+void Artwork::StartTransition(HWND owner, double target) {
+    this->targetReveal = target;
+    BOOL animate = FALSE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
+    if (animate) {
+        this->initialReveal = this->reveal;
+        this->blend = 0;
+        this->animationStart = GetTickCount64();
+    }
+    else {
+        this->previous.reset();
+        this->reveal = target;
+        this->blend = 1;
+        this->animationStart = 0;
+    }
+    InvalidateRect(owner, nullptr, FALSE);
+    PostMessageW(GetAncestor(owner, GA_ROOTOWNER), Ready, 0, 0);
+}
+
+void Artwork::Tick(HWND owner) {
+    if (!this->Animating()) {
+        return;
+    }
+    constexpr double durationMs = 180;
+    const double progress = std::min(1.0, (GetTickCount64() - this->animationStart) / durationMs);
+    this->blend = progress * (2 - progress);
+    this->reveal = this->initialReveal + (this->targetReveal - this->initialReveal) * this->blend;
+    if (progress >= 1) {
+        this->animationStart = 0;
+        this->previous.reset();
+        if (this->collapseAfterFade) {
+            this->collapseAfterFade = false;
+            this->StartTransition(owner, 0);
+        }
+    }
+    InvalidateRect(owner, nullptr, FALSE);
+}
+
 void Artwork::Decode(HWND owner, fs::path file, Bytes bytes, std::function<void()> miss) {
     // A packaged task makes its future ready before waking the UI.
     std::packaged_task<Picture()> task([file = std::move(file), bytes = std::move(bytes)]() mutable -> Picture {
@@ -173,25 +255,36 @@ void Artwork::Complete(HWND owner) {
         if (job.revision != revision) {
             continue;
         }
-        image = job.work.get();
-        if (image) {
-            InvalidateRect(owner, nullptr, FALSE);
-        }
-        else if (job.miss) {
+        auto next = job.work.get();
+        if (!next && job.miss) {
             job.miss();
+        }
+        else {
+            this->SetImage(owner, std::move(next));
         }
     }
 }
-void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner, std::string source) {
-    Clear();
-    InvalidateRect(owner, nullptr, FALSE);
+void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner) {
+    const auto version = ++this->revision;
+    auto state = playback.State();
+    if (!state || (state->transport_state == MC_PLAYBACK_STOPPED &&
+        state->stream != MC_PLAYBACK_STREAM_BUFFERING && state->stream != MC_PLAYBACK_STREAM_BUFFERED))
+    {
+        return;
+    }
     auto track = playback.CurrentTrack();
     if (!track) {
         return;
     }
+    this->collapseAfterFade = false;
+    if (this->Animating() && this->targetReveal == 0 && this->reveal > 0) {
+        this->StartTransition(owner, this->reveal);
+    }
+    this->FadeCover(owner);
     auto origin = std::make_shared<api::Library>(track->Origin());
+    const auto source = origin->GetStatus().uuid;
     track->Read(context, { MC_TRACK_FIELD_THUMBNAIL_ID, MC_TRACK_FIELD_ALBUM, MC_TRACK_FIELD_ALBUM_ARTIST },
-        [this, &context, owner, version = revision, origin, source](
+        [this, &context, owner, version, origin, source](
             mc_result result, api::TrackPage page, std::string_view) {
             if (version != revision || result != MC_OK || !page.Size()) {
                 return;
@@ -202,11 +295,12 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner, s
             if (text.empty() || std::from_chars(text.data(), text.data() + text.size(), cover).ec != std::errc() ||
                 cover <= 0)
             {
+                this->SetImage(owner, {});
                 return;
             }
             auto file = CacheFile(source + "\n" + std::to_string(cover) + "\n" + std::string(row.Album()) + "\n" +
                 std::string(row.AlbumArtist()));
-            Decode(GetParent(owner), file, {}, [this, &context, owner, origin, version, file, cover] {
+            Decode(GetAncestor(owner, GA_ROOTOWNER), file, {}, [this, &context, owner, origin, version, file, cover] {
                 struct Request {
                     Artwork& target;
                     HWND owner;
@@ -219,16 +313,25 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner, s
                     context.Get(), origin->Get(), cover,
                     [](mc_result r, mc_byte_view data, const mc_error*, void* user) {
                         std::unique_ptr<Request> state(static_cast<Request*>(user));
-                        if (r != MC_OK || state->version != state->target.revision || !data.length ||
-                            data.length > Limit) {
+                        if (state->version != state->target.revision) {
+                            return;
+                        }
+                        if (r == MC_ERROR_NOT_FOUND || (r == MC_OK && (!data.length || data.length > Limit))) {
+                            state->target.SetImage(state->owner, {});
+                            return;
+                        }
+                        if (r != MC_OK) {
                             return;
                         }
                         state->target.Decode(
-                            GetParent(state->owner), state->file, Bytes(data.data, data.data + data.length));
+                            GetAncestor(state->owner, GA_ROOTOWNER), state->file, Bytes(data.data, data.data + data.length));
                     },
                     state.get(), &request);
                 if (r == MC_OK) {
                     state.release();
+                }
+                else if (r == MC_ERROR_NOT_FOUND) {
+                    this->SetImage(owner, {});
                 }
             });
         });
@@ -236,11 +339,22 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner, s
 void Artwork::Draw(HDC dc, RECT rect) {
     SetDCBrushColor(dc, Theme::Current().background);
     FillRect(dc, &rect, (HBRUSH) GetStockObject(DC_BRUSH));
-    if (!image) {
-        return;
-    }
-    int w = rect.right - rect.left, h = rect.bottom - rect.top;
-    auto scale = std::min((double) w / image->GetWidth(), (double) h / image->GetHeight());
-    int width = (int) (image->GetWidth() * scale), height = (int) (image->GetHeight() * scale);
-    image->Draw(dc, rect.left + (w - width) / 2, rect.top + (h - height) / 2, width, height);
+    // The child window clips the cover as its slot opens, without scaling the image.
+    const int slotSize = rect.bottom - rect.top;
+    const int size = slotSize - 2;
+    auto draw = [&](const Picture& picture, BYTE opacity) {
+        if (!picture || !opacity || size <= 0) {
+            return;
+        }
+        const auto scale = (double) size / std::max(picture->GetWidth(), picture->GetHeight());
+        const int width = (int) (picture->GetWidth() * scale);
+        const int height = (int) (picture->GetHeight() * scale);
+        picture->AlphaBlend(dc, rect.left + (slotSize - width) / 2, rect.top + (slotSize - height) / 2,
+            width, height, 0, 0, picture->GetWidth(), picture->GetHeight(), opacity);
+    };
+    const double outgoing = this->image ? this->previousOpacity : this->previousOpacity * (1 - this->blend);
+    draw(this->previous, static_cast<BYTE>(255 * outgoing));
+    draw(this->image, static_cast<BYTE>(255 * this->blend));
+    SetDCBrushColor(dc, Theme::Current().border);
+    FrameRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 }

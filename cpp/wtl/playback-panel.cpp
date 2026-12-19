@@ -41,17 +41,15 @@ void PlaybackPanel::DisplayTime(const mc_playback_state& playbackState) {
 }
 
 void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWindow frame, CWindow status) {
-    auto playbackState = playback.State();
-    if (!playbackState) {
-        return;
-    }
-    auto labelText = playbackState->transport_state == MC_PLAYBACK_PLAYING ? L"Pause" : L"Play";
+    const mc_playback_state stopped = MC_PLAYBACK_STATE_DEFAULT;
+    const auto playbackState = playback.State().value_or(stopped);
+    auto labelText = playbackState.transport_state == MC_PLAYBACK_PLAYING ? L"Pause" : L"Play";
     if (labelText != playbackLabel) {
         playbackLabel = labelText;
         playPause.SetWindowText(labelText);
     }
-    bool playing = playbackState->transport_state == MC_PLAYBACK_PLAYING;
-    hasActiveTrack = playing || playbackState->transport_state == MC_PLAYBACK_PAUSED || playbackState->transport_state == MC_PLAYBACK_PREPARED;
+    bool playing = playbackState.transport_state == MC_PLAYBACK_PLAYING;
+    hasActiveTrack = playing || playbackState.transport_state == MC_PLAYBACK_PAUSED || playbackState.transport_state == MC_PLAYBACK_PREPARED;
     if (playing != isPlaying) {
         isPlaying = playing;
         status.Invalidate(FALSE);
@@ -66,34 +64,43 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
         spectrumActive = playing;
         frame.SetTimer(SpectrumTimer, 67);
     }
-    DisplayTime(*playbackState);
+    DisplayTime(playbackState);
     if (GetCapture() != volume.m_hWnd) {
-        const int percent = (int) std::lround(playbackState->volume * 100);
+        const int percent = (int) std::lround(playbackState.volume * 100);
         this->volume.SetPos(percent);
         this->DisplayVolume(percent);
     }
-    toolIcons.PlaybackState(playing, playbackState->muted, playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK);
-    if (shuffleActive != !!playbackState->shuffled) {
-        shuffleActive = !!playbackState->shuffled;
+    toolIcons.PlaybackState(playing, playbackState.muted, playbackState.repeat == MC_PLAYBACK_REPEAT_TRACK);
+    if (shuffleActive != !!playbackState.shuffled) {
+        shuffleActive = !!playbackState.shuffled;
         shuffle.Invalidate(FALSE);
     }
-    if (muteActive != !!playbackState->muted) {
-        muteActive = !!playbackState->muted;
+    if (muteActive != !!playbackState.muted) {
+        muteActive = !!playbackState.muted;
         mute.Invalidate(FALSE);
     }
-    bool repeating = playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK || playbackState->repeat == MC_PLAYBACK_REPEAT_LIST;
+    bool repeating = playbackState.repeat == MC_PLAYBACK_REPEAT_TRACK || playbackState.repeat == MC_PLAYBACK_REPEAT_LIST;
     if (repeatActive != repeating) {
         repeatActive = repeating;
         repeat.Invalidate(FALSE);
     }
-    SetTextIfChanged(mute, playbackState->muted ? L"Unmute" : L"Mute");
-    SetTextIfChanged(shuffle, playbackState->shuffled ? L"Shuffle on" : L"Shuffle");
+    SetTextIfChanged(mute, playbackState.muted ? L"Unmute" : L"Mute");
+    SetTextIfChanged(shuffle, playbackState.shuffled ? L"Shuffle on" : L"Shuffle");
     SetTextIfChanged(repeat,
-        playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK      ? L"Repeat 1"
-            : playbackState->repeat == MC_PLAYBACK_REPEAT_LIST ? L"Repeat all"
+        playbackState.repeat == MC_PLAYBACK_REPEAT_TRACK      ? L"Repeat 1"
+            : playbackState.repeat == MC_PLAYBACK_REPEAT_LIST ? L"Repeat all"
                                                           : L"Repeat");
-    auto metadata = this->hasActiveTrack ? playback.CurrentTrackMetadata() : std::nullopt;
-    auto label = metadata ? Wide(metadata->Title()) : L"Nothing playing";
+    const bool waiting = playbackState.transport_state == MC_PLAYBACK_PAUSED ||
+        playbackState.transport_state == MC_PLAYBACK_PREPARED;
+    const bool buffering = !waiting && (playbackState.stream == MC_PLAYBACK_STREAM_BUFFERING ||
+        playbackState.stream == MC_PLAYBACK_STREAM_BUFFERED);
+    auto metadata = this->hasActiveTrack || buffering ? playback.CurrentTrackMetadata() : std::nullopt;
+    // A restored session can be ready to resume before the SDK exposes its metadata.
+    const bool loading = buffering || (playing && !metadata);
+    const bool loadingChanged = loading != this->loadingTrack;
+    const bool titlePresenceChanged = metadata.has_value() != (this->playingId != 0);
+    this->loadingTrack = loading;
+    auto label = metadata ? Wide(metadata->Title()) : loading ? L"Loading\u2026" : L"Nothing playing";
     auto trimCredit = [](std::wstring name) {
         size_t first = 0;
         size_t end = name.size();
@@ -130,7 +137,7 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
         this->credits.SetWindowText(text.c_str());
         this->credits.Invalidate(FALSE);
     }
-    if (label != songLabel || creditsChanged) {
+    if (label != songLabel || creditsChanged || loadingChanged || titlePresenceChanged) {
         songLabel = label;
         this->nowPlaying.SetWindowText(label.c_str());
         this->nowPlaying.Invalidate(FALSE);
@@ -187,11 +194,11 @@ void PlaybackPanel::DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFO
         };
         if (item.hwndItem == this->nowPlaying.m_hWnd) {
             if (this->playingId) {
-                draw(L"now playing ", regular);
+                draw(this->loadingTrack ? L"loading " : L"now playing ", regular);
                 draw(this->songLabel, bold);
             }
             else {
-                draw(L"Nothing playing", regular);
+                draw(this->loadingTrack ? L"Loading\u2026" : L"Nothing playing", regular);
             }
             return;
         }

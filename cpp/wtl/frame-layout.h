@@ -26,11 +26,13 @@ public:
     int Pixels(HWND frame, int logical) const;
     int Logical(HWND frame, int pixels) const;
     void Arrange(CWindow frame, const FrameControls& controls, CategoryBrowser& categories, TrackList& trackList,
-        PlaybackPanel& transport, bool browseVisible, bool showGenres, bool hasCover);
+        PlaybackPanel& transport, bool browseVisible, bool showGenres, double coverReveal);
+    void ArrangeFloatingPlayback(HWND host, int header, HWND coverView, HWND visualizer,
+        PlaybackPanel& transport, double coverReveal);
     void PrepareDocking(CWindow frame, bool showGenres, bool browseVisible);
     void ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenres, bool browseVisible) const;
     void ArrangeDocked(CWindow frame, const FrameControls& controls, CategoryBrowser& categories, TrackList& trackList,
-        PlaybackPanel& transport, bool browseVisible, bool showGenres, bool hasCover);
+        PlaybackPanel& transport, bool browseVisible, bool showGenres, double coverReveal);
     DockTree tree;
     bool flexible = false;
     bool playbackFloating = false;

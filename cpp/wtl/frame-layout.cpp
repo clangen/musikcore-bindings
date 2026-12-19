@@ -4,9 +4,110 @@
 #include "playback-panel.h"
 #include <windowsx.h>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include "text.h"
 #include <musikcore/settings.hpp>
+
+namespace {
+    template <typename Move>
+    void placeDockedTransport(RECT playback, HWND coverView, HWND visualizer, PlaybackPanel& transport,
+        double coverReveal, Move&& move)
+    {
+        int leftEdge = playback.left, bottom = playback.top;
+        int playbackWidth = std::max(0L, playback.right - playback.left);
+        int buttonsWidth = std::min(156, playbackWidth / 3);
+        HWND top[] { transport.shuffle, transport.repeat, transport.mute, visualizer };
+        HWND lower[] { transport.previous, transport.playPause, transport.stop, transport.next };
+        if (playbackWidth < 300) {
+            int controlsWidth = std::max(0, playbackWidth - 4);
+            const int coverSize = std::min(50, controlsWidth / 4);
+            const int coverWidth = (int) std::lround(coverSize * coverReveal);
+            const int buttonRowWidth = std::max(0, controlsWidth - (int) std::lround((coverSize + 6) * coverReveal));
+            for (int i = 0; i < 4; ++i) {
+                move(top[i], leftEdge + buttonRowWidth * i / 4, bottom + 3, buttonRowWidth / 4 - 2, 23);
+            }
+            for (int i = 0; i < 4; ++i) {
+                move(lower[i], leftEdge + buttonRowWidth * i / 4, bottom + 28, buttonRowWidth / 4 - 2, 23);
+            }
+            const int volumeWidth = std::clamp(controlsWidth / 3, 24, 76);
+            const int volumeLeft = leftEdge + controlsWidth - volumeWidth - 38;
+            const int volumeCenter = bottom + 73;
+            move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
+            move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
+            move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
+            move(transport.nowPlaying, leftEdge + 2, (transport.playingId || transport.loadingTrack) ? bottom + 54 : volumeCenter - 8,
+                controlsWidth - volumeWidth - 72, 16);
+            move(transport.credits, leftEdge + 2, bottom + 71, controlsWidth - volumeWidth - 72, 15, transport.playingId || transport.loadingTrack);
+            move(transport.elapsed, leftEdge + 2, bottom + 88, 32, 22);
+            move(transport.position, leftEdge + 34, bottom + 88, controlsWidth - 68, 22);
+            move(transport.durationLabel, leftEdge + controlsWidth - 34, bottom + 88, 34, 22);
+            move(coverView, leftEdge + buttonRowWidth + 4, bottom + 3, coverWidth, coverSize, coverWidth > 0);
+            return;
+        }
+        for (int i = 0; i < 4; ++i) {
+            move(top[i], leftEdge + 4 + buttonsWidth * i / 4, bottom + 7, buttonsWidth / 4 - 2, 23);
+        }
+        for (int i = 0; i < 4; ++i) {
+            move(lower[i], leftEdge + 4 + buttonsWidth * i / 4, bottom + 32, buttonsWidth / 4 - 2, 23);
+        }
+        const int lastButtonRight = leftEdge + 4 + buttonsWidth * 3 / 4 + buttonsWidth / 4 - 2;
+        int info = lastButtonRight + 8, right = playback.right - 5;
+        const int coverWidth = (int) std::lround(50 * coverReveal);
+        move(coverView, info, bottom + 5, coverWidth, 50, coverWidth > 0);
+        info += (int) std::lround(58 * coverReveal);
+        const int volumeWidth = std::clamp((right - info) / 3, 24, 76);
+        const int volumeLeft = right - volumeWidth - 38;
+        const int volumeCenter = bottom + 20;
+        move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
+        move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
+        move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
+        move(transport.nowPlaying, info, (transport.playingId || transport.loadingTrack) ? bottom + 5 : volumeCenter - 8, volumeLeft - info - 32, 16);
+        move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15, transport.playingId || transport.loadingTrack);
+        move(transport.elapsed, info, bottom + 35, 34, 22);
+        move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
+        move(transport.durationLabel, right - 37, bottom + 35, 37, 22);
+    }
+}
+
+void FrameLayout::ArrangeFloatingPlayback(HWND host, int header, HWND coverView, HWND visualizer,
+    PlaybackPanel& transport, double coverReveal)
+{
+    RECT bounds {};
+    GetClientRect(host, &bounds);
+    const RECT playback { 0, Logical(host, header), Logical(host, bounds.right), Logical(host, bounds.bottom) };
+    auto layout = BeginDeferWindowPos(17);
+    struct Placement { HWND child; RECT rectangle; UINT flags; };
+    std::vector<Placement> placements;
+    auto move = [&](HWND child, int x, int y, int width, int height, bool visible = true) {
+        if (!child || GetParent(child) != host) {
+            return;
+        }
+        RECT next { Pixels(host, x), Pixels(host, y), Pixels(host, x + std::max(0, width)),
+            Pixels(host, y + std::max(0, height)) };
+        RECT current {};
+        GetWindowRect(child, &current);
+        MapWindowPoints(nullptr, host, reinterpret_cast<POINT*>(&current), 2);
+        const bool shown = (GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) != 0;
+        if (EqualRect(&current, &next) && shown == visible) {
+            return;
+        }
+        const UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | (shown == visible ? 0 : visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
+        placements.push_back({ child, next, flags });
+        if (layout) {
+            layout = DeferWindowPos(layout, child, nullptr, next.left, next.top,
+                next.right - next.left, next.bottom - next.top, flags);
+        }
+    };
+    placeDockedTransport(playback, coverView, visualizer, transport, coverReveal, move);
+    if (!layout || !EndDeferWindowPos(layout)) {
+        for (const auto& placement : placements) {
+            const auto& rect = placement.rectangle;
+            SetWindowPos(placement.child, nullptr, rect.left, rect.top, rect.right - rect.left,
+                rect.bottom - rect.top, placement.flags);
+        }
+    }
+}
 
 int FrameLayout::Pixels(HWND frame, int logical) const {
     return MulDiv(logical, GetDpiForWindow(frame) * zoomPercent, 9600);
@@ -17,9 +118,9 @@ int FrameLayout::Logical(HWND frame, int pixels) const {
 }
 
 void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, CategoryBrowser& categories,
-    TrackList& trackList, PlaybackPanel& transport, bool browseVisible, bool showGenres, bool hasCover) {
+    TrackList& trackList, PlaybackPanel& transport, bool browseVisible, bool showGenres, double coverReveal) {
     if (flexible) {
-        ArrangeDocked(frame, controls, categories, trackList, transport, browseVisible, showGenres, hasCover);
+        ArrangeDocked(frame, controls, categories, trackList, transport, browseVisible, showGenres, coverReveal);
         return;
     }
     RECT client {};
@@ -143,21 +244,17 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
     iconRow({ transport.previous, transport.playPause, transport.stop, transport.next }, bottom + 32);
     int info = side + 10;
     int right = width - 5;
-    if (hasCover) {
-        move(controls.coverView, info, bottom + 5, 50, 50);
-        info += 58;
-    }
-    else {
-        move(controls.coverView, right, bottom, 0, 0);
-    }
+    const int coverWidth = (int) std::lround(50 * coverReveal);
+    move(controls.coverView, info, bottom + 5, coverWidth, 50, coverWidth > 0);
+    info += (int) std::lround(58 * coverReveal);
     const int volumeWidth = std::clamp((right - info) / 3, 24, 76);
     const int volumeLeft = right - volumeWidth - 38;
     const int volumeCenter = bottom + 20;
     move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
     move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
     move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
-    move(transport.nowPlaying, info, transport.playingId ? bottom + 5 : volumeCenter - 8, volumeLeft - info - 32, 16);
-    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15, transport.playingId != 0);
+    move(transport.nowPlaying, info, (transport.playingId || transport.loadingTrack) ? bottom + 5 : volumeCenter - 8, volumeLeft - info - 32, 16);
+    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15, transport.playingId || transport.loadingTrack);
     move(transport.elapsed, info, bottom + 35, 34, 22);
     move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
     move(transport.durationLabel, right - 37, bottom + 35, 37, 22);
@@ -207,7 +304,7 @@ void FrameLayout::ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenr
 }
 
 void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, CategoryBrowser& categories,
-    TrackList& trackList, PlaybackPanel& transport, bool browseVisible, bool showGenres, bool hasCover) {
+    TrackList& trackList, PlaybackPanel& transport, bool browseVisible, bool showGenres, double coverReveal) {
     PrepareDocking(frame, showGenres, browseVisible);
     auto scale = [&](int v) {
         return Pixels(frame, v);
@@ -309,63 +406,7 @@ void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, Ca
     RECT playback = tree.Contains(DockItem::Playback)
         ? tree.Bounds(DockItem::Playback)
         : RECT { 0, playbackTop ? long(ToolbarHeight) : long(height - 62), long(width), playbackTop ? long(ToolbarHeight + 62) : long(height) };
-    int leftEdge = playback.left, bottom = playback.top;
-    int playbackWidth = std::max(0L, playback.right - playback.left);
-    int buttonsWidth = std::min(156, playbackWidth / 3);
-    HWND top[] { transport.shuffle, transport.repeat, transport.mute, controls.visualizer };
-    HWND lower[] { transport.previous, transport.playPause, transport.stop, transport.next };
-    if (playbackWidth < 300) {
-        int controlsWidth = std::max(0, playbackWidth - 4);
-        const int coverSize = std::min(50, controlsWidth / 4);
-        const int buttonRowWidth = hasCover ? std::max(0, controlsWidth - coverSize - 6) : controlsWidth;
-        for (int i = 0; i < 4; ++i) {
-            move(top[i], leftEdge + buttonRowWidth * i / 4, bottom + 3, buttonRowWidth / 4 - 2, 23);
-        }
-        for (int i = 0; i < 4; ++i) {
-            move(lower[i], leftEdge + buttonRowWidth * i / 4, bottom + 28, buttonRowWidth / 4 - 2, 23);
-        }
-        const int volumeWidth = std::clamp(controlsWidth / 3, 24, 76);
-        const int volumeLeft = leftEdge + controlsWidth - volumeWidth - 38;
-        const int volumeCenter = bottom + 73;
-        move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
-        move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
-        move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
-        move(transport.nowPlaying, leftEdge + 2, transport.playingId ? bottom + 54 : volumeCenter - 8,
-            controlsWidth - volumeWidth - 72, 16);
-        move(transport.credits, leftEdge + 2, bottom + 71, controlsWidth - volumeWidth - 72, 15, transport.playingId != 0);
-        move(transport.elapsed, leftEdge + 2, bottom + 88, 32, 22);
-        move(transport.position, leftEdge + 34, bottom + 88, controlsWidth - 68, 22);
-        move(transport.durationLabel, leftEdge + controlsWidth - 34, bottom + 88, 34, 22);
-        move(controls.coverView, leftEdge + buttonRowWidth + 4, bottom + 3, coverSize, coverSize, hasCover);
-        finish();
-        return;
-    }
-    for (int i = 0; i < 4; ++i) {
-        move(top[i], leftEdge + 4 + buttonsWidth * i / 4, bottom + 7, buttonsWidth / 4 - 2, 23);
-    }
-    for (int i = 0; i < 4; ++i) {
-        move(lower[i], leftEdge + 4 + buttonsWidth * i / 4, bottom + 32, buttonsWidth / 4 - 2, 23);
-    }
-    const int lastButtonRight = leftEdge + 4 + buttonsWidth * 3 / 4 + buttonsWidth / 4 - 2;
-    int info = lastButtonRight + 8, right = playback.right - 5;
-    if (hasCover) {
-        move(controls.coverView, info, bottom + 5, 50, 50);
-        info += 58;
-    }
-    else {
-        move(controls.coverView, right, bottom, 0, 0, false);
-    }
-    const int volumeWidth = std::clamp((right - info) / 3, 24, 76);
-    const int volumeLeft = right - volumeWidth - 38;
-    const int volumeCenter = bottom + 20;
-    move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
-    move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
-    move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
-    move(transport.nowPlaying, info, transport.playingId ? bottom + 5 : volumeCenter - 8, volumeLeft - info - 32, 16);
-    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15, transport.playingId != 0);
-    move(transport.elapsed, info, bottom + 35, 34, 22);
-    move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
-    move(transport.durationLabel, right - 37, bottom + 35, 37, 22);
+    placeDockedTransport(playback, controls.coverView, controls.visualizer, transport, coverReveal, move);
     finish();
 }
 
