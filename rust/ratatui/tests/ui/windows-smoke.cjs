@@ -40,7 +40,8 @@ async function main() {
   const profile = path.dirname(path.dirname(path.dirname(database)));
   const settingsPath = path.join(profile, 'musikcube', 'settings.json');
   const settings = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath)) : {};
-  fs.writeFileSync(settingsPath, JSON.stringify({ ...settings, OutputPlugin: 'Null Output', RemoteLibraryHostname: '127.0.0.1' }));
+  fs.writeFileSync(settingsPath, JSON.stringify({ ...settings, RemoteLibraryHostname: '127.0.0.1' }));
+  fs.writeFileSync(path.join(profile, 'musikcube', 'playback.json'), JSON.stringify({ OutputPlugin: 'Null Output' }));
 
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([key]) => !['path', 'no_color'].includes(key.toLowerCase())));
@@ -97,7 +98,8 @@ async function main() {
     windowsHost,
   });
   try {
-    await offline.expect('playback is stopped');
+    await offline.waitFor(() => /connecting to server playback|server playback unavailable/.test(
+      offline.screen.text()), 'offline server playback status');
     offline.send('n');
     await offline.waitFor(() => offline.screen.text().split('\n')[0].includes('play queue'), 'offline queue view');
     offline.send('s');
@@ -427,8 +429,7 @@ async function main() {
     await terminal.expect('library type: local', { absent: 'select library type' });
 
     terminal.send('\x1b[Z');
-    await terminal.waitFor(() => /fill="rgb\(220,82,86\)"[^>]*>[^<]*music folders and indexing/.test(
-      terminal.screen.svg()), 'reverse Tab focuses the last settings control');
+    await settingsFocus('advanced settings');
     mouseAt(...cell('output driver:'));
     await terminal.expect('select output driver');
     terminal.send('\x1b');
@@ -496,17 +497,19 @@ async function main() {
     await terminal.expect('ENTER  configure');
     await terminal.expect('GME decoder');
     const gme = cell('GME decoder');
+    const expectLoopSetting = value => terminal.waitFor(() => terminal.screen.text().split('\n').some(line =>
+      line.includes('always_loop_forever') && line.includes(value)), 'always_loop_forever set to ' + value);
     mouseAt(...gme);
     terminal.send('\r');
-    await terminal.expect('always_loop_forever: false');
+    await expectLoopSetting('false');
     terminal.send('\r');
     await terminal.expect('ESC  cancel');
     terminal.send('\x1bOB\r');
-    await terminal.expect('always_loop_forever: true');
+    await expectLoopSetting('true');
     terminal.send('\x1b');
-    await terminal.expect('ENTER  configure', { absent: 'always_loop_forever: true' });
+    await terminal.expect('ENTER  configure', { absent: 'always_loop_forever' });
     terminal.send('\r');
-    await terminal.expect('always_loop_forever: true');
+    await expectLoopSetting('true');
     terminal.saveArtifacts(path.join(runtime, 'plugin-settings'));
     terminal.send('\x04');
     const exitTimeout = setTimeout(() => terminal.child.kill(), 10_000);
