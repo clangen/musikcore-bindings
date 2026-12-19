@@ -2236,8 +2236,14 @@ public:
                 AppendMenuW(menu, MF_STRING, 2422, Localize(L"activity_log").c_str());
             }
             else {
+                const auto visualizers = api::ListVisualizers(*musikcore);
+                if (visualizers.size() == 1) {
+                    Report(api::ShowVisualizer(*musikcore, 0));
+                    DestroyMenu(menu);
+                    return 0;
+                }
                 int index = 0;
-                for (const auto& name : api::ListVisualizers(*musikcore)) {
+                for (const auto& name : visualizers) {
                     AppendMenuW(menu, MF_STRING, ++index, Wide(name).c_str());
                 }
             }
