@@ -14,12 +14,25 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
     entry.submenu = [[NSMenu alloc] initWithTitle:title];
     return entry.submenu;
 }
+/* AppKit advances the cell before sending the action, even for momentary buttons.
+only playback and visualizer updates should change the selected state. */
+@interface TransportButtonCell : NSButtonCell
+@end
+@implementation TransportButtonCell
+- (NSInteger)nextState {
+    return self.state;
+}
+@end
+
 @interface TransportButton : NSButton {
     NSTrackingArea *hoverArea;
     BOOL hovering;
 }
 @end
 @implementation TransportButton
++ (Class)cellClass {
+    return TransportButtonCell.class;
+}
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (hoverArea) {
@@ -45,21 +58,36 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
 }
 - (void)drawRect:(NSRect)dirty {
     BOOL active = self.state == NSControlStateValueOn;
-    NSString *key = self.highlighted           ? @"controlPressed"
+    NSString *key = active                     ? @"selection"
+                    : self.highlighted         ? @"controlPressed"
                     : hovering && self.enabled ? @"controlHover"
-                    : active                   ? @"selection"
                                                : @"control";
     [ThemeColor(key) setFill];
     NSRectFill(self.bounds);
+    if (active && self.enabled && (self.highlighted || hovering)) {
+        NSColor *overlay = self.highlighted ? NSColor.blackColor : NSColor.whiteColor;
+        [[overlay colorWithAlphaComponent:0.12] setFill];
+        NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    }
     [ThemeColor(active ? @"accent" : @"border") setFill];
     NSFrameRectWithWidth(self.bounds, 1);
     NSRect icon = NSMakeRect(floor(NSMidX(self.bounds)) - 8, floor(NSMidY(self.bounds)) - 8, 16, 16);
+    /* tint only the icon's opaque pixels, leaving the shared theme image unchanged. */
+    CGContextRef context = NSGraphicsContext.currentContext.CGContext;
+    if (active) {
+        CGContextBeginTransparencyLayer(context, nullptr);
+    }
     [self.image drawInRect:icon
                   fromRect:NSZeroRect
                  operation:NSCompositingOperationSourceOver
                   fraction:self.enabled ? 1 : 0.4
             respectFlipped:YES
                      hints:nil];
+    if (active) {
+        [NSColor.whiteColor setFill];
+        NSRectFillUsingOperation(icon, NSCompositingOperationSourceIn);
+        CGContextEndTransparencyLayer(context);
+    }
 }
 @end
 static NSButton *button(Browser *owner, NSString *symbol, NSString *name, SEL action, NSInteger tag = 0) {
@@ -108,6 +136,19 @@ static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, 
                  value:[NSFont boldSystemFontOfSize:field.font.pointSize]
                  range:NSMakeRange(line.length - value.length, value.length)];
 }
+
+static constexpr CGFloat coverSize = 48;
+static constexpr NSTimeInterval coverTransition = 0.18;
+
+/* the frame stays visible while the image layer fades between tracks. */
+@interface ArtworkSlot : NSView
+@end
+@implementation ArtworkSlot
+- (void)drawRect:(NSRect)dirty {
+    [ThemeColor(@"border") setFill];
+    NSFrameRectWithWidth(NSMakeRect(0, 0, coverSize, coverSize), 1);
+}
+@end
 
 @interface ServerForm : NSStackView
 @property(nonatomic, copy) void (^restorePassword)(void);
@@ -166,14 +207,14 @@ static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, 
 }
 - (void)buildTransport {
     /* reveal the cover at its natural size as the space beside the title opens. */
-    NSView *artSlot = [NSView new];
+    ArtworkSlot *artSlot = [ArtworkSlot new];
     artSlot.wantsLayer = YES;
     artSlot.layer.masksToBounds = YES;
     artWidth = [artSlot.widthAnchor constraintEqualToConstant:0];
     artWidth.active = YES;
-    [artSlot.heightAnchor constraintEqualToConstant:48].active = YES;
+    [artSlot.heightAnchor constraintEqualToConstant:coverSize].active = YES;
     art = [CALayer layer];
-    art.frame = CGRectMake(0, 0, 48, 48);
+    art.frame = CGRectInset(CGRectMake(0, 0, coverSize, coverSize), 1, 1);
     art.contentsGravity = kCAGravityResizeAspect;
     [artSlot.layer addSublayer:art];
 
@@ -188,7 +229,6 @@ static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, 
     durationLabel.font = clockLabel.font;
     credits = [NSTextField labelWithString:@""];
     credits.lineBreakMode = NSLineBreakByTruncatingTail;
-    credits.textColor = NSColor.secondaryLabelColor;
     credits.font = [NSFont systemFontOfSize:11];
     credits.hidden = YES;
     NSStackView *timeline = stack(@[ clockLabel, seek, durationLabel ], NO);
@@ -330,11 +370,6 @@ static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, 
 }
 - (void)command:(id)sender {
     const auto command = (mc_playback_command)[sender tag];
-    /* AppKit can advance even a momentary button's state. our custom drawing uses it for selection. */
-    if (command == MC_PLAYBACK_STOP) {
-        [sender setState:NSControlStateValueOff];
-    }
-
     if (!playback) {
         return;
     }
@@ -369,27 +404,30 @@ static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, 
     seek.doubleValue = playbackState.position;
     clockLabel.stringValue = Time(playbackState.position);
 }
-- (void)displayArtwork:(NSImage *)image {
-    CGImageRef cover = [image CGImageForProposedRect:nullptr context:nil hints:nil];
+- (void)fadeToCover:(CGImageRef)cover {
     if (!cover && !art.contents) {
         return;
     }
-    const bool animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-    const NSTimeInterval duration = 0.18;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (animate) {
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         CATransition *fade = [CATransition animation];
-        fade.duration = duration;
-        [art addAnimation:fade forKey:@"cover"];
+        fade.type = kCATransitionFade;
+        fade.duration = coverTransition;
+        [art addAnimation:fade forKey:kCATransition];
     }
     art.contents = (__bridge id)cover;
     [CATransaction commit];
+}
+- (void)displayArtwork:(NSImage *)image {
+    CGImageRef cover = [image CGImageForProposedRect:nullptr context:nil hints:nil];
+    [self fadeToCover:cover];
 
-    const CGFloat width = cover ? CGRectGetWidth(art.bounds) + transport.spacing : 0;
+    const CGFloat width = cover ? coverSize + transport.spacing : 0;
     if (artWidth.constant != width) {
+        const bool animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-            context.duration = animate ? duration : 0;
+            context.duration = animate ? coverTransition : 0;
             context.allowsImplicitAnimation = animate;
             artWidth.constant = width;
             [transport layoutSubtreeIfNeeded];
@@ -405,8 +443,9 @@ static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, 
     auto current = active ? playback->CurrentTrackMetadata() : std::nullopt;
     const bool loading = buffering || (active && !current);
     if (!active && (activeTrack || loadingTrack)) {
-        /* the old stream can stop before its replacement starts. ignore late replies and keep the cover. */
+        /* the old stream can stop before its replacement starts. keep the frame open. */
         ++artVersion;
+        [self fadeToCover:nullptr];
     }
     if (current.has_value() != activeTrack.has_value() ||
         (current && (current->Id() != activeTrack->Id() || current->Title() != activeTrack->Title() ||
@@ -465,18 +504,18 @@ static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, 
         [clockTimer invalidate];
         clockTimer = nil;
     }
+    const auto repeat = playbackState ? playbackState->repeat : MC_PLAYBACK_REPEAT_OFF;
+    const bool muted = playbackState && playbackState->muted;
+    playButton.image = ThemeIcon(playing ? @"media-playback-pause" : @"media-playback-start");
+    shuffleButton.state = playbackState && playbackState->shuffled;
+    repeatButton.state = repeat != MC_PLAYBACK_REPEAT_OFF;
+    repeatButton.image = ThemeIcon(repeat == MC_PLAYBACK_REPEAT_TRACK ? @"media-playlist-repeat-song"
+                                                                      : @"media-playlist-repeat");
+    muteButton.state = muted;
+    muteButton.image = ThemeIcon(muted ? @"audio-volume-muted" : @"audio-volume-high");
     if (!playbackState) {
         return;
     }
-    playButton.image =
-        ThemeIcon(playbackState->transport_state == MC_PLAYBACK_PLAYING ? @"media-playback-pause" : @"media-playback-start");
-    shuffleButton.state = playbackState->shuffled;
-    repeatButton.state = playbackState->repeat != 0;
-    repeatButton.image = ThemeIcon(playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK ? @"media-playlist-repeat-song"
-                                                                                : @"media-playlist-repeat");
-    muteButton.state = playbackState->muted;
-    playButton.state = playing;
-    muteButton.image = ThemeIcon(playbackState->muted ? @"audio-volume-muted" : @"audio-volume-high");
     volume.doubleValue = playbackState->volume;
     volumePercent.stringValue = [NSString stringWithFormat:@"%.0f%%", playbackState->volume * 100];
     [self displayTime:*playbackState];
@@ -486,7 +525,8 @@ static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, 
     if (!playback || closing || (!activeTrack && !loadingTrack)) {
         return;
     }
-    /* keep the previous cover until this track's artwork lookup finishes. */
+    /* gapless changes can skip the stopped state entirely. */
+    [self fadeToCover:nullptr];
     try {
         auto ref = playback->CurrentTrack();
         if (!ref) {

@@ -27,7 +27,6 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
         eqSliders = nil;
         eqEnabled = nil;
         eqPreset = nil;
-        eqButton.state = NSControlStateValueOff;
         equalizerListener.UnregisterListener();
         return;
     }
@@ -84,7 +83,6 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
     [root insertArrangedSubview:equalizer atIndex:[root.arrangedSubviews indexOfObject:horizontal] + 1];
     [equalizer.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     [bands.widthAnchor constraintEqualToAnchor:equalizer.widthAnchor constant:-16].active = YES;
-    eqButton.state = NSControlStateValueOn;
     try {
         equalizerListener = api::RegisterEqualizerListener(*core, [owner = (__bridge void *)self](const mc_equalizer_event &) {
             [(__bridge Browser *)owner refreshEqualizer];

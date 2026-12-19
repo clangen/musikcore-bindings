@@ -17,6 +17,8 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
     for i in range(150):
         tags = [(b'INAM', f'Song {i:03}'), (b'IART', f'Artist {i:03}'),
                 (b'IPRD', f'Album {i // 10}'), (b'IGNR', 'Jazz' if i % 2 else 'Rock')]
+        if i == 0:
+            tags = tags[:1]  # title only, with no genre, artist or album
         info = b'INFO' + b''.join(chunk(key, value.encode() + b'\0') for key, value in tags)
         fmt = struct.pack('<HHIIHH', 1, 1, 8000, 16000, 2, 16)
         wav = b'WAVE' + chunk(b'fmt ', fmt) + chunk(b'LIST', info) + chunk(b'data', tone if i == 123 else bytes(1600))

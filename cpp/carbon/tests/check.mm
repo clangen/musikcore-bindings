@@ -97,6 +97,21 @@ static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInte
            std::abs(actual.blueComponent - expected.blueComponent) < .02;
 }
 
+static bool hasWhiteIcon(NSButton *button) {
+    NSBitmapImageRep *bitmap = [button bitmapImageRepForCachingDisplayInRect:button.bounds];
+    [button cacheDisplayInRect:button.bounds toBitmapImageRep:bitmap];
+    NSInteger white = 0;
+    for (NSInteger y = 2; y < bitmap.pixelsHigh - 2; ++y) {
+        for (NSInteger x = 2; x < bitmap.pixelsWide - 2; ++x) {
+            NSColor *color = [[bitmap colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            if (std::min({color.redComponent, color.greenComponent, color.blueComponent}) > 0.95) {
+                ++white;
+            }
+        }
+    }
+    return white >= 5;
+}
+
 static void dragDivider(Browser *app, NSSplitView *split) {
     NSView *first = split.arrangedSubviews.firstObject;
     auto edge = [&] { return split.vertical ? NSMaxX(first.frame) : NSMaxY(first.frame); };
@@ -283,6 +298,36 @@ int main(int argc, const char **argv) {
                       "toolbar does not duplicate the transport visualizer");
             }
         }
+        /* exercise AppKit clicks without opening menus or launching the visualizer. a click alone
+        must never change a button's state, even when a command fails or is still pending. */
+        for (NSView *group in @[ app->eqButton.superview, top, bottom ]) {
+            for (NSView *view in group.subviews) {
+                if (![view isKindOfClass:NSButton.class]) {
+                    continue;
+                }
+                NSButton *button = (NSButton *)view;
+                SEL action = button.action;
+                button.action = nil;
+                [button performClick:nil];
+                check(button.state == NSControlStateValueOff && !button.highlighted,
+                      [NSString stringWithFormat:@"%@ releases after a click", button.toolTip].UTF8String);
+                button.action = action;
+            }
+        }
+        [app->shuffleButton performClick:nil];
+        check(!app->shuffleButton.state, "shuffle stays off for an empty queue");
+        for (NSString *name in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
+            app->window.appearance = [NSAppearance appearanceNamed:name];
+            for (NSButton *button in top.arrangedSubviews) {
+                button.state = NSControlStateValueOn;
+                check(hasWhiteIcon(button), "selected mode icons are white in both themes");
+                button.state = NSControlStateValueOff;
+                if ([name isEqual:NSAppearanceNameAqua]) {
+                    check(!hasWhiteIcon(button), "deselected light theme icons return to dark");
+                }
+            }
+        }
+        app->window.appearance = nil;
         [app configureOutput:nil];
         check([app->settingsPanel.title isEqual:@"Audio Settings"], "audio dialog opens");
         auto deviceConfig = api::ReadOutputConfiguration(*app->core);
@@ -314,6 +359,7 @@ int main(int argc, const char **argv) {
         [app->eqButton performClick:nil];
         check(app->equalizer.window == app->window && app->eqSliders.count == MC_EQUALIZER_BAND_COUNT,
               "equalizer pane opens");
+        check(!app->eqButton.state, "the Equalizer toolbar button releases while the pane is open");
         [app->eqPreset selectItemAtIndex:2];
         [NSApp sendAction:app->eqPreset.action to:app from:app->eqPreset];
         check(api::ReadEqualizer(*app->core)->bands[0].gain > 4, "preset updates DSP");
@@ -582,6 +628,47 @@ int main(int argc, const char **argv) {
         check(app->panes[1].window == app->floating[@"category1"], "category floats with its original table");
         [app->floating[@"category1"] close];
         check(app->panes[1].window == app->window, "closing floating category redocks it");
+
+        NSTableView *artists = app->panes[1];
+        waitFor(app, "All Artists is selected with individual artists available", ^bool {
+            return artists.numberOfRows > 2 && [artists isRowSelected:0];
+        });
+        auto extendSelection = [&](NSUInteger row) {
+            [artists selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:YES];
+        };
+        [artists selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+        extendSelection(2);
+        check(artists.numberOfSelectedRows == 2 && [artists isRowSelected:1] && [artists isRowSelected:2],
+              "a second artist can join the selection");
+        waitFor(app, "both artists filter the track list", ^bool {
+            return app->tracks.numberOfRows == 2;
+        });
+        extendSelection(0);
+        check(artists.numberOfSelectedRows == 1 && [artists isRowSelected:0],
+              "adding All Artists clears the other selections");
+        waitFor(app, "All Artists removes the artist filter", ^bool {
+            return app->tracks.numberOfRows == 150;
+        });
+        [artists deselectRow:0];
+        check([artists isRowSelected:0], "clearing the last selection leaves All Artists selected");
+        extendSelection(1);
+        check(artists.numberOfSelectedRows == 1 && [artists isRowSelected:1],
+              "adding an artist replaces All Artists");
+        extendSelection(0);
+
+        app->search.stringValue = @"Song 000";
+        [app refresh];
+        NSArray *unknown = @[ @"[unknown genre]", @"[unknown artist]", @"[unknown album]" ];
+        for (NSUInteger i = 0; i < app->panes.count; ++i) {
+            NSTableView *table = app->panes[i];
+            waitFor(app, "the track without tags has one entry per category", ^bool {
+                return table.numberOfRows == 2 && app->categoryStates[i].pages.count(0);
+            });
+            NSString *label = [app tableView:table
+                   objectValueForTableColumn:table.tableColumns.firstObject
+                                         row:1];
+            check([label isEqual:unknown[i]], "a blank category shows its specific unknown label");
+        }
         app->search.stringValue = @"Song 123";
         [app refresh];
         waitFor(app, "search finds exactly one track", ^{
@@ -641,12 +728,22 @@ int main(int argc, const char **argv) {
         };
         auto idleTimelineY = timelineY();
         NSData *idle = pixels();
-        [app playSelection:nil];
+        [app->playButton performClick:nil];
         waitFor(app, "PCM tone changes analyzer pixels", ^{
             return app->spectrumTimer && ![pixels() isEqual:idle];
         });
         waitFor(app, "elapsed time and seek slider advance during playback", ^{
             return app->seek.doubleValue >= 1 && ![app->clockLabel.stringValue isEqual:@"0:00"];
+        });
+        check(!app->playButton.state && app->playButton.image == ThemeIcon(@"media-playback-pause"),
+              "Play changes to a momentary Pause button while playing");
+        [app->playButton performClick:nil];
+        waitFor(app, "Pause releases and shows Play", ^bool {
+            return !app->playButton.state && app->playButton.image == ThemeIcon(@"media-playback-start");
+        });
+        [app->playButton performClick:nil];
+        waitFor(app, "resume releases and shows Pause", ^bool {
+            return !app->playButton.state && app->playButton.image == ThemeIcon(@"media-playback-pause");
         });
         check([app->song.stringValue isEqual:@"now playing Song 123"] && !app->credits.hidden &&
                   [app->credits.stringValue isEqual:@"by Artist 123  from the album Album 12"],
@@ -658,24 +755,45 @@ int main(int argc, const char **argv) {
                   bold(app->credits, @"Artist 123") && !bold(app->credits, @"from the album") &&
                   bold(app->credits, @"Album 12"),
               "only the track, artist and album names are bold");
+        auto textColor = [](NSTextField *field, NSUInteger index) {
+            return [field.attributedStringValue attribute:NSForegroundColorAttributeName
+                                                  atIndex:index
+                                           effectiveRange:nil];
+        };
+        for (NSUInteger i = 0; i < app->credits.stringValue.length; ++i) {
+            check([textColor(app->credits, i) isEqual:textColor(app->song, 0)],
+                  "all credit text uses the same color as the title");
+        }
         /* the fixture has no cover. simulate a previous cover while its lookup is outstanding. */
         CGFloat noArtX = NSMinX(display.frame);
         [app displayArtwork:[NSImage imageNamed:NSImageNameFolder]];
         [app->window layoutIfNeeded];
+        NSView *slot = app->transport.arrangedSubviews[1];
+        waitFor(app, "the cover is visible", ^bool {
+            return NSWidth(slot.bounds) >= NSHeight(slot.bounds) && NSHeight(slot.bounds) > 0;
+        });
         CGFloat withArtX = NSMinX(display.frame);
         check(withArtX > noArtX && app->art.contents, "a cover opens space beside the title");
+
         /* a track change can retire the old stream before the new track has metadata. */
         [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_DESTROYED];
         [app updateArt];
         [app->window layoutIfNeeded];
-        check(NSMinX(display.frame) == withArtX && app->art.contents,
-              "retiring a stream keeps its cover until the next lookup finishes");
+        check(NSMinX(display.frame) == withArtX && !app->art.contents,
+              "retiring a stream fades out the image and keeps the frame in place");
+        NSBitmapImageRep *outline = [slot bitmapImageRepForCachingDisplayInRect:slot.bounds];
+        [slot cacheDisplayInRect:slot.bounds toBitmapImageRep:outline];
+        check([outline colorAtX:0 y:outline.pixelsHigh / 2].alphaComponent > 0.9 &&
+                  [outline colorAtX:outline.pixelsWide / 2 y:outline.pixelsHigh / 2].alphaComponent < 0.1,
+              "the artwork border remains visible around an empty center while loading");
         [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_BUFFERING];
         [app displayArtwork:[NSImage imageNamed:NSImageNameComputer]];
         [app->window layoutIfNeeded];
         check(NSMinX(display.frame) == withArtX && app->art.contents, "swapping covers preserves layout");
         [app updateArt];
-        check(app->art.contents != nil, "pending artwork keeps the previous cover");
+        [app->window layoutIfNeeded];
+        check(!app->art.contents && NSMinX(display.frame) == withArtX,
+              "a new lookup clears only the image even without a stop event");
         waitFor(app, "missing artwork retracts the cover", ^bool {
             [app->window layoutIfNeeded];
             return !app->art.contents && std::abs(NSMinX(display.frame) - noArtX) <= 1;
@@ -713,7 +831,7 @@ int main(int argc, const char **argv) {
         [stop performClick:nil];
         check(stop.state == NSControlStateValueOff, "Stop releases after a click");
         waitFor(app, "stop reaches transport", ^{
-            return app->playButton.state == NSControlStateValueOff;
+            return app->playButton.image == ThemeIcon(@"media-playback-start") && !app->activeTrack;
         });
         check([app->song.stringValue isEqual:@"Nothing playing"] && !bold(app->song, @"Nothing playing") &&
                   app->credits.hidden && !app->credits.stringValue.length,
@@ -727,6 +845,27 @@ int main(int argc, const char **argv) {
         waitFor(app, "idle analyzer clears", ^{
             return !app->spectrumTimer && [pixels() isEqual:idle];
         });
+        for (NSButton *button in @[ app->shuffleButton, app->muteButton ]) {
+            [button performClick:nil];
+            waitFor(app, "playback mode turns on", ^bool {
+                return button.state == NSControlStateValueOn;
+            });
+            [button performClick:nil];
+            waitFor(app, "playback mode turns off", ^bool {
+                return button.state == NSControlStateValueOff;
+            });
+        }
+        for (auto mode : {MC_PLAYBACK_REPEAT_LIST, MC_PLAYBACK_REPEAT_TRACK, MC_PLAYBACK_REPEAT_OFF}) {
+            [app->repeatButton performClick:nil];
+            waitFor(app, "Repeat stays selected for both repeat modes", ^bool {
+                auto state = app->playback->State();
+                NSString *icon =
+                    mode == MC_PLAYBACK_REPEAT_TRACK ? @"media-playlist-repeat-song" : @"media-playlist-repeat";
+                return state && state->repeat == mode &&
+                       app->repeatButton.state == (mode != MC_PLAYBACK_REPEAT_OFF) &&
+                       app->repeatButton.image == ThemeIcon(icon);
+            });
+        }
         auto trackId = app->rows->Result().Id(0);
         app->library->SavePlaylistByIds(*app->core, 0, "Encore", {trackId, trackId},
             [](mc_result r, int64_t, std::string_view) { check(r == MC_OK, "playlist write"); });

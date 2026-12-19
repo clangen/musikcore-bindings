@@ -654,7 +654,14 @@ std::filesystem::path runtimePath() {
             return @"";
         }
         auto j = index - offset;
-        return j < it->second.entries.size() ? Text(it->second.entries[j].value) : @"";
+        if (j >= it->second.entries.size()) {
+            return @"";
+        }
+        NSString *value = Text(it->second.entries[j].value);
+        if (![value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+            return [NSString stringWithFormat:@"[unknown %@]", col.title.lowercaseString];
+        }
+        return value;
     }
     if (!rows || row < 0 || (size_t)row >= rows->Result().Size()) {
         return @"";
@@ -728,6 +735,19 @@ std::filesystem::path runtimePath() {
             return;
         }
         auto &c = categoryStates[i];
+        const auto count = table.numberOfSelectedRows;
+        if (!count || (count > 1 && [table isRowSelected:0])) {
+            /* if All was already selected, the user just added specific values.
+            otherwise choosing All or clearing the selection removes the filter. */
+            suppress = true;
+            if (count && c.selection.empty()) {
+                [table deselectRow:0];
+            } else {
+                [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+            }
+            suppress = false;
+        }
+
         std::set<int64_t> keys;
         for (NSUInteger row = table.selectedRowIndexes.firstIndex; row != NSNotFound;
              row = [table.selectedRowIndexes indexGreaterThanIndex:row]) {
