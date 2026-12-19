@@ -50,11 +50,11 @@ bool Spectrum::Update(const mc_context* context, int logicalWidth, bool playing)
 }
 
 void Spectrum::Draw(HDC dc, RECT rect) const {
-    if (std::none_of(levels.begin(), levels.end(),
-            [](float level) {
-                return level > 0.f;
-            }))
-    {
+    const auto isActive = [](float level) {
+        return level > 0.f;
+    };
+
+    if (std::none_of(this->levels.begin(), this->levels.end(), isActive)) {
         return;
     }
 

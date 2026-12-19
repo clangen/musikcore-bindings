@@ -305,11 +305,11 @@ LRESULT MainWindow::OnDockCommand(WORD, WORD id, HWND, BOOL&) {
 void MainWindow::CommitDocking() {
     Relayout();
 
-    if (std::any_of(dock.floating.begin(), dock.floating.end(),
-            [](const auto& pane) {
-                return bool(pane);
-            }))
-    {
+    const auto isFloating = [](const auto& pane) {
+        return bool(pane);
+    };
+
+    if (std::any_of(this->dock.floating.begin(), this->dock.floating.end(), isFloating)) {
         return;
     }
 

@@ -107,11 +107,12 @@ std::vector<api::CategorySelection> CategoryBrowser::EffectiveSelections(
     for (auto field : { CategoryField::Genre, CategoryField::Artist, CategoryField::Album }) {
         const auto& state = State(field);
 
+        const auto matchesField = [field](const auto& item) {
+            return item.field == FieldKey(field);
+        };
+
         if (excluded == field || state.nameFilter.empty() ||
-            std::any_of(selections.begin(), selections.end(),
-                [field](const auto& item) {
-                    return item.field == FieldKey(field);
-                }))
+            std::any_of(selections.begin(), selections.end(), matchesField))
         {
             continue;
         }

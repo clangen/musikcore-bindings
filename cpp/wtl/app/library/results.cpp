@@ -101,11 +101,12 @@ void MainWindow::RefreshPlaylists() {
 
                 navigation.playlists = std::move(entries);
 
-                if (navigation.selectedPlaylist &&
-                    std::none_of(navigation.playlists.begin(), navigation.playlists.end(),
-                        [this](auto& p) {
-                            return p.id == navigation.selectedPlaylist;
-                        }))
+                const auto isSelected = [this](const auto& playlist) {
+                    return playlist.id == this->navigation.selectedPlaylist;
+                };
+
+                if (this->navigation.selectedPlaylist &&
+                    std::none_of(this->navigation.playlists.begin(), this->navigation.playlists.end(), isSelected))
                 {
                     ClearDisplayedResult();
                     navigation.selectedPlaylist = 0;
