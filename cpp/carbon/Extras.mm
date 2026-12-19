@@ -168,9 +168,9 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
         activityTable.dataSource = self;
         scroll.documentView = activityTable;
         activityPanel.contentView = scroll;
-        [activityPanel center];
     }
     [activityTable reloadData];
+    CenterDialog(activityPanel, window, activityPanel.frame.size);
     ShowWindow(activityPanel);
 }
 - (void)openURI:(id)sender {
@@ -184,17 +184,19 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
         [dialog addButtonWithTitle:@"Stop"];
     }
     dialog.window.initialFirstResponder = path;
-    NSModalResponse result = [dialog runModal];
-    if (result == NSAlertThirdButtonReturn) {
-        [self report:uriPlayer->Stop()];
-        return;
-    }
-    if (result != NSAlertFirstButtonReturn || !path.stringValue.length) {
-        return;
-    }
-    if (!uriPlayer) {
-        uriPlayer = std::make_unique<api::Player>(*core);
-    }
-    [self report:uriPlayer->Play(path.stringValue.UTF8String)];
+#ifdef CARBON_TEST
+    PrepareBackgroundWindow(dialog.window);
+#endif
+    [dialog beginSheetModalForWindow:window
+                   completionHandler:^(NSModalResponse result) {
+                       if (result == NSAlertThirdButtonReturn) {
+                           [self report:uriPlayer->Stop()];
+                       } else if (result == NSAlertFirstButtonReturn && path.stringValue.length) {
+                           if (!uriPlayer) {
+                               uriPlayer = std::make_unique<api::Player>(*core);
+                           }
+                           [self report:uriPlayer->Play(path.stringValue.UTF8String)];
+                       }
+                   }];
 }
 @end

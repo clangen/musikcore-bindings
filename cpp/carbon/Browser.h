@@ -30,6 +30,9 @@ inline void ShowWindow(NSWindow *window) {
     [window makeKeyAndOrderFront:nil];
 }
 
+void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size);
+void FitSettingsPanel(NSView *view, NSWindow *parent);
+
 NSColor *CarbonTint();
 void SetCarbonTint(NSColor *color);
 NSColor *ThemeColor(NSString *key);
@@ -186,10 +189,14 @@ struct Category {
 - (void)clickRating:(NSInteger)slot row:(NSInteger)row;
 @end
 
+@interface Browser (PluginSettings)
+- (void)plugins:(id)sender;
+@end
+
 @interface Browser (Settings)
 - (void)showAppearance:(id)sender;
 - (void)configureOutput:(id)sender;
-- (void)plugins:(id)sender;
+- (void)settings:(NSString *)name view:(NSView *)view;
 - (void)librarySettings:(id)sender;
 @end
 

@@ -5,7 +5,9 @@ set(runtime "${MUSIKCORE_SDK}/share/musikcube")
 if(NOT EXISTS "${runtime}/libmusikcore.dylib" OR NOT IS_DIRECTORY "${runtime}/plugins")
     message(FATAL_ERROR "Stage the macOS SDK first or set MUSIKCORE_SDK.")
 endif()
-add_executable(musikcube-carbon main.mm Browser.mm Player.mm Drag.mm Sort.mm Extras.mm Theme.mm Equalizer.mm Settings.mm)
+set(carbon_sources main.mm Browser.mm Player.mm Drag.mm Sort.mm Extras.mm Theme.mm
+    Equalizer.mm Settings.mm PluginSettings.mm)
+add_executable(musikcube-carbon ${carbon_sources})
 set_target_properties(musikcube-carbon PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES
     BUILD_WITH_INSTALL_RPATH YES
     INSTALL_RPATH "@executable_path/musikcore;@executable_path/musikcore/lib;@executable_path/../Resources/musikcore;@executable_path/../Resources/musikcore/lib")
@@ -15,7 +17,7 @@ target_link_libraries(musikcube-carbon PRIVATE "${runtime}/libmusikcore.dylib" "
 include(CTest)
 if(BUILD_TESTING)
     file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../wtl/themes" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/resources/wtl")
-    add_executable(carbon-check EXCLUDE_FROM_ALL main.mm Browser.mm Player.mm Drag.mm Sort.mm Extras.mm Theme.mm Equalizer.mm Settings.mm tests/check.mm)
+    add_executable(carbon-check EXCLUDE_FROM_ALL ${carbon_sources} tests/check.mm)
     set_target_properties(carbon-check PROPERTIES OBJCXX_STANDARD 17 BUILD_RPATH "${runtime};${runtime}/lib")
     target_compile_options(carbon-check PRIVATE -fobjc-arc)
     target_compile_definitions(carbon-check PRIVATE CARBON_TEST)

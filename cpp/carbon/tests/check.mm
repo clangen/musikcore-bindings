@@ -47,6 +47,134 @@ bool PrepareBackgroundWindow(NSWindow *window) {
     return true;
 }
 
+static bool centered(NSWindow *dialog, NSWindow *owner) {
+    CGFloat dx = NSMidX(dialog.frame) - NSMidX(owner.frame);
+    CGFloat dy = NSMidY(dialog.frame) - NSMidY(owner.frame);
+    if (std::abs(dx) > 1 || std::abs(dy) > 1) {
+        fprintf(stderr, "dialog offset %.1f %.1f, height %.1f\n", dx, dy, NSHeight(dialog.frame));
+        return false;
+    }
+    return true;
+}
+
+static NSControl *pluginControl(NSView *view, NSString *identifier) {
+    if ([view isKindOfClass:NSControl.class] && [view.identifier isEqual:identifier]) {
+        return (NSControl *)view;
+    }
+    for (NSView *child in view.subviews) {
+        if (NSControl *found = pluginControl(child, identifier)) {
+            return found;
+        }
+    }
+    return nil;
+}
+
+static void checkPluginSettings(Browser *app) {
+    auto control = [&](NSString *key) {
+        NSControl *view = pluginControl(app->settingsPanel.contentView, key);
+        check(view != nil, key.UTF8String);
+        return view;
+    };
+    NSPopUpButton *picker = (NSPopUpButton *)control(@"pluginPicker");
+    auto select = [&](NSString *name) {
+        [picker selectItemWithTitle:name];
+        check([picker.titleOfSelectedItem isEqual:name], "plugin is listed");
+        [picker sendAction:picker.action to:picker.target];
+        [app->settingsPanel layoutIfNeeded];
+        check(centered(app->settingsPanel, app->window), "resized plugin settings stay centered");
+    };
+    auto edit = [&](NSTextField *field, NSString *valid, NSString *invalid) {
+        check([app->settingsPanel makeFirstResponder:field], "plugin field accepts keyboard focus");
+        NSTextView *editor = (NSTextView *)field.currentEditor;
+        check(editor != nil, "plugin field has an active editor");
+        [editor insertText:valid replacementRange:NSMakeRange(0, editor.string.length)];
+        check([editor.string isEqual:valid], "field accepts input of its declared type");
+        [editor insertText:invalid replacementRange:NSMakeRange(0, editor.string.length)];
+        check([editor.string isEqual:valid], "invalid pasted text leaves a valid edit intact");
+        [app->settingsPanel makeFirstResponder:nil];
+    };
+    select(@"Remote Server");
+    CGFloat largeHeight = NSHeight(app->settingsPanel.frame);
+    NSControl *password = control(@"password");
+    NSScrollView *scroll = password.enclosingScrollView;
+    check(scroll.hasVerticalScroller && NSHeight(scroll.documentView.frame) > scroll.contentSize.height,
+          "large plugin forms scroll instead of expanding the panel");
+    check(!NSIsEmptyRect(control(@"websocket_server_port").visibleRect), "long form opens at the first row");
+    [password scrollRectToVisible:password.bounds];
+    check(!NSIsEmptyRect(password.visibleRect), "last setting is reachable");
+    check([password isKindOfClass:NSSecureTextField.class] && [password.stringValue isEqual:@"example"],
+          "server password is masked");
+    password.stringValue = @"";
+    [password sendAction:password.action to:password.target];
+    select(@"GME decoder");
+    NSButton *loop = (NSButton *)control(@"always_loop_forever");
+    [loop performClick:nil];
+    NSTextField *fade = (NSTextField *)control(@"track_fade_out_length_secs");
+    edit(fade, @"-2.75", @"1.2.3");
+    fade.stringValue = @"2.75";
+    [fade sendAction:fade.action to:fade.target];
+    for (NSString *invalid in @[ @"-", @"", @"NaN", @"Inf", @"1e9999", @"2.75x" ]) {
+        fade.stringValue = invalid;
+        [fade sendAction:fade.action to:fade.target];
+        check([fade.stringValue isEqual:@"2.75"], "invalid decimals preserve the last saved value");
+    }
+
+    select(@"HTTP stream");
+    check([control(@"precache_buffer_size_bytes").stringValue isEqual:@"524288"],
+          "numeric fields show editable numbers without grouping separators");
+    NSTextField *timeout = (NSTextField *)control(@"connection_timeout_seconds");
+    auto save = (NSButton *)control(@"set.connection_timeout_seconds");
+    edit(timeout, @"22", @"7.5");
+    edit(timeout, @"22", @"-1");
+    edit(timeout, @"22", @"1,200");
+    timeout.stringValue = @"22";
+    [save performClick:nil];
+    for (NSString *invalid in @[ @"", @"0", @"7.5", @"12abc", @" 13", @"9999999999999999999999" ]) {
+        timeout.stringValue = invalid;
+        [save performClick:nil];
+        check([timeout.stringValue isEqual:@"22"], "invalid integers preserve the last saved value");
+    }
+
+    check(control(@"pluginError").stringValue.length, "invalid input shows feedback");
+    select(@"libopenmpt decoder");
+    CGFloat smallHeight = NSHeight(app->settingsPanel.frame);
+    check(smallHeight < largeHeight && !NSIsEmptyRect(control(@"default_artist_name").visibleRect),
+          "a short form fits in a smaller panel");
+    NSTextField *title = (NSTextField *)control(@"default_album_name");
+    title.stringValue = @"Fallback %s";
+    [title sendAction:title.action to:title.target];
+
+    select(@"Null Output");
+    check(NSHeight(app->settingsPanel.frame) < smallHeight, "no settings leaves only the empty message");
+    check(!pluginControl(app->settingsPanel.contentView, @"default_album_name"),
+          "switching to a plugin without settings clears the form");
+    NSButton *enabled = (NSButton *)control(@"pluginEnabled");
+    [enabled performClick:nil];
+    select(@"Remote Server");
+    check(!control(@"password").stringValue.length, "server password can be cleared");
+    check(!NSIsEmptyRect(control(@"websocket_server_port").visibleRect), "switching resets scrolling");
+    select(@"GME decoder");
+    check(((NSButton *)control(@"always_loop_forever")).state == NSControlStateValueOn &&
+              [control(@"track_fade_out_length_secs").stringValue isEqual:@"2.75"],
+          "checkbox and decimal edits survive a schema reload");
+    select(@"HTTP stream");
+    check([control(@"connection_timeout_seconds").stringValue isEqual:@"22"], "integer edit persisted");
+    select(@"libopenmpt decoder");
+    check([control(@"default_album_name").stringValue isEqual:@"Fallback %s"], "text edit persisted");
+    title = (NSTextField *)control(@"default_album_name");
+    title.stringValue = @"";
+    [title sendAction:title.action to:title.target];
+    check([title.stringValue isEqual:@"Fallback %s"], "blank edits restore the previous required value");
+    [app plugins:nil];
+    picker = (NSPopUpButton *)control(@"pluginPicker");
+    select(@"libopenmpt decoder");
+    check([control(@"default_album_name").stringValue isEqual:@"Fallback %s"], "rejected edit was not saved");
+    select(@"Null Output");
+    enabled = (NSButton *)control(@"pluginEnabled");
+    check(enabled.state == NSControlStateValueOff, "enablement persists by filename when reopening");
+    [enabled performClick:nil];
+}
+
 static NSStackView *serverForm(NSView *view) {
     if ([view isKindOfClass:NSStackView.class]) {
         for (NSView *child in ((NSStackView *)view).arrangedSubviews) {
@@ -204,9 +332,9 @@ int main(int argc, const char **argv) {
             check(interactive || app->window.attachedSheet.alphaValue == 0, "background sheet stays invisible");
             return serverForm(app->window.attachedSheet.contentView);
         };
-        auto dismissServer = [&] {
+        auto dismissSheet = [&] {
             [app->window endSheet:app->window.attachedSheet returnCode:NSAlertSecondButtonReturn];
-            waitFor(app, "close server sheet", ^bool {
+            waitFor(app, "close dialog", ^bool {
                 return !app->window.attachedSheet;
             });
         };
@@ -217,10 +345,11 @@ int main(int argc, const char **argv) {
         [NSApp sendAction:app->libraryChoice.action to:app->libraryChoice.target from:app->libraryChoice];
         check(!app->window.attachedSheet, "Remote tries the saved server without prompting for a password");
         NSStackView *remoteForm = waitForServer("failed passwordless connection opens server settings");
+        check(centered(app->window.attachedSheet, app->window), "server dialog centers over the library");
         check(![prefs boolForKey:@"RemoteLibrarySelected"], "failed connection preserves the local selection");
         check(![(NSSecureTextField *)remoteForm.arrangedSubviews[1] stringValue].length,
               "an empty password remains empty");
-        dismissServer();
+        dismissSheet();
         [prefs setObject:@"test-only" forKey:@"ServerPassword"];
         [app connectServer:nil];
         check(!app->window.attachedSheet, "connect tries the saved server before showing settings");
@@ -238,7 +367,7 @@ int main(int argc, const char **argv) {
         [NSApp sendAction:port.action to:port.target from:port];
         check(!password.stringValue.length, "changing endpoint clears the previous password");
         password.stringValue = @"discard";
-        dismissServer();
+        dismissSheet();
         check([[prefs stringForKey:@"ServerPassword"] isEqual:@"test-only"], "cancel preserves the password");
 
         [app connectServer:nil];
@@ -257,12 +386,16 @@ int main(int argc, const char **argv) {
             });
         }
         waitForServer("failed retry returns to settings");
-        dismissServer();
+        dismissSheet();
         [prefs removeObjectForKey:@"ServerHost"];
         [app connectServer:nil];
         check(serverForm(app->window.attachedSheet.contentView) != nil,
               "a missing host opens settings directly");
-        dismissServer();
+        dismissSheet();
+        [app openURI:nil];
+        check(app->window.attachedSheet && centered(app->window.attachedSheet, app->window),
+              "open audio dialog centers over the library");
+        dismissSheet();
         waitFor(app, "local sources ready", ^bool {
             return !app->sources.empty();
         });
@@ -281,6 +414,7 @@ int main(int argc, const char **argv) {
                   "switching libraries retires old sidebar rows before the next draw");
         }
         [app showAppearance:nil];
+        check(centered(app->settingsPanel, app->window), "settings open centered over the library");
         check(app->appearanceChoice.window == app->settingsPanel, "theme control in settings dialog");
         check(NSApp.appearance == nil && app->appearanceChoice.indexOfSelectedItem == 0,
               "default follows system theme");
@@ -363,9 +497,14 @@ int main(int argc, const char **argv) {
         check(api::ReadOutputConfiguration(*app->core).selectedDevice.id.empty(), "picker restores system default");
         [app plugins:nil];
         check([app->settingsPanel.title isEqual:@"Plugin Settings"], "plugin dialog opens");
+        checkPluginSettings(app);
         [app librarySettings:nil];
+        check(centered(app->settingsPanel, app->window), "reused settings panel centers after resizing");
         check([app->settingsPanel.title isEqual:@"Library Settings"], "library dialog opens");
         [app->settingsPanel close];
+        [app showActivity:nil];
+        check(centered(app->activityPanel, app->window), "activity log centers over the library");
+        [app->activityPanel close];
         [app->eqButton performClick:nil];
         check(app->equalizer.window == app->window && app->eqSliders.count == MC_EQUALIZER_BAND_COUNT,
               "equalizer pane opens");

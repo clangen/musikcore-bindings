@@ -1,5 +1,17 @@
 #import "Browser.h"
 
+void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size) {
+    NSRect frame = NSMakeRect(floor(NSMidX(parent.frame)) - floor(size.width / 2),
+                              floor(NSMidY(parent.frame)) - floor(size.height / 2), size.width, size.height);
+    [dialog setFrame:[dialog constrainFrameRect:frame toScreen:parent.screen] display:YES];
+}
+
+void FitSettingsPanel(NSView *view, NSWindow *parent) {
+    NSSize fit = view.fittingSize;
+    NSRect content = NSMakeRect(0, 0, std::max(320., fit.width + 40), fit.height + 36);
+    CenterDialog(view.window, parent, [view.window frameRectForContentRect:content].size);
+}
+
 static NSPopUpButton *choices(NSArray<NSString *> *names, id owner, SEL action) {
     NSPopUpButton *view = [NSPopUpButton new];
     [view addItemsWithTitles:names];
@@ -18,6 +30,15 @@ static void redraw(NSView *view) {
 }
 @implementation Browser (Settings)
 - (void)settings:(NSString *)name fields:(NSArray *)fields {
+    NSGridView *grid = [NSGridView gridViewWithViews:fields];
+    grid.rowSpacing = 10;
+    grid.columnSpacing = 12;
+    grid.yPlacement = NSGridCellPlacementCenter;
+    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+    [grid columnAtIndex:1].xPlacement = NSGridCellPlacementLeading;
+    [self settings:name view:grid];
+}
+- (void)settings:(NSString *)name view:(NSView *)view {
     if (!settingsPanel) {
         settingsPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
@@ -26,25 +47,15 @@ static void redraw(NSView *view) {
         settingsPanel.releasedWhenClosed = NO;
     }
     settingsPanel.title = [name stringByAppendingString:@" Settings"];
-    NSGridView *grid = [NSGridView gridViewWithViews:fields];
-    grid.rowSpacing = 10;
-    grid.columnSpacing = 12;
-    grid.yPlacement = NSGridCellPlacementCenter;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-    [grid columnAtIndex:1].xPlacement = NSGridCellPlacementLeading;
     NSView *content = [NSView new];
-    [content addSubview:grid];
-    grid.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:view];
+    view.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
-        [grid.topAnchor constraintEqualToAnchor:content.topAnchor constant:18],
-        [grid.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20]
+        [view.topAnchor constraintEqualToAnchor:content.topAnchor constant:18],
+        [view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20]
     ]];
-    NSSize fit = grid.fittingSize;
-    [settingsPanel setContentSize:NSMakeSize(std::max(320., fit.width + 40), fit.height + 36)];
     settingsPanel.contentView = content;
-    if (!settingsPanel.visible) {
-        [settingsPanel center];
-    }
+    FitSettingsPanel(view, window);
     ShowWindow(settingsPanel);
 }
 - (void)showAppearance:(id)sender {
@@ -156,28 +167,6 @@ static void redraw(NSView *view) {
 }
 - (void)preampChanged:(NSSlider *)v {
     [self report:mc_playback_set_preamp(v.doubleValue)];
-}
-- (void)plugins:(id)sender {
-    NSMutableArray *fields = [NSMutableArray array];
-    for (auto &p : api::ListPlugins(*core)) {
-        NSButton *button = [NSButton checkboxWithTitle:Text(p.name.empty() ? p.filename : p.name)
-                                                target:self
-                                                action:@selector(pluginChanged:)];
-        button.identifier = Text(p.filename);
-        button.state = p.enabled;
-        [fields addObject:row(fields.count ? @"" : @"Enabled", button)];
-    }
-    if (!fields.count) {
-        [fields addObject:row(@"Plugins", [NSTextField labelWithString:@"None installed"])];
-    }
-    [self settings:@"Plugin" fields:fields];
-}
-- (void)pluginChanged:(NSButton *)v {
-    auto result = api::SetPluginEnabled(*core, v.identifier.UTF8String, v.state == NSControlStateValueOn);
-    if (result != MC_OK) {
-        v.state = !v.state;
-        [self report:result];
-    }
 }
 - (void)librarySettings:(id)sender {
     NSButton *add = [NSButton buttonWithTitle:@"Add folders…" target:self action:@selector(addFolders:)];
