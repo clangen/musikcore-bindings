@@ -2,6 +2,16 @@
 #include <cstdio>
 #include <cstdlib>
 
+/* the background window is always transparent. simulate exposure without taking focus. */
+@interface TestBrowser : Browser
+@property(nonatomic) BOOL obscured;
+@end
+@implementation TestBrowser
+- (BOOL)spectrumVisible {
+    return !self.obscured;
+}
+@end
+
 @interface TestDrop : NSObject
 @property(nonatomic, strong) NSPasteboard *draggingPasteboard;
 @end
@@ -183,7 +193,7 @@ int main(int argc, const char **argv) {
         [prefs setObject:@"127.0.0.1" forKey:@"ServerHost"];
         [prefs setBool:NO forKey:@"RemoteLibrarySelected"];
         [prefs setObject:@"1" forKey:@"WebSocketPort"];
-        Browser *app = [Browser new];
+        TestBrowser *app = [TestBrowser new];
         [app applicationDidFinishLaunching:[NSNotification
                                                notificationWithName:NSApplicationDidFinishLaunchingNotification
                                                              object:application]];
@@ -732,18 +742,37 @@ int main(int argc, const char **argv) {
         waitFor(app, "PCM tone changes analyzer pixels", ^{
             return app->spectrumTimer && ![pixels() isEqual:idle];
         });
+        auto obscure = [&](BOOL obscured) {
+            app.obscured = obscured;
+            [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification
+                                                              object:app->window];
+        };
+        obscure(YES);
+        check(!app->spectrumTimer && !app->spectrumCapturing && [pixels() isEqual:idle],
+              "covering the window suspends and clears the analyzer");
+        obscure(NO);
+        waitFor(app, "uncovering resumes the analyzer during playback", ^{
+            return app->spectrumCapturing && app->spectrumTimer && ![pixels() isEqual:idle];
+        });
         waitFor(app, "elapsed time and seek slider advance during playback", ^{
             return app->seek.doubleValue >= 1 && ![app->clockLabel.stringValue isEqual:@"0:00"];
         });
         check(!app->playButton.state && app->playButton.image == ThemeIcon(@"media-playback-pause"),
               "Play changes to a momentary Pause button while playing");
+        obscure(YES);
         [app->playButton performClick:nil];
         waitFor(app, "Pause releases and shows Play", ^bool {
             return !app->playButton.state && app->playButton.image == ThemeIcon(@"media-playback-start");
         });
+        obscure(NO);
+        check(!app->spectrumTimer && !app->spectrumCapturing,
+              "uncovering while paused keeps the analyzer idle");
         [app->playButton performClick:nil];
         waitFor(app, "resume releases and shows Pause", ^bool {
             return !app->playButton.state && app->playButton.image == ThemeIcon(@"media-playback-pause");
+        });
+        waitFor(app, "resuming playback brings the analyzer back", ^{
+            return app->spectrumCapturing && ![pixels() isEqual:idle];
         });
         check([app->song.stringValue isEqual:@"now playing Song 123"] && !app->credits.hidden &&
                   [app->credits.stringValue isEqual:@"by Artist 123  from the album Album 12"],
