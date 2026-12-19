@@ -609,7 +609,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     categories.autosaveName = @"CarbonCategories";
     [horizontal setHoldingPriority:NSLayoutPriorityDefaultHigh forSubviewAtIndex:0];
     [vertical setHoldingPriority:NSLayoutPriorityDefaultHigh forSubviewAtIndex:0];
-    [window makeKeyAndOrderFront:nil];
+    ShowWindow(window);
 }
 - (void)sidebarResized:(NSNotification *)note {
     if (sidebar.enclosingScrollView.window == window && !sidebar.enclosingScrollView.hidden) {

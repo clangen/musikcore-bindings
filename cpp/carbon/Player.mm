@@ -1,4 +1,5 @@
 #import "Browser.h"
+#import <QuartzCore/QuartzCore.h>
 #include <charconv>
 
 static NSMenuItem *item(NSMenu *menu, NSString *title, id target, SEL action, NSString *key = @"",
@@ -72,6 +73,9 @@ static NSButton *button(Browser *owner, NSString *symbol, NSString *name, SEL ac
 static void ask(NSAlert *alert, NSWindow *window, void (^accept)(void)) {
     [alert addButtonWithTitle:@"OK"];
     [alert addButtonWithTitle:@"Cancel"];
+#ifdef CARBON_TEST
+    PrepareBackgroundWindow(alert.window);
+#endif
     [alert beginSheetModalForWindow:window
                   completionHandler:^(NSModalResponse result) {
                       if (result == NSAlertFirstButtonReturn) {
@@ -87,6 +91,24 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     s.spacing = 5;
     return s;
 }
+static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, NSString *prefix,
+                           NSString *value) {
+    value = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!value.length) {
+        return;
+    }
+    if (line.length) {
+        prefix = [@"  " stringByAppendingString:prefix];
+    }
+    NSDictionary *style = @{NSFontAttributeName : field.font, NSForegroundColorAttributeName : field.textColor};
+    [line
+        appendAttributedString:[[NSAttributedString alloc] initWithString:[prefix stringByAppendingString:value]
+                                                               attributes:style]];
+    [line addAttribute:NSFontAttributeName
+                 value:[NSFont boldSystemFontOfSize:field.font.pointSize]
+                 range:NSMakeRange(line.length - value.length, value.length)];
+}
+
 @interface ServerForm : NSStackView
 @property(nonatomic, copy) void (^restorePassword)(void);
 - (void)endpointChanged:(id)sender;
@@ -143,12 +165,21 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     [self dock:tag < 2 ? @"sources" : @"player" index:tag % 2];
 }
 - (void)buildTransport {
-    art = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 48, 48)];
-    [art.widthAnchor constraintEqualToConstant:48].active = YES;
-    [art.heightAnchor constraintEqualToConstant:48].active = YES;
+    /* reveal the cover at its natural size as the space beside the title opens. */
+    NSView *artSlot = [NSView new];
+    artSlot.wantsLayer = YES;
+    artSlot.layer.masksToBounds = YES;
+    artWidth = [artSlot.widthAnchor constraintEqualToConstant:0];
+    artWidth.active = YES;
+    [artSlot.heightAnchor constraintEqualToConstant:48].active = YES;
+    art = [CALayer layer];
+    art.frame = CGRectMake(0, 0, 48, 48);
+    art.contentsGravity = kCAGravityResizeAspect;
+    [artSlot.layer addSublayer:art];
+
     song = [NSTextField labelWithString:@"Nothing playing"];
     song.lineBreakMode = NSLineBreakByTruncatingTail;
-    song.font = [NSFont boldSystemFontOfSize:13];
+    song.font = [NSFont systemFontOfSize:13];
     seek = [NSSlider sliderWithValue:0 minValue:0 maxValue:1 target:self action:@selector(seek:)];
     seek.continuous = NO;
     clockLabel = [NSTextField labelWithString:@"0:00"];
@@ -159,6 +190,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     credits.lineBreakMode = NSLineBreakByTruncatingTail;
     credits.textColor = NSColor.secondaryLabelColor;
     credits.font = [NSFont systemFontOfSize:11];
+    credits.hidden = YES;
     NSStackView *timeline = stack(@[ clockLabel, seek, durationLabel ], NO);
     playButton =
         button(self, @"media-playback-start", @"Play or pause", @selector(command:), MC_PLAYBACK_TOGGLE_PAUSE);
@@ -183,6 +215,10 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     metadata.spacing = 0;
     NSStackView *upper = stack(@[ metadata, volumeGroup ], NO);
     upper.distribution = NSStackViewDistributionFill;
+    /* keep the timeline in place when the credits disappear. */
+    [upper.heightAnchor constraintGreaterThanOrEqualToConstant:song.intrinsicContentSize.height +
+                                                               credits.intrinsicContentSize.height]
+        .active = YES;
     [volumeGroup.trailingAnchor constraintEqualToAnchor:upper.trailingAnchor].active = YES;
     [metadata.leadingAnchor constraintEqualToAnchor:upper.leadingAnchor].active = YES;
     [volumeGroup.leadingAnchor constraintEqualToAnchor:metadata.trailingAnchor constant:5].active = YES;
@@ -228,13 +264,14 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     for (NSStackView *group in @[ modes, actions ]) {
         [group.widthAnchor constraintEqualToAnchor:buttons.widthAnchor].active = YES;
     }
-    transport = stack(@[ buttons, art, display ], NO);
+    transport = stack(@[ buttons, artSlot, display ], NO);
     transport.distribution = NSStackViewDistributionFill;
     timeline.distribution = NSStackViewDistributionFill;
     [seek setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     [display.trailingAnchor constraintEqualToAnchor:transport.trailingAnchor constant:-12].active = YES;
     transport.spacing = 12;
+    [transport setCustomSpacing:0 afterView:artSlot];
     transport.edgeInsets = NSEdgeInsetsMake(6, 12, 6, 12);
     [transport.heightAnchor constraintEqualToConstant:64].active = YES;
     libraryChoice = [NSSegmentedControl segmentedControlWithLabels:@[ @"Local", @"Remote" ]
@@ -271,7 +308,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     if (sender.selectedSegment == 0) {
         [self localLibrary:sender];
     } else {
-        sender.selectedSegment = remote ? 1 : 0;
+        sender.selectedSegment = [self browsingRemote] ? 1 : 0;
         [self connectServer:sender];
     }
 }
@@ -280,7 +317,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     item(menu, @"Appearance…", self, @selector(showAppearance:));
     item(menu, @"Audio…", self, @selector(configureOutput:));
     item(menu, @"Library…", self, @selector(librarySettings:));
-    item(menu, @"Server…", self, @selector(connectServer:));
+    item(menu, @"Server…", self, @selector(serverSettings:));
     item(menu, @"Plugins…", self, @selector(plugins:));
     [menu addItem:NSMenuItem.separatorItem];
     item(menu, @"Activity Log", self, @selector(showActivity:));
@@ -292,20 +329,25 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     }
 }
 - (void)command:(id)sender {
+    const auto command = (mc_playback_command)[sender tag];
     /* AppKit can advance even a momentary button's state. our custom drawing uses it for selection. */
-    if ([sender tag] == MC_PLAYBACK_STOP) {
+    if (command == MC_PLAYBACK_STOP) {
         [sender setState:NSControlStateValueOff];
     }
 
     if (!playback) {
         return;
     }
-    if ([sender tag] == MC_PLAYBACK_TOGGLE_PAUSE && !playback->CurrentTrack() && rows &&
-        rows->Result().Size()) {
+    if (command == MC_PLAYBACK_TOGGLE_PAUSE && !playback->CurrentTrack() && rows && rows->Result().Size()) {
         [self playSelection:nil];
         return;
     }
-    [self report:playback->Control((mc_playback_command)[sender tag])];
+    const auto result = playback->Control(command);
+    if (result == MC_OK && command == MC_PLAYBACK_STOP) {
+        ++artVersion;
+        [self displayArtwork:nil];
+    }
+    [self report:result];
 }
 - (void)seek:(id)sender {
     if (playback) {
@@ -327,31 +369,87 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     seek.doubleValue = playbackState.position;
     clockLabel.stringValue = Time(playbackState.position);
 }
+- (void)displayArtwork:(NSImage *)image {
+    CGImageRef cover = [image CGImageForProposedRect:nullptr context:nil hints:nil];
+    if (!cover && !art.contents) {
+        return;
+    }
+    const bool animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    const NSTimeInterval duration = 0.18;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (animate) {
+        CATransition *fade = [CATransition animation];
+        fade.duration = duration;
+        [art addAnimation:fade forKey:@"cover"];
+    }
+    art.contents = (__bridge id)cover;
+    [CATransaction commit];
+
+    const CGFloat width = cover ? CGRectGetWidth(art.bounds) + transport.spacing : 0;
+    if (artWidth.constant != width) {
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = animate ? duration : 0;
+            context.allowsImplicitAnimation = animate;
+            artWidth.constant = width;
+            [transport layoutSubtreeIfNeeded];
+        }];
+    }
+}
+- (void)displayTrack:(mc_playback_transport_state)state stream:(mc_playback_stream_state)stream {
+    /* the transport can still report stopped while the first buffer fills. */
+    const bool paused = state == MC_PLAYBACK_PAUSED || state == MC_PLAYBACK_PREPARED;
+    const bool buffering =
+        stream == MC_PLAYBACK_STREAM_BUFFERING || (stream == MC_PLAYBACK_STREAM_BUFFERED && !paused);
+    const bool active = buffering || paused || state == MC_PLAYBACK_PLAYING;
+    auto current = active ? playback->CurrentTrackMetadata() : std::nullopt;
+    const bool loading = buffering || (active && !current);
+    if (!active && (activeTrack || loadingTrack)) {
+        /* the old stream can stop before its replacement starts. ignore late replies and keep the cover. */
+        ++artVersion;
+    }
+    if (current.has_value() != activeTrack.has_value() ||
+        (current && (current->Id() != activeTrack->Id() || current->Title() != activeTrack->Title() ||
+                     current->Genre() != activeTrack->Genre() || current->Artist() != activeTrack->Artist() ||
+                     current->Album() != activeTrack->Album()))) {
+        activeTrack = std::move(current);
+        if (activeTrack) {
+            NSMutableAttributedString *details = [NSMutableAttributedString new];
+            appendMetadata(details, credits, @"by ", Text(activeTrack->Artist()));
+            appendMetadata(details, credits, @"from the album ", Text(activeTrack->Album()));
+            credits.attributedStringValue = details;
+        } else {
+            credits.stringValue = @"";
+        }
+        tracks.needsDisplay = YES;
+        for (NSTableView *pane in panes) {
+            pane.needsDisplay = YES;
+        }
+    } else if (loading == loadingTrack) {
+        return;
+    }
+
+    credits.hidden = !active;
+    loadingTrack = loading;
+    NSMutableAttributedString *title = [NSMutableAttributedString new];
+    if (activeTrack) {
+        appendMetadata(title, song, loading ? @"loading " : @"now playing ", Text(activeTrack->Title()));
+    }
+    if (title.length) {
+        song.attributedStringValue = title;
+    } else {
+        song.stringValue = loading ? @"Loading…" : @"Nothing playing";
+        song.font = [NSFont systemFontOfSize:13];
+    }
+}
 - (void)updateTransport {
     if (!playback || closing) {
         return;
     }
     auto playbackState = playback->State();
-    auto current = playback->CurrentTrackMetadata();
-    song.stringValue = current ? Text(current->Title()) : @"Nothing playing";
-    credits.stringValue =
-        current ? [@[ Text(current->Artist()), Text(current->Album()) ] componentsJoinedByString:@"  ·  "]
-                : @"";
-    art.hidden = art.image == nil;
     const auto state = playbackState ? playbackState->transport_state : MC_PLAYBACK_STOPPED;
     BOOL playing = state == MC_PLAYBACK_PLAYING;
-    if (!playing && state != MC_PLAYBACK_PAUSED && state != MC_PLAYBACK_PREPARED) {
-        current.reset();
-    }
-    if (current.has_value() != activeTrack.has_value() ||
-        (current && (current->Id() != activeTrack->Id() || current->Genre() != activeTrack->Genre() ||
-                     current->Artist() != activeTrack->Artist() || current->Album() != activeTrack->Album()))) {
-        activeTrack = std::move(current);
-        tracks.needsDisplay = YES;
-        for (NSTableView *pane in panes) {
-            pane.needsDisplay = YES;
-        }
-    }
+    [self displayTrack:state stream:playbackState ? playbackState->stream : MC_PLAYBACK_STREAM_STOPPED];
     [self setSpectrumPlaying:playing];
     if (playing && !clockTimer) {
         /* playback events report state changes. sample the position while the track plays. */
@@ -384,54 +482,64 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     [self displayTime:*playbackState];
 }
 - (void)updateArt {
-    auto token = ++artVersion;
-    art.image = nil;
-    if (!playback || closing) {
+    const auto token = ++artVersion;
+    if (!playback || closing || (!activeTrack && !loadingTrack)) {
         return;
     }
-    auto ref = playback->CurrentTrack();
-    if (!ref) {
-        return;
+    /* keep the previous cover until this track's artwork lookup finishes. */
+    try {
+        auto ref = playback->CurrentTrack();
+        if (!ref) {
+            return;
+        }
+        auto origin = std::make_shared<api::Library>(ref->Origin());
+        ref->Read(*core, {MC_TRACK_FIELD_THUMBNAIL_ID},
+                  [self, origin, token](mc_result r, api::TrackPage page, std::string_view) {
+                      if (closing || token != artVersion || r != MC_OK || !page.Size()) {
+                          return;
+                      }
+                      auto value = page.Track(0).Value(MC_TRACK_FIELD_THUMBNAIL_ID);
+                      int64_t id = 0;
+                      if (value.empty() ||
+                          std::from_chars(value.data(), value.data() + value.size(), id).ec != std::errc{} ||
+                          id <= 0) {
+                          [self displayArtwork:nil];
+                          return;
+                      }
+                      struct Read {
+                          Browser *owner;
+                          uint64_t token;
+                      };
+                      auto state = std::make_unique<Read>(Read{self, token});
+                      mc_request_id request = 0;
+                      r = mc_library_read_thumbnail_async(
+                          core->Get(), origin->Get(), id,
+                          [](mc_result result, mc_byte_view bytes, const mc_error *, void *user) {
+                              std::unique_ptr<Read> read(static_cast<Read *>(user));
+                              if (read->owner->artVersion != read->token ||
+                                  (result != MC_OK && result != MC_ERROR_NOT_FOUND)) {
+                                  return;
+                              }
+                              NSImage *image = nil;
+                              if (result == MC_OK && bytes.length && bytes.length <= 32 * 1024 * 1024) {
+                                  image = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes.data
+                                                                                       length:bytes.length]];
+                              }
+                              [read->owner displayArtwork:image];
+                          },
+                          state.get(), &request);
+                      if (r == MC_OK) {
+                          state.release();
+                      } else if (r == MC_ERROR_NOT_FOUND) {
+                          [self displayArtwork:nil];
+                      }
+                  });
+    } catch (const api::Error &error) {
+        [self report:error.Result()];
     }
-    auto origin = std::make_shared<api::Library>(ref->Origin());
-    ref->Read(*core, {MC_TRACK_FIELD_THUMBNAIL_ID},
-                   [self, origin, token](mc_result r, api::TrackPage p, std::string_view) {
-                       if (closing || token != artVersion || r != MC_OK || !p.Size()) {
-                           return;
-                       }
-                       auto value = p.Track(0).Value(MC_TRACK_FIELD_THUMBNAIL_ID);
-                       int64_t id = 0;
-                       if (value.empty() ||
-                           std::from_chars(value.data(), value.data() + value.size(), id).ec != std::errc{} ||
-                           id <= 0) {
-                           return;
-                       }
-                       struct Read {
-                           Browser *owner;
-                           uint64_t token;
-                       };
-                       auto state = std::make_unique<Read>(Read{self, token});
-                       mc_request_id request = 0;
-                       r = mc_library_read_thumbnail_async(
-                           core->Get(), origin->Get(), id,
-                           [](mc_result result, mc_byte_view bytes, const mc_error *, void *user) {
-                               std::unique_ptr<Read> read(static_cast<Read *>(user));
-                               if (result != MC_OK || read->owner->artVersion != read->token ||
-                                   bytes.length > 32 * 1024 * 1024) {
-                                   return;
-                               }
-                               read->owner->art.hidden = NO;
-                               read->owner->art.image = [[NSImage alloc]
-                                   initWithData:[NSData dataWithBytes:bytes.data length:bytes.length]];
-                           },
-                           state.get(), &request);
-                       if (r == MC_OK) {
-                           state.release();
-                       }
-                   });
 }
 - (void)rescan:(id)sender {
-    if (indexer && !remote) {
+    if (indexer && ![self browsingRemote]) {
         [self report:indexer->Schedule(MC_INDEXER_SCAN_LOCAL)];
     }
 }
@@ -445,7 +553,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     panel.allowsMultipleSelection = YES;
     [panel beginSheetModalForWindow:settingsPanel.visible ? settingsPanel : window
                   completionHandler:^(NSModalResponse r) {
-                      if (r != NSModalResponseOK || remote) {
+                      if (r != NSModalResponseOK || [self browsingRemote]) {
                           return;
                       }
                       for (NSURL *url in panel.URLs) {
@@ -462,15 +570,24 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     if (!core) {
         return;
     }
-    [self report:core->SelectLibrary(MC_LIBRARY_LOCAL)];
-    [self report:core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL)];
-    remote.reset();
-    [self loadLibrary];
-}
-- (void)connectServer:(id)sender {
-    if (!core) {
+    auto result = core->SelectLibrary(MC_LIBRARY_LOCAL);
+    if (result != MC_OK) {
+        libraryChoice.selectedSegment = [self browsingRemote] ? 1 : 0;
+        [self report:result];
         return;
     }
+    [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"RemoteLibrarySelected"];
+    /* the queue may still need the remote session while we browse local tracks. */
+    [self loadLibrary];
+}
+- (void)serverSettings:(id)sender {
+    [self showServerDialog:nil];
+}
+- (void)showServerDialog:(NSString *)error {
+    if (!core || closing) {
+        return;
+    }
+    ++connectionGeneration;
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     NSTextField *host = [NSTextField textFieldWithString:[prefs stringForKey:@"ServerHost"] ?: @"localhost"];
     NSSecureTextField *password = [NSSecureTextField new];
@@ -492,24 +609,20 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     for (NSView *field in @[ host, password, ports, tls, server ]) {
         [form addArrangedSubview:field];
     }
-    auto endpoint = ^NSURLProtectionSpace * {
-        if (!host.stringValue.length || ws.integerValue < 1 || ws.integerValue > 65535) {
-            return nil;
-        }
-        return [[NSURLProtectionSpace alloc] initWithHost:host.stringValue
-                                                     port:ws.integerValue
-                                                 protocol:tls.state == NSControlStateValueOn ? @"wss" : @"ws"
-                                                    realm:@"musikcore-carbon"
-                                     authenticationMethod:NSURLAuthenticationMethodDefault];
+    /* only fill the saved password for the saved server. validating the
+    same endpoint again must leave a newly typed password alone. */
+    auto endpoint = ^{
+        return @[ host.stringValue.lowercaseString, @(ws.integerValue), @(tls.state) ];
     };
-    NSURLCredentialStorage *storage = NSURLCredentialStorage.sharedCredentialStorage;
-    __block NSURLProtectionSpace *previous = nil;
+    NSArray *savedEndpoint = endpoint();
+    const NSInteger savedAudioPort = http.integerValue;
+    __block NSArray *previous = nil;
     form.restorePassword = ^{
-        NSURLProtectionSpace *space = endpoint();
-        if (space != previous && ![space isEqual:previous]) {
+        NSArray *current = endpoint();
+        if (![current isEqual:previous]) {
             password.stringValue =
-                space ? ([storage credentialsForProtectionSpace:space][@"musikcube"].password ?: @"") : @"";
-            previous = space;
+                [current isEqual:savedEndpoint] ? ([prefs stringForKey:@"ServerPassword"] ?: @"") : @"";
+            previous = current;
         }
     };
     for (NSTextField *field in @[ host, ws ]) {
@@ -526,6 +639,10 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     }
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Connect to Server";
+    if (error.length) {
+        status.stringValue = error;
+        alert.informativeText = error;
+    }
     alert.accessoryView = form;
     ask(alert, window, ^{
         if (!host.stringValue.length || ws.integerValue < 1 || ws.integerValue > 65535 ||
@@ -534,53 +651,88 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
             return;
         }
         [form endpointChanged:nil];
-        NSURLProtectionSpace *space = endpoint();
-        if (password.stringValue.length) {
-            NSURLCredential *credential =
-                [NSURLCredential credentialWithUser:@"musikcube"
-                                           password:password.stringValue
-                                        persistence:NSURLCredentialPersistencePermanent];
-            [storage setCredential:credential forProtectionSpace:space];
-        } else if (NSURLCredential *saved = [storage credentialsForProtectionSpace:space][@"musikcube"]) {
-            [storage removeCredential:saved forProtectionSpace:space];
+        if (![endpoint() isEqual:savedEndpoint] || http.integerValue != savedAudioPort ||
+            ![password.stringValue isEqual:([prefs stringForKey:@"ServerPassword"] ?: @"")]) {
+            remoteSettingsChanged = true;
         }
-        mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
-        std::string address = host.stringValue.UTF8String, secret = password.stringValue.UTF8String;
-        options.host = address.c_str();
-        options.password = secret.c_str();
-        options.websocket_port = ws.integerValue;
-        options.http_port = http.integerValue;
-        options.websocket_tls = options.http_tls = tls.state == NSControlStateValueOn;
-        bool control = server.state == NSControlStateValueOn;
+        [prefs setObject:host.stringValue forKey:@"ServerHost"];
+        if (password.stringValue.length) {
+            [prefs setObject:password.stringValue forKey:@"ServerPassword"];
+        } else {
+            [prefs removeObjectForKey:@"ServerPassword"];
+        }
+        [prefs setObject:ws.stringValue forKey:@"WebSocketPort"];
+        [prefs setObject:http.stringValue forKey:@"AudioPort"];
+        [prefs setBool:tls.state == NSControlStateValueOn forKey:@"ServerTLS"];
+        [prefs setBool:server.state == NSControlStateValueOn forKey:@"RemotePlayback"];
+        [self connectServer:nil];
+    });
+}
+- (void)selectRemoteSession:(const std::shared_ptr<api::RemoteSession> &)session {
+    try {
+        auto remoteLibrary = session->OpenLibrary();
+        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+        auto destination = [prefs boolForKey:@"RemotePlayback"]
+                               ? core->ConfigurePlaybackDestination(remoteLibrary)
+                               : core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
+        if (destination != MC_OK) {
+            [self showServerDialog:Text(api::Error(destination).what())];
+            return;
+        }
+        core->SetLibrary(remoteLibrary);
+        remote = session;
+        remoteSettingsChanged = false;
+        [prefs setBool:YES forKey:@"RemoteLibrarySelected"];
+        [self loadLibrary];
+    } catch (const api::Error &error) {
+        [self showServerDialog:Text(error.what())];
+    }
+}
+- (void)connectServer:(id)sender {
+    if (!core || closing) {
+        return;
+    }
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSString *host = [prefs stringForKey:@"ServerHost"];
+    if (!host.length) {
+        [self showServerDialog:nil];
+        return;
+    }
+
+    const auto ticket = ++connectionGeneration;
+    if (remote && !remoteSettingsChanged && remote->State() == MC_REMOTE_CONNECTED) {
+        [self selectRemoteSession:remote];
+        return;
+    }
+    NSInteger ws = [prefs integerForKey:@"WebSocketPort"];
+    NSInteger http = [prefs integerForKey:@"AudioPort"];
+    if (ws < 0 || ws > 65535 || http < 0 || http > 65535) {
+        [self showServerDialog:@"Enter valid ports (1–65535)."];
+        return;
+    }
+    mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
+    options.host = host.UTF8String;
+    options.password = ([prefs stringForKey:@"ServerPassword"] ?: @"").UTF8String;
+    options.websocket_port = ws;
+    options.http_port = http;
+    options.websocket_tls = options.http_tls = [prefs boolForKey:@"ServerTLS"];
+    status.stringValue = @"Connecting…";
+    try {
         auto candidate = std::make_shared<api::RemoteSession>(options);
-        auto ticket = ++connectionGeneration;
-        status.stringValue = @"Connecting…";
         candidate->Connect(
-            *core, [self, candidate, ticket, control](mc_result r, mc_remote_state, std::string_view detail) {
+            *core, [self, candidate, ticket](mc_result r, mc_remote_state, std::string_view detail) {
                 if (ticket != connectionGeneration || closing) {
                     return;
                 }
                 if (r != MC_OK) {
-                    [self presentError:Text(detail)];
+                    [self showServerDialog:detail.empty() ? @"Could not connect to the server." : Text(detail)];
                     return;
                 }
-                auto remoteLibrary = candidate->OpenLibrary();
-                auto destination = control ? core->ConfigurePlaybackDestination(remoteLibrary)
-                                           : core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
-                if (destination != MC_OK) {
-                    [self report:destination];
-                    return;
-                }
-                core->SetLibrary(remoteLibrary);
-                remote = candidate;
-                [self loadLibrary];
+                [self selectRemoteSession:candidate];
             });
-        [prefs setObject:host.stringValue forKey:@"ServerHost"];
-        [prefs setObject:ws.stringValue forKey:@"WebSocketPort"];
-        [prefs setObject:http.stringValue forKey:@"AudioPort"];
-        [prefs setBool:options.websocket_tls forKey:@"ServerTLS"];
-        [prefs setBool:control forKey:@"RemotePlayback"];
-    });
+    } catch (const api::Error &error) {
+        [self showServerDialog:Text(error.what())];
+    }
 }
 - (void)visualize:(id)sender {
     bool visible = false;

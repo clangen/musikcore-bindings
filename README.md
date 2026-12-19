@@ -53,6 +53,18 @@ cargo run --locked --release -p musikcube-egui
 executables embed the SDK runtime path, so rebuild after relocating that SDK.
 SDK and build output are ignored; they are recreated locally rather than committed.
 
+### Carbon UI tests
+
+After building the C++ examples on macOS, run the AppKit checks in the background.
+
+```sh
+cmake --build build/carbon --target carbon-check
+ctest --test-dir build/carbon -R '^carbon.library$' --output-on-failure
+```
+
+Set `CARBON_TEST_INTERACTIVE=1` on the CTest command to include macOS window
+focus changes and the external projectM window. This brings Carbon to the front.
+
 ## Native Windows x64 setup
 
 Use the x64 MSVC Rust toolchain, Visual Studio C++ build tools, and x64

@@ -285,7 +285,17 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     NSInteger i = [self sourceRow:MAX(0, tracks.selectedRow)];
     if (showingQueue && queue) {
         [self report:playback->PlayQueueEntry(*queue, i)];
-    } else if (reverse && !playlist) {
+        return;
+    }
+    /* only an explicit local play should take the transport away from a server. */
+    if (![self browsingRemote] && playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
+        auto result = core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
+        if (result != MC_OK) {
+            [self report:result];
+            return;
+        }
+    }
+    if (reverse && !playlist) {
         std::vector<int64_t> ids;
         for (size_t j = rows->Result().Size(); j > 0; --j) {
             ids.push_back(rows->Result().Id(j - 1));
@@ -600,7 +610,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
                                            selector:@selector(floatingClosed:)
                                                name:NSWindowWillCloseNotification
                                              object:panel];
-    [panel makeKeyAndOrderFront:nil];
+    ShowWindow(panel);
 }
 - (void)floatingClosed:(NSNotification *)note {
     NSString *key = [floating allKeysForObject:note.object].firstObject;

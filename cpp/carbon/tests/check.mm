@@ -7,6 +7,10 @@
 @end
 @implementation TestDrop
 @end
+@interface Browser (TransportTests)
+- (void)displayArtwork:(NSImage *)image;
+- (void)displayTrack:(mc_playback_transport_state)state stream:(mc_playback_stream_state)stream;
+@end
 @interface Browser (DockTests)
 - (void)floatPane:(NSString *)part at:(NSPoint)point;
 @end
@@ -20,6 +24,19 @@ static void check(bool condition, const char *why) {
         std::_Exit(EXIT_FAILURE);
     }
 }
+
+bool PrepareBackgroundWindow(NSWindow *window) {
+    if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
+        return false;
+    }
+
+    /* AppKit needs ordered windows for layout and sheets. keep them invisible and out of input routing. */
+    window.animationBehavior = NSWindowAnimationBehaviorNone;
+    window.ignoresMouseEvents = YES;
+    window.alphaValue = 0;
+    return true;
+}
+
 static NSStackView *serverForm(NSView *view) {
     if ([view isKindOfClass:NSStackView.class]) {
         for (NSView *child in ((NSStackView *)view).arrangedSubviews) {
@@ -125,7 +142,19 @@ int main(int argc, const char **argv) {
         [NSUserDefaults.standardUserDefaults
             removePersistentDomainForName:NSProcessInfo.processInfo.processName];
         NSApplication *application = NSApplication.sharedApplication;
-        [application setActivationPolicy:NSApplicationActivationPolicyRegular];
+        const bool interactive = [NSProcessInfo.processInfo.environment[@"CARBON_TEST_INTERACTIVE"] boolValue];
+        const auto policy =
+            interactive ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyProhibited;
+        [application setActivationPolicy:policy];
+        check(application.activationPolicy == policy, "set test activation policy");
+        if (!interactive) {
+            [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
+                                                            object:application
+                                                             queue:nil
+                                                        usingBlock:^(NSNotification *) {
+                                                            check(false, "background test took focus");
+                                                        }];
+        }
         [application finishLaunching];
         [NSUserDefaults.standardUserDefaults setVolatileDomain:@{
             @"SourcesPosition" : @0,
@@ -134,41 +163,98 @@ int main(int argc, const char **argv) {
             @"CarbonAppearance" : @""
         }
                                                        forName:NSArgumentDomain];
+        /* an unused loopback endpoint lets the real session fail without a server. */
+        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+        [prefs setObject:@"127.0.0.1" forKey:@"ServerHost"];
+        [prefs setBool:NO forKey:@"RemoteLibrarySelected"];
+        [prefs setObject:@"1" forKey:@"WebSocketPort"];
         Browser *app = [Browser new];
         [app applicationDidFinishLaunching:[NSNotification
                                                notificationWithName:NSApplicationDidFinishLaunchingNotification
                                                              object:application]];
-        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-        [prefs setObject:@"carbon-check.invalid" forKey:@"ServerHost"];
-        NSURLProtectionSpace *space =
-            [[NSURLProtectionSpace alloc] initWithHost:@"carbon-check.invalid"
-                                                  port:7905
-                                              protocol:@"ws"
-                                                 realm:@"musikcore-carbon"
-                                  authenticationMethod:NSURLAuthenticationMethodDefault];
-        NSURLCredentialStorage *storage = NSURLCredentialStorage.sharedCredentialStorage;
-        NSURLCredential *credential = [NSURLCredential credentialWithUser:@"musikcube"
-                                                                 password:@"test-only"
-                                                              persistence:NSURLCredentialPersistenceForSession];
-        [storage setCredential:credential forProtectionSpace:space];
+        auto waitForServer = [&](const char *why) {
+            waitFor(app, why, ^bool {
+                return serverForm(app->window.attachedSheet.contentView) != nil;
+            });
+            check(interactive || app->window.attachedSheet.alphaValue == 0, "background sheet stays invisible");
+            return serverForm(app->window.attachedSheet.contentView);
+        };
+        auto dismissServer = [&] {
+            [app->window endSheet:app->window.attachedSheet returnCode:NSAlertSecondButtonReturn];
+            waitFor(app, "close server sheet", ^bool {
+                return !app->window.attachedSheet;
+            });
+        };
+        check(app->libraryChoice.selectedSegment == 0 && !app->connectionGeneration &&
+                  !app->window.attachedSheet,
+              "a saved server does not override the last local selection on startup");
+        app->libraryChoice.selectedSegment = 1;
+        [NSApp sendAction:app->libraryChoice.action to:app->libraryChoice.target from:app->libraryChoice];
+        check(!app->window.attachedSheet, "Remote tries the saved server without prompting for a password");
+        NSStackView *remoteForm = waitForServer("failed passwordless connection opens server settings");
+        check(![prefs boolForKey:@"RemoteLibrarySelected"], "failed connection preserves the local selection");
+        check(![(NSSecureTextField *)remoteForm.arrangedSubviews[1] stringValue].length,
+              "an empty password remains empty");
+        dismissServer();
+        [prefs setObject:@"test-only" forKey:@"ServerPassword"];
         [app connectServer:nil];
-        NSWindow *connectionSheet = app->window.attachedSheet;
-        [connectionSheet layoutIfNeeded];
-        NSStackView *form = serverForm(connectionSheet.contentView);
-        check(form != nil, "server settings sheet opens");
+        check(!app->window.attachedSheet, "connect tries the saved server before showing settings");
+        NSStackView *form = waitForServer("failed connection opens the server sheet");
+        [app->window.attachedSheet layoutIfNeeded];
         NSStackView *ports = (NSStackView *)form.arrangedSubviews[2];
         CGFloat wsWidth = NSWidth(ports.arrangedSubviews[1].frame);
         check(wsWidth >= 64 && std::abs(wsWidth - NSWidth(ports.arrangedSubviews[3].frame)) < 1,
               "both port fields have equal usable widths");
-        check([[(NSSecureTextField *)form.arrangedSubviews[1] stringValue] isEqual:@"test-only"],
-              "server sheet restores the password for this endpoint");
+        NSSecureTextField *password = (NSSecureTextField *)form.arrangedSubviews[1];
+        check([password.stringValue isEqual:@"test-only"],
+              "server sheet restores the password from preferences");
         NSTextField *port = (NSTextField *)ports.arrangedSubviews[1];
         port.stringValue = @"7907";
         [NSApp sendAction:port.action to:port.target from:port];
-        check(![(NSSecureTextField *)form.arrangedSubviews[1] stringValue].length,
-              "changing endpoint clears the previous password");
-        [app->window endSheet:connectionSheet returnCode:NSAlertSecondButtonReturn];
-        [storage removeCredential:credential forProtectionSpace:space];
+        check(!password.stringValue.length, "changing endpoint clears the previous password");
+        password.stringValue = @"discard";
+        dismissServer();
+        check([[prefs stringForKey:@"ServerPassword"] isEqual:@"test-only"], "cancel preserves the password");
+
+        [app connectServer:nil];
+        for (NSString *value in @[ @"replacement", @"" ]) {
+            NSStackView *fields = waitForServer("show settings after connection failure");
+            NSWindow *sheet = app->window.attachedSheet;
+            NSSecureTextField *field = (NSSecureTextField *)fields.arrangedSubviews[1];
+            check([field.stringValue isEqual:[prefs stringForKey:@"ServerPassword"]],
+                  "reopen the saved password");
+            field.stringValue = value;
+            [app->window endSheet:sheet returnCode:NSAlertFirstButtonReturn];
+            waitFor(app, "save or remove the password with the server settings", ^bool {
+                NSString *saved = [prefs stringForKey:@"ServerPassword"];
+                return app->window.attachedSheet != sheet &&
+                       (value.length ? [saved isEqual:value] : saved == nil);
+            });
+        }
+        waitForServer("failed retry returns to settings");
+        dismissServer();
+        [prefs removeObjectForKey:@"ServerHost"];
+        [app connectServer:nil];
+        check(serverForm(app->window.attachedSheet.contentView) != nil,
+              "a missing host opens settings directly");
+        dismissServer();
+        waitFor(app, "local sources ready", ^bool {
+            return !app->sources.empty();
+        });
+        /* destroying the session disconnects even a retained remote play queue. */
+        mc_remote_options remoteOptions = MC_REMOTE_OPTIONS_DEFAULT;
+        remoteOptions.host = "127.0.0.1";
+        app->remote = std::make_shared<api::RemoteSession>(remoteOptions);
+        std::weak_ptr<api::RemoteSession> session = app->remote;
+        [prefs setBool:YES forKey:@"RemoteLibrarySelected"];
+        [app localLibrary:nil];
+        check(!session.expired() && app->libraryChoice.selectedSegment == 0,
+              "browsing Local keeps the remote session alive without selecting Remote");
+        check(![prefs boolForKey:@"RemoteLibrarySelected"], "choosing Local saves the library selection");
+        for (const auto &entry : app->sourcePaneRows) {
+            check(entry.kind != SourcePaneRow::Source && entry.kind != SourcePaneRow::Playlist,
+                  "switching libraries retires old sidebar rows before the next draw");
+        }
         [app showAppearance:nil];
         check(app->appearanceChoice.window == app->settingsPanel, "theme control in settings dialog");
         check(NSApp.appearance == nil && app->appearanceChoice.indexOfSelectedItem == 0,
@@ -240,8 +326,6 @@ int main(int argc, const char **argv) {
             return app->tracks.numberOfRows == 150;
         });
         [app->window layoutIfNeeded];
-        [application activate];
-        [app->window makeKeyAndOrderFront:nil];
         auto waitForKey = [&](NSWindow *window) {
             waitFor(app, "window receives key status", ^{
                 NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
@@ -254,7 +338,11 @@ int main(int argc, const char **argv) {
                 return window.keyWindow;
             });
         };
-        waitForKey(app->window);
+        if (interactive) {
+            [application activate];
+            [app->window makeKeyAndOrderFront:nil];
+            waitForKey(app->window);
+        }
         auto checkFocus = [&](NSView *focused) {
             for (NSTableView *list in
                  @[ app->tracks, app->sidebar, app->panes[0], app->panes[1], app->panes[2] ]) {
@@ -264,19 +352,25 @@ int main(int argc, const char **argv) {
         };
         for (NSView *target in @[ app->tracks, app->panes[1], app->sidebar, app->search, app->tracks ]) {
             check([app->window makeFirstResponder:target], "focus moves to requested control");
-            checkFocus(target);
+            checkFocus(interactive ? target : nil);
         }
-        NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 200, 100)
-                                                      styleMask:NSWindowStyleMaskTitled
-                                                        backing:NSBackingStoreBuffered
-                                                          defer:NO];
-        [other makeKeyAndOrderFront:nil];
-        waitForKey(other);
-        checkFocus(nil);
-        [app->window makeKeyAndOrderFront:nil];
-        waitForKey(app->window);
-        [other orderOut:nil];
-        checkFocus(app->tracks);
+        if (interactive) {
+            NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 200, 100)
+                                                          styleMask:NSWindowStyleMaskTitled
+                                                            backing:NSBackingStoreBuffered
+                                                              defer:NO];
+            [other makeKeyAndOrderFront:nil];
+            waitForKey(other);
+            checkFocus(nil);
+            [app->window makeKeyAndOrderFront:nil];
+            waitForKey(app->window);
+            [other orderOut:nil];
+            checkFocus(app->tracks);
+        } else {
+            check(!application.active && !app->window.keyWindow && app->window.alphaValue == 0 &&
+                      app->window.ignoresMouseEvents,
+                  "library stays in the background");
+        }
         auto rowHeightOnScreen = [&] {
             return NSHeight([app->tracks convertRect:[app->tracks rectOfRow:0] toView:nil]);
         };
@@ -342,6 +436,28 @@ int main(int argc, const char **argv) {
         [app->window layoutIfNeeded];
         checkEdges();
         auto volumeFrame = [app->volumePercent convertRect:app->volumePercent.bounds toView:app->root];
+        auto bold = [](NSTextField *field, NSString *part) {
+            auto index = [field.stringValue rangeOfString:part].location;
+            NSFont *font = [field.attributedStringValue attribute:NSFontAttributeName
+                                                          atIndex:index
+                                                   effectiveRange:nil];
+            return [NSFontManager.sharedFontManager traitsOfFont:font] & NSBoldFontMask;
+        };
+        auto songFrame = [app->song convertRect:app->song.bounds toView:app->root];
+        check([app->song.stringValue isEqual:@"Nothing playing"] && !bold(app->song, @"Nothing playing") &&
+                  app->credits.hidden && std::abs(NSMidY(songFrame) - NSMidY(volumeFrame)) <= 1,
+              "idle transport centers the title beside the volume controls");
+        [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_BUFFERING];
+        [app->window layoutIfNeeded];
+        auto titleY = [&] { return NSMidY([app->song convertRect:app->song.bounds toView:app->transport]); };
+        auto pendingTitleY = titleY();
+        check([app->song.stringValue isEqual:@"Loading…"] && !app->credits.hidden &&
+                  !app->credits.stringValue.length,
+              "loading reserves the credits line before metadata arrives");
+        [app displayTrack:MC_PLAYBACK_PLAYING stream:MC_PLAYBACK_STREAM_PLAYING];
+        check([app->song.stringValue isEqual:@"Loading…"], "late metadata does not flash the idle title");
+        [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_OPEN_FAILED];
+        check([app->song.stringValue isEqual:@"Nothing playing"], "failed open clears loading");
         auto *volumeGroup = (NSStackView *)app->volume.superview;
         auto *label = (NSTextField *)volumeGroup.arrangedSubviews.firstObject;
         auto labelFrame = [label convertRect:label.bounds toView:app->transport];
@@ -368,7 +484,14 @@ int main(int argc, const char **argv) {
                   0.02,
               "default sidebar uses seventeen percent of the window");
         check(app->sidebar.headerView == nil, "Library opens the sidebar");
-        if (const char *path = getenv("CARBON_WINDOW_PNG")) {
+        const char *path = getenv("CARBON_WINDOW_PNG");
+        if (path && !interactive) {
+            NSView *view = app->window.contentView;
+            NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+            [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+            NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            check([png writeToFile:Text(path) atomically:YES], "capture background window content");
+        } else if (path) {
             [app->window display];
             NSTask *capture = [NSTask new];
             capture.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
@@ -406,7 +529,6 @@ int main(int argc, const char **argv) {
         waitFor(app, "wide columns remain horizontally scrollable", ^{
             return NSWidth(app->tracks.frame) > NSWidth(scroll.contentView.bounds);
         });
-        [app->window makeKeyAndOrderFront:nil];
         [scroll mouseEntered:[NSEvent enterExitEventWithType:NSEventTypeMouseEntered
                                                     location:NSZeroPoint
                                                modifierFlags:0
@@ -513,6 +635,11 @@ int main(int argc, const char **argv) {
             [v cacheDisplayInRect:v.bounds toBitmapImageRep:bitmap];
             return [NSData dataWithBytes:bitmap.bitmapData length:bitmap.bytesPerRow * bitmap.pixelsHigh];
         };
+        auto timelineY = [&] {
+            [app->window layoutIfNeeded];
+            return NSMidY([app->seek convertRect:app->seek.bounds toView:app->transport]);
+        };
+        auto idleTimelineY = timelineY();
         NSData *idle = pixels();
         [app playSelection:nil];
         waitFor(app, "PCM tone changes analyzer pixels", ^{
@@ -521,6 +648,51 @@ int main(int argc, const char **argv) {
         waitFor(app, "elapsed time and seek slider advance during playback", ^{
             return app->seek.doubleValue >= 1 && ![app->clockLabel.stringValue isEqual:@"0:00"];
         });
+        check([app->song.stringValue isEqual:@"now playing Song 123"] && !app->credits.hidden &&
+                  [app->credits.stringValue isEqual:@"by Artist 123  from the album Album 12"],
+              "active transport shows the title and credits");
+        check(std::abs(timelineY() - idleTimelineY) <= 1 && app->credits.window == app->window,
+              "showing credits keeps the seek bar in place");
+        check(std::abs(titleY() - pendingTitleY) <= 1, "the title stays in place when credits arrive");
+        check(!bold(app->song, @"now playing") && bold(app->song, @"Song 123") && !bold(app->credits, @"by") &&
+                  bold(app->credits, @"Artist 123") && !bold(app->credits, @"from the album") &&
+                  bold(app->credits, @"Album 12"),
+              "only the track, artist and album names are bold");
+        /* the fixture has no cover. simulate a previous cover while its lookup is outstanding. */
+        CGFloat noArtX = NSMinX(display.frame);
+        [app displayArtwork:[NSImage imageNamed:NSImageNameFolder]];
+        [app->window layoutIfNeeded];
+        CGFloat withArtX = NSMinX(display.frame);
+        check(withArtX > noArtX && app->art.contents, "a cover opens space beside the title");
+        /* a track change can retire the old stream before the new track has metadata. */
+        [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_DESTROYED];
+        [app updateArt];
+        [app->window layoutIfNeeded];
+        check(NSMinX(display.frame) == withArtX && app->art.contents,
+              "retiring a stream keeps its cover until the next lookup finishes");
+        [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_BUFFERING];
+        [app displayArtwork:[NSImage imageNamed:NSImageNameComputer]];
+        [app->window layoutIfNeeded];
+        check(NSMinX(display.frame) == withArtX && app->art.contents, "swapping covers preserves layout");
+        [app updateArt];
+        check(app->art.contents != nil, "pending artwork keeps the previous cover");
+        waitFor(app, "missing artwork retracts the cover", ^bool {
+            [app->window layoutIfNeeded];
+            return !app->art.contents && std::abs(NSMinX(display.frame) - noArtX) <= 1;
+        });
+
+        /* the same track can change stream state without a metadata change. */
+        [app displayTrack:MC_PLAYBACK_PLAYING stream:MC_PLAYBACK_STREAM_BUFFERING];
+        check([app->song.stringValue isEqual:@"loading Song 123"] && bold(app->song, @"Song 123") &&
+                  [app->credits.stringValue isEqual:@"by Artist 123  from the album Album 12"],
+              "buffering keeps the current title and credits");
+        [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_BUFFERED];
+        check([app->song.stringValue isEqual:@"loading Song 123"], "loading lasts until playback starts");
+        [app displayTrack:MC_PLAYBACK_PREPARED stream:MC_PLAYBACK_STREAM_BUFFERED];
+        check([app->song.stringValue isEqual:@"now playing Song 123"], "prepared tracks are no longer loading");
+        [app displayTrack:MC_PLAYBACK_PLAYING stream:MC_PLAYBACK_STREAM_BUFFERING];
+        [app updateTransport];
+        check([app->song.stringValue isEqual:@"now playing Song 123"], "resuming clears loading");
         for (NSString *name in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
             app->window.appearance = [NSAppearance appearanceNamed:name];
             [app->tracks deselectAll:nil];
@@ -537,11 +709,16 @@ int main(int argc, const char **argv) {
         app->window.appearance = nil;
         auto *stop = (NSButton *)[bottom viewWithTag:MC_PLAYBACK_STOP];
         check(stop != nil, "transport includes Stop");
+        [app displayArtwork:[NSImage imageNamed:NSImageNameFolder]];
         [stop performClick:nil];
         check(stop.state == NSControlStateValueOff, "Stop releases after a click");
         waitFor(app, "stop reaches transport", ^{
             return app->playButton.state == NSControlStateValueOff;
         });
+        check([app->song.stringValue isEqual:@"Nothing playing"] && !bold(app->song, @"Nothing playing") &&
+                  app->credits.hidden && !app->credits.stringValue.length,
+              "stop clears the title and credits even if the queue retains the track");
+        check(!app->art.contents, "explicit Stop clears the cover");
         check(!rowHasColor(app->tracks, 0, @"playing"), "stop clears the track highlight");
         for (NSTableView *pane in app->panes) {
             check(!rowHasColor(pane, 1, @"playing"), "stop clears the category highlight");
@@ -686,16 +863,19 @@ int main(int argc, const char **argv) {
         [app dock:@"category0" index:2];
         [app dock:@"player" index:1];
         check(app->root.arrangedSubviews.lastObject == app->transport, "playback dock");
-        [app->visualizerButton performClick:nil];
-        check(app->visualizerButton.state, "transport visualizer button shows active");
-        check(api::HideVisualizer(*app->core) == MC_OK, "visualizer closes independently of Carbon");
-        waitFor(app, "transport visualizer button clears after external close", ^{
-            return !app->visualizerButton.state;
-        });
+        /* projectM opens a separate application that can take focus. */
+        if (interactive) {
+            [app->visualizerButton performClick:nil];
+            check(app->visualizerButton.state, "transport visualizer button shows active");
+            check(api::HideVisualizer(*app->core) == MC_OK, "visualizer closes independently of Carbon");
+            waitFor(app, "transport visualizer button clears after external close", ^{
+                return !app->visualizerButton.state;
+            });
+        }
         const auto windowNumber = app->window.windowNumber;
         auto onScreen = [windowNumber] {
-            NSArray *windows = CFBridgingRelease(
-                CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+            NSArray *windows =
+                CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
             for (NSDictionary *info in windows) {
                 if ([info[(__bridge NSString *)kCGWindowNumber] integerValue] == windowNumber) {
                     return true;
@@ -703,11 +883,12 @@ int main(int argc, const char **argv) {
             }
             return false;
         };
-        check(onScreen(), "the library is on screen before quit");
+        check(app->window.visible && (!interactive || onScreen()), "the library window is open before quit");
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
                                                                    object:application]];
-        check(!onScreen(), "quit removes the library window from the screen");
+        check(session.expired(), "quit releases the retained remote session");
+        check(!app->window.visible && !onScreen(), "quit removes the library window from the screen");
         puts("Carbon native library checks passed");
     }
 }

@@ -130,7 +130,7 @@
         [activityPanel center];
     }
     [activityTable reloadData];
-    [activityPanel makeKeyAndOrderFront:nil];
+    ShowWindow(activityPanel);
 }
 - (void)openURI:(id)sender {
     NSAlert *dialog = [NSAlert new];

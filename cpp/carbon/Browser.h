@@ -16,6 +16,20 @@ inline NSString *Time(double seconds) {
     return [NSString stringWithFormat:@"%ld:%02ld", n / 60, n % 60];
 }
 
+#ifdef CARBON_TEST
+bool PrepareBackgroundWindow(NSWindow *window);
+#endif
+
+inline void ShowWindow(NSWindow *window) {
+#ifdef CARBON_TEST
+    if (PrepareBackgroundWindow(window)) {
+        [window orderBack:nil];
+        return;
+    }
+#endif
+    [window makeKeyAndOrderFront:nil];
+}
+
 NSColor *CarbonTint();
 void SetCarbonTint(NSColor *color);
 NSColor *ThemeColor(NSString *key);
@@ -59,7 +73,8 @@ struct Category {
     NSView *summaryPanel, *spectrumView;
     NSSlider *seek, *volume;
     NSButton *playButton, *shuffleButton, *repeatButton, *muteButton;
-    NSImageView *art;
+    CALayer *art;
+    NSLayoutConstraint *artWidth;
     uint64_t artVersion;
     NSTextField *playlistEditor;
     std::optional<int32_t> editorSource;
@@ -82,10 +97,12 @@ struct Category {
 
     std::optional<api::Library> library;
     std::shared_ptr<api::RemoteSession> remote;
+    bool remoteSettingsChanged;
     std::unique_ptr<api::TrackListWindow> rows;
     std::unique_ptr<api::TrackListWindow> sortedWindow;
     std::optional<api::PlayQueue> queue;
     std::optional<api::Track> activeTrack;
+    bool loadingTrack;
     std::array<Category, 3> categoryStates;
     std::vector<SourcePaneRow> sourcePaneRows;
     std::vector<api::PlaylistEntry> playlists;
@@ -119,6 +136,7 @@ struct Category {
 - (BOOL)isPlayingRow:(NSInteger)row inTable:(NSTableView *)table;
 - (NSInteger)sourceRow:(NSInteger)row;
 - (void)presentError:(NSString *)message;
+- (BOOL)browsingRemote;
 - (void)loadLibrary;
 - (NSInteger)playlistIndexAtRow:(NSInteger)row;
 - (void)refreshSidebar;

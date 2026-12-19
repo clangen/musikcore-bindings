@@ -50,7 +50,9 @@ std::filesystem::path runtimePath() {
         }
     }
 
-    [NSApp activateIgnoringOtherApps:YES];
+    if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
+        [NSApp activateIgnoringOtherApps:YES];
+    }
     try {
         categoryStates[0].field = MC_TRACK_FIELD_GENRE;
         categoryStates[1].field = MC_TRACK_FIELD_ARTIST;
@@ -121,6 +123,10 @@ std::filesystem::path runtimePath() {
 
         [self updateTransport];
         [self updateArt];
+        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+        if ([prefs boolForKey:@"RemoteLibrarySelected"] && [prefs stringForKey:@"ServerHost"].length) {
+            [self connectServer:nil];
+        }
     } catch (const std::exception &error) {
         [self presentError:Text(error.what())];
     }
@@ -183,6 +189,9 @@ std::filesystem::path runtimePath() {
     status.stringValue = message;
     NSLog(@"musikcube-carbon: %@", message);
 }
+- (BOOL)browsingRemote {
+    return library && library->GetStatus().kind == MC_LIBRARY_REMOTE;
+}
 - (void)loadLibrary {
     [self cancelPlaylistEdit];
     ++libraryGeneration;
@@ -192,6 +201,9 @@ std::filesystem::path runtimePath() {
     source.reset();
     playlists.clear();
     sources.clear();
+    /* AppKit can draw the old rows before the new library answers. */
+    [self reloadSidebar];
+    sortedWindow.reset();
     rows.reset();
     queue.reset();
     for (auto &c : categoryStates) {
@@ -437,7 +449,7 @@ std::filesystem::path runtimePath() {
     filterText = search.stringValue.UTF8String;
     categoryMinimum.active = !(showingQueue || playlist);
     categories.hidden = showingQueue || playlist;
-    libraryChoice.selectedSegment = remote ? 1 : 0;
+    libraryChoice.selectedSegment = [self browsingRemote] ? 1 : 0;
     search.enabled = !categories.hidden;
     if (!categories.hidden) {
         for (NSUInteger i = 0; i < 3; ++i) {

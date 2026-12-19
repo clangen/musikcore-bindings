@@ -45,7 +45,7 @@ static void redraw(NSView *view) {
     if (!settingsPanel.visible) {
         [settingsPanel center];
     }
-    [settingsPanel makeKeyAndOrderFront:nil];
+    ShowWindow(settingsPanel);
 }
 - (void)showAppearance:(id)sender {
     appearanceChoice = choices(@[ @"Follow System", @"Light", @"Dark" ], self, @selector(themeChanged:));
@@ -194,10 +194,11 @@ static void redraw(NSView *view) {
     NSStackView *folderControls = [NSStackView stackViewWithViews:@[ paths, remove ]];
     NSButton *scan = [NSButton buttonWithTitle:@"Rescan" target:self action:@selector(rescan:)];
     NSButton *stop = [NSButton buttonWithTitle:@"Stop" target:self action:@selector(cancelScan:)];
+    const BOOL local = ![self browsingRemote];
     for (NSButton *button in @[ add, scan, stop ]) {
-        button.enabled = !remote;
+        button.enabled = local;
     }
-    remove.enabled = !remote && paths.numberOfItems;
+    remove.enabled = local && paths.numberOfItems;
     [self settings:@"Library"
             fields:@[
                 row(@"Music folders", folderControls), row(@"", add),
@@ -209,7 +210,7 @@ static void redraw(NSView *view) {
     group.arrangedSubviews.lastObject.identifier = paths.titleOfSelectedItem;
 }
 - (void)removeSelectedFolder:(NSButton *)button {
-    if (indexer && button.identifier && !remote) {
+    if (indexer && button.identifier && ![self browsingRemote]) {
         [self report:indexer->RemovePath(button.identifier.UTF8String)];
         [self rescan:nil];
         [self librarySettings:nil];
