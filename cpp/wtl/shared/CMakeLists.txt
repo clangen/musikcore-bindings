@@ -1,0 +1,27 @@
+add_library(wtl-shared STATIC
+    controls/activity-log.cpp
+    controls/icon-button.cpp
+    controls/inline-editor.cpp
+    controls/pane-host.cpp
+    controls/sidebar.cpp
+    controls/slider.cpp
+    controls/tab-strip.cpp
+    drawing/icon-cache.cpp
+    layout/child-layout.cpp
+    layout/floating-pane.cpp
+    text/encoding.cpp
+    text/localization.cpp
+    theme/menu.cpp
+    theme/theme.cpp
+)
+
+target_compile_features(wtl-shared PUBLIC cxx_std_17)
+target_compile_definitions(wtl-shared PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_include_directories(wtl-shared PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${WTL_ROOT}/Include")
+target_link_libraries(wtl-shared PUBLIC comctl32 dwmapi gdiplus runtimeobject uxtheme)
+
+if(MSVC)
+    # C++/WinRT selects the experimental coroutine header in C++17 mode.
+    set_source_files_properties(theme/theme.cpp PROPERTIES
+        COMPILE_DEFINITIONS _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+endif()

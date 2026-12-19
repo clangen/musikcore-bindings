@@ -7,41 +7,111 @@ endif()
 
 set(MUSIKCORE_SDK "" CACHE PATH "Installed musikcore SDK")
 set(WTL_ROOT "" CACHE PATH "WTL checkout")
-if(NOT EXISTS "${MUSIKCORE_SDK}/include/musikcore/musikcore.hpp" OR NOT EXISTS "${MUSIKCORE_SDK}/lib/musikcore.lib" OR NOT EXISTS "${MUSIKCORE_SDK}/bin/musikcore.dll" OR NOT IS_DIRECTORY "${MUSIKCORE_SDK}/bin/plugins")
-    message(FATAL_ERROR "Set MUSIKCORE_SDK to an installed Windows musikcore SDK")
-endif()
+option(MUSIKCUBE_WTL_TESTS "Build WTL tests" OFF)
+option(MUSIKCUBE_WTL_SHARED_ONLY "Build the reusable WTL components without musikcore" OFF)
+
 if(NOT EXISTS "${WTL_ROOT}/Include/atlapp.h")
     message(FATAL_ERROR "Set WTL_ROOT to a WTL checkout")
 endif()
-if(MSVC)
-    # C++/WinRT selects the experimental coroutine header in C++17 mode.
-    set_source_files_properties(theme.cpp PROPERTIES
-        COMPILE_DEFINITIONS _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
-endif()
-add_executable(musikcube-wtl WIN32 main.cpp dock-tree.cpp frame-layout.cpp source-pane.cpp playback-panel.cpp category-browser.cpp activity-log.cpp window.cpp result-summary.cpp summary-bar.cpp track-sort.cpp track-list.cpp spectrum.cpp transport-bar.cpp sidebar.cpp localization.cpp theme.cpp theme-menu.cpp app-icons.cpp button-icons.cpp dialogs.cpp equalizer.cpp server.cpp server-store.cpp artwork.cpp configuration.cpp folders.cpp uri.cpp text.cpp app.rc)
-target_compile_features(musikcube-wtl PRIVATE cxx_std_17)
-target_compile_definitions(musikcube-wtl PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_include_directories(musikcube-wtl PRIVATE "${WTL_ROOT}/Include" "${MUSIKCORE_SDK}/include")
-target_link_libraries(musikcube-wtl PRIVATE "${MUSIKCORE_SDK}/lib/musikcore.lib" dwmapi comctl32 shlwapi gdiplus uxtheme crypt32 windowscodecs runtimeobject)
-target_link_options(musikcube-wtl PRIVATE /MANIFEST:NO)
-option(MUSIKCUBE_WTL_TESTS "Build WTL layout tests" OFF)
+add_subdirectory(shared)
+
 if(MUSIKCUBE_WTL_TESTS)
     enable_testing()
-    add_executable(musikcube-wtl-dock-test tests/dock-tree.cpp dock-tree.cpp)
-    target_compile_features(musikcube-wtl-dock-test PRIVATE cxx_std_17)
-    target_compile_definitions(musikcube-wtl-dock-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    add_test(NAME wtl-dock-tree COMMAND musikcube-wtl-dock-test)
-    add_executable(musikcube-wtl-paint-test tests/buffered-paint.cpp)
-    target_compile_features(musikcube-wtl-paint-test PRIVATE cxx_std_17)
-    target_compile_definitions(musikcube-wtl-paint-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+    add_executable(wtl-child-layout-test tests/shared/child-layout.cpp)
+    target_link_libraries(wtl-child-layout-test PRIVATE wtl-shared)
+    add_test(NAME wtl-child-layout COMMAND wtl-child-layout-test)
+
+    find_program(CLANG_FORMAT NAMES clang-format)
+    if(CLANG_FORMAT)
+        file(GLOB_RECURSE format_sources CONFIGURE_DEPENDS shared/*.cpp shared/*.h tests/shared/*.cpp)
+        if(NOT MUSIKCUBE_WTL_SHARED_ONLY)
+            file(GLOB_RECURSE app_sources CONFIGURE_DEPENDS app/*.cpp app/*.h tests/app/*.cpp)
+            list(APPEND format_sources ${app_sources})
+        endif()
+        add_test(NAME wtl-format COMMAND "${CLANG_FORMAT}" --dry-run --Werror ${format_sources})
+    endif()
+
+    add_executable(wtl-shared-dock-test tests/shared/dock-tree.cpp)
+    target_link_libraries(wtl-shared-dock-test PRIVATE wtl-shared)
+    add_test(NAME wtl-shared-dock-tree COMMAND wtl-shared-dock-test)
+
+    add_executable(musikcube-wtl-paint-test tests/shared/buffered-paint.cpp)
+    target_link_libraries(musikcube-wtl-paint-test PRIVATE wtl-shared)
     add_test(NAME wtl-buffered-paint COMMAND musikcube-wtl-paint-test)
-    add_executable(musikcube-wtl-theme-test tests/theme.cpp theme.cpp app-icons.cpp)
-    target_compile_features(musikcube-wtl-theme-test PRIVATE cxx_std_17)
-    target_compile_definitions(musikcube-wtl-theme-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_include_directories(musikcube-wtl-theme-test PRIVATE "${MUSIKCORE_SDK}/include")
-    target_link_libraries(musikcube-wtl-theme-test PRIVATE "${MUSIKCORE_SDK}/lib/musikcore.lib" dwmapi uxtheme comctl32 gdiplus runtimeobject)
+endif()
+
+if(MUSIKCUBE_WTL_SHARED_ONLY)
+    return()
+endif()
+
+if(NOT EXISTS "${MUSIKCORE_SDK}/include/musikcore/musikcore.hpp"
+    OR NOT EXISTS "${MUSIKCORE_SDK}/lib/musikcore.lib"
+    OR NOT EXISTS "${MUSIKCORE_SDK}/bin/musikcore.dll"
+    OR NOT IS_DIRECTORY "${MUSIKCORE_SDK}/bin/plugins")
+    message(FATAL_ERROR "Set MUSIKCORE_SDK to an installed Windows musikcore SDK")
+endif()
+
+add_executable(musikcube-wtl WIN32
+    app/appearance.cpp
+    app/button-icons.cpp
+    app/commands.cpp
+    app/dialogs/configuration.cpp
+    app/dialogs/dialogs.cpp
+    app/dialogs/folders.cpp
+    app/layout/dock-controller.cpp
+    app/layout/dock-tree.cpp
+    app/layout/docking.cpp
+    app/layout/frame-layout.cpp
+    app/layout/gestures.cpp
+    app/layout/panes.cpp
+    app/layout/resize.cpp
+    app/library/category-browser.cpp
+    app/library/category-events.cpp
+    app/library/collection.cpp
+    app/library/drag-drop.cpp
+    app/library/list-events.cpp
+    app/library/result-summary.cpp
+    app/library/results.cpp
+    app/library/summary-bar.cpp
+    app/library/track-list.cpp
+    app/library/track-selection.cpp
+    app/library/track-sort.cpp
+    app/main-window.cpp
+    app/main.cpp
+    app/navigation/navigation.cpp
+    app/navigation/playlist-editing.cpp
+    app/navigation/sidebar.cpp
+    app/playback/artwork.cpp
+    app/playback/commands.cpp
+    app/playback/equalizer.cpp
+    app/playback/playback-panel.cpp
+    app/playback/spectrum.cpp
+    app/session.cpp
+    app/settings/localization.cpp
+    app/settings/server-store.cpp
+    app/settings/server.cpp
+    app/settings/theme-settings.cpp
+    app/uri.cpp
+    resources/app.rc
+)
+target_include_directories(musikcube-wtl PRIVATE . resources "${MUSIKCORE_SDK}/include")
+target_link_libraries(musikcube-wtl PRIVATE wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib"
+    shlwapi crypt32 windowscodecs)
+target_link_options(musikcube-wtl PRIVATE /MANIFEST:NO)
+
+if(MUSIKCUBE_WTL_TESTS)
+    add_executable(musikcube-wtl-dock-test tests/app/dock-tree.cpp app/layout/dock-tree.cpp)
+    target_include_directories(musikcube-wtl-dock-test PRIVATE .)
+    target_link_libraries(musikcube-wtl-dock-test PRIVATE wtl-shared)
+    add_test(NAME wtl-dock-tree COMMAND musikcube-wtl-dock-test)
+
+    add_executable(musikcube-wtl-theme-test tests/app/theme.cpp app/settings/theme-settings.cpp)
+    target_include_directories(musikcube-wtl-theme-test PRIVATE . "${MUSIKCORE_SDK}/include")
+    target_link_libraries(musikcube-wtl-theme-test PRIVATE wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib")
     add_test(NAME wtl-theme COMMAND musikcube-wtl-theme-test)
 endif()
+
 add_custom_target(stage-musikcore ALL
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
         "${MUSIKCORE_SDK}/bin" "$<TARGET_FILE_DIR:musikcube-wtl>"
@@ -51,6 +121,3 @@ add_custom_target(stage-musikcore ALL
         "${CMAKE_CURRENT_SOURCE_DIR}/locales" "$<TARGET_FILE_DIR:musikcube-wtl>/resources/wtl/locales"
     DEPENDS musikcube-wtl
     COMMENT "Staging musikcore runtime and plugins")
-
-
-

@@ -1,0 +1,440 @@
+#pragma once
+#include "shared/wtl-controls.h"
+#include "shared/controls/tab-strip.h"
+#include "shared/layout/child-layout.h"
+#include "shared/theme/theme.h"
+#include "shared/text/encoding.h"
+#include "session.h"
+#include "app/navigation/navigation.h"
+#include "app/library/track-selection.h"
+#include "app/layout/dock-controller.h"
+#include "app/library/category-browser.h"
+#include "shared/controls/pane-host.h"
+#include "app/playback/playback-panel.h"
+#include "app/library/result-summary.h"
+#include "app/playback/artwork.h"
+#include "app/settings/server.h"
+#include "resources/resources.h"
+#include "app/settings/localization.h"
+#include <windowsx.h>
+#include <shlwapi.h>
+#include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace api = musik::core::api;
+
+// The frame routes Win32 messages and coordinates the lifetime of its panes.
+// Each group of handlers is implemented beside the feature it connects.
+class MainWindow : public CWindowImpl<MainWindow> {
+public:
+    DECLARE_WND_CLASS_EX(L"MusikcubeWtl", CS_DBLCLKS, -1)
+    enum {
+        Search = 100,
+        Tracks,
+        Sidebar,
+        Previous,
+        PlayPause,
+        Stop,
+        Next,
+        Folders,
+        Scan,
+        CancelScan,
+        Shuffle,
+        Repeat,
+        Mute,
+        Position,
+        Volume,
+        Artists,
+        Albums,
+        Sources,
+        Genres,
+        FloatingMoving = WM_APP + 60,
+        FloatingMoved,
+        FloatingClose,
+
+        Wake = WM_APP + 1,
+        LoadVisible,
+        LoadCategoryPages,
+        ApplyCategorySelection
+    };
+
+    // clang-format off
+    BEGIN_MSG_MAP(MainWindow)
+        MESSAGE_HANDLER(WM_CREATE, OnCreate)
+        MESSAGE_HANDLER(ApplyCategorySelection, OnApplyCategorySelection)
+        MESSAGE_HANDLER(FloatingMoving, OnFloatingMove)
+        MESSAGE_HANDLER(FloatingMoved, OnFloatingMoveEnd)
+        MESSAGE_HANDLER(FloatingClose, OnFloatingClose)
+        COMMAND_ID_HANDLER(IDM_ACTIVITY_LOG, OnLog)
+        COMMAND_RANGE_HANDLER(IDM_LANGUAGE_FIRST, IDM_LANGUAGE_LAST, OnLanguage)
+        MESSAGE_HANDLER(WM_GETMINMAXINFO, OnMinimum)
+        MESSAGE_HANDLER(WM_DPICHANGED, OnDpi)
+        MESSAGE_HANDLER(WM_SETTINGCHANGE, OnTheme)
+        MESSAGE_HANDLER(WM_THEMECHANGED, OnTheme)
+        MESSAGE_HANDLER(WM_ENTERSIZEMOVE, OnResizeStart)
+        MESSAGE_HANDLER(WM_EXITSIZEMOVE, OnResizeEnd)
+        MESSAGE_HANDLER(WM_SIZE, OnSize)
+        MESSAGE_HANDLER(WM_LBUTTONDOWN, OnSplitter)
+        MESSAGE_HANDLER(WM_SETCURSOR, OnDividerCursor)
+        MESSAGE_HANDLER(WM_MOUSEMOVE, OnMove)
+        MESSAGE_HANDLER(WM_LBUTTONUP, OnRelease)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnLostCapture)
+        NOTIFY_HANDLER(Genres, LVN_BEGINDRAG, OnCategoryDrag)
+        NOTIFY_HANDLER(Genres, NM_DBLCLK, OnCategoryActivate)
+        NOTIFY_HANDLER(Artists, LVN_BEGINDRAG, OnCategoryDrag)
+        NOTIFY_HANDLER(Artists, NM_DBLCLK, OnCategoryActivate)
+        NOTIFY_HANDLER(Albums, LVN_BEGINDRAG, OnCategoryDrag)
+        NOTIFY_HANDLER(Albums, NM_DBLCLK, OnCategoryActivate)
+        NOTIFY_HANDLER(Tracks, LVN_BEGINDRAG, OnTrackDrag)
+        MESSAGE_HANDLER(WM_CLOSE, OnClose)
+        MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+        MESSAGE_HANDLER(WM_TIMER, OnTimer)
+        MESSAGE_HANDLER(WM_HSCROLL, OnScroll)
+        MESSAGE_HANDLER(WM_VSCROLL, OnScroll)
+        MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
+        MESSAGE_HANDLER(WM_DRAWITEM, OnDrawItem)
+        MESSAGE_HANDLER(WM_MEASUREITEM, OnMeasureItem)
+        MESSAGE_HANDLER(WM_MENUCHAR, OnMenuChar)
+        MESSAGE_HANDLER(WM_ERASEBKGND, OnBackground)
+        MESSAGE_HANDLER(WM_CTLCOLORLISTBOX, OnStaticColor)
+        MESSAGE_HANDLER(WM_CTLCOLORSTATIC, OnStaticColor)
+        MESSAGE_HANDLER(Artwork::Ready, OnCoverReady)
+        MESSAGE_HANDLER(Wake, OnWake)
+        MESSAGE_HANDLER(LoadVisible, OnLoadVisible)
+        MESSAGE_HANDLER(LoadCategoryPages, OnLoadCategoryPages)
+        NOTIFY_HANDLER(IDC_LIBRARY_CHOICE, TCN_SELCHANGE, OnLibraryChoice)
+        COMMAND_HANDLER(Search, EN_CHANGE, OnSearchChanged)
+        COMMAND_HANDLER(Sidebar, LBN_SELCHANGE, OnSidebar)
+        COMMAND_RANGE_HANDLER(IDM_LOCAL_LIBRARY, IDM_REMOTE_LIBRARY, OnCollection)
+        COMMAND_RANGE_HANDLER(IDC_SETTINGS, IDC_VISUALIZERS, OnTools)
+        COMMAND_ID_HANDLER(IDM_PLUGINS, OnSettings)
+        COMMAND_RANGE_HANDLER(IDM_TOGGLE_GENRES, IDM_TOGGLE_SEARCH, OnView)
+        COMMAND_RANGE_HANDLER(IDM_VIEW_GENRES, IDM_VIEW_ALBUMS, OnPaneView)
+        COMMAND_RANGE_HANDLER(IDM_DOCK_SOURCES, IDM_DOCK_PLAYBACK, OnDockCommand)
+        COMMAND_ID_HANDLER(IDM_RESET_LAYOUT, OnResetLayout)
+        COMMAND_RANGE_HANDLER(IDM_THEME_SYSTEM, IDM_THEME_GRUVBOX, OnAppearance)
+        COMMAND_ID_HANDLER(IDM_AUDIO_SETTINGS, OnSettings)
+        COMMAND_RANGE_HANDLER(IDM_CREATE_PLAYLIST, IDM_DELETE_PLAYLIST, OnPlaylistCommand)
+        COMMAND_ID_HANDLER(Previous, OnPrevious)
+        COMMAND_ID_HANDLER(PlayPause, OnPlayPause)
+        COMMAND_ID_HANDLER(Stop, OnStop)
+        COMMAND_ID_HANDLER(Next, OnNext)
+        COMMAND_ID_HANDLER(Folders, OnFolders)
+        COMMAND_ID_HANDLER(Scan, OnScan)
+        COMMAND_ID_HANDLER(CancelScan, OnCancelScan)
+        COMMAND_ID_HANDLER(Shuffle, OnShuffle)
+        COMMAND_ID_HANDLER(Repeat, OnRepeat)
+        COMMAND_ID_HANDLER(Mute, OnMute)
+        NOTIFY_HANDLER(Artists, NM_CUSTOMDRAW, OnStripe)
+        NOTIFY_HANDLER(Albums, NM_CUSTOMDRAW, OnStripe)
+        NOTIFY_HANDLER(Genres, NM_CUSTOMDRAW, OnStripe)
+        NOTIFY_HANDLER(Tracks, NM_CUSTOMDRAW, OnStripe)
+        NOTIFY_HANDLER(Position, NM_CUSTOMDRAW, OnTransportDraw)
+        NOTIFY_HANDLER(Volume, NM_CUSTOMDRAW, OnTransportDraw)
+        NOTIFY_HANDLER(Tracks, LVN_GETDISPINFO, OnDisplayInfo)
+        NOTIFY_HANDLER(Artists, LVN_GETDISPINFO, OnCategoryDisplayInfo)
+        NOTIFY_HANDLER(Albums, LVN_GETDISPINFO, OnCategoryDisplayInfo)
+        NOTIFY_HANDLER(Genres, LVN_GETDISPINFO, OnCategoryDisplayInfo)
+        NOTIFY_HANDLER(Artists, LVN_ODCACHEHINT, OnCategoryCacheHint)
+        NOTIFY_HANDLER(Albums, LVN_ODCACHEHINT, OnCategoryCacheHint)
+        NOTIFY_HANDLER(Genres, LVN_ODCACHEHINT, OnCategoryCacheHint)
+        NOTIFY_HANDLER(Tracks, LVN_ODCACHEHINT, OnCacheHint)
+        NOTIFY_HANDLER(Tracks, NM_CLICK, OnTrackClick)
+        NOTIFY_HANDLER(Tracks, NM_DBLCLK, OnActivate)
+        NOTIFY_HANDLER(Artists, LVN_ODSTATECHANGED, OnCategoryChanged)
+        NOTIFY_HANDLER(Genres, LVN_ODSTATECHANGED, OnCategoryChanged)
+        NOTIFY_HANDLER(Albums, LVN_ODSTATECHANGED, OnCategoryChanged)
+        NOTIFY_HANDLER(Tracks, LVN_KEYDOWN, OnKeyDown)
+        NOTIFY_HANDLER(Tracks, LVN_COLUMNCLICK, OnColumnClick)
+        NOTIFY_HANDLER(Artists, NM_CLICK, OnCategoryClick)
+        NOTIFY_HANDLER(Genres, NM_CLICK, OnCategoryClick)
+        NOTIFY_HANDLER(Albums, NM_CLICK, OnCategoryClick)
+        NOTIFY_HANDLER(Artists, LVN_ITEMCHANGED, OnCategoryChanged)
+        NOTIFY_HANDLER(Albums, LVN_ITEMCHANGED, OnCategoryChanged)
+        NOTIFY_HANDLER(Genres, LVN_ITEMCHANGED, OnCategoryChanged)
+    END_MSG_MAP()
+    // clang-format on
+
+    void Zoom(int delta);
+    bool CancelDrag();
+    void RestoreLibrarySelection();
+    void ConnectHost(std::wstring host);
+    void RevealPlayingTrack();
+    void CancelStartupReveal();
+    bool SelectAll(HWND target);
+
+private:
+    struct DropTarget {
+        int playlistRow = -1;
+        int trackRow = -1;
+        bool after = false;
+    };
+
+    static constexpr DWORD ToolbarStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_ICON | BS_OWNERDRAW;
+    static constexpr auto RemoteLibrarySelected = "WtlRemoteLibrarySelected";
+    static constexpr int RatingColumn = 6;
+    static constexpr int RatingSlotWidth = 14;
+    static constexpr UINT SearchTimer = 1;
+    static constexpr UINT SummaryTimer = 4;
+    static constexpr UINT DividerTimer = 6;
+    static constexpr UINT CategoryRetryTimer = 7;
+    static constexpr UINT ArtworkTimer = 8;
+
+    static constexpr UINT SearchDebounceMs = 300;
+    static constexpr UINT CategoryRetryMs = 250;
+    static constexpr UINT SummaryDebounceMs = 350;
+    static constexpr UINT SummarySliceMs = 15;
+    static constexpr UINT SummaryRetryMs = 250;
+    static constexpr UINT FrameIntervalMs = 16;
+
+    // Lifecycle and dispatch
+    void ApplyCaptionTheme();
+    LRESULT OnCreate(UINT, WPARAM, LPARAM, BOOL&);
+    void CreateToolbar();
+    void CreateLibraryControls();
+    void CreatePlayerControls();
+    void CreateDockOverlays();
+    void ListenForUpdates();
+    LRESULT OnMinimum(UINT, WPARAM, LPARAM l, BOOL&);
+    LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&);
+    LRESULT OnDestroy(UINT, WPARAM, LPARAM, BOOL&);
+    LRESULT OnWake(UINT, WPARAM, LPARAM, BOOL&);
+    LRESULT OnTimer(UINT, WPARAM id, LPARAM, BOOL&);
+    void Report(mc_result result);
+
+    // Appearance and owner drawing
+    void ApplyTheme();
+    LRESULT OnTheme(UINT, WPARAM, LPARAM, BOOL& handled);
+    LRESULT OnAppearance(WORD, WORD id, HWND, BOOL&);
+    int Scale(int v) const;
+    void SetFonts();
+    LRESULT OnDpi(UINT, WPARAM, LPARAM l, BOOL&);
+    int TabPaneEdge() const;
+    LRESULT OnMenuChar(UINT, WPARAM key, LPARAM menu, BOOL& handled);
+    LRESULT OnMeasureItem(UINT, WPARAM id, LPARAM value, BOOL& handled);
+    void DrawToolbarButton(HWND button, HDC dc, const RECT& bounds, UINT state);
+    LRESULT OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled);
+    LRESULT OnBackground(UINT, WPARAM dc, LPARAM, BOOL&);
+    LRESULT OnStaticColor(UINT, WPARAM dc, LPARAM control, BOOL&);
+
+    // Sizing
+    LRESULT OnResizeStart(UINT, WPARAM, LPARAM, BOOL&);
+    LRESULT OnResizeEnd(UINT, WPARAM, LPARAM, BOOL&);
+    LRESULT OnSize(UINT, WPARAM, LPARAM value, BOOL&);
+    void ArrangeChildren();
+    LRESULT OnDividerCursor(UINT, WPARAM child, LPARAM, BOOL& handled);
+    LRESULT OnSplitter(UINT, WPARAM, LPARAM l, BOOL&);
+    void Relayout();
+    void ApplyDividerExtent();
+
+    // Track and playlist drag operations
+    DropTarget FindDropTarget(POINT point);
+    void ShowDropTarget(DropTarget target);
+    PlaylistSelection CollectSelection(int anchor) const;
+    bool CategoryDropCompatible(const api::PlaylistEntry& target) const;
+    bool PrepareCategoryAction(LPNMHDR header, int row);
+    void QueryCategoryTracks(std::function<void(api::TrackList)> complete);
+    void AppendCategoryTracks(const api::PlaylistEntry& playlist);
+    LRESULT OnCategoryDrag(int, LPNMHDR header, BOOL&);
+    LRESULT OnCategoryActivate(int, LPNMHDR header, BOOL&);
+    LRESULT OnTrackDrag(int, LPNMHDR header, BOOL&);
+    void RemovePlaylistRows(int anchor);
+    void MovePlaylistRows(const std::vector<size_t>& rows, size_t destination);
+    void MoveRow(int from, int to);
+    void AppendSelection(const PlaylistSelection& selection, const api::PlaylistEntry& playlist);
+
+    // Mouse capture and drag gestures
+    LRESULT OnMove(UINT, WPARAM, LPARAM l, BOOL&);
+    LRESULT OnLostCapture(UINT, WPARAM, LPARAM, BOOL&);
+    LRESULT OnRelease(UINT, WPARAM, LPARAM l, BOOL&);
+
+    // Pane lifetime
+    std::vector<HWND> PaneChildren(int index);
+    static DockItem PaneItem(int index);
+    void UnhostPane(int index);
+    void DockFloating(int index);
+    RECT DockPaneBounds(int index);
+    SIZE DockPaneSize(int index);
+    void FloatPane(int index, POINT point);
+    LRESULT OnFloatingMove(UINT, WPARAM index, LPARAM l, BOOL&);
+    LRESULT OnFloatingMoveEnd(UINT, WPARAM index, LPARAM, BOOL&);
+    LRESULT OnPaneView(WORD, WORD id, HWND, BOOL&);
+    LRESULT OnResetLayout(WORD, WORD, HWND, BOOL&);
+    void HidePane(int pane);
+    LRESULT OnDockCommand(WORD, WORD id, HWND, BOOL&);
+    void CommitDocking();
+    LRESULT OnFloatingClose(UINT, WPARAM index, LPARAM, BOOL&);
+
+    // Sidebar input
+    bool ResetTrackSearch();
+    LRESULT OnSearchChanged(WORD, WORD, HWND, BOOL&);
+    int SidebarRowAt(POINT point);
+    void ChangeSidebarHighlight(int& current, int next);
+    static LRESULT CALLBACK SidebarInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
+    void PositionSearch();
+    RECT InlineEditBounds(RECT row) const;
+    static LRESULT CALLBACK SearchInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
+    void LayoutBrowse();
+    void RebuildSidebar();
+    LRESULT OnSidebar(WORD, WORD, HWND, BOOL&);
+    LRESULT SelectSidebar(bool resetSearch = true, int64_t revealTrack = 0);
+
+    // Local and remote libraries
+    void UpdateLibraryToggle();
+    LRESULT OnLibraryChoice(int, LPNMHDR, BOOL&);
+    LRESULT OnCollection(WORD, WORD command, HWND, BOOL&);
+    void StartRemote(Server settings);
+    void SelectRemote(
+        const std::shared_ptr<api::RemoteSession>& remoteSession, const Server& settings, const Server& endpoint);
+    void SaveLibrarySelection();
+    void ConnectionFailed(const Server& endpoint, mc_result result, std::string_view detail);
+    void LoadCollection();
+
+    // Menus and commands
+    LRESULT OnLog(WORD, WORD, HWND, BOOL&);
+    LRESULT OnView(WORD, WORD id, HWND, BOOL&);
+    LRESULT OnTools(WORD, WORD id, HWND, BOOL&);
+    LRESULT OnLanguage(WORD, WORD id, HWND, BOOL&);
+    LRESULT OnSettings(WORD, WORD id, HWND, BOOL&);
+    LRESULT OnScan(WORD, WORD, HWND, BOOL&);
+    LRESULT OnCancelScan(WORD, WORD, HWND, BOOL&);
+    LRESULT OnContextMenu(UINT, WPARAM control, LPARAM coordinates, BOOL&);
+    LRESULT OnFolders(WORD, WORD, HWND, BOOL&);
+
+    // Playlist editing
+    void PlaylistWritten(mc_result result);
+    LRESULT OnPlaylistCommand(WORD, WORD command, HWND, BOOL&);
+    LRESULT PlaylistCommand(WORD command, int64_t target);
+    void PositionPlaylistEditor();
+    static LRESULT CALLBACK PlaylistEditInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
+    void BeginPlaylistEdit(int row, int64_t target, std::optional<int32_t> source);
+    void FinishPlaylistEdit(bool accept);
+
+    // Dock targeting and headings
+    void ShowDockTargets();
+    void StartDockDrag(DockPane pane, POINT point);
+    void UpdatePaneDrop(POINT point);
+    void PreviewDockSplit(DockEdge edge, bool root);
+    int CategoryTarget(POINT point);
+    static LRESULT CALLBACK CategoryDockInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
+    static LRESULT CALLBACK PlaybackDockInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
+
+    // Playback and artwork
+    LRESULT OnPrevious(WORD, WORD, HWND, BOOL&);
+    LRESULT OnPlayPause(WORD, WORD, HWND, BOOL&);
+    LRESULT OnStop(WORD, WORD, HWND, BOOL&);
+    LRESULT OnNext(WORD, WORD, HWND, BOOL&);
+    LRESULT OnShuffle(WORD, WORD, HWND, BOOL&);
+    LRESULT OnRepeat(WORD, WORD, HWND, BOOL&);
+    LRESULT OnMute(WORD, WORD, HWND, BOOL&);
+    LRESULT OnTransportDraw(int, LPNMHDR header, BOOL&);
+    LRESULT OnScroll(UINT, WPARAM event, LPARAM control, BOOL&);
+    void UpdateArtworkAnimation();
+    void UpdatePlaybackClock();
+    LRESULT OnCoverReady(UINT, WPARAM, LPARAM, BOOL&);
+    void ReadCover();
+    void UpdatePlayback();
+    void PlayLibraryTracks(const api::TrackList& tracks, size_t row);
+    void PlaySelection();
+
+    // Virtual lists
+    bool IsActiveTrack(int row) const;
+    LRESULT OnStripe(int, LPNMHDR hdr, BOOL&);
+    LRESULT OnCategoryDisplayInfo(int, LPNMHDR header, BOOL&);
+    LRESULT OnDisplayInfo(int, LPNMHDR header, BOOL&);
+    LRESULT OnCacheHint(int, LPNMHDR, BOOL&);
+    LRESULT OnCategoryCacheHint(int, LPNMHDR, BOOL&);
+    void RequestCategoryPages();
+    LRESULT OnLoadCategoryPages(UINT, WPARAM, LPARAM, BOOL&);
+    void RequestVisible();
+    LRESULT OnLoadVisible(UINT, WPARAM, LPARAM, BOOL&);
+    int RatingSlotPixels(int available) const;
+    LRESULT OnTrackClick(int, LPNMHDR header, BOOL&);
+    LRESULT OnActivate(int, LPNMHDR header, BOOL&);
+    LRESULT OnKeyDown(int, LPNMHDR header, BOOL&);
+    LRESULT OnColumnClick(int, LPNMHDR header, BOOL&);
+    static CategoryField CategoryFor(UINT_PTR controlId);
+
+    // Category selection
+    void QueueCategorySelection(CategoryField field, int row);
+    static LRESULT CALLBACK CategoryTyping(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
+    LRESULT OnCategoryClick(int, LPNMHDR header, BOOL&);
+    LRESULT OnCategoryChanged(int, LPNMHDR header, BOOL&);
+    LRESULT OnApplyCategorySelection(UINT, WPARAM value, LPARAM, BOOL&);
+    void RefreshCategories(bool selectionUpdate = false, int64_t revealTrack = 0);
+
+    // Asynchronous library results
+    void Refresh(int64_t revealTrack = 0);
+    void RefreshPlaylists();
+    void OpenSelectedPlaylist();
+    void RefreshQueue(bool reloadMetadata = false);
+    void ClearDisplayedResult();
+    void ResetSummary();
+    void ReadSummaryPage();
+    void FinishSourceRefresh(int64_t revealTrack = 0);
+    void SetResult(api::TrackList found, int64_t revealTrack = 0);
+    void RevealStartupTrack();
+    bool RevealTrackRow(int64_t id);
+    void SelectCurrentQueueRow();
+    void RestorePlaylistSelection();
+    void InstallResult(api::TrackList found);
+
+    // Keep the context alive until the views and outstanding requests are released.
+    PlayerSession session;
+    Navigation navigation;
+    DockController dock;
+    FrameLayout frameLayout;
+    wtl::PaneHost sourcePane;
+    PlaybackPanel transport;
+    TrackList trackList;
+    CategoryBrowser categories;
+    ResultSummary summary;
+
+    Server server;
+    std::optional<Server> connectionDraft;
+    std::shared_ptr<api::RemoteSession> remote;
+    std::optional<Server> connectedEndpoint;
+    unsigned connectionTicket = 0, collectionTicket = 0;
+    std::optional<api::PlayQueue> visibleQueue;
+    bool writePending = false;
+    std::array<std::optional<int>, 3> categorySelectionChanges;
+    bool connecting = false;
+    bool closing = false;
+    std::optional<api::Library> library;
+
+    bool categoryTrackDrag = false;
+    std::optional<std::vector<int64_t>> pendingPlaylistSelection;
+    int64_t pendingSelectionPlaylist = 0;
+    PlaylistSelection dragSelection;
+    std::vector<size_t> draggedPlaylistRows;
+    int dragRow = -1;
+    size_t dragVersion = 0;
+    int dropTrackRow = -1;
+    bool dropAfter = false;
+
+    bool visibleQueued = false;
+    bool categoryPagesQueued = false;
+    bool showGenres = true;
+    HFONT regularFont = nullptr;
+    HFONT boldFont = nullptr;
+
+    Artwork cover;
+    double artworkReveal = 0;
+    CStatic coverView;
+    size_t playlistTicket = 0;
+    wtl::TabStrip tabs;
+    CButton settingsButton, eqButton, visualsButton;
+    std::vector<std::string> availableLocales;
+    CTabCtrl libraryChoice;
+    CButton folders, scan, cancelScan;
+    CStatic status;
+    CStatic equalizerHeading;
+    HWND equalizer = nullptr;
+
+    bool selectCurrentQueueRow = false;
+    bool revealStartupTrack = true, trackResultReady = false;
+    bool pendingSourceRefresh = false;
+    bool searchRefreshPending = false;
+    std::unordered_map<int32_t, std::vector<api::PlaylistEntry>> sourcePlaylistCache;
+};
