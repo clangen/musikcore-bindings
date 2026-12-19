@@ -36,6 +36,7 @@ namespace api = musik::core::api;
 #include "playback-panel.h"
 #include "track-list.h"
 #include "frame-layout.h"
+#include "child-layout.h"
 #include "source-pane.h"
 #include "track-sort.h"
 #include "transport-bar.h"
@@ -498,7 +499,7 @@ public:
         return 0;
     }
     LRESULT OnResizeEnd(UINT, WPARAM, LPARAM, BOOL&) {
-        frameLayout.EndResize();
+        frameLayout.EndResize(m_hWnd);
         Relayout();
         return 0;
     }
@@ -516,16 +517,8 @@ public:
         GetClientRect(&client);
         int topHeight = Scale(FrameLayout::ToolbarHeight);
         int margin = Scale(3);
-        auto place = [this](HWND child, HWND after, const RECT& bounds) {
-            RECT current {};
-            ::GetWindowRect(child, &current);
-            ::MapWindowPoints(nullptr, this->m_hWnd, reinterpret_cast<POINT*>(&current), 2);
-            if (!EqualRect(&current, &bounds)) {
-                ::SetWindowPos(child, after, bounds.left, bounds.top, bounds.right - bounds.left,
-                    bounds.bottom - bounds.top, SWP_NOACTIVATE);
-            }
-        };
-        place(libraryChoice, HWND_BOTTOM, { 0, 0, client.right, topHeight });
+        ChildLayout layout(m_hWnd);
+        layout.Place(libraryChoice, 0, 0, client.right, topHeight, {}, HWND_BOTTOM);
         int buttonWidth = Scale(23);
         // Match the gutter's parity so the toolbar has equal space above and below.
         buttonWidth += (TabPaneEdge() - buttonWidth) & 1;
@@ -537,9 +530,9 @@ public:
         HWND tools[] { settingsButton, eqButton, folders };
         for (int i = 0; i < 3; ++i) {
             int x = client.right - margin - buttonWidth * (i + 1) - margin * i;
-            place(tools[i], HWND_TOP, { x, buttonTop, x + buttonWidth, buttonTop + buttonWidth });
+            layout.Place(tools[i], x, buttonTop, buttonWidth, buttonWidth, {}, HWND_TOP);
         }
-        frameLayout.Arrange(m_hWnd, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading, visualsButton }, categories,
+        frameLayout.Arrange(layout, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading, visualsButton }, categories,
             trackList, transport, BrowseVisible(), showGenres, cover.Reveal());
         RequestVisible();
     }
@@ -895,7 +888,7 @@ public:
         categoryHover = -1;
         bool finishResize = treeResizing || draggingDivider;
         if (finishResize) {
-            frameLayout.EndResize();
+            frameLayout.EndResize(m_hWnd);
         }
         treeResizing = false;
         dockItemHover.reset();
@@ -998,6 +991,8 @@ public:
         HWND window = nullptr;
         HWND heading = nullptr;
         bool moving = false;
+        bool resizing = false;
+        RECT previewBounds {};
         SIZE initial {};
         std::vector<std::pair<HWND, RECT>> children;
     };
@@ -1019,39 +1014,25 @@ public:
             FillRect((HDC) w, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
             return TRUE;
         }
+        if (message == WM_ENTERSIZEMOVE) {
+            pane->resizing = true;
+        }
+        if (message == WM_EXITSIZEMOVE) {
+            pane->resizing = false;
+            ChildLayout::FinishPreview(hwnd, pane->previewBounds);
+        }
         if (message == WM_SIZE && pane->initial.cx && pane->initial.cy) {
+            ChildLayout layout(hwnd);
+            const int header = pane->owner->Scale(20);
+            if (pane->heading) {
+                layout.Place(pane->heading, 0, 0, LOWORD(l), header);
+            }
             if (pane->index == 5 && pane->heading && !pane->children.empty()) {
                 auto& owner = *pane->owner;
-                const int header = owner.Scale(20);
-                ::SetWindowPos(pane->heading, nullptr, 0, 0, LOWORD(l), header, SWP_NOZORDER | SWP_NOACTIVATE);
-                owner.frameLayout.ArrangeFloatingPlayback(hwnd, header, owner.coverView, owner.visualsButton,
+                owner.frameLayout.ArrangeFloatingPlayback(layout, header, owner.coverView, owner.visualsButton,
                     owner.transport, owner.cover.Reveal());
+                layout.Apply(pane->resizing ? &pane->previewBounds : nullptr);
                 return 0;
-            }
-            struct Placement {
-                HWND child;
-                int x, y, width, height;
-            };
-            std::vector<Placement> pending;
-            HDWP positions = BeginDeferWindowPos(static_cast<int>(pane->children.size()) + 1);
-            auto move = [&](HWND child, int x, int y, int width, int height) {
-                pending.push_back({ child, x, y, width, height });
-                if (positions) {
-                    positions =
-                        ::DeferWindowPos(positions, child, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-                    if (!positions) {
-                        for (const auto& item : pending) {
-                            ::SetWindowPos(item.child, nullptr, item.x, item.y, item.width, item.height,
-                                SWP_NOZORDER | SWP_NOACTIVATE);
-                        }
-                    }
-                }
-                else {
-                    ::SetWindowPos(child, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-                }
-            };
-            if (pane->heading) {
-                move(pane->heading, 0, 0, LOWORD(l), pane->owner->Scale(20));
             }
             for (size_t i = 0; i < pane->children.size(); ++i) {
                 const auto& entry = pane->children[i];
@@ -1059,7 +1040,7 @@ public:
                     int headingHeight = std::min<int>(HIWORD(l), pane->owner->Scale(17));
                     int top = i == 0 ? 0 : headingHeight;
                     int height = i == 0 ? headingHeight : std::max(0, int(HIWORD(l)) - headingHeight);
-                    move(entry.first, 0, top, LOWORD(l), height);
+                    layout.Place(entry.first, 0, top, LOWORD(l), height);
                 }
                 else {
                     auto r = entry.second;
@@ -1067,15 +1048,10 @@ public:
                     int y = MulDiv(r.top, HIWORD(l), pane->initial.cy);
                     int right = MulDiv(r.right, LOWORD(l), pane->initial.cx);
                     int bottom = MulDiv(r.bottom, HIWORD(l), pane->initial.cy);
-                    move(entry.first, x, y, right - x, bottom - y);
+                    layout.Place(entry.first, x, y, right - x, bottom - y);
                 }
             }
-            if (positions && !EndDeferWindowPos(positions)) {
-                for (const auto& item : pending) {
-                    ::SetWindowPos(
-                        item.child, nullptr, item.x, item.y, item.width, item.height, SWP_NOZORDER | SWP_NOACTIVATE);
-                }
-            }
+            layout.Apply(pane->resizing ? &pane->previewBounds : nullptr);
             return 0;
         }
         if (message == WM_MOVING) {
@@ -1120,9 +1096,9 @@ public:
             ::InvalidateRect(hwnd, nullptr, FALSE);
             return result;
         }
-        if (message == WM_PAINT) {
+        if (message == WM_PAINT || message == WM_PRINTCLIENT) {
             PAINTSTRUCT paint {};
-            HDC output = ::BeginPaint(hwnd, &paint);
+            HDC output = message == WM_PAINT ? ::BeginPaint(hwnd, &paint) : reinterpret_cast<HDC>(w);
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
             PaintBuffered(output, bounds, [&](HDC dc) {
@@ -1137,7 +1113,9 @@ public:
                 text.left += pane->owner->Scale(6);
                 DrawTextW(dc, title, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
             });
-            ::EndPaint(hwnd, &paint);
+            if (message == WM_PAINT) {
+                ::EndPaint(hwnd, &paint);
+            }
             return 0;
         }
         if (message == WM_LBUTTONDOWN) {
@@ -2660,9 +2638,9 @@ public:
         if (message == WM_ERASEBKGND) {
             return 1;
         }
-        if (message == WM_PAINT) {
+        if (message == WM_PAINT || message == WM_PRINTCLIENT) {
             PAINTSTRUCT paint {};
-            HDC output = ::BeginPaint(hwnd, &paint);
+            HDC output = message == WM_PAINT ? ::BeginPaint(hwnd, &paint) : reinterpret_cast<HDC>(w);
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
             PaintBuffered(output, bounds, [&](HDC dc) {
@@ -2695,7 +2673,9 @@ public:
                 DrawIconEx(dc, cx - size / 2, cy - size / 2, AppIcon(L"pan-down", size),
                     size, size, 0, nullptr, DI_NORMAL);
             });
-            ::EndPaint(hwnd, &paint);
+            if (message == WM_PAINT) {
+                ::EndPaint(hwnd, &paint);
+            }
             return 0;
         }
         if (message == WM_MOUSEMOVE) {
@@ -4150,11 +4130,6 @@ private:
         }
         current = next;
         Relayout();
-        if (draggingDivider == 2) {
-            for (auto* list : { &categories.genres, &categories.artists, &categories.albums, &trackList.control }) {
-                list->Invalidate(FALSE);
-            }
-        }
     }
     void UpdateArtworkAnimation() {
         this->cover.Tick(this->coverView);

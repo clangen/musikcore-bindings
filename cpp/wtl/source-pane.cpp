@@ -1,6 +1,6 @@
 #include "source-pane.h"
+#include "child-layout.h"
 #include "theme.h"
-#include <algorithm>
 
 HWND SourcePane::Create(HWND ownerWindow) {
     owner = ownerWindow;
@@ -32,14 +32,9 @@ void SourcePane::Layout() {
     }
     RECT bounds {};
     GetClientRect(window, &bounds);
-    int width = std::max(0L, bounds.right);
-    int height = std::max(0L, bounds.bottom);
-    RECT current {};
-    GetWindowRect(sidebar, &current);
-    MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&current), 2);
-    if (!EqualRect(&current, &bounds)) {
-        SetWindowPos(sidebar, nullptr, 0, 0, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    ChildLayout layout(window);
+    layout.Place(sidebar, 0, 0, bounds.right, bounds.bottom);
+    layout.Apply();
 }
 
 LRESULT CALLBACK SourcePane::WindowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {

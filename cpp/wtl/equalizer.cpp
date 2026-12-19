@@ -1,4 +1,5 @@
 #include "caption-theme.h"
+#include "child-layout.h"
 #include "window-placement.h"
 #include "localization.h"
 #include "theme.h"
@@ -288,54 +289,16 @@ namespace {
             int frequencyHeight = showFrequencies ? label : 0;
             int readoutHeight = showReadouts ? label : 0;
             int sliderHeight = std::max(0, int(bounds.bottom) - top - frequencyHeight - readoutHeight);
-            struct Placement {
-                HWND child;
-                int x, y, width, height;
-                UINT flags;
-            };
-            std::array<Placement, MC_EQUALIZER_BAND_COUNT * 3 + 3> pending {};
-            size_t pendingCount = 0;
-            auto replay = [&] {
-                for (size_t i = 0; i < pendingCount; ++i) {
-                    const auto& item = pending[i];
-                    SetWindowPos(item.child, nullptr, item.x, item.y, item.width, item.height, item.flags);
-                }
-            };
-            HDWP positions = BeginDeferWindowPos(MC_EQUALIZER_BAND_COUNT * 3 + 3);
-            auto move = [&](HWND child, int x, int y, int w, int h, bool visible) {
-                RECT current {};
-                GetWindowRect(child, &current);
-                MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&current), 2);
-                bool wasVisible = (GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) != 0;
-                if (current.left == x && current.top == y && current.right - current.left == w &&
-                    current.bottom - current.top == h && wasVisible == visible)
-                {
-                    return;
-                }
-                UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS;
-                if (visible != wasVisible) {
-                    flags |= visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
-                }
-                pending[pendingCount++] = { child, x, y, w, h, flags };
-                if (positions) {
-                    positions = DeferWindowPos(positions, child, nullptr, x, y, w, h, flags);
-                    if (!positions) {
-                        replay();
-                    }
-                }
-                else {
-                    SetWindowPos(child, nullptr, x, y, w, h, flags);
-                }
-            };
-            move(GetDlgItem(dialog, IDC_ENABLE), padding, padding, enableWidth, buttonHeight, true);
+            ChildLayout layout(dialog);
+            layout.Place(GetDlgItem(dialog, IDC_ENABLE), padding, padding, enableWidth, buttonHeight, true);
             HWND combo = GetDlgItem(dialog, IDC_EQ_PRESET);
             RECT comboBounds {};
             GetWindowRect(combo, &comboBounds);
             const int comboHeight = comboBounds.bottom - comboBounds.top;
             const int comboWidth = std::min(presetWidth, data->presetWidth);
-            move(combo, width - buttonWidth - padding * 2 - comboWidth,
+            layout.Place(combo, width - buttonWidth - padding * 2 - comboWidth,
                 controlTop + (buttonHeight - comboHeight) / 2, comboWidth, comboHeight, true);
-            move(GetDlgItem(dialog, 2624), width - buttonWidth - padding,
+            layout.Place(GetDlgItem(dialog, 2624), width - buttonWidth - padding,
                 controlTop, buttonWidth, buttonHeight, true);
             for (int i = 0; i < MC_EQUALIZER_BAND_COUNT; ++i) {
                 int left = width * i / MC_EQUALIZER_BAND_COUNT;
@@ -343,22 +306,14 @@ namespace {
                 int columnWidth = right - left;
                 int labelWidth = std::min(width, frequencyWidth);
                 int labelLeft = std::clamp((left + right - labelWidth) / 2, 0, width - labelWidth);
-                move(GetDlgItem(dialog, Frequency + i), labelLeft, top, labelWidth, label,
+                layout.Place(GetDlgItem(dialog, Frequency + i), labelLeft, top, labelWidth, label,
                     showFrequencies && i % frequencyStep == frequencyStep / 2);
-                move(GetDlgItem(dialog, Slider + i), left, top + frequencyHeight, columnWidth, sliderHeight,
+                layout.Place(GetDlgItem(dialog, Slider + i), left, top + frequencyHeight, columnWidth, sliderHeight,
                     columnWidth > 0 && sliderHeight > 0);
-                move(GetDlgItem(dialog, Readout + i), left, top + frequencyHeight + sliderHeight, columnWidth, label,
+                layout.Place(GetDlgItem(dialog, Readout + i), left, top + frequencyHeight + sliderHeight, columnWidth, label,
                     showReadouts);
             }
-            if (positions && !EndDeferWindowPos(positions)) {
-                replay();
-            }
-            for (size_t i = 0; i < pendingCount; ++i) {
-                if (!(pending[i].flags & SWP_HIDEWINDOW)) {
-                    InvalidateRect(pending[i].child, nullptr, FALSE);
-                }
-            }
-            RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+            layout.Apply();
             return TRUE;
         }
         if (message == WM_CTLCOLORDLG || message == WM_CTLCOLORSTATIC) {
