@@ -13,7 +13,7 @@ public:
     void Update(musik::core::api::Context& context, musik::core::api::Playback& playback, CWindow frame, CWindow status);
     void DisplayTime(const mc_playback_state& playbackState);
     void DisplayVolume(int percent);
-    void DrawCredits(HDC dc, RECT bounds, HFONT regular, HFONT bold) const;
+    void DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFONT bold) const;
     static std::wstring Time(double seconds);
     CStatic elapsed, durationLabel, credits, nowPlaying, volumeLabel, volumePercent;
     CButton previous, playPause, stop, next, shuffle, repeat, mute;

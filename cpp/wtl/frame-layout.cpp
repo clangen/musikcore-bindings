@@ -156,8 +156,8 @@ void FrameLayout::Arrange(CWindow frame, const FrameControls& controls, Category
     move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
     move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
     move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
-    move(transport.nowPlaying, info, bottom + 5, volumeLeft - info - 32, 16);
-    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15);
+    move(transport.nowPlaying, info, transport.playingId ? bottom + 5 : volumeCenter - 8, volumeLeft - info - 32, 16);
+    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15, transport.playingId != 0);
     move(transport.elapsed, info, bottom + 35, 34, 22);
     move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
     move(transport.durationLabel, right - 37, bottom + 35, 37, 22);
@@ -330,8 +330,9 @@ void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, Ca
         move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
         move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
         move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
-        move(transport.nowPlaying, leftEdge + 2, bottom + 54, controlsWidth - volumeWidth - 72, 16);
-        move(transport.credits, leftEdge + 2, bottom + 71, controlsWidth - volumeWidth - 72, 15);
+        move(transport.nowPlaying, leftEdge + 2, transport.playingId ? bottom + 54 : volumeCenter - 8,
+            controlsWidth - volumeWidth - 72, 16);
+        move(transport.credits, leftEdge + 2, bottom + 71, controlsWidth - volumeWidth - 72, 15, transport.playingId != 0);
         move(transport.elapsed, leftEdge + 2, bottom + 88, 32, 22);
         move(transport.position, leftEdge + 34, bottom + 88, controlsWidth - 68, 22);
         move(transport.durationLabel, leftEdge + controlsWidth - 34, bottom + 88, 34, 22);
@@ -360,8 +361,8 @@ void FrameLayout::ArrangeDocked(CWindow frame, const FrameControls& controls, Ca
     move(transport.volumeLabel, volumeLeft - 28, volumeCenter - 8, 24, 16);
     move(transport.volume, volumeLeft, volumeCenter - 10, volumeWidth, 20);
     move(transport.volumePercent, volumeLeft + volumeWidth + 4, volumeCenter - 8, 34, 16);
-    move(transport.nowPlaying, info, bottom + 5, volumeLeft - info - 32, 16);
-    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15);
+    move(transport.nowPlaying, info, transport.playingId ? bottom + 5 : volumeCenter - 8, volumeLeft - info - 32, 16);
+    move(transport.credits, info, bottom + 21, volumeLeft - info - 32, 15, transport.playingId != 0);
     move(transport.elapsed, info, bottom + 35, 34, 22);
     move(transport.position, info + 34, bottom + 35, right - info - 71, 22);
     move(transport.durationLabel, right - 37, bottom + 35, 37, 22);

@@ -92,7 +92,7 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
         playbackState->repeat == MC_PLAYBACK_REPEAT_TRACK      ? L"Repeat 1"
             : playbackState->repeat == MC_PLAYBACK_REPEAT_LIST ? L"Repeat all"
                                                           : L"Repeat");
-    auto metadata = playback.CurrentTrackMetadata();
+    auto metadata = this->hasActiveTrack ? playback.CurrentTrackMetadata() : std::nullopt;
     auto label = metadata ? Wide(metadata->Title()) : L"Nothing playing";
     auto trimCredit = [](std::wstring name) {
         size_t first = 0;
@@ -132,7 +132,8 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
     }
     if (label != songLabel || creditsChanged) {
         songLabel = label;
-        nowPlaying.SetWindowText(label.c_str());
+        this->nowPlaying.SetWindowText(label.c_str());
+        this->nowPlaying.Invalidate(FALSE);
         frame.SetWindowText(metadata
                 ? (L"[" + Wide(metadata->Title()) + L" - " + Wide(metadata->Artist()) + L"] musikcube").c_str()
                 : L"musikcube");
@@ -165,8 +166,9 @@ void PlaybackPanel::DisplayVolume(int percent) {
     }
 }
 
-void PlaybackPanel::DrawCredits(HDC dc, RECT bounds, HFONT regular, HFONT bold) const {
-    PaintBuffered(dc, bounds, [&](HDC output) {
+void PlaybackPanel::DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFONT bold) const {
+    const auto bounds = item.rcItem;
+    PaintBuffered(item.hDC, bounds, [&](HDC output) {
         const auto& palette = Theme::Current();
         SetDCBrushColor(output, palette.background);
         FillRect(output, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
@@ -183,6 +185,16 @@ void PlaybackPanel::DrawCredits(HDC dc, RECT bounds, HFONT regular, HFONT bold) 
             DrawTextW(output, text.data(), length, &line, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
             remaining.left += extent.cx;
         };
+        if (item.hwndItem == this->nowPlaying.m_hWnd) {
+            if (this->playingId) {
+                draw(L"now playing ", regular);
+                draw(this->songLabel, bold);
+            }
+            else {
+                draw(L"Nothing playing", regular);
+            }
+            return;
+        }
         if (!this->creditArtist.empty()) {
             draw(L"by ", regular);
             draw(this->creditArtist, bold);

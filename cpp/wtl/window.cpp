@@ -325,7 +325,7 @@ public:
         ConfigureTransportBar(transport.position);
         ConfigureTransportBar(transport.volume);
         transport.nowPlaying.Create(m_hWnd, CWindow::rcDefault, L"Nothing playing",
-            WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS | SS_NOTIFY);
+            WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY, 0, 2404);
         transport.credits.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, 2403);
         for (HWND child : { transport.nowPlaying.m_hWnd, transport.credits.m_hWnd, transport.elapsed.m_hWnd,
                  transport.durationLabel.m_hWnd })
@@ -463,9 +463,7 @@ public:
         {
             ::SendMessage(control, WM_SETFONT, (WPARAM) regularFont, TRUE);
         }
-        for (auto control : { transport.nowPlaying.m_hWnd, status.m_hWnd }) {
-            ::SendMessage(control, WM_SETFONT, (WPARAM) boldFont, TRUE);
-        }
+        status.SetFont(boldFont);
         categories.genres.SetFont(regularFont);
         categories.genreHeading.SetFont(regularFont);
         equalizerHeading.SetFont(regularFont);
@@ -1707,8 +1705,8 @@ public:
             this->DrawToolbarButton(item->hwndItem, item->hDC, item->rcItem, item->itemState);
             return TRUE;
         }
-        if (id == 2403) {
-            this->transport.DrawCredits(item->hDC, item->rcItem, this->regularFont, this->boldFont);
+        if (id == 2403 || item->hwndItem == this->transport.nowPlaying.m_hWnd) {
+            this->transport.DrawTrackInfo(*item, this->regularFont, this->boldFont);
             return TRUE;
         }
         if (id == 2401) {
@@ -4118,6 +4116,9 @@ private:
             auto previousId = transport.playingId;
             auto hadActiveTrack = transport.hasActiveTrack;
             transport.Update(*musikcore, *playback, m_hWnd, status);
+            if (bool(transport.playingId) != bool(previousId)) {
+                Relayout();
+            }
             if (transport.playingId != previousId || transport.hasActiveTrack != hadActiveTrack) {
                 for (auto* list : { &trackList.control, &categories.artists, &categories.albums, &categories.genres }) {
                     list->Invalidate(FALSE);
