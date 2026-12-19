@@ -819,15 +819,16 @@ fn source_scopes(context: &Context, library: &Library) {
         sources: Some(vec![empty.id.clone()]),
     };
     library.set_scope(&selected).unwrap();
-    until(context, || pending.is_finished());
-    assert_eq!(*stale.borrow(), Some(ErrorKind::Cancelled));
     let captured = library.scope().unwrap();
     assert_eq!(captured, selected);
+    /* refresh immediately, even if the previous search is still leaving the worker. */
     assert!(
         receive(context, |done| library.search(context, Search::default(), done))
             .unwrap()
             .is_empty()
     );
+    context.wait(&pending).unwrap();
+    assert_eq!(*stale.borrow(), Some(ErrorKind::Cancelled));
     assert!(
         receive(context, |done| library.sources(context, done))
             .unwrap()
