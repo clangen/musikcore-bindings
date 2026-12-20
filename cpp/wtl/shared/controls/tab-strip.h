@@ -5,6 +5,8 @@
 #include <vector>
 
 namespace wtl {
+    class ChildLayout;
+
     // Keep the strip alive for the lifetime of its tab control.
     class TabStrip {
     public:
@@ -20,6 +22,8 @@ namespace wtl {
             std::function<void(int, int)> move, std::function<void(int)> configure);
         void SetItems(std::vector<Item> items, int selected);
         void SetMetrics(int zoomPercent, int paneEdge);
+        void Arrange(ChildLayout& layout, HWND addButton, int width, int height) const;
+        void DrawAddButton(const DRAWITEMSTRUCT& item) const;
 
         // Continue the tab strip underneath adjacent toolbar buttons.
         RECT PaintBackground(HDC dc, const RECT& bounds) const;
@@ -30,6 +34,14 @@ namespace wtl {
         RECT CloseBounds(RECT tab) const;
         int Hit(POINT point, int offset) const;
         int DropTarget(POINT point) const;
+        HWND Pager() const;
+        int ButtonSize() const;
+        int PagerStart() const;
+        int TabEnd() const;
+        void UpdatePager() const;
+        void SlidePage(int distance);
+        void TickPaging();
+        void StopPaging();
         void ScrollDuringDrag();
         int CloseAt(POINT point, int offset) const;
 
@@ -44,6 +56,9 @@ namespace wtl {
         POINT origin {}, pointer {};
         bool closing = false;
         bool dragging = false;
+        ULONGLONG slideStart = 0;
+        int slideDistance = 0;
+        int pageShift = 0;
         int zoomPercent = 100;
         int paneEdge = 0;
     };

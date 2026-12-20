@@ -27,6 +27,7 @@ void MainWindow::CreateToolbar() {
     visualsButton.Create(m_hWnd, rcDefault, L"Visualizers", ToolbarStyle, 0, IDC_VISUALIZERS);
     libraryChoice.Create(m_hWnd, CWindow::rcDefault, nullptr,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | TCS_FIXEDWIDTH | TCS_TOOLTIPS, 0, IDC_LIBRARY_CHOICE);
+
     tabs.Attach(
         libraryChoice,
         [this](int index) {
@@ -171,8 +172,16 @@ void MainWindow::Zoom(int delta) {
     constexpr int maxZoom = 180;
     constexpr int defaultZoom = 100;
 
-    frameLayout.zoomPercent = delta ? std::clamp(frameLayout.zoomPercent + delta, minZoom, maxZoom) : defaultZoom;
+    const int previous = frameLayout.zoomPercent;
+    const int next = delta ? std::clamp(previous + delta, minZoom, maxZoom) : defaultZoom;
+    if (next == previous) {
+        return;
+    }
+
+    frameLayout.zoomPercent = next;
     SetFonts();
+    windowZoom.Resize(m_hWnd, previous, next);
+    // The client size may stay fixed when maximized or at the screen limits.
     ArrangeChildren();
 
     for (auto& pane : dock.floating) {
@@ -237,8 +246,13 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         return TRUE;
     }
 
-    if (id == IDC_CONNECTIONS || id == Folders || (id >= IDC_SETTINGS && id <= IDC_VISUALIZERS) ||
-        (id >= Previous && id <= Next) || id == Shuffle || id == Repeat || id == Mute)
+    if (id == IDC_CONNECTIONS) {
+        tabs.DrawAddButton(*item);
+        return TRUE;
+    }
+
+    if (id == Folders || (id >= IDC_SETTINGS && id <= IDC_VISUALIZERS) || (id >= Previous && id <= Next) ||
+        id == Shuffle || id == Repeat || id == Mute)
     {
         this->DrawToolbarButton(item->hwndItem, item->hDC, item->rcItem, item->itemState);
 

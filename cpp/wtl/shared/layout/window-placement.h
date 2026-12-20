@@ -4,6 +4,60 @@
 #include <algorithm>
 
 namespace wtl {
+    // Zoom the client area around the original window center. The caption and
+    // borders follow Windows display scaling independently of application zoom.
+    inline RECT ZoomBounds(RECT frame, SIZE client, int from, int to, RECT work) {
+        const LONG width =
+            std::min(work.right - work.left, frame.right - frame.left - client.cx + MulDiv(client.cx, to, from));
+        const LONG height =
+            std::min(work.bottom - work.top, frame.bottom - frame.top - client.cy + MulDiv(client.cy, to, from));
+        const LONG left =
+            std::clamp(frame.left + (frame.right - frame.left - width) / 2, work.left, work.right - width);
+        const LONG top =
+            std::clamp(frame.top + (frame.bottom - frame.top - height) / 2, work.top, work.bottom - height);
+        return { left, top, left + width, top + height };
+    }
+
+    class WindowZoom {
+    public:
+        void Resize(HWND window, int from, int to) {
+            RECT frame {};
+            MONITORINFO monitor { sizeof(monitor) };
+            if (IsZoomed(window) || IsIconic(window) || !GetWindowRect(window, &frame) ||
+                !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor))
+            {
+                anchorZoom = 0;
+                return;
+            }
+
+            // Keep an unclamped reference across successive keystrokes so a
+            // zoom reset is exact, even after hitting a screen edge. A manual
+            // move or resize establishes a new reference at the current zoom.
+            const auto dpi = GetDpiForWindow(window);
+            if (!anchorZoom || dpi != anchorDpi || !EqualRect(&frame, &lastFrame)) {
+                RECT client {};
+                GetClientRect(window, &client);
+                anchorFrame = frame;
+                anchorClient = { client.right, client.bottom };
+                anchorZoom = from;
+                anchorDpi = dpi;
+            }
+
+            const auto next = ZoomBounds(anchorFrame, anchorClient, anchorZoom, to, monitor.rcWork);
+            if (!EqualRect(&frame, &next)) {
+                SetWindowPos(window, nullptr, next.left, next.top, next.right - next.left, next.bottom - next.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            GetWindowRect(window, &lastFrame);
+        }
+
+    private:
+        RECT anchorFrame {}, lastFrame {};
+        SIZE anchorClient {};
+        int anchorZoom = 0;
+        UINT anchorDpi = 0;
+    };
+
     inline void ApplyDpiBounds(HWND window, LPARAM suggested) {
         const auto& r = *reinterpret_cast<const RECT*>(suggested);
         SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);

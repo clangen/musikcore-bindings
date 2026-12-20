@@ -5,6 +5,7 @@ add_library(wtl-shared STATIC
     controls/pane-host.cpp
     controls/sidebar.cpp
     controls/slider.cpp
+    controls/tab-pager.cpp
     controls/tab-strip.cpp
     drawing/icon-cache.cpp
     layout/child-layout.cpp

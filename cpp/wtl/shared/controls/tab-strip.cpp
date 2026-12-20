@@ -8,11 +8,23 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <algorithm>
+#include <cmath>
 
 namespace wtl {
     namespace {
         constexpr UINT_PTR DragScrollTimer = 0x574C;
         constexpr UINT DragScrollIntervalMs = 240;
+        constexpr UINT_PTR PageSlideTimer = 0x574D;
+        constexpr UINT SlideFrameMs = 15;
+        constexpr UINT SlideDurationMs = 170;
+
+        COLORREF InactiveTabColor(const Theme::Palette& palette) {
+            // Use a third of the contrast between the strip and the selected tab.
+            const auto strip = palette.tabStrip;
+            const auto page = palette.tabSurface;
+            return RGB((2 * GetRValue(strip) + GetRValue(page)) / 3, (2 * GetGValue(strip) + GetGValue(page)) / 3,
+                (2 * GetBValue(strip) + GetBValue(page)) / 3);
+        }
     }
 
     void TabStrip::Attach(HWND tabs, std::function<void(int)> onClose, std::function<void(int)> onSelect,
@@ -25,7 +37,48 @@ namespace wtl {
         SetWindowSubclass(tabs, Input, 1, reinterpret_cast<DWORD_PTR>(this));
     }
 
+    void TabStrip::SlidePage(int distance) {
+        BOOL animate = FALSE;
+        if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) || !animate) {
+            StopPaging();
+            return;
+        }
+
+        // The native control has already scrolled. Start at the last painted
+        // position so another arrow click can redirect a slide in progress.
+        slideDistance = pageShift + distance;
+        slideStart = GetTickCount64();
+        if (!slideDistance || !SetTimer(window, PageSlideTimer, SlideFrameMs, nullptr)) {
+            StopPaging();
+            return;
+        }
+        pageShift = slideDistance;
+    }
+
+    void TabStrip::TickPaging() {
+        const auto elapsed = GetTickCount64() - slideStart;
+        if (elapsed >= SlideDurationMs) {
+            StopPaging();
+        }
+        else {
+            const double remaining = 1.0 - static_cast<double>(elapsed) / SlideDurationMs;
+            pageShift = static_cast<int>(std::lround(slideDistance * remaining * remaining));
+        }
+
+        InvalidateRect(window, nullptr, FALSE);
+    }
+
+    void TabStrip::StopPaging() {
+        KillTimer(window, PageSlideTimer);
+        slideDistance = 0;
+        pageShift = 0;
+    }
+
     void TabStrip::SetItems(std::vector<Item> updated, int selected) {
+        if (updated.size() != items.size()) {
+            StopPaging();
+        }
+
         // Keep native tab selection, keyboard navigation and overflow scrolling.
         // Updating labels in place also keeps the scroll position on a rename.
         // A background connection may finish while the pointer is down.
@@ -55,6 +108,7 @@ namespace wtl {
         if (TabCtrl_GetCurSel(window) != selected) {
             TabCtrl_SetCurSel(window, selected);
         }
+        UpdatePager();
         InvalidateRect(window, nullptr, FALSE);
     }
 
@@ -69,9 +123,26 @@ namespace wtl {
         return { right - size, top, right, top + size };
     }
 
+    int TabStrip::TabEnd() const {
+        if (Pager()) {
+            return PagerStart();
+        }
+
+        RECT bounds {};
+        GetClientRect(window, &bounds);
+        return bounds.right;
+    }
+
     int TabStrip::Hit(POINT point, int offset) const {
-        TCHITTESTINFO hit { { point.x, point.y - offset } };
-        return TabCtrl_HitTest(window, &hit);
+        // Windows still hit-tests the next tab behind the wider button group.
+        TCHITTESTINFO hit { { point.x - pageShift, point.y - offset } };
+        const int index = TabCtrl_HitTest(window, &hit);
+        RECT tab {};
+        if (index < 0 || !TabCtrl_GetItemRect(window, index, &tab)) {
+            return -1;
+        }
+        OffsetRect(&tab, pageShift, 0);
+        return tab.left >= 0 && tab.right <= TabEnd() ? index : -1;
     }
 
     int TabStrip::DropTarget(POINT point) const {
@@ -83,10 +154,15 @@ namespace wtl {
             return -1;
         }
 
+        const int end = TabEnd();
         int last = -1;
         for (int i = 0; i < static_cast<int>(items.size()); ++i) {
             RECT tab {};
-            if (TabCtrl_GetItemRect(window, i, &tab)) {
+            if (TabCtrl_GetItemRect(window, i, &tab) && tab.left >= 0) {
+                if (tab.right > end) {
+                    break;
+                }
+
                 last = i;
                 if (point.x < tab.right) {
                     break;
@@ -98,16 +174,13 @@ namespace wtl {
     }
 
     void TabStrip::ScrollDuringDrag() {
-        HWND arrows = FindWindowExW(window, nullptr, UPDOWN_CLASSW, nullptr);
-        if (!arrows || !IsWindowVisible(arrows) || target < 0) {
+        HWND arrows = Pager();
+        if (!arrows || target < 0) {
             return;
         }
 
-        RECT buttons {};
-        GetWindowRect(arrows, &buttons);
-        MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&buttons), 2);
         const int margin = Scale(20);
-        const int direction = pointer.x < margin ? -1 : pointer.x >= buttons.left - margin ? 1 : 0;
+        const int direction = pointer.x < margin ? -1 : pointer.x >= PagerStart() - margin ? 1 : 0;
         if (!direction) {
             return;
         }
@@ -126,18 +199,17 @@ namespace wtl {
     }
 
     int TabStrip::CloseAt(POINT point, int offset) const {
-        for (int i = 0; i < static_cast<int>(items.size()); ++i) {
-            RECT tab {};
-            if (items[i].closable && TabCtrl_GetItemRect(window, i, &tab)) {
-                OffsetRect(&tab, 0, offset);
-                const auto button = CloseBounds(tab);
-                if (PtInRect(&button, point)) {
-                    return i;
-                }
-            }
+        const int index = Hit(point, offset);
+        RECT tab {};
+        if (index < 0 || static_cast<size_t>(index) >= items.size() || !items[index].closable ||
+            !TabCtrl_GetItemRect(window, index, &tab))
+        {
+            return -1;
         }
 
-        return -1;
+        OffsetRect(&tab, pageShift, offset);
+        const auto button = CloseBounds(tab);
+        return PtInRect(&button, point) ? index : -1;
     }
 
     void TabStrip::SetMetrics(int zoom, int edge) {
@@ -182,11 +254,29 @@ namespace wtl {
             return DefSubclassProc(hwnd, message, w, l);
         }
 
+        if (message == WM_NCDESTROY) {
+            self.StopPaging();
+            return DefSubclassProc(hwnd, message, w, l);
+        }
+
         RECT firstTab {};
         int offset = TabCtrl_GetItemRect(hwnd, 0, &firstTab) ? self.paneEdge + 1 - firstTab.bottom : 0;
 
         if (message == WM_ERASEBKGND) {
             return 1;
+        }
+
+        if (message == WM_HSCROLL && LOWORD(w) != SB_ENDSCROLL && !self.dragging && IsWindowVisible(hwnd)) {
+            // Let Windows choose the destination without flashing its native scroll blit.
+            DefSubclassProc(hwnd, WM_SETREDRAW, FALSE, 0);
+            const auto result = DefSubclassProc(hwnd, message, w, l);
+            DefSubclassProc(hwnd, WM_SETREDRAW, TRUE, 0);
+            RECT after {};
+            if (TabCtrl_GetItemRect(hwnd, 0, &after) && after.left != firstTab.left) {
+                self.SlidePage(firstTab.left - after.left);
+            }
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+            return result;
         }
 
         const POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
@@ -219,6 +309,11 @@ namespace wtl {
             return 0;
         }
 
+        if (message == WM_TIMER && w == PageSlideTimer) {
+            self.TickPaging();
+            return 0;
+        }
+
         if (message == WM_TIMER && w == DragScrollTimer) {
             self.ScrollDuringDrag();
             return 0;
@@ -243,6 +338,7 @@ namespace wtl {
                     std::abs(point.y - self.origin.y) >= GetSystemMetricsForDpi(SM_CYDRAG, dpi))
                 {
                     if (!self.dragging) {
+                        self.StopPaging();
                         self.dragging = true;
                         SetTimer(hwnd, DragScrollTimer, DragScrollIntervalMs, nullptr);
                     }
@@ -290,10 +386,34 @@ namespace wtl {
             ::InvalidateRect(hwnd, nullptr, FALSE);
         }
 
-        if (message == WM_MOUSELEAVE || message == WM_SIZE || message == WM_THEMECHANGED || message == WM_SETFONT ||
-            message == WM_ENABLE || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == TCM_SETCURSEL)
+        // A batched resize can defer native pager layout until redraw resumes.
+        const bool layoutChanged = message == WM_SIZE || message == TCM_SETITEMSIZE || message == TCM_SETCURSEL ||
+            (message == WM_SETREDRAW && w);
+        if (layoutChanged || message == WM_MOUSELEAVE || message == WM_THEMECHANGED || message == WM_SETFONT ||
+            message == WM_ENABLE || message == WM_SETFOCUS || message == WM_KILLFOCUS)
         {
+            if (layoutChanged || message == WM_THEMECHANGED) {
+                self.StopPaging();
+            }
             LRESULT result = DefSubclassProc(hwnd, message, w, l);
+            if (layoutChanged) {
+                self.UpdatePager();
+
+                // A wider row can clamp the native scroll position without
+                // moving the tabs. Fill empty slots from the previous page.
+                if (HWND arrows = self.Pager()) {
+                    RECT last {};
+                    const int index = TabCtrl_GetItemCount(hwnd) - 1;
+                    if (index >= 0 && TabCtrl_GetItemRect(hwnd, index, &last) &&
+                        self.PagerStart() - last.right >= last.right - last.left)
+                    {
+                        const auto position = SendMessageW(arrows, UDM_GETPOS32, 0, 0);
+                        DefSubclassProc(
+                            hwnd, WM_HSCROLL, MAKEWPARAM(SB_THUMBPOSITION, position), reinterpret_cast<LPARAM>(arrows));
+                    }
+                }
+            }
+
             ::InvalidateRect(hwnd, nullptr, FALSE);
 
             return result;
@@ -304,14 +424,25 @@ namespace wtl {
             HDC output = message == WM_PAINT ? ::BeginPaint(hwnd, &ps) : reinterpret_cast<HDC>(w);
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
+
             PaintBuffered(output, bounds, [&](HDC dc) {
                 const auto& palette = Theme::Current();
                 const COLORREF page = palette.tabSurface;
                 const COLORREF edge = palette.tabEdge;
                 const COLORREF hover = palette.tabHover;
+                const COLORREF inactive = InactiveTabColor(palette);
                 HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
                 SelectObject(dc, brush);
                 const RECT seam = self.PaintBackground(dc, bounds);
+
+                const int tabEnd = self.TabEnd();
+                const int shift = self.pageShift;
+                if (shift) {
+                    // Only the tab row moves. Clip entering and leaving tabs
+                    // before the stationary add button and paging arrows.
+                    IntersectClipRect(dc, 0, 0, tabEnd - scale(3), bounds.bottom);
+                }
+
                 SelectObject(dc, GetStockObject(DC_PEN));
                 SetDCPenColor(dc, palette.tabOutline);
                 POINT cursor {};
@@ -330,12 +461,16 @@ namespace wtl {
                         continue;
                     }
 
-                    OffsetRect(&rect, 0, offset);
+                    OffsetRect(&rect, shift, offset);
+                    if ((!shift && (rect.left < 0 || rect.right > tabEnd)) || !RectVisible(dc, &rect)) {
+                        continue;
+                    }
+
                     const bool active = i == selected;
                     const bool hot = cursor.y < seam.top && PtInRect(&rect, cursor) != FALSE;
+                    const auto background = active ? page : hot ? hover : inactive;
 
-                    if (active || hot) {
-                        SetDCBrushColor(dc, active ? page : hover);
+                    {
                         RECT body = rect;
                         InflateRect(&body, -scale(1), 0);
                         const int radius = scale(10);
@@ -348,7 +483,7 @@ namespace wtl {
                             graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
 
                             if (!active) {
-                                // Keep the antialiased hover edge above the track.
+                                // Keep the antialiased lower corners above the seam.
                                 graphics.SetClip(Gdiplus::Rect(
                                     bounds.left, bounds.top, bounds.right - bounds.left, seam.top - bounds.top));
                             }
@@ -371,7 +506,7 @@ namespace wtl {
                                 return Gdiplus::Color(255, GetRValue(value), GetGValue(value), GetBValue(value));
                             };
 
-                            Gdiplus::SolidBrush fill(color(active ? page : hover));
+                            Gdiplus::SolidBrush fill(color(background));
                             graphics.FillPath(&fill, &path);
 
                             if (active) {
@@ -415,14 +550,17 @@ namespace wtl {
                             FillRect(dc, &button, brush);
                         }
 
+                        // Keep the full hit target around the smaller, heavier cross.
+                        constexpr int CloseArm = 3;
+                        constexpr float CloseWeight = 1.75f;
                         const int x = (button.left + button.right) / 2;
                         const int y = (button.top + button.bottom) / 2;
-                        const int arm = scale(4);
+                        const int arm = scale(CloseArm);
                         Gdiplus::Graphics graphics(dc);
                         graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
                         const auto color = palette.foreground;
                         Gdiplus::Pen stroke(Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color)),
-                            static_cast<float>(scale(1)));
+                            CloseWeight * arm / CloseArm);
                         graphics.DrawLine(&stroke, x - arm, y - arm, x + arm, y + arm);
                         graphics.DrawLine(&stroke, x - arm, y + arm, x + arm, y - arm);
                         textRect.right = button.left - scale(3);
@@ -443,7 +581,6 @@ namespace wtl {
                         if (item.muted) {
                             Gdiplus::Graphics graphics(dc);
                             graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                            const auto background = active ? page : (hot ? hover : palette.tabStrip);
                             Gdiplus::SolidBrush fade(Gdiplus::Color(
                                 90, GetRValue(background), GetGValue(background), GetBValue(background)));
                             graphics.FillRectangle(&fade, x, y, size, size);

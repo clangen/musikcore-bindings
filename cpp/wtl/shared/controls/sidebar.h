@@ -6,11 +6,15 @@ namespace wtl {
     // editor remain aligned as selection changes.
     struct SidebarMetrics {
         explicit SidebarMetrics(int iconSize)
-        : stripe(iconSize / 2)
+        : stripe(MulDiv(iconSize, StripeWidth, IconWidth))
         , iconLeft(stripe + iconSize / 4)
         , textLeft(iconLeft + iconSize + iconSize / 4) {}
 
         int stripe, iconLeft, textLeft;
+
+    private:
+        static constexpr int StripeWidth = 12;
+        static constexpr int IconWidth = 16;
     };
 
     bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize,

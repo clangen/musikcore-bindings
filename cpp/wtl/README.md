@@ -6,7 +6,7 @@ Use **New playlist...** at the bottom of the sidebar, or right-click the sidebar
 
 ### Remote connections
 
-Open **Connections** with the server button beside Music folders, the settings menu, or Ctrl+Shift+K. Choose **New** for each server. A blank name uses the host. Give servers sharing a host distinct names. Check the profiles you want to connect and choose **Apply**. Cancel discards changes to the whole list.
+Open **Connections** with the **+** after the last visible tab, the settings menu, or Ctrl+Shift+K. When the tabs fill the row, use the arrows beside **+** to see more tabs without changing the selected library. Choose **New** for each server. A blank name uses the host. Give servers sharing a host distinct names. Check the profiles you want to connect and choose **Apply**. Cancel discards changes to the whole list.
 
 Each checked server has a tab. A connection started from the manager opens in the background until it succeeds. A failed connection keeps its tab, marked with a red slash. Select that tab to retry immediately. While it is selected, the server name and error replace the library panes, with **Reconnect** below the error. Playback and transport controls remain available while the selected library is connecting or offline. Right-click any server tab to edit its profile.
 
@@ -18,7 +18,7 @@ Select **Control playback on server** to use that server's transport. Browsing L
 
 ### Layout
 
-The main window and each floating pane follow the display scale of their own monitor. App zoom applies on top of Windows display scaling.
+The main window and each floating pane follow the display scale of their own monitor. Use Ctrl++ and Ctrl+- to zoom in or out in 10% steps, and Ctrl+0 to reset to 100%. The main window resizes with the content up to the limits of the monitor’s work area. Maximized windows stay maximized.
 
 Drag the sidebar’s **Library** heading to the left or right edge to dock Sources. Drag the current song title (or **Nothing playing**) to the top or bottom edge to dock playback. The transport keeps a fixed height at either edge. Drag it outside the window to float it. Narrowing the floating window automatically stacks the controls. A guide marks the drop location. Escape cancels the drag. The gear menu offers both docking choices, and the app restores them on restart.
 

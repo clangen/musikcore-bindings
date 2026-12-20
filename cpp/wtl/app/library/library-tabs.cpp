@@ -79,6 +79,13 @@ void MainWindow::SyncLibraryTabs() {
 
     tabs.SetItems(std::move(items), selected);
     folders.EnableWindow(!navigation.BrowsingRemote());
+
+    // A background tab can open or close without changing the active library.
+    if (resize) {
+        wtl::ChildLayout layout(m_hWnd);
+        ArrangeToolbar(layout);
+        layout.Apply();
+    }
 }
 
 void MainWindow::SelectLibraryTab(int index) {

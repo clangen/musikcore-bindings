@@ -47,6 +47,11 @@ void ButtonIcons::Refresh() {
 }
 
 void ButtonIcons::Draw(size_t i) {
+    // The tab strip draws the Connections glyph at the same scale as its arrows.
+    if (!symbols[i]) {
+        return;
+    }
+
     HICON icon = wtl::LoadThemedIcon(this->symbols[i], this->pixels[i]);
     SendMessageW(this->buttons[i], BM_SETIMAGE, IMAGE_ICON, reinterpret_cast<LPARAM>(icon));
 }

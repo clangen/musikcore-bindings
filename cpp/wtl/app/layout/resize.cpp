@@ -17,10 +17,9 @@ LRESULT MainWindow::OnSize(UINT, WPARAM, LPARAM value, BOOL&) {
     return 0;
 }
 
-void MainWindow::ArrangeChildren() {
+void MainWindow::ArrangeToolbar(wtl::ChildLayout& layout) {
     RECT client {};
     GetClientRect(&client);
-    wtl::ChildLayout layout(m_hWnd);
     const int topHeight = Scale(FrameLayout::ToolbarHeight);
     constexpr int ToolbarGap = 3;
     const int gap = Scale(ToolbarGap);
@@ -36,17 +35,20 @@ void MainWindow::ArrangeChildren() {
         folders.EnableWindow(foldersEnabled);
     }
 
-    HWND tools[] { settingsButton, eqButton, folders, connectionsButton };
+    HWND tools[] { settingsButton, eqButton, folders };
     constexpr int count = _countof(tools);
 
-    // Reserve the toolbar width so the native tab overflow arrows remain clickable.
-    const int tabsWidth = std::max(0L, client.right - count * stride - rightInset);
-    layout.Place(libraryChoice, 0, 0, tabsWidth, topHeight, {}, HWND_BOTTOM);
+    tabs.Arrange(layout, connectionsButton, client.right - count * stride - rightInset, topHeight);
 
     for (int i = 0; i < count; ++i) {
         const int x = client.right - rightInset - side - i * stride;
         layout.Place(tools[i], x, gap, side, side, {}, HWND_TOP);
     }
+}
+
+void MainWindow::ArrangeChildren() {
+    wtl::ChildLayout layout(m_hWnd);
+    ArrangeToolbar(layout);
 
     const FrameControls controls { sourcePane.Window(), status, reconnect, coverView, equalizer, equalizerHeading,
         visualsButton };

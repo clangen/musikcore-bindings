@@ -2,6 +2,7 @@
 #include "shared/wtl-controls.h"
 #include "shared/controls/tab-strip.h"
 #include "shared/layout/child-layout.h"
+#include "shared/layout/window-placement.h"
 #include "shared/theme/theme.h"
 #include "shared/text/encoding.h"
 #include "session.h"
@@ -231,6 +232,7 @@ private:
     LRESULT OnResizeEnd(UINT, WPARAM, LPARAM, BOOL&);
     LRESULT OnSize(UINT, WPARAM, LPARAM value, BOOL&);
     void ArrangeChildren();
+    void ArrangeToolbar(wtl::ChildLayout& layout);
     LRESULT OnDividerCursor(UINT, WPARAM child, LPARAM, BOOL& handled);
     LRESULT OnSplitter(UINT, WPARAM, LPARAM l, BOOL&);
     void Relayout();
@@ -397,6 +399,7 @@ private:
     Navigation navigation;
     DockController dock;
     FrameLayout frameLayout;
+    wtl::WindowZoom windowZoom;
     wtl::PaneHost sourcePane;
     PlaybackPanel transport;
     TrackList trackList;

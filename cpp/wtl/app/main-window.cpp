@@ -298,7 +298,7 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
                 continue;
             }
 
-            if (message.wParam == '0') {
+            if (message.wParam == '0' || message.wParam == VK_NUMPAD0) {
                 window.Zoom(0);
                 continue;
             }
