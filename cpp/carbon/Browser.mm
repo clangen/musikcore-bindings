@@ -123,10 +123,7 @@ std::filesystem::path runtimePath() {
 
         [self updateTransport];
         [self updateArt];
-        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-        if ([prefs boolForKey:@"RemoteLibrarySelected"] && [prefs stringForKey:@"ServerHost"].length) {
-            [self connectServer:nil];
-        }
+        [self restoreConnections];
     } catch (const std::exception &error) {
         [self presentError:Text(error.what())];
     }
@@ -154,7 +151,6 @@ std::filesystem::path runtimePath() {
     }
     ++generation;
     ++libraryGeneration;
-    ++connectionGeneration;
     ++artVersion;
     for (auto &category : categoryStates) {
         ++category.generation;
@@ -174,7 +170,7 @@ std::filesystem::path runtimePath() {
     equalizerListener.UnregisterListener();
     indexer.reset();
     library.reset();
-    remote.reset();
+    [self shutdownConnections];
     if (core) {
         core->Shutdown();
     }
@@ -493,7 +489,6 @@ std::filesystem::path runtimePath() {
     filterText = search.stringValue.UTF8String;
     categoryMinimum.active = !(showingQueue || playlist);
     categories.hidden = showingQueue || playlist;
-    libraryChoice.selectedSegment = [self browsingRemote] ? 1 : 0;
     search.enabled = !categories.hidden;
     if (!categories.hidden) {
         for (NSUInteger i = 0; i < 3; ++i) {

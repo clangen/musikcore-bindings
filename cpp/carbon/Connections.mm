@@ -1,0 +1,670 @@
+#import "Browser.h"
+
+static NSString *const profilesKey = @"CarbonConnections";
+static NSString *const checkedKey = @"OpenConnectionIDs";
+static NSString *const selectedKey = @"SelectedConnectionID";
+
+@interface RemoteTab : NSObject {
+  @public
+    NSDictionary *profile;
+    std::unique_ptr<api::RemoteSession> session;
+    BOOL connecting;
+}
+@end
+@implementation RemoteTab
+@end
+
+static NSArray<NSDictionary *> *connections() {
+    return [NSUserDefaults.standardUserDefaults arrayForKey:profilesKey] ?: @[];
+}
+
+static NSArray<NSString *> *checkedConnections() {
+    return [NSUserDefaults.standardUserDefaults arrayForKey:checkedKey] ?: @[];
+}
+
+static NSString *trim(NSString *text) {
+    return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+static BOOL validPort(NSString *value) {
+    return [value rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location ==
+               NSNotFound &&
+           value.integerValue >= 1 && value.integerValue <= 65535;
+}
+
+static NSString *connectionName(NSDictionary *profile) {
+    NSString *name = trim(profile[@"name"]);
+    return name.length ? name : trim(profile[@"host"]);
+}
+
+static BOOL sameEndpoint(NSDictionary *a, NSDictionary *b) {
+    return a && b && [trim(a[@"host"]) caseInsensitiveCompare:trim(b[@"host"])] == NSOrderedSame &&
+           [a[@"ws"] isEqual:b[@"ws"]] && [a[@"http"] isEqual:b[@"http"]] && [a[@"tls"] isEqual:b[@"tls"]];
+}
+
+static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *key) {
+    for (NSDictionary *profile in profiles) {
+        if ([profile[@"id"] isEqual:key]) {
+            return profile;
+        }
+    }
+    return nil;
+}
+
+/* editing a row and checking it are independent. only Apply changes the live sessions. */
+@interface ConnectionEditor : NSPanel <NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate> {
+    NSMutableArray<NSDictionary *> *profiles;
+    NSMutableSet<NSString *> *checked;
+    NSTableView *list;
+    NSTextField *name, *host, *password, *ws, *http, *message;
+    NSButton *tls, *server, *remove, *apply;
+}
+- (instancetype)initWithSelection:(NSString *)key error:(NSString *)error;
+@property(nonatomic, readonly) NSArray<NSDictionary *> *profiles;
+@property(nonatomic, readonly) NSSet<NSString *> *checked;
+@end
+
+@implementation ConnectionEditor
+- (NSArray<NSDictionary *> *)profiles {
+    return profiles;
+}
+- (NSSet<NSString *> *)checked {
+    return checked;
+}
+
+- (NSTextField *)field:(NSString *)key label:(NSString *)label {
+    NSTextField *field =
+        [key isEqual:@"password"] ? [NSSecureTextField new] : [NSTextField textFieldWithString:@""];
+    field.identifier = key;
+    field.delegate = self;
+    [field setAccessibilityLabel:label];
+    return field;
+}
+- (instancetype)initWithSelection:(NSString *)key error:(NSString *)error {
+    self = [super initWithContentRect:NSMakeRect(0, 0, 616, 304)
+                            styleMask:NSWindowStyleMaskTitled
+                              backing:NSBackingStoreBuffered
+                                defer:NO];
+    if (!self) {
+        return nil;
+    }
+    self.title = @"Connections";
+    self.releasedWhenClosed = NO;
+    profiles = [connections() mutableCopy];
+    checked = [NSMutableSet setWithArray:checkedConnections()];
+
+    list = [NSTableView new];
+    list.identifier = @"connections";
+    list.headerView = nil;
+    list.rowHeight = 27;
+    list.allowsEmptySelection = NO;
+    list.style = NSTableViewStyleFullWidth;
+    NSTableColumn *toggle = [[NSTableColumn alloc] initWithIdentifier:@"open"];
+    toggle.minWidth = 22;
+    toggle.width = 24;
+    toggle.resizingMask = NSTableColumnNoResizing;
+    [list addTableColumn:toggle];
+    NSTableColumn *title = [[NSTableColumn alloc] initWithIdentifier:@"title"];
+    title.width = 150;
+    [list addTableColumn:title];
+    list.dataSource = self;
+    list.delegate = self;
+    NSScrollView *scroll = [NSScrollView new];
+    scroll.borderType = NSBezelBorder;
+    scroll.hasVerticalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    scroll.documentView = list;
+    [scroll.widthAnchor constraintEqualToConstant:190].active = YES;
+
+    NSButton *add = [NSButton buttonWithTitle:@"New" target:self action:@selector(addProfile:)];
+    remove = [NSButton buttonWithTitle:@"Remove…" target:self action:@selector(removeProfile:)];
+    add.identifier = @"new";
+    remove.identifier = @"remove";
+    NSStackView *actions = [NSStackView stackViewWithViews:@[ add, remove ]];
+
+    name = [self field:@"name" label:@"Connection name"];
+    name.placeholderString = @"Defaults to host";
+    host = [self field:@"host" label:@"Host"];
+    password = [self field:@"password" label:@"Password"];
+    password.placeholderString = @"Optional";
+    ws = [self field:@"ws" label:@"WebSocket port"];
+    http = [self field:@"http" label:@"Audio port"];
+    tls = [NSButton checkboxWithTitle:@"Use TLS" target:self action:@selector(fieldsChanged:)];
+    server = [NSButton checkboxWithTitle:@"Control playback on server"
+                                  target:self
+                                  action:@selector(fieldsChanged:)];
+    tls.identifier = @"tls";
+    server.identifier = @"playback";
+    NSStackView *ports = [NSStackView stackViewWithViews:@[ ws, [NSTextField labelWithString:@"Audio"], http ]];
+    [ws.widthAnchor constraintEqualToConstant:75].active = YES;
+    [http.widthAnchor constraintEqualToAnchor:ws.widthAnchor].active = YES;
+    NSGridView *form = [NSGridView gridViewWithViews:@[
+        @[ [NSTextField labelWithString:@"Name"], name ], @[ [NSTextField labelWithString:@"Host"], host ],
+        @[ [NSTextField labelWithString:@"Password"], password ],
+        @[ [NSTextField labelWithString:@"WebSocket"], ports ], @[ NSGridCell.emptyContentView, tls ],
+        @[ NSGridCell.emptyContentView, server ]
+    ]];
+    form.rowSpacing = 9;
+    form.columnSpacing = 10;
+    form.yPlacement = NSGridCellPlacementCenter;
+    [form columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+    [form columnAtIndex:1].xPlacement = NSGridCellPlacementLeading;
+    for (NSView *v in @[ name, host, password ]) {
+        [v.widthAnchor constraintEqualToConstant:270].active = YES;
+    }
+
+    NSTextField *heading = [NSTextField labelWithString:@"Connections"];
+    heading.font = [NSFont boldSystemFontOfSize:15];
+
+    message = [NSTextField wrappingLabelWithString:@""];
+    message.identifier = @"message";
+    message.font = [NSFont systemFontOfSize:11];
+    message.maximumNumberOfLines = 2;
+    message.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelOperation:)];
+    cancel.identifier = @"cancel";
+    cancel.keyEquivalent = @"\e";
+    apply = [NSButton buttonWithTitle:@"Apply" target:self action:@selector(applyChanges:)];
+    apply.identifier = @"apply";
+    apply.keyEquivalent = @"\r";
+    [apply.widthAnchor constraintGreaterThanOrEqualToConstant:80].active = YES;
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[ cancel, apply ]];
+
+    NSView *content = self.contentView;
+    for (NSView *view in @[ heading, scroll, form, actions, buttons, message ]) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [content addSubview:view];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [heading.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
+        [heading.topAnchor constraintEqualToAnchor:content.topAnchor constant:16],
+        [scroll.leadingAnchor constraintEqualToAnchor:heading.leadingAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:heading.bottomAnchor constant:14],
+        [form.topAnchor constraintEqualToAnchor:scroll.topAnchor],
+        [form.leadingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:18],
+        [scroll.bottomAnchor constraintEqualToAnchor:form.bottomAnchor],
+        [actions.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+        [actions.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:14],
+        [buttons.centerYAnchor constraintEqualToAnchor:actions.centerYAnchor],
+        [buttons.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
+        [message.leadingAnchor constraintEqualToAnchor:form.leadingAnchor],
+        [message.trailingAnchor constraintEqualToAnchor:buttons.leadingAnchor constant:-10],
+        [message.centerYAnchor constraintEqualToAnchor:buttons.centerYAnchor]
+    ]];
+    [self layoutIfNeeded];
+    [self setContentSize:NSMakeSize(NSMaxX(form.frame) + 20,
+                                    NSHeight(content.bounds) - NSMinY(actions.frame) + 18)];
+    [list reloadData];
+    if (!profiles.count) {
+        [self addProfile:nil];
+    } else {
+        NSInteger row = [profiles indexOfObject:profileWithID(profiles, key)];
+        [self selectRow:row == NSNotFound ? 0 : row];
+    }
+    if (error.length) {
+        message.stringValue = error;
+        message.toolTip = error;
+        message.textColor = NSColor.systemRedColor;
+    }
+    return self;
+}
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
+    return profiles.count;
+}
+- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    NSDictionary *profile = profiles[row];
+    NSString *title = connectionName(profile);
+    if ([column.identifier isEqual:@"open"]) {
+        NSButton *box = [NSButton checkboxWithTitle:@"" target:self action:@selector(toggleConnection:)];
+        box.state = [checked containsObject:profile[@"id"]];
+        box.tag = row;
+        [box setAccessibilityLabel:[@"Connect to " stringByAppendingString:title]];
+        return box;
+    }
+    NSTableCellView *cell = [NSTableCellView new];
+    NSTextField *label = [NSTextField labelWithString:title];
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell addSubview:label];
+    cell.textField = label;
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor],
+        [label.trailingAnchor constraintEqualToAnchor:cell.trailingAnchor constant:-4],
+        [label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor]
+    ]];
+    return cell;
+}
+- (void)toggleConnection:(NSButton *)box {
+    NSString *key = profiles[box.tag][@"id"];
+    if (box.state) {
+        [checked addObject:key];
+    } else {
+        [checked removeObject:key];
+    }
+    [self selectRow:box.tag];
+}
+- (void)selectRow:(NSInteger)row {
+    [list selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+    [list scrollRowToVisible:row];
+    [self loadFields];
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)note {
+    [self loadFields];
+}
+- (void)loadFields {
+    NSInteger row = list.selectedRow;
+    NSDictionary *profile = row >= 0 && row < (NSInteger)profiles.count ? profiles[row] : nil;
+    for (NSTextField *field in @[ name, host, password, ws, http ]) {
+        field.enabled = profile != nil;
+        field.stringValue = profile[field.identifier] ?: @"";
+    }
+    tls.state = [profile[@"tls"] boolValue];
+    server.state = [profile[@"playback"] boolValue];
+    tls.enabled = server.enabled = remove.enabled = profile != nil;
+    [self validateProfiles];
+}
+- (void)controlTextDidChange:(NSNotification *)note {
+    [self fieldsChanged:note.object];
+}
+- (void)fieldsChanged:(id)sender {
+    NSInteger row = list.selectedRow;
+    if (row < 0) {
+        return;
+    }
+    NSDictionary *old = profiles[row];
+    NSMutableDictionary *draft = [old mutableCopy];
+    for (NSTextField *field in @[ name, host, password, ws, http ]) {
+        draft[field.identifier] = field.stringValue;
+    }
+    draft[@"tls"] = @(tls.state == NSControlStateValueOn);
+    draft[@"playback"] = @(server.state == NSControlStateValueOn);
+    /* a saved password belongs to the original endpoint only. */
+    if (!sameEndpoint(old, draft)) {
+        NSDictionary *stored = profileWithID(connections(), draft[@"id"]);
+        if (stored) {
+            password.stringValue = sameEndpoint(stored, draft) ? stored[@"password"] : @"";
+            draft[@"password"] = password.stringValue;
+        }
+    }
+    profiles[row] = draft;
+    if (sender == name || sender == host) {
+        NSTableCellView *cell = [list viewAtColumn:1 row:row makeIfNecessary:NO];
+        cell.textField.stringValue = connectionName(draft);
+        NSButton *box = [list viewAtColumn:0 row:row makeIfNecessary:NO];
+        [box setAccessibilityLabel:[@"Connect to " stringByAppendingString:cell.textField.stringValue ?: @""]];
+    }
+    [self validateProfiles];
+}
+- (void)validateProfiles {
+    NSString *error = nil;
+    NSMutableSet *names = [NSMutableSet set];
+    for (NSDictionary *profile in profiles) {
+        NSString *title = connectionName(profile).lowercaseString;
+        if (!trim(profile[@"host"]).length || !validPort(profile[@"ws"]) || !validPort(profile[@"http"])) {
+            error = @"Enter a host and ports from 1 to 65535.";
+            break;
+        }
+        if ([names containsObject:title]) {
+            error = @"Connection names must be unique.";
+            break;
+        }
+        [names addObject:title];
+    }
+    apply.enabled = !error;
+    message.textColor = error ? NSColor.systemRedColor : NSColor.secondaryLabelColor;
+    message.stringValue = error ?: @"Passwords are saved as plain text.";
+    message.toolTip = message.stringValue;
+}
+- (void)addProfile:(id)sender {
+    NSString *key = NSUUID.UUID.UUIDString;
+    [profiles addObject:@{
+        @"id" : key,
+        @"name" : @"",
+        @"host" : @"localhost",
+        @"password" : @"",
+        @"ws" : @"7905",
+        @"http" : @"7906",
+        @"tls" : @NO,
+        @"playback" : @NO
+    }];
+    [checked addObject:key];
+    [list reloadData];
+    [self selectRow:profiles.count - 1];
+    [self makeFirstResponder:name];
+}
+- (void)removeProfile:(id)sender {
+    NSInteger row = list.selectedRow;
+    if (row < 0) {
+        return;
+    }
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"Remove “%@”?", connectionName(profiles[row])];
+    alert.informativeText = @"Apply to remove this connection and its password from this Mac.";
+    Confirm(self, alert, @"Remove", ^{
+        [checked removeObject:profiles[row][@"id"]];
+        [profiles removeObjectAtIndex:row];
+        [list reloadData];
+        if (profiles.count) {
+            [self selectRow:MIN(row, (NSInteger)profiles.count - 1)];
+        } else {
+            [self loadFields];
+        }
+    });
+}
+- (void)cancelOperation:(id)sender {
+    [self.sheetParent endSheet:self returnCode:NSModalResponseCancel];
+}
+- (void)applyChanges:(id)sender {
+    [self makeFirstResponder:nil];
+    [self validateProfiles];
+    if (!apply.enabled) {
+        return;
+    }
+    for (NSUInteger i = 0; i < profiles.count; ++i) {
+        NSMutableDictionary *saved = [profiles[i] mutableCopy];
+        saved[@"name"] = connectionName(saved);
+        saved[@"host"] = trim(saved[@"host"]);
+        profiles[i] = saved;
+    }
+    [self.sheetParent endSheet:self returnCode:NSModalResponseOK];
+}
+@end
+
+@implementation Browser (Connections)
+- (void)restoreConnections {
+    remoteTabs = [NSMutableArray array];
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSString *host = [prefs stringForKey:@"ServerHost"];
+    if (host.length && ![prefs objectForKey:profilesKey]) {
+        NSString *key = NSUUID.UUID.UUIDString;
+        NSDictionary *profile = @{
+            @"id" : key,
+            @"name" : host,
+            @"host" : host,
+            @"password" : [prefs stringForKey:@"ServerPassword"] ?: @"",
+            @"ws" : [prefs stringForKey:@"WebSocketPort"] ?: @"7905",
+            @"http" : [prefs stringForKey:@"AudioPort"] ?: @"7906",
+            @"tls" : @([prefs boolForKey:@"ServerTLS"]),
+            @"playback" : @([prefs boolForKey:@"RemotePlayback"])
+        };
+        [prefs setObject:@[ profile ] forKey:profilesKey];
+        if ([prefs boolForKey:@"RemoteLibrarySelected"]) {
+            [prefs setObject:key forKey:selectedKey];
+        }
+        for (NSString *old in @[
+                 @"ServerHost", @"ServerPassword", @"WebSocketPort", @"AudioPort", @"ServerTLS",
+                 @"RemotePlayback", @"RemoteLibrarySelected"
+             ]) {
+            [prefs removeObjectForKey:old];
+        }
+    }
+    NSString *selected = [prefs stringForKey:selectedKey];
+    /* older profiles only recorded the selected server. */
+    if (selected && ![prefs objectForKey:checkedKey]) {
+        [prefs setObject:@[ selected ] forKey:checkedKey];
+    }
+    NSArray *checked = checkedConnections();
+    for (NSDictionary *profile in connections()) {
+        if ([checked containsObject:profile[@"id"]]) {
+            [self openConnection:profile select:[profile[@"id"] isEqual:selected]];
+        }
+    }
+}
+- (void)shutdownConnections {
+    pendingRemote = activeRemote = playbackRemote = nil;
+    for (RemoteTab *tab in remoteTabs) {
+        tab->session.reset();
+    }
+    [remoteTabs removeAllObjects];
+}
+- (RemoteTab *)tabForProfile:(NSDictionary *)profile {
+    for (RemoteTab *tab in remoteTabs) {
+        if ([tab->profile[@"id"] isEqual:profile[@"id"]]) {
+            return tab;
+        }
+    }
+    return nil;
+}
+- (void)syncTabs {
+    NSMutableArray *labels = [NSMutableArray arrayWithObject:@"Local"];
+    NSInteger selected = 0;
+    for (RemoteTab *tab in remoteTabs) {
+        if (tab == activeRemote) {
+            selected = labels.count;
+        }
+        NSString *name = tab->profile[@"name"];
+        [labels addObject:tab->connecting ? [name stringByAppendingString:@"…"] : name];
+    }
+    [self displayTabs:labels selected:selected];
+}
+- (void)showConnections:(id)sender {
+    [self editConnections:nil error:nil];
+}
+- (void)editConnections:(NSDictionary *)failed error:(NSString *)error {
+    if (!core || closing || window.attachedSheet) {
+        return;
+    }
+    NSString *key = failed ? failed[@"id"] : (activeRemote ? activeRemote->profile[@"id"] : nil);
+    ConnectionEditor *editor = [[ConnectionEditor alloc] initWithSelection:key error:error];
+#ifdef CARBON_TEST
+    PrepareBackgroundWindow(editor);
+#endif
+    [window beginSheet:editor
+        completionHandler:^(NSModalResponse result) {
+            if (result == NSModalResponseOK && !closing) {
+                [self applyConnections:editor.profiles checked:editor.checked];
+            }
+        }];
+}
+- (void)applyConnections:(NSArray<NSDictionary *> *)profiles checked:(NSSet<NSString *> *)checked {
+    /* an edited name can reuse the session. changed credentials or endpoints need a fresh connection. */
+    for (RemoteTab *tab in [remoteTabs copy]) {
+        NSString *key = tab->profile[@"id"];
+        NSDictionary *updated = profileWithID(profiles, key);
+        if (![checked containsObject:key] || !sameEndpoint(tab->profile, updated) ||
+            ![tab->profile[@"password"] isEqual:updated[@"password"]]) {
+            [self removeTab:tab];
+            if ([remoteTabs containsObject:tab]) {
+                return;
+            }
+        }
+    }
+
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    [prefs setObject:profiles forKey:profilesKey];
+    [prefs setObject:checked.allObjects forKey:checkedKey];
+    if (![checked containsObject:[prefs stringForKey:selectedKey]]) {
+        [prefs removeObjectForKey:selectedKey];
+    }
+    for (RemoteTab *tab in remoteTabs) {
+        NSDictionary *updated = profileWithID(profiles, tab->profile[@"id"]);
+        BOOL playbackChanged = ![tab->profile[@"playback"] isEqual:updated[@"playback"]];
+        tab->profile = updated;
+        if (playbackChanged && tab == activeRemote) {
+            [self activateTab:tab];
+        }
+    }
+    [self syncTabs];
+    for (NSDictionary *profile in profiles) {
+        if ([checked containsObject:profile[@"id"]]) {
+            RemoteTab *tab = [self tabForProfile:profile];
+            if (!tab || (!tab->connecting && tab->session->State() != MC_REMOTE_CONNECTED)) {
+                [self openConnection:profile select:YES];
+            }
+        }
+    }
+}
+- (void)localLibrary:(id)sender {
+    if (!core || closing) {
+        return;
+    }
+    pendingRemote = nil;
+    auto result = core->SelectLibrary(MC_LIBRARY_LOCAL);
+    if (result != MC_OK) {
+        [self syncTabs];
+        [self report:result];
+        return;
+    }
+    activeRemote = nil;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:selectedKey];
+    [self syncTabs];
+    /* browsing Local leaves the remote playback destination and queue alone. */
+    [self loadLibrary];
+}
+- (void)chooseLibrary:(NSSegmentedControl *)sender {
+    NSInteger index = sender.selectedSegment;
+    if (index == 0) {
+        [self localLibrary:sender];
+    } else if (index > 0 && index <= (NSInteger)remoteTabs.count) {
+        RemoteTab *tab = remoteTabs[index - 1];
+        [self openConnection:tab->profile select:YES];
+    }
+}
+- (void)activateTab:(RemoteTab *)tab {
+    pendingRemote = nil;
+    try {
+        auto view = tab->session->OpenLibrary();
+        BOOL control = [tab->profile[@"playback"] boolValue];
+        auto result = control ? core->ConfigurePlaybackDestination(view)
+                              : core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
+        if (result != MC_OK) {
+            [self report:result];
+            [self syncTabs];
+            return;
+        }
+        playbackRemote = control ? tab : nil;
+        core->SetLibrary(view);
+        activeRemote = tab;
+        [NSUserDefaults.standardUserDefaults setObject:tab->profile[@"id"] forKey:selectedKey];
+        [self syncTabs];
+        [self loadLibrary];
+    } catch (const api::Error &error) {
+        [self syncTabs];
+        [self report:error.Result()];
+    }
+}
+- (void)removeTab:(RemoteTab *)tab {
+    if (tab == activeRemote) {
+        [self localLibrary:nil];
+        if (activeRemote) {
+            return;
+        }
+    }
+    if (tab == playbackRemote) {
+        if (playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
+            auto result = core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
+            if (result != MC_OK) {
+                [self report:result];
+                return;
+            }
+        }
+        playbackRemote = nil;
+    }
+    if (tab == pendingRemote) {
+        pendingRemote = nil;
+        status.stringValue = @"";
+    }
+    [remoteTabs removeObjectIdenticalTo:tab];
+    tab->session.reset();
+    [self syncTabs];
+}
+- (void)closeConnection:(NSButton *)sender {
+    if (sender.tag < 1 || sender.tag > (NSInteger)remoteTabs.count) {
+        return;
+    }
+    RemoteTab *tab = remoteTabs[sender.tag - 1];
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [NSString stringWithFormat:@"Close “%@”?", tab->profile[@"name"]];
+    alert.informativeText = @"This server will stay saved but won’t reconnect at startup. "
+                            @"Disconnecting may interrupt playback.";
+    Confirm(window, alert, @"Close", ^{
+        if (closing) {
+            return;
+        }
+        if ([remoteTabs containsObject:tab]) {
+            [self removeTab:tab];
+            if ([remoteTabs containsObject:tab]) {
+                return;
+            }
+        }
+        NSMutableArray *checked = [checkedConnections() mutableCopy];
+        [checked removeObject:tab->profile[@"id"]];
+        [NSUserDefaults.standardUserDefaults setObject:checked forKey:checkedKey];
+    });
+}
+- (void)connectionFailed:(RemoteTab *)tab message:(NSString *)message {
+    BOOL selected = pendingRemote == tab;
+    [self removeTab:tab];
+    NSString *failure = [NSString stringWithFormat:@"%@ · %@", tab->profile[@"name"], message];
+    if (selected && !window.attachedSheet && ![remoteTabs containsObject:tab]) {
+        [self editConnections:tab->profile error:failure];
+    } else {
+        [self presentError:failure];
+    }
+}
+- (void)openConnection:(NSDictionary *)profile select:(BOOL)select {
+    if (!core || closing) {
+        return;
+    }
+    RemoteTab *tab = [self tabForProfile:profile];
+    if (tab && tab->connecting) {
+        pendingRemote = tab;
+        [self syncTabs];
+        return;
+    }
+    if (tab && tab->session->State() == MC_REMOTE_CONNECTED) {
+        if (tab == activeRemote) {
+            pendingRemote = nil;
+            [self syncTabs];
+            return;
+        }
+        [self activateTab:tab];
+        return;
+    }
+    try {
+        if (!tab) {
+            if (!validPort(profile[@"ws"]) || !validPort(profile[@"http"])) {
+                [self editConnections:profile error:@"Enter valid ports (1–65535)."];
+                return;
+            }
+            mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
+            options.host = [profile[@"host"] UTF8String];
+            options.password = [profile[@"password"] UTF8String];
+            options.websocket_port = [profile[@"ws"] integerValue];
+            options.http_port = [profile[@"http"] integerValue];
+            options.websocket_tls = options.http_tls = [profile[@"tls"] boolValue];
+            tab = [RemoteTab new];
+            tab->profile = profile;
+            tab->session = std::make_unique<api::RemoteSession>(options);
+            [remoteTabs addObject:tab];
+        }
+        if (select) {
+            pendingRemote = tab;
+            status.stringValue = [NSString stringWithFormat:@"Connecting to %@…", profile[@"name"]];
+        }
+        tab->connecting = YES;
+        [self syncTabs];
+        /* a later click chooses which connection takes focus, regardless of reply order. */
+        tab->session->Connect(*core, [self, tab](mc_result result, mc_remote_state, std::string_view detail) {
+            if (closing || ![remoteTabs containsObject:tab]) {
+                return;
+            }
+            tab->connecting = NO;
+            if (result != MC_OK) {
+                [self connectionFailed:tab
+                               message:detail.empty() ? @"Could not connect to the server." : Text(detail)];
+            } else if (pendingRemote == tab) {
+                [self activateTab:tab];
+            } else {
+                [self syncTabs];
+            }
+        });
+    } catch (const api::Error &error) {
+        if (tab && [remoteTabs containsObject:tab]) {
+            [self connectionFailed:tab message:Text(error.what())];
+        } else {
+            [self editConnections:profile error:Text(error.what())];
+        }
+    }
+}
+@end

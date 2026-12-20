@@ -1,6 +1,7 @@
 #import "Browser.h"
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 
 /* the background window is always transparent. simulate exposure without taking focus. */
 @interface TestBrowser : Browser
@@ -62,12 +63,12 @@ static bool centered(NSWindow *dialog, NSWindow *owner) {
     return true;
 }
 
-static NSControl *pluginControl(NSView *view, NSString *identifier) {
+static NSControl *findControl(NSView *view, NSString *identifier) {
     if ([view isKindOfClass:NSControl.class] && [view.identifier isEqual:identifier]) {
         return (NSControl *)view;
     }
     for (NSView *child in view.subviews) {
-        if (NSControl *found = pluginControl(child, identifier)) {
+        if (NSControl *found = findControl(child, identifier)) {
             return found;
         }
     }
@@ -76,7 +77,7 @@ static NSControl *pluginControl(NSView *view, NSString *identifier) {
 
 static void checkPluginSettings(Browser *app) {
     auto control = [&](NSString *key) {
-        NSControl *view = pluginControl(app->settingsPanel.contentView, key);
+        NSControl *view = findControl(app->settingsPanel.contentView, key);
         check(view != nil, key.UTF8String);
         return view;
     };
@@ -151,7 +152,7 @@ static void checkPluginSettings(Browser *app) {
 
     select(@"Null Output");
     check(NSHeight(app->settingsPanel.frame) < smallHeight, "no settings leaves only the empty message");
-    check(!pluginControl(app->settingsPanel.contentView, @"default_album_name"),
+    check(!findControl(app->settingsPanel.contentView, @"default_album_name"),
           "switching to a plugin without settings clears the form");
     NSButton *enabled = (NSButton *)control(@"pluginEnabled");
     [enabled performClick:nil];
@@ -180,21 +181,6 @@ static void checkPluginSettings(Browser *app) {
     [enabled performClick:nil];
 }
 
-static NSStackView *serverForm(NSView *view) {
-    if ([view isKindOfClass:NSStackView.class]) {
-        for (NSView *child in ((NSStackView *)view).arrangedSubviews) {
-            if ([child isKindOfClass:NSSecureTextField.class]) {
-                return (NSStackView *)view;
-            }
-        }
-    }
-    for (NSView *child in view.subviews) {
-        if (auto *form = serverForm(child)) {
-            return form;
-        }
-    }
-    return nil;
-}
 static void waitFor(Browser *app, const char *what, bool (^ready)(void)) {
     NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:8];
     while (limit.timeIntervalSinceNow > 0) {
@@ -244,8 +230,15 @@ static void checkLibraryTabs(Browser *app) {
     NSView *bar = app->root.arrangedSubviews.firstObject;
     NSSegmentedControl *tabs = app->libraryChoice;
     [app->window layoutIfNeeded];
+    NSButton *connections = app->connectionsButton;
+    check(!connections.title.length && NSEqualSizes(connections.frame.size, app->eqButton.frame.size) &&
+              connections.toolTip.length && connections.accessibilityLabel.length,
+          "the icon-only Connections button matches the other tools and retains its label");
+    check(connections.image && [tabs imageForSegment:1] == connections.image &&
+              [tabs imageForSegment:0] != connections.image,
+          "remote tabs share the Connections icon and Local stays distinct");
     NSRect frame = [tabs convertRect:tabs.bounds toView:bar];
-    constexpr CGFloat halfTab = 44;
+    constexpr CGFloat halfTab = 65;
     CGFloat local = NSMidX(frame) - halfTab;
     CGFloat remote = NSMidX(frame) + halfTab;
     for (NSInteger selected : {1, 0}) {
@@ -322,12 +315,306 @@ static void dragDivider(Browser *app, NSSplitView *split) {
     }
     check(std::abs(edge() - before - 28) <= 2, "drag moves divider and retains new size");
 }
+
+static NSString *sidebarTitle(Browser *app, NSInteger row) {
+    return [app tableView:app->sidebar objectValueForTableColumn:app->sidebar.tableColumns.firstObject row:row];
+}
+
+static void checkConnections(TestBrowser *app, bool interactive) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    auto field = [&](NSString *key) {
+        NSControl *control = findControl(app->window.attachedSheet.contentView, key);
+        check(control != nil, key.UTF8String);
+        return control;
+    };
+    auto list = [&] { return (NSTableView *)field(@"connections"); };
+    auto openEditor = [&] {
+        [app->connectionsButton performClick:nil];
+        NSWindow *sheet = app->window.attachedSheet;
+        [sheet layoutIfNeeded];
+        check([sheet.title isEqual:@"Connections"] && centered(sheet, app->window),
+              "open the Connections editor");
+        check(interactive || sheet.alphaValue == 0, "background sheet stays invisible");
+        auto bounds = [&](NSView *view) { return [view convertRect:view.bounds toView:nil]; };
+        CGFloat gap = NSMinY(bounds(field(@"playback"))) - NSMaxY(bounds(field(@"apply")));
+        check(gap >= 4 && gap <= 20, "the action row sits just below the playback option");
+    };
+    auto press = [&](NSString *key) { [field(key) performClick:nil]; };
+    auto finish = [&](NSString *key) {
+        NSWindow *sheet = app->window.attachedSheet;
+        press(key);
+        waitFor(app, "close connection editor", ^bool {
+            return app->window.attachedSheet != sheet;
+        });
+    };
+    auto respond = [&](NSWindow *parent, NSModalResponse response) {
+        check(parent.attachedSheet != nil, "confirmation sheet is present");
+        [parent endSheet:parent.attachedSheet returnCode:response];
+        waitFor(app, "close confirmation sheet", ^bool {
+            return !parent.attachedSheet;
+        });
+    };
+    auto select = [&](NSInteger row) {
+        [list() selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+    };
+    auto click = [&](NSView *view, NSPoint point) {
+        [view.window layoutIfNeeded];
+        [view.window displayIfNeeded];
+        [NSApp postEvent:mouseEvent(view, NSEventTypeLeftMouseUp, point) atStart:YES];
+        [view.window sendEvent:mouseEvent(view, NSEventTypeLeftMouseDown, point)];
+        if (NSEvent *up = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                                             untilDate:nil
+                                                inMode:NSDefaultRunLoopMode
+                                               dequeue:YES]) {
+            [view.window sendEvent:up];
+        }
+    };
+    auto toggle = [&](NSInteger row) {
+        NSButton *box = [list() viewAtColumn:0 row:row makeIfNecessary:YES];
+        check([box isKindOfClass:NSButton.class], "connection has an independent checkbox");
+        NSInteger before = box.state;
+        click(box, NSMakePoint(NSMidX(box.bounds), NSMidY(box.bounds)));
+        check(box.state != before, "one click toggles the checkbox");
+    };
+    auto type = [&](NSString *key, NSString *value) {
+        NSTextField *input = (NSTextField *)field(key);
+        check([input.window makeFirstResponder:input], "focus connection field");
+        NSTextView *editor = (NSTextView *)input.currentEditor;
+        check(editor != nil, "connection field accepts edits");
+        [editor insertText:value replacementRange:NSMakeRange(0, editor.string.length)];
+        [input.window makeFirstResponder:nil];
+    };
+    check(app->libraryChoice.selectedSegment == 0 && app->libraryChoice.segmentCount == 1 &&
+              !app->window.attachedSheet,
+          "a saved server does not override Local on startup");
+    NSArray *saved = [prefs arrayForKey:@"CarbonConnections"];
+    check(saved.count == 1 && [saved[0][@"password"] isEqual:@"test-only"] &&
+              ![prefs objectForKey:@"ServerPassword"],
+          "the original server and password migrate into a single saved profile");
+    openEditor();
+    check(list().numberOfRows == 1 && [field(@"password").stringValue isEqual:@"test-only"],
+          "the saved server can be edited without connecting");
+    check(NSWidth(field(@"ws").frame) >= 64 && NSWidth(field(@"http").frame) == NSWidth(field(@"ws").frame),
+          "both port fields have usable widths");
+    type(@"ws", @"7907");
+    check(!field(@"password").stringValue.length, "changing endpoint clears the previous password");
+    type(@"password", @"discard");
+    toggle(0);
+    finish(@"cancel");
+    check(!app->remoteTabs.count && [saved isEqual:[prefs arrayForKey:@"CarbonConnections"]],
+          "cancel discards connection and credential changes");
+    openEditor();
+    toggle(0);
+    finish(@"apply");
+    waitFor(app, "failed connection reopens the editor", ^bool {
+        return [app->window.attachedSheet.title isEqual:@"Connections"];
+    });
+    check(![prefs objectForKey:@"SelectedConnectionID"] && app->libraryChoice.segmentCount == 1,
+          "failed connection preserves Local and removes the pending tab");
+    check([field(@"password").stringValue isEqual:@"test-only"], "failed profile remains editable");
+    toggle(0);
+    type(@"password", @"");
+    finish(@"apply");
+    check([[[prefs arrayForKey:@"CarbonConnections"] firstObject][@"password"] length] == 0 &&
+              !app->remoteTabs.count,
+          "save credentials without connecting");
+    openEditor();
+    press(@"remove");
+    respond(app->window.attachedSheet, NSAlertSecondButtonReturn);
+    check(list().numberOfRows == 1, "cancel deletion keeps the connection");
+    press(@"remove");
+    respond(app->window.attachedSheet, NSAlertFirstButtonReturn);
+    check(list().numberOfRows == 0 && !field(@"host").enabled, "removing the last row clears the editor");
+    finish(@"apply");
+    check(![prefs arrayForKey:@"CarbonConnections"].count, "apply removes the saved profile");
+
+    auto configure = [&](NSString *name, const char *portKey, const char *passwordKey) {
+        type(@"name", name);
+        type(@"host", @"127.0.0.1");
+        type(@"password", Text(getenv(passwordKey)));
+        type(@"ws", Text(getenv(portKey)));
+        check([field(@"password").stringValue isEqual:Text(getenv(passwordKey))],
+              "a new connection can be filled in from top to bottom");
+    };
+    openEditor();
+    configure(@"Studio", "CARBON_TEST_STUDIO_PORT", "CARBON_TEST_STUDIO_PASSWORD");
+    press(@"playback");
+    press(@"new");
+    configure(@"studio", "CARBON_TEST_HOME_PORT", "CARBON_TEST_HOME_PASSWORD");
+    check(!field(@"apply").enabled, "duplicate names disable saving");
+    type(@"name", @"Home");
+    toggle(1);
+    select(0);
+    check([field(@"name").stringValue isEqual:@"Studio"] &&
+              [field(@"password").stringValue isEqual:Text(getenv("CARBON_TEST_STUDIO_PASSWORD"))],
+          "selecting another row preserves edits and keeps credentials separate");
+    finish(@"apply");
+    waitFor(app, "connect only the checked server", ^bool {
+        return !app->pendingRemote && [app browsingRemote] && app->rows && !app->sources.empty();
+    });
+    check(app->remoteTabs.count == 1 && [prefs arrayForKey:@"CarbonConnections"].count == 2 &&
+              app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+          "Studio controls its server");
+    for (NSString *name in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
+        app->window.appearance = [NSAppearance appearanceNamed:name];
+        checkLibraryTabs(app);
+    }
+    app->window.appearance = nil;
+    RemoteTab *studio = app->activeRemote;
+    openEditor();
+    check(field(@"host").enabled && [field(@"name").stringValue isEqual:@"Studio"], "edit an open connection");
+    type(@"name", @"Office");
+    finish(@"apply");
+    check(app->activeRemote == studio && [[app->libraryChoice labelForSegment:1] isEqual:@"Office"],
+          "renaming an open connection preserves its session and updates the tab");
+    openEditor();
+    type(@"http", @"7999");
+    check(!field(@"password").stringValue.length, "changing a live endpoint clears its password");
+    type(@"password", Text(getenv("CARBON_TEST_STUDIO_PASSWORD")));
+    finish(@"apply");
+    waitFor(app, "reconnect the edited endpoint", ^bool {
+        return !app->pendingRemote && app->activeRemote && app->activeRemote != studio;
+    });
+    RemoteTab *updated = app->activeRemote;
+    check(app->remoteTabs.count == 1, "an edited endpoint replaces its old tab");
+    openEditor();
+    toggle(1);
+    finish(@"apply");
+    waitFor(app, "connect Home", ^bool {
+        return !app->pendingRemote && app->libraryChoice.selectedSegment == 2 && app->rows;
+    });
+    check(app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL, "Home streams locally");
+    check(app->libraryChoice.segmentCount == 3 && app->remoteTabs.firstObject == updated,
+          "both server tabs stay open alongside Local");
+    openEditor();
+    check([(NSButton *)[list() viewAtColumn:0 row:0 makeIfNecessary:YES] state] &&
+              [(NSButton *)[list() viewAtColumn:0 row:1 makeIfNecessary:YES] state],
+          "the editor shows both connected servers checked");
+    finish(@"cancel");
+    auto closeTab = [&](NSInteger index) {
+        NSButton *button = nil;
+        for (NSView *view in app->libraryStrip.documentView.subviews) {
+            if ([view isKindOfClass:NSButton.class] && view.tag == index) {
+                button = (NSButton *)view;
+            }
+        }
+        check(button != nil, "remote tab has a close button");
+        click(button, NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds)));
+        check(app->window.attachedSheet != nil, "clicking the close button asks for confirmation");
+    };
+    click(app->libraryChoice, NSMakePoint(NSMidX(app->libraryChoice.bounds), 13));
+    check(app->libraryChoice.selectedSegment == 1 &&
+              app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+          "clicking Office restores its playback destination");
+    click(app->libraryChoice, NSMakePoint(NSMaxX(app->libraryChoice.bounds) - 70, 13));
+    check(app->libraryChoice.segmentCount == 3 && app->libraryChoice.selectedSegment == 2,
+          "choosing an open profile focuses the existing tab");
+    closeTab(1);
+    respond(app->window, NSAlertSecondButtonReturn);
+    check(app->libraryChoice.segmentCount == 3 && app->libraryChoice.selectedSegment == 2,
+          "cancel keeps both tabs and leaves Home selected");
+    closeTab(1);
+    respond(app->window, NSAlertFirstButtonReturn);
+    check(app->libraryChoice.segmentCount == 2 && app->libraryChoice.selectedSegment == 1 &&
+              [[app->libraryChoice labelForSegment:1] isEqual:@"Home"] && [app browsingRemote],
+          "closing a background tab leaves Home connected");
+    closeTab(1);
+    respond(app->window, NSAlertFirstButtonReturn);
+    check(![app browsingRemote] && app->libraryChoice.segmentCount == 1 &&
+              [prefs arrayForKey:@"CarbonConnections"].count == 2,
+          "closing the active tab returns to Local and preserves saved servers");
+    openEditor();
+    toggle(0);
+    toggle(1);
+    finish(@"apply");
+    waitFor(app, "open both checked tabs", ^bool {
+        return app->remoteTabs.count == 2 && !app->pendingRemote && [app browsingRemote];
+    });
+    openEditor();
+    toggle(1);
+    finish(@"apply");
+    waitFor(app, "unchecking Home leaves Office open", ^bool {
+        return app->remoteTabs.count == 1 && !app->pendingRemote;
+    });
+    click(app->libraryChoice, NSMakePoint(NSMaxX(app->libraryChoice.bounds) - 70, 13));
+    waitFor(app, "select Office", ^bool {
+        return [app browsingRemote] && !app->pendingRemote && !app->sources.empty();
+    });
+    [app openURI:nil];
+    check(app->window.attachedSheet && centered(app->window.attachedSheet, app->window),
+          "open audio dialog centers over the library");
+    respond(app->window, NSAlertSecondButtonReturn);
+    __weak RemoteTab *session = app->activeRemote;
+    auto firstSource = std::find_if(app->sourcePaneRows.begin(), app->sourcePaneRows.end(),
+                                    [](const auto &row) { return row.kind == SourcePaneRow::Source; });
+    check(firstSource != app->sourcePaneRows.end(), "the remote sidebar shows a source");
+    NSInteger sourceRow = firstSource - app->sourcePaneRows.begin();
+    NSString *sourceTitle = sidebarTitle(app, sourceRow);
+    NSInteger count = app->sidebar.numberOfRows;
+    app.sidebarReloads = 0;
+    [app localLibrary:nil];
+    check(session && app->libraryChoice.selectedSegment == 0 && app->libraryChoice.segmentCount == 2,
+          "browsing Local keeps the remote session alive without selecting Remote");
+    check(![prefs objectForKey:@"SelectedConnectionID"], "choosing Local saves the library selection");
+    for (const auto &entry : app->sourcePaneRows) {
+        check(entry.kind != SourcePaneRow::Source && entry.kind != SourcePaneRow::Playlist,
+              "switching libraries retires old source and playlist actions immediately");
+    }
+    check(app->sidebar.numberOfRows == count && [sidebarTitle(app, sourceRow) isEqual:sourceTitle] &&
+              ![app tableView:app->sidebar shouldSelectRow:sourceRow],
+          "the previous source stays visible and inert while the library loads");
+    waitFor(app, "source rows become selectable again", ^bool {
+        return !app->sources.empty() && [app tableView:app->sidebar shouldSelectRow:sourceRow];
+    });
+    check(app.sidebarReloads == 1, "sources and playlists replace the sidebar together");
+    check(app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+          "browsing Local leaves server playback attached");
+    closeTab(1);
+    respond(app->window, NSAlertFirstButtonReturn);
+    check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
+    check(!app->remoteTabs.count && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+          "closing the controlling server from Local restores the local transport");
+    [app displayTabs:@[
+        @"Local", @"One", @"Two", @"Three", @"Four", @"Five", @"Six", @"Seven", @"Eight",
+        @"Long label that should be truncated"
+    ]
+            selected:9];
+    [app->window layoutIfNeeded];
+    NSRect visibleTabs = app->libraryChoice.visibleRect;
+    check(NSMaxX(visibleTabs) >= NSWidth(app->libraryChoice.bounds) - 4 &&
+              NSMaxX(app->connectionsButton.frame) < NSMinX(app->eqButton.frame),
+          "overflow reveals the selected tab and keeps the connection picker accessible");
+    [app displayTabs:@[ @"Local" ] selected:0];
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
+        if (argc == 3 && std::string_view(argv[1]) == "--serve") {
+            mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
+            options.plugin_directory = argv[2];
+            options.flags = MC_CONTEXT_START_LOCAL;
+            api::Context context(options);
+            bool done = false;
+            std::thread input([&] {
+                getchar();
+                check(context.PostAsync([&] { done = true; }) == MC_OK, "stop test server");
+            });
+            puts("ready");
+            fflush(stdout);
+            while (!done) {
+                check(context.WaitAndDispatch() == MC_OK, "dispatch test server");
+            }
+            input.join();
+            return 0;
+        }
         check(argc == 2, "fixture directory required");
-        /* divider drags and column widths from a previous fixture affect this window. */
-        [NSUserDefaults.standardUserDefaults
-            removePersistentDomainForName:NSProcessInfo.processInfo.processName];
+        const bool restoreRemote = std::string_view(argv[1]) == "--restore-remote";
+        const bool restoreLocal = std::string_view(argv[1]) == "--restore-local";
+        if (!restoreRemote && !restoreLocal) {
+            /* divider drags and column widths from a previous fixture affect this window. */
+            [NSUserDefaults.standardUserDefaults
+                removePersistentDomainForName:NSProcessInfo.processInfo.processName];
+        }
         NSApplication *application = NSApplication.sharedApplication;
         const bool interactive = [NSProcessInfo.processInfo.environment[@"CARBON_TEST_INTERACTIVE"] boolValue];
         const auto policy =
@@ -352,133 +639,43 @@ int main(int argc, const char **argv) {
                                                        forName:NSArgumentDomain];
         /* an unused loopback endpoint lets the real session fail without a server. */
         NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-        [prefs setObject:@"127.0.0.1" forKey:@"ServerHost"];
-        [prefs setBool:NO forKey:@"RemoteLibrarySelected"];
-        [prefs setObject:@"1" forKey:@"WebSocketPort"];
+        if (!restoreRemote && !restoreLocal) {
+            [prefs setObject:@"127.0.0.1" forKey:@"ServerHost"];
+            [prefs setBool:NO forKey:@"RemoteLibrarySelected"];
+            [prefs setObject:@"1" forKey:@"WebSocketPort"];
+            [prefs setObject:@"test-only" forKey:@"ServerPassword"];
+        }
         TestBrowser *app = [TestBrowser new];
         [app applicationDidFinishLaunching:[NSNotification
                                                notificationWithName:NSApplicationDidFinishLaunchingNotification
                                                              object:application]];
-        auto waitForServer = [&](const char *why) {
-            waitFor(app, why, ^bool {
-                return serverForm(app->window.attachedSheet.contentView) != nil;
+        if (restoreRemote || restoreLocal) {
+            waitFor(app, "restore all checked connections", ^bool {
+                return app->libraryChoice.segmentCount == 3 &&
+                       [[app->libraryChoice labelForSegment:1] isEqual:@"Office"] &&
+                       [[app->libraryChoice labelForSegment:2] isEqual:@"Home"] && !app->pendingRemote &&
+                       app->rows && !app->sources.empty();
             });
-            check(interactive || app->window.attachedSheet.alphaValue == 0, "background sheet stays invisible");
-            return serverForm(app->window.attachedSheet.contentView);
-        };
-        auto dismissSheet = [&] {
-            [app->window endSheet:app->window.attachedSheet returnCode:NSAlertSecondButtonReturn];
-            waitFor(app, "close dialog", ^bool {
-                return !app->window.attachedSheet;
+            check(app->libraryChoice.selectedSegment == (restoreRemote ? 1 : 0) &&
+                      [app browsingRemote] == restoreRemote,
+                  "background connections preserve the last active tab");
+            /* switching to the second server after launch must reuse its live session. */
+            app->libraryChoice.selectedSegment = 2;
+            [app chooseLibrary:app->libraryChoice];
+            waitFor(app, "select Home", ^bool {
+                return !app->pendingRemote && app->libraryChoice.selectedSegment == 2;
             });
-        };
-        check(app->libraryChoice.selectedSegment == 0 && !app->connectionGeneration &&
-                  !app->window.attachedSheet,
-              "a saved server does not override the last local selection on startup");
-        NSSegmentedControl *tabs = app->libraryChoice;
-        [app->window layoutIfNeeded];
-        [app->window displayIfNeeded];
-        NSPoint remoteTab = NSMakePoint(NSWidth(tabs.bounds) * 0.75, NSMidY(tabs.bounds));
-        [NSApp postEvent:mouseEvent(tabs, NSEventTypeLeftMouseUp, remoteTab) atStart:YES];
-        [app->window sendEvent:mouseEvent(tabs, NSEventTypeLeftMouseDown, remoteTab)];
-        /* some AppKit versions track mouse-up inside mouse-down. others let the window dispatch it. */
-        if (NSEvent *up = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
-                                             untilDate:nil
-                                                inMode:NSDefaultRunLoopMode
-                                               dequeue:YES]) {
-            [app->window sendEvent:up];
+            [app localLibrary:nil];
+            [app applicationWillTerminate:[NSNotification
+                                              notificationWithName:NSApplicationWillTerminateNotification
+                                                            object:application]];
+            if (restoreLocal) {
+                [prefs removePersistentDomainForName:NSProcessInfo.processInfo.processName];
+            }
+            [prefs synchronize];
+            return 0;
         }
-        check(app->connectionGeneration && tabs.selectedSegment == 0,
-              "clicking Remote starts a connection and keeps Local selected until it succeeds");
-        check(!app->window.attachedSheet, "Remote tries the saved server without prompting for a password");
-        NSStackView *remoteForm = waitForServer("failed passwordless connection opens server settings");
-        check(centered(app->window.attachedSheet, app->window), "server dialog centers over the library");
-        check(![prefs boolForKey:@"RemoteLibrarySelected"], "failed connection preserves the local selection");
-        check(![(NSSecureTextField *)remoteForm.arrangedSubviews[1] stringValue].length,
-              "an empty password remains empty");
-        dismissSheet();
-        [prefs setObject:@"test-only" forKey:@"ServerPassword"];
-        [app connectServer:nil];
-        check(!app->window.attachedSheet, "connect tries the saved server before showing settings");
-        NSStackView *form = waitForServer("failed connection opens the server sheet");
-        [app->window.attachedSheet layoutIfNeeded];
-        NSStackView *ports = (NSStackView *)form.arrangedSubviews[2];
-        CGFloat wsWidth = NSWidth(ports.arrangedSubviews[1].frame);
-        check(wsWidth >= 64 && std::abs(wsWidth - NSWidth(ports.arrangedSubviews[3].frame)) < 1,
-              "both port fields have equal usable widths");
-        NSSecureTextField *password = (NSSecureTextField *)form.arrangedSubviews[1];
-        check([password.stringValue isEqual:@"test-only"],
-              "server sheet restores the password from preferences");
-        NSTextField *port = (NSTextField *)ports.arrangedSubviews[1];
-        port.stringValue = @"7907";
-        [NSApp sendAction:port.action to:port.target from:port];
-        check(!password.stringValue.length, "changing endpoint clears the previous password");
-        password.stringValue = @"discard";
-        dismissSheet();
-        check([[prefs stringForKey:@"ServerPassword"] isEqual:@"test-only"], "cancel preserves the password");
-
-        [app connectServer:nil];
-        for (NSString *value in @[ @"replacement", @"" ]) {
-            NSStackView *fields = waitForServer("show settings after connection failure");
-            NSWindow *sheet = app->window.attachedSheet;
-            NSSecureTextField *field = (NSSecureTextField *)fields.arrangedSubviews[1];
-            check([field.stringValue isEqual:[prefs stringForKey:@"ServerPassword"]],
-                  "reopen the saved password");
-            field.stringValue = value;
-            [app->window endSheet:sheet returnCode:NSAlertFirstButtonReturn];
-            waitFor(app, "save or remove the password with the server settings", ^bool {
-                NSString *saved = [prefs stringForKey:@"ServerPassword"];
-                return app->window.attachedSheet != sheet &&
-                       (value.length ? [saved isEqual:value] : saved == nil);
-            });
-        }
-        waitForServer("failed retry returns to settings");
-        dismissSheet();
-        [prefs removeObjectForKey:@"ServerHost"];
-        [app connectServer:nil];
-        check(serverForm(app->window.attachedSheet.contentView) != nil,
-              "a missing host opens settings directly");
-        dismissSheet();
-        [app openURI:nil];
-        check(app->window.attachedSheet && centered(app->window.attachedSheet, app->window),
-              "open audio dialog centers over the library");
-        dismissSheet();
-        waitFor(app, "local sources ready", ^bool {
-            return !app->sources.empty();
-        });
-        /* destroying the session disconnects even a retained remote play queue. */
-        mc_remote_options remoteOptions = MC_REMOTE_OPTIONS_DEFAULT;
-        remoteOptions.host = "127.0.0.1";
-        app->remote = std::make_shared<api::RemoteSession>(remoteOptions);
-        std::weak_ptr<api::RemoteSession> session = app->remote;
-        [prefs setBool:YES forKey:@"RemoteLibrarySelected"];
-        auto firstSource = std::find_if(app->sourcePaneRows.begin(), app->sourcePaneRows.end(),
-                                        [](const auto &row) { return row.kind == SourcePaneRow::Source; });
-        check(firstSource != app->sourcePaneRows.end(), "the local sidebar shows a source");
-        NSInteger sourceRow = firstSource - app->sourcePaneRows.begin();
-        auto sidebarTitle = [&](NSInteger row) {
-            return [app tableView:app->sidebar
-                objectValueForTableColumn:app->sidebar.tableColumns.firstObject
-                                      row:row];
-        };
-        NSString *sourceTitle = sidebarTitle(sourceRow);
-        NSInteger count = app->sidebar.numberOfRows;
-        app.sidebarReloads = 0;
-        [app localLibrary:nil];
-        check(!session.expired() && app->libraryChoice.selectedSegment == 0,
-              "browsing Local keeps the remote session alive without selecting Remote");
-        check(![prefs boolForKey:@"RemoteLibrarySelected"], "choosing Local saves the library selection");
-        for (const auto &entry : app->sourcePaneRows) {
-            check(entry.kind != SourcePaneRow::Source && entry.kind != SourcePaneRow::Playlist,
-                  "switching libraries retires old source and playlist actions immediately");
-        }
-        check(app->sidebar.numberOfRows == count && [sidebarTitle(sourceRow) isEqual:sourceTitle] &&
-                  ![app tableView:app->sidebar shouldSelectRow:sourceRow],
-              "the previous source stays visible and inert while the library loads");
-        waitFor(app, "source rows become selectable again", ^bool {
-            return !app->sources.empty() && [app tableView:app->sidebar shouldSelectRow:sourceRow];
-        });
-        check(app.sidebarReloads == 1, "sources and playlists replace the sidebar together");
+        checkConnections(app, interactive);
         [app showAppearance:nil];
         check(centered(app->settingsPanel, app->window), "settings open centered over the library");
         check(app->appearanceChoice.window == app->settingsPanel, "theme control in settings dialog");
@@ -491,9 +688,6 @@ int main(int argc, const char **argv) {
                          : [NSApp.appearance.name
                                isEqual:i == 2 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua],
                   "toolbar switches appearance");
-            if (i) {
-                checkLibraryTabs(app);
-            }
         }
         check(app->visualizerChoice.numberOfItems == api::ListVisualizers(*app->core).size(),
               "visualizer selector lists installed providers");
@@ -1113,7 +1307,7 @@ int main(int argc, const char **argv) {
         app.sidebarReloads = 0;
         [app localLibrary:nil];
         [app localLibrary:nil];
-        check(app->sidebar.numberOfRows > playlistRow && [sidebarTitle(playlistRow) isEqual:@"Encore"] &&
+        check(app->sidebar.numberOfRows > playlistRow && [sidebarTitle(app, playlistRow) isEqual:@"Encore"] &&
                   [app playlistIndexAtRow:playlistRow] == -1 && app->playlists.empty(),
               "rapid library switches preserve playlist labels without keeping old drop targets");
         waitFor(app, "latest library supplies the playlist and tracks", ^bool {
@@ -1270,10 +1464,29 @@ int main(int argc, const char **argv) {
             return false;
         };
         check(app->window.visible && (!interactive || onScreen()), "the library window is open before quit");
+        [app showConnections:nil];
+        NSTableView *servers =
+            (NSTableView *)findControl(app->window.attachedSheet.contentView, @"connections");
+        check(![(NSButton *)[servers viewAtColumn:0 row:0 makeIfNecessary:YES] state] &&
+                  ![(NSButton *)[servers viewAtColumn:0 row:1 makeIfNecessary:YES] state],
+              "closed and unchecked connections stay saved without reopening");
+        [[servers viewAtColumn:0 row:0 makeIfNecessary:YES] performClick:nil];
+        [[servers viewAtColumn:0 row:1 makeIfNecessary:YES] performClick:nil];
+        [findControl(app->window.attachedSheet.contentView, @"apply") performClick:nil];
+        waitFor(app, "connect before shutdown", ^bool {
+            return app->activeRemote && !app->pendingRemote;
+        });
+        app->libraryChoice.selectedSegment = 1;
+        [app chooseLibrary:app->libraryChoice];
+        waitFor(app, "save Office as the active server", ^bool {
+            return !app->pendingRemote && app->libraryChoice.selectedSegment == 1;
+        });
+        [prefs synchronize];
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
                                                                    object:application]];
-        check(session.expired(), "quit releases the retained remote session");
+        check(!app->remoteTabs.count && !app->activeRemote && !app->playbackRemote,
+              "quit releases remote tabs");
         check(!app->window.visible && !onScreen(), "quit removes the library window from the screen");
         puts("Carbon native library checks passed");
     }

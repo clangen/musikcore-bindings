@@ -1,11 +1,44 @@
+from contextlib import contextmanager
+import json
 import math
 import os
 from pathlib import Path
+import secrets
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+
+@contextmanager
+def server(executable, plugins, directory):
+    settings = directory / 'musikcube'
+    settings.mkdir(parents=True)
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+    password = secrets.token_hex(16)
+    (settings / 'plugin_remoteserver.json').write_text(json.dumps({
+        'websocket_server_enabled': True, 'websocket_server_port': port,
+        'http_server_enabled': False, 'use_ipv6': False, 'password': password
+    }))
+    child = subprocess.Popen([str(executable), '--serve', str(plugins)],
+                             env={**os.environ, 'XDG_CONFIG_HOME': str(directory)},
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        if child.stdout.readline() != b'ready\n':
+            raise RuntimeError('Carbon test server failed to start')
+        yield str(port), password
+    finally:
+        child.stdin.close()
+        try:
+            if child.wait(timeout=5):
+                raise RuntimeError('Carbon test server failed')
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+            raise
 
 def chunk(tag, data):
     return tag + struct.pack('<I', len(data)) + data + bytes(len(data) % 2)
@@ -23,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
         fmt = struct.pack('<HHIIHH', 1, 1, 8000, 16000, 2, 16)
         wav = b'WAVE' + chunk(b'fmt ', fmt) + chunk(b'LIST', info) + chunk(b'data', tone if i == 123 else bytes(1600))
         (music / f'{i:03}.wav').write_bytes(chunk(b'RIFF', wav))
-    # exercise the long server settings form without opening any listening sockets.
+    # keep the client server plugin disabled while the two test hosts listen.
     settings = Path(root) / 'musikcube'
     settings.mkdir()
     (settings / 'plugin_remoteserver.json').write_text(
@@ -40,5 +73,13 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
         (plugins / filename).symlink_to(built.parent / 'musikcore' / 'plugins' / filename)
     for name in ('musikcube-projectm', 'projectM'):
         (plugins / name).symlink_to(built.parent / 'musikcore' / 'plugins' / name)
-    subprocess.run([str(executable), str(music)], env={**os.environ, 'XDG_CONFIG_HOME': root},
-                   check=True, timeout=50)
+    with server(executable, plugins, Path(root) / 'studio') as studio, \
+            server(executable, plugins, Path(root) / 'home') as home:
+        env = {
+            **os.environ, 'XDG_CONFIG_HOME': root,
+            'CARBON_TEST_STUDIO_PORT': studio[0], 'CARBON_TEST_STUDIO_PASSWORD': studio[1],
+            'CARBON_TEST_HOME_PORT': home[0], 'CARBON_TEST_HOME_PASSWORD': home[1],
+        }
+        subprocess.run([str(executable), str(music)], env=env, check=True, timeout=50)
+        for selection in ('--restore-remote', '--restore-local'):
+            subprocess.run([str(executable), selection], env=env, check=True, timeout=12)

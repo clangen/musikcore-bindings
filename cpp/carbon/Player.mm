@@ -16,7 +16,7 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
 }
 
 static constexpr CGFloat tabPageInset = 4;
-static constexpr CGFloat tabWidth = 88;
+static constexpr CGFloat closeSize = 18;
 static constexpr CGFloat tabHeight = 27;
 static constexpr CGFloat tabFoot = 4;
 
@@ -33,33 +33,14 @@ static constexpr CGFloat tabFoot = 4;
 }
 @end
 
-static NSRect libraryTabRect(NSInteger index) {
-    return NSMakeRect(tabFoot + index * tabWidth, 0, tabWidth, tabHeight);
-}
-
 /* keep AppKit's segment tracking, keyboard navigation and accessibility. */
 @interface LibraryTabs : NSSegmentedControl
+- (NSRect)tabRect:(NSInteger)index;
 @end
 @implementation LibraryTabs
-+ (instancetype)tabsWithTarget:(id)target action:(SEL)action {
-    LibraryTabs *tabs = [self segmentedControlWithLabels:@[ @"Local", @"Remote" ]
-                                            trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                  target:target
-                                                  action:action];
-    [tabs setImage:ThemeIcon(@"computer") forSegment:0];
-    [tabs setImage:ThemeIcon(@"network-server") forSegment:1];
-    tabs.segmentStyle = NSSegmentStyleSmallSquare;
-    tabs.segmentDistribution = NSSegmentDistributionFillEqually;
-    [tabs.widthAnchor constraintEqualToConstant:2 * (tabWidth + tabFoot)].active = YES;
-    [tabs.heightAnchor constraintEqualToConstant:tabHeight].active = YES;
-    for (NSInteger i = 0; i < tabs.segmentCount; ++i) {
-        [tabs addTrackingArea:[[NSTrackingArea alloc]
-                                  initWithRect:libraryTabRect(i)
-                                       options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp
-                                         owner:tabs
-                                      userInfo:nil]];
-    }
-    return tabs;
+- (NSRect)tabRect:(NSInteger)index {
+    CGFloat width = self.segmentCount == 1 ? 88 : 130;
+    return NSMakeRect(tabFoot + index * width, 0, width, tabHeight);
 }
 - (NSEdgeInsets)alignmentRectInsets {
     return NSEdgeInsetsZero;
@@ -76,7 +57,7 @@ static NSRect libraryTabRect(NSInteger index) {
 }
 - (void)drawTab:(NSInteger)index {
     BOOL selected = index == self.selectedSegment;
-    NSRect tab = libraryTabRect(index);
+    NSRect tab = [self tabRect:index];
     NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
     if (selected || (NSApp.active && self.enabled && NSPointInRect(mouse, tab))) {
         constexpr CGFloat radius = 10;
@@ -109,12 +90,22 @@ static NSRect libraryTabRect(NSInteger index) {
     }
 
     NSString *label = [self labelForSegment:index];
-    NSDictionary *style =
-        @{NSFontAttributeName : self.font, NSForegroundColorAttributeName : ThemeColor(@"foreground")};
+    NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+    paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *style = @{
+        NSFontAttributeName : self.font,
+        NSForegroundColorAttributeName : ThemeColor(@"foreground"),
+        NSParagraphStyleAttributeName : paragraph
+    };
     NSSize size = [label sizeWithAttributes:style];
     NSImage *icon = [self imageForSegment:index];
     CGFloat step = icon.size.width + 4;
-    CGFloat x = floor(NSMidX(tab) - (step + size.width) / 2);
+    NSRect content = NSInsetRect(tab, 9, 0);
+    if (index) {
+        content.size.width -= closeSize;
+    }
+    CGFloat width = std::min(size.width, NSWidth(content) - step);
+    CGFloat x = floor(NSMidX(content) - (step + width) / 2);
     NSRect imageRect =
         NSMakeRect(x, floor(NSMidY(tab) - icon.size.height / 2), icon.size.width, icon.size.height);
     [icon drawInRect:imageRect
@@ -123,13 +114,19 @@ static NSRect libraryTabRect(NSInteger index) {
               fraction:1
         respectFlipped:YES
                  hints:nil];
-    [label drawAtPoint:NSMakePoint(x + step, floor(NSMidY(tab) - size.height / 2)) withAttributes:style];
+    [label drawInRect:NSMakeRect(x + step, floor(NSMidY(tab) - size.height / 2), ceil(width), ceil(size.height))
+        withAttributes:style];
 }
 - (void)drawRect:(NSRect)dirty {
     /* the selected tab's lower corners overlap its neighbor. */
-    NSInteger front = self.selectedSegment == 1 ? 1 : 0;
-    [self drawTab:1 - front];
-    [self drawTab:front];
+    for (NSInteger index = 0; index < self.segmentCount; ++index) {
+        if (index != self.selectedSegment) {
+            [self drawTab:index];
+        }
+    }
+    if (self.selectedSegment >= 0) {
+        [self drawTab:self.selectedSegment];
+    }
 }
 @end
 
@@ -211,14 +208,15 @@ only playback and visualizer updates should change the selected state. */
 @end
 static NSButton *button(Browser *owner, NSString *symbol, NSString *name, SEL action, NSInteger tag = 0) {
     NSButton *b = [TransportButton buttonWithImage:ThemeIcon(symbol) target:owner action:action];
+    b.title = @"";
     [b setAccessibilityLabel:name];
     b.toolTip = name;
     b.bezelStyle = NSBezelStyleSmallSquare;
     b.tag = tag;
     return b;
 }
-static void ask(NSAlert *alert, NSWindow *window, void (^accept)(void)) {
-    [alert addButtonWithTitle:@"OK"];
+void Confirm(NSWindow *window, NSAlert *alert, NSString *action, void (^accept)(void)) {
+    [alert addButtonWithTitle:action];
     [alert addButtonWithTitle:@"Cancel"];
 #ifdef CARBON_TEST
     PrepareBackgroundWindow(alert.window);
@@ -269,17 +267,6 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 }
 @end
 
-@interface ServerForm : NSStackView
-@property(nonatomic, copy) void (^restorePassword)(void);
-- (void)endpointChanged:(id)sender;
-@end
-
-@implementation ServerForm
-- (void)endpointChanged:(id)sender {
-    self.restorePassword();
-}
-@end
-
 @implementation Browser (Player)
 - (void)buildMenus {
     NSMenu *main = [NSMenu new];
@@ -290,7 +277,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     NSMenu *file = submenu(main, @"Library");
     item(file, @"Open Audio File or URL…", self, @selector(openURI:));
     item(file, @"Local Library", self, @selector(localLibrary:));
-    item(file, @"Connect to Server…", self, @selector(connectServer:), @"k");
+    item(file, @"Connections…", self, @selector(showConnections:), @"k");
     item(file, @"Music Folders…", self, @selector(folders:), @"o");
     item(file, @"Rescan Library", self, @selector(rescan:));
     [file addItem:NSMenuItem.separatorItem];
@@ -434,14 +421,23 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     transport.edgeInsets = NSEdgeInsetsMake(6, 12, 6, 12);
     [transport.heightAnchor constraintEqualToConstant:64].active = YES;
 
-    libraryChoice = [LibraryTabs tabsWithTarget:self action:@selector(chooseLibrary:)];
+    libraryStrip = [NSScrollView new];
+    libraryStrip.drawsBackground = NO;
+    libraryStrip.borderType = NSNoBorder;
+    [libraryStrip.heightAnchor constraintEqualToConstant:tabHeight].active = YES;
+    libraryStripWidth = [libraryStrip.widthAnchor constraintEqualToConstant:0];
+    libraryStripWidth.priority = NSLayoutPriorityDefaultHigh;
+    libraryStripWidth.active = YES;
+    connectionsButton = button(self, @"network-server", @"Connections (⌘K)", @selector(showConnections:));
     eqButton = button(self, @"equalizer", @"Equalizer", @selector(showEqualizer:));
     NSView *space = [NSView new];
     NSStackView *tools = [LibraryBar stackViewWithViews:@[
-        libraryChoice, space, button(self, @"folder-music", @"Music folders", @selector(folders:)), eqButton,
+        libraryStrip, space, connectionsButton,
+        button(self, @"folder-music", @"Music folders", @selector(folders:)), eqButton,
         button(self, @"configure", @"Settings", @selector(settingsMenu:))
     ]];
     tools.alignment = NSLayoutAttributeTop;
+    tools.detachesHiddenViews = NO;
     for (NSView *view in tools.arrangedSubviews) {
         if ([view isKindOfClass:TransportButton.class]) {
             [view.widthAnchor constraintEqualToConstant:24].active = YES;
@@ -453,22 +449,64 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     [root addArrangedSubview:tools];
     [tools.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     [tools.heightAnchor constraintEqualToConstant:34].active = YES;
+    [self displayTabs:@[ @"Local" ] selected:0];
     [display setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 }
-- (void)chooseLibrary:(NSSegmentedControl *)sender {
-    if (sender.selectedSegment == 0) {
-        [self localLibrary:sender];
-    } else {
-        sender.selectedSegment = [self browsingRemote] ? 1 : 0;
-        [self connectServer:sender];
+- (void)displayTabs:(NSArray<NSString *> *)labels selected:(NSInteger)selected {
+    /* put the close buttons beside the segmented control in the view hierarchy.
+    AppKit can then dispatch a close click without first selecting the tab. */
+    LibraryTabs *tabs = (LibraryTabs *)libraryChoice;
+    BOOL rebuild = tabs.segmentCount != (NSInteger)labels.count;
+    for (NSInteger i = 0; !rebuild && i < tabs.segmentCount; ++i) {
+        rebuild = ![[tabs labelForSegment:i] isEqual:labels[i]];
     }
+    if (rebuild) {
+        tabs = [LibraryTabs segmentedControlWithLabels:labels
+                                          trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                target:self
+                                                action:@selector(chooseLibrary:)];
+        tabs.segmentStyle = NSSegmentStyleSmallSquare;
+        tabs.segmentDistribution = NSSegmentDistributionFillEqually;
+        CGFloat width = NSMaxX([tabs tabRect:tabs.segmentCount - 1]) + tabFoot;
+        tabs.frame = NSMakeRect(0, 0, width, tabHeight);
+        NSView *document = [[NSView alloc] initWithFrame:tabs.frame];
+        [document addSubview:tabs];
+        for (NSInteger i = 0; i < tabs.segmentCount; ++i) {
+            [tabs setImage:(i ? connectionsButton.image : ThemeIcon(@"computer")) forSegment:i];
+            [tabs setToolTip:labels[i] forSegment:i];
+            NSRect rect = [tabs tabRect:i];
+            [tabs addTrackingArea:[[NSTrackingArea alloc]
+                                      initWithRect:rect
+                                           options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp
+                                             owner:tabs
+                                          userInfo:nil]];
+            if (i) {
+                NSButton *close = [NSButton buttonWithTitle:@"×"
+                                                     target:self
+                                                     action:@selector(closeConnection:)];
+                close.bordered = NO;
+                close.font = [NSFont systemFontOfSize:16];
+                close.contentTintColor = ThemeColor(@"foreground");
+                close.tag = i;
+                close.toolTip = [@"Close " stringByAppendingString:labels[i]];
+                [close setAccessibilityLabel:close.toolTip];
+                close.frame = NSMakeRect(NSMaxX(rect) - closeSize - 6, 5, closeSize, closeSize);
+                [document addSubview:close];
+            }
+        }
+        libraryChoice = tabs;
+        libraryStrip.documentView = document;
+        libraryStripWidth.constant = width;
+    }
+    tabs.selectedSegment = selected;
+    [root layoutSubtreeIfNeeded];
+    [tabs scrollRectToVisible:[tabs tabRect:selected]];
 }
 - (void)settingsMenu:(NSButton *)sender {
     NSMenu *menu = [NSMenu new];
     item(menu, @"Appearance…", self, @selector(showAppearance:));
     item(menu, @"Audio…", self, @selector(configureOutput:));
     item(menu, @"Library…", self, @selector(librarySettings:));
-    item(menu, @"Server…", self, @selector(serverSettings:));
     item(menu, @"Plugins…", self, @selector(plugins:));
     [menu addItem:NSMenuItem.separatorItem];
     item(menu, @"Activity Log", self, @selector(showActivity:));
@@ -716,175 +754,6 @@ static constexpr NSTimeInterval coverTransition = 0.18;
                       }
                   }];
 }
-- (void)localLibrary:(id)sender {
-    ++connectionGeneration;
-    if (!core) {
-        return;
-    }
-    auto result = core->SelectLibrary(MC_LIBRARY_LOCAL);
-    if (result != MC_OK) {
-        libraryChoice.selectedSegment = [self browsingRemote] ? 1 : 0;
-        [self report:result];
-        return;
-    }
-    [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"RemoteLibrarySelected"];
-    /* the queue may still need the remote session while we browse local tracks. */
-    [self loadLibrary];
-}
-- (void)serverSettings:(id)sender {
-    [self showServerDialog:nil];
-}
-- (void)showServerDialog:(NSString *)error {
-    if (!core || closing) {
-        return;
-    }
-    ++connectionGeneration;
-    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    NSTextField *host = [NSTextField textFieldWithString:[prefs stringForKey:@"ServerHost"] ?: @"localhost"];
-    NSSecureTextField *password = [NSSecureTextField new];
-    password.placeholderString = @"Password";
-    NSTextField *ws = [NSTextField textFieldWithString:[prefs stringForKey:@"WebSocketPort"] ?: @"7905"];
-    NSTextField *http = [NSTextField textFieldWithString:[prefs stringForKey:@"AudioPort"] ?: @"7906"];
-    NSButton *tls = [NSButton checkboxWithTitle:@"Use TLS" target:nil action:nil];
-    NSButton *server = [NSButton checkboxWithTitle:@"Control playback on server" target:nil action:nil];
-    tls.state = [prefs boolForKey:@"ServerTLS"];
-    server.state = [prefs boolForKey:@"RemotePlayback"];
-    NSStackView *ports = stack(
-        @[ [NSTextField labelWithString:@"WebSocket"], ws, [NSTextField labelWithString:@"Audio"], http ], NO);
-    [ws.widthAnchor constraintEqualToConstant:72].active = YES;
-    [http.widthAnchor constraintEqualToAnchor:ws.widthAnchor].active = YES;
-    ServerForm *form = [ServerForm new];
-    form.orientation = NSUserInterfaceLayoutOrientationVertical;
-    form.alignment = NSLayoutAttributeLeading;
-    form.spacing = 5;
-    for (NSView *field in @[ host, password, ports, tls, server ]) {
-        [form addArrangedSubview:field];
-    }
-    /* only fill the saved password for the saved server. validating the
-    same endpoint again must leave a newly typed password alone. */
-    auto endpoint = ^{
-        return @[ host.stringValue.lowercaseString, @(ws.integerValue), @(tls.state) ];
-    };
-    NSArray *savedEndpoint = endpoint();
-    const NSInteger savedAudioPort = http.integerValue;
-    __block NSArray *previous = nil;
-    form.restorePassword = ^{
-        NSArray *current = endpoint();
-        if (![current isEqual:previous]) {
-            password.stringValue =
-                [current isEqual:savedEndpoint] ? ([prefs stringForKey:@"ServerPassword"] ?: @"") : @"";
-            previous = current;
-        }
-    };
-    for (NSTextField *field in @[ host, ws ]) {
-        ((NSTextFieldCell *)field.cell).sendsActionOnEndEditing = YES;
-    }
-    for (NSControl *field in @[ host, ws, tls ]) {
-        field.target = form;
-        field.action = @selector(endpointChanged:);
-    }
-    [form endpointChanged:nil];
-    form.frame = NSMakeRect(0, 0, 320, 145);
-    for (NSView *v in @[ host, password ]) {
-        [v.widthAnchor constraintEqualToConstant:320].active = YES;
-    }
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Connect to Server";
-    if (error.length) {
-        status.stringValue = error;
-        alert.informativeText = error;
-    }
-    alert.accessoryView = form;
-    ask(alert, window, ^{
-        if (!host.stringValue.length || ws.integerValue < 1 || ws.integerValue > 65535 ||
-            http.integerValue < 1 || http.integerValue > 65535) {
-            [self presentError:@"Enter a host and valid ports (1–65535)."];
-            return;
-        }
-        [form endpointChanged:nil];
-        if (![endpoint() isEqual:savedEndpoint] || http.integerValue != savedAudioPort ||
-            ![password.stringValue isEqual:([prefs stringForKey:@"ServerPassword"] ?: @"")]) {
-            remoteSettingsChanged = true;
-        }
-        [prefs setObject:host.stringValue forKey:@"ServerHost"];
-        if (password.stringValue.length) {
-            [prefs setObject:password.stringValue forKey:@"ServerPassword"];
-        } else {
-            [prefs removeObjectForKey:@"ServerPassword"];
-        }
-        [prefs setObject:ws.stringValue forKey:@"WebSocketPort"];
-        [prefs setObject:http.stringValue forKey:@"AudioPort"];
-        [prefs setBool:tls.state == NSControlStateValueOn forKey:@"ServerTLS"];
-        [prefs setBool:server.state == NSControlStateValueOn forKey:@"RemotePlayback"];
-        [self connectServer:nil];
-    });
-}
-- (void)selectRemoteSession:(const std::shared_ptr<api::RemoteSession> &)session {
-    try {
-        auto remoteLibrary = session->OpenLibrary();
-        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-        auto destination = [prefs boolForKey:@"RemotePlayback"]
-                               ? core->ConfigurePlaybackDestination(remoteLibrary)
-                               : core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
-        if (destination != MC_OK) {
-            [self showServerDialog:Text(api::Error(destination).what())];
-            return;
-        }
-        core->SetLibrary(remoteLibrary);
-        remote = session;
-        remoteSettingsChanged = false;
-        [prefs setBool:YES forKey:@"RemoteLibrarySelected"];
-        [self loadLibrary];
-    } catch (const api::Error &error) {
-        [self showServerDialog:Text(error.what())];
-    }
-}
-- (void)connectServer:(id)sender {
-    if (!core || closing) {
-        return;
-    }
-    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    NSString *host = [prefs stringForKey:@"ServerHost"];
-    if (!host.length) {
-        [self showServerDialog:nil];
-        return;
-    }
-
-    const auto ticket = ++connectionGeneration;
-    if (remote && !remoteSettingsChanged && remote->State() == MC_REMOTE_CONNECTED) {
-        [self selectRemoteSession:remote];
-        return;
-    }
-    NSInteger ws = [prefs integerForKey:@"WebSocketPort"];
-    NSInteger http = [prefs integerForKey:@"AudioPort"];
-    if (ws < 0 || ws > 65535 || http < 0 || http > 65535) {
-        [self showServerDialog:@"Enter valid ports (1–65535)."];
-        return;
-    }
-    mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
-    options.host = host.UTF8String;
-    options.password = ([prefs stringForKey:@"ServerPassword"] ?: @"").UTF8String;
-    options.websocket_port = ws;
-    options.http_port = http;
-    options.websocket_tls = options.http_tls = [prefs boolForKey:@"ServerTLS"];
-    status.stringValue = @"Connecting…";
-    try {
-        auto candidate = std::make_shared<api::RemoteSession>(options);
-        candidate->Connect(
-            *core, [self, candidate, ticket](mc_result r, mc_remote_state, std::string_view detail) {
-                if (ticket != connectionGeneration || closing) {
-                    return;
-                }
-                if (r != MC_OK) {
-                    [self showServerDialog:detail.empty() ? @"Could not connect to the server." : Text(detail)];
-                    return;
-                }
-                [self selectRemoteSession:candidate];
-            });
-    } catch (const api::Error &error) {
-        [self showServerDialog:Text(error.what())];
-    }
-}
 - (void)visualize:(id)sender {
     bool visible = false;
     mc_result result = mc_visualizer_is_visible(core->Get(), &visible);
@@ -1000,7 +869,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Delete Playlist?";
         alert.informativeText = name;
-        ask(alert, window, ^{
+        Confirm(window, alert, @"OK", ^{
             if (token == libraryGeneration) {
                 editing = YES;
                 library->DeletePlaylist(*core, idBefore,

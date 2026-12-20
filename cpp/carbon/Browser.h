@@ -30,6 +30,7 @@ inline void ShowWindow(NSWindow *window) {
     [window makeKeyAndOrderFront:nil];
 }
 
+void Confirm(NSWindow *window, NSAlert *alert, NSString *action, void (^accept)(void));
 void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size);
 void FitSettingsPanel(NSView *view, NSWindow *parent);
 
@@ -56,6 +57,8 @@ struct Category {
     std::string nameFilter;
 };
 
+@class RemoteTab;
+
 @interface Browser : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource,
                                NSSearchFieldDelegate, NSMenuDelegate> {
   @public
@@ -67,6 +70,9 @@ struct Category {
     NSSearchField *search;
     NSTextField *status, *song, *credits, *clockLabel, *durationLabel, *volumePercent;
     NSSegmentedControl *libraryChoice;
+    NSScrollView *libraryStrip;
+    NSLayoutConstraint *libraryStripWidth;
+    NSButton *connectionsButton;
     std::string filterText;
     mc_request_id summaryRequest;
     uint64_t summaryGeneration;
@@ -102,8 +108,8 @@ struct Category {
     api::Listener equalizerListener;
 
     std::optional<api::Library> library;
-    std::shared_ptr<api::RemoteSession> remote;
-    bool remoteSettingsChanged;
+    NSMutableArray<RemoteTab *> *remoteTabs;
+    RemoteTab *activeRemote, *pendingRemote, *playbackRemote;
     std::unique_ptr<api::TrackListWindow> rows;
     std::unique_ptr<api::TrackListWindow> sortedWindow;
     std::optional<api::PlayQueue> queue;
@@ -117,7 +123,7 @@ struct Category {
     int64_t playlist;
     bool showingQueue, suppress, closing, reverse;
     mc_track_search_order order;
-    uint64_t generation, libraryGeneration, connectionGeneration;
+    uint64_t generation, libraryGeneration;
     BOOL editing, internalDrag, resultPending;
     NSView *dockTitle;
     NSMutableDictionary<NSString *, NSPanel *> *floating;
@@ -173,10 +179,18 @@ struct Category {
 - (void)editPlaylist:(id)sender;
 - (void)cancelPlaylistEdit;
 
-- (void)connectServer:(id)sender;
-- (void)localLibrary:(id)sender;
+- (void)displayTabs:(NSArray<NSString *> *)labels selected:(NSInteger)selected;
 - (void)folders:(id)sender;
 - (void)rescan:(id)sender;
+@end
+
+@interface Browser (Connections)
+- (void)restoreConnections;
+- (void)shutdownConnections;
+- (void)showConnections:(id)sender;
+- (void)localLibrary:(id)sender;
+- (void)chooseLibrary:(NSSegmentedControl *)sender;
+- (void)closeConnection:(NSButton *)sender;
 @end
 
 @interface Browser (Drag)
