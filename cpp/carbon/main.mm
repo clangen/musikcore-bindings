@@ -414,6 +414,18 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     }
     [NSUserDefaults.standardUserDefaults setInteger:content.zoomStep forKey:@"CarbonZoomStep"];
 }
+- (void)equalizeCategories {
+    [window layoutIfNeeded];
+    NSUInteger count = categories.arrangedSubviews.count;
+    for (NSUInteger i = 1; i < count; ++i) {
+        [categories setPosition:NSWidth(categories.bounds) * i / count ofDividerAtIndex:i - 1];
+    }
+}
+- (void)resetPaneSizes {
+    [window layoutIfNeeded];
+    [horizontal setPosition:round(NSWidth(root.bounds) * 0.17) ofDividerAtIndex:0];
+    [vertical setPosition:round(NSHeight(root.bounds) * 0.19) ofDividerAtIndex:0];
+}
 - (void)buildWindow {
     window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 1002, 650)
                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -564,9 +576,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
                                              selector:@selector(viewportChanged:)
                                                  name:NSViewBoundsDidChangeNotification
                                                object:list.contentView];
-    [window layoutIfNeeded];
-    [horizontal setPosition:round(NSWidth(root.bounds) * 0.17) ofDividerAtIndex:0];
-    [vertical setPosition:round(NSHeight(root.bounds) * 0.19) ofDividerAtIndex:0];
+    [self resetPaneSizes];
     vertical.autosaveName = @"CarbonBrowser";
     categories.autosaveName = @"CarbonCategories";
     [vertical setHoldingPriority:NSLayoutPriorityDragThatCannotResizeWindow - 1 forSubviewAtIndex:0];

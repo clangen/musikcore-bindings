@@ -128,7 +128,7 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
 - (NSInteger)categoryAtPoint:(NSPoint)point inView:(NSView *)view {
     for (NSUInteger i = 0; i < panes.count; ++i) {
         NSView *pane = panes[i].enclosingScrollView;
-        if (NSPointInRect(point, [view convertRect:pane.bounds fromView:pane])) {
+        if (!pane.hidden && NSPointInRect(point, [view convertRect:pane.bounds fromView:pane])) {
             return i;
         }
     }
@@ -179,6 +179,15 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     i.tag = tag;
     i.target = app;
 }
+static NSArray<NSNumber *> *categoryOrder() {
+    NSArray *saved = [NSUserDefaults.standardUserDefaults arrayForKey:@"CategoryOrder"];
+    if (saved.count == 3 && [saved containsObject:@0] && [saved containsObject:@1] &&
+        [saved containsObject:@2]) {
+        return saved;
+    }
+    return @[ @0, @1, @2 ];
+}
+
 @implementation Browser (Drag)
 - (void)configureDragging {
     floating = [NSMutableDictionary dictionary];
@@ -220,17 +229,22 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     [self dock:@"sources" index:[prefs integerForKey:@"SourcesPosition"]];
     /* AppKit restores widths by position. put Sources on its saved side first. */
     horizontal.autosaveName = @"CarbonSources";
-    NSArray *saved = [prefs arrayForKey:@"CategoryOrder"];
-    if (saved.count == 3 && [NSSet setWithArray:saved].count == 3) {
-        for (NSNumber *n in saved) {
-            if (n.unsignedIntegerValue >= 3) {
-                return;
-            }
-        }
-        for (NSNumber *n in saved) {
-            NSView *view = panes[n.unsignedIntegerValue].enclosingScrollView;
-            [view removeFromSuperview];
-            [categories addArrangedSubview:view];
+    if ([prefs boolForKey:@"PlaybackAtTop"]) {
+        [self dock:@"player" index:0];
+    }
+    /* keep the genre view alive without leaving a divider in its former slot. */
+    categories.arrangesAllSubviews = NO;
+    [self arrangeCategories:categoryOrder()];
+    if ([prefs boolForKey:@"HideGenres"]) {
+        [self toggleGenres:nil];
+    }
+}
+- (void)arrangeCategories:(NSArray<NSNumber *> *)paneOrder {
+    NSInteger slot = 0;
+    for (NSNumber *index in paneOrder) {
+        NSScrollView *view = panes[index.unsignedIntegerValue].enclosingScrollView;
+        if (!view.hidden) {
+            [categories insertArrangedSubview:view atIndex:slot++];
         }
     }
 }
@@ -251,6 +265,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
         [horizontal setHoldingPriority:NSLayoutPriorityDragThatCannotResizeWindow - 1 forSubviewAtIndex:index];
         [NSUserDefaults.standardUserDefaults setInteger:index forKey:@"SourcesPosition"];
     } else if ([part isEqual:@"player"]) {
+        [NSUserDefaults.standardUserDefaults setBool:index == 0 forKey:@"PlaybackAtTop"];
         [root removeArrangedSubview:transport];
         [transport removeFromSuperview];
         [root insertArrangedSubview:transport atIndex:index ? root.arrangedSubviews.count : 1];
@@ -260,18 +275,39 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
         if (from == index) {
             return;
         }
-        NSMutableArray *orderViews = [categories.arrangedSubviews mutableCopy];
-        NSView *a = panes[from].enclosingScrollView, *b = panes[index].enclosingScrollView;
-        [orderViews exchangeObjectAtIndex:[orderViews indexOfObject:a]
-                        withObjectAtIndex:[orderViews indexOfObject:b]];
-        NSMutableArray *orderIds = [NSMutableArray array];
-        for (NSScrollView *view in orderViews) {
-            [orderIds addObject:@([panes indexOfObject:view.documentView])];
-            [view removeFromSuperview];
-            [categories addArrangedSubview:view];
-        }
-        [NSUserDefaults.standardUserDefaults setObject:orderIds forKey:@"CategoryOrder"];
+        NSMutableArray *paneOrder = [categoryOrder() mutableCopy];
+        [paneOrder exchangeObjectAtIndex:[paneOrder indexOfObject:@(from)]
+                       withObjectAtIndex:[paneOrder indexOfObject:@(index)]];
+        [self arrangeCategories:paneOrder];
+        [NSUserDefaults.standardUserDefaults setObject:paneOrder forKey:@"CategoryOrder"];
     }
+}
+- (void)toggleGenres:(id)sender {
+    [self returnPane:@"category0"];
+    NSScrollView *genres = panes[0].enclosingScrollView;
+    genres.hidden = !genres.hidden;
+    if (genres.hidden) {
+        [categories removeArrangedSubview:genres];
+    } else {
+        [categories insertArrangedSubview:genres atIndex:[categoryOrder() indexOfObject:@0]];
+        [self equalizeCategories];
+    }
+    [NSUserDefaults.standardUserDefaults setBool:genres.hidden forKey:@"HideGenres"];
+}
+- (void)resetLayout:(id)sender {
+    /* docking returns any floating panels before rearranging their views. */
+    [self dock:@"sources" index:0];
+    [self dock:@"player" index:1];
+    if (equalizer) {
+        [self showEqualizer:nil];
+    }
+    if (panes[0].enclosingScrollView.hidden) {
+        [self toggleGenres:nil];
+    }
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"CategoryOrder"];
+    [self arrangeCategories:categoryOrder()];
+    [self resetPaneSizes];
+    [self equalizeCategories];
 }
 - (std::vector<size_t>)selectedPositions {
     std::vector<size_t> positions;

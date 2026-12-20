@@ -48,8 +48,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
 @implementation Browser
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     activity = [NSMutableArray array];
-    NSString *appearanceName = [NSUserDefaults.standardUserDefaults stringForKey:@"CarbonAppearance"];
-    NSApp.appearance = appearanceName.length ? [NSAppearance appearanceNamed:appearanceName] : nil;
+    ApplyCarbonTheme(CarbonThemeIndex());
     /* set the Dock image directly so macOS keeps the cube's transparent outline. */
     NSBundle *bundle = NSBundle.mainBundle;
     NSURL *icon = [bundle URLForResource:@"musikcube"
@@ -70,8 +69,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     CGFloat available = NSWidth(categories.bounds);
     for (NSScrollView *pane in categories.arrangedSubviews) {
         if (NSWidth(pane.frame) < 90 || NSWidth(pane.frame) > available * 0.55) {
-            [categories setPosition:available / 3 ofDividerAtIndex:0];
-            [categories setPosition:2 * available / 3 ofDividerAtIndex:1];
+            [self equalizeCategories];
             break;
         }
     }

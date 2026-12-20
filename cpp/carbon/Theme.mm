@@ -2,6 +2,28 @@
 #include <filesystem>
 #include <mach-o/dyld.h>
 
+static NSMutableDictionary *colors;
+static BOOL gruvbox;
+
+NSArray<NSString *> *CarbonThemes() { return @[ @"Follow System", @"Light", @"Dark", @"Gruvbox Dark Medium" ]; }
+static NSArray<NSString *> *themeNames() {
+    return @[ @"", NSAppearanceNameAqua, NSAppearanceNameDarkAqua, @"gruvbox" ];
+}
+NSInteger CarbonThemeIndex() {
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"CarbonAppearance"];
+    NSUInteger index = [themeNames() indexOfObject:saved ?: @""];
+    return index == NSNotFound ? 0 : index;
+}
+void ApplyCarbonTheme(NSInteger index) {
+    NSString *name = themeNames()[index];
+    [NSUserDefaults.standardUserDefaults setObject:name forKey:@"CarbonAppearance"];
+    /* Gruvbox uses dark AppKit controls with the WTL palette and icons. */
+    gruvbox = [name isEqual:@"gruvbox"];
+    [colors removeAllObjects];
+    NSApp.appearance =
+        name.length ? [NSAppearance appearanceNamed:gruvbox ? NSAppearanceNameDarkAqua : name] : nil;
+}
+
 static NSString *themeDirectory(NSAppearance *appearance) {
     static NSString *root = [] {
         uint32_t size = 0;
@@ -13,11 +35,13 @@ static NSString *themeDirectory(NSAppearance *appearance) {
                                                : dir / "resources/wtl/themes")
                         .string());
     }();
+    if (gruvbox) {
+        return [root stringByAppendingPathComponent:@"gruvbox"];
+    }
     NSString *match =
         [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
     return [root stringByAppendingPathComponent:[match isEqual:NSAppearanceNameDarkAqua] ? @"dark" : @"light"];
 }
-static NSMutableDictionary *colors;
 NSColor *CarbonTint() {
     NSArray *rgb = [NSUserDefaults.standardUserDefaults arrayForKey:@"CarbonTint"];
     if (rgb.count != 3) {

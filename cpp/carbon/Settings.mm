@@ -67,10 +67,8 @@ static void redraw(NSView *view) {
     ShowWindow(settingsPanel);
 }
 - (void)showAppearance:(id)sender {
-    appearanceChoice = choices(@[ @"Follow System", @"Light", @"Dark" ], self, @selector(themeChanged:));
-    [appearanceChoice selectItemAtIndex:!NSApp.appearance                                      ? 0
-                                        : [NSApp.appearance.name isEqual:NSAppearanceNameAqua] ? 1
-                                                                                               : 2];
+    appearanceChoice = choices(CarbonThemes(), self, @selector(themeChanged:));
+    [appearanceChoice selectItemAtIndex:CarbonThemeIndex()];
     NSColorWell *well = [NSColorWell new];
     well.color = CarbonTint() ?: ThemeColor(@"accent");
     well.target = self;
@@ -94,12 +92,21 @@ static void redraw(NSView *view) {
             ]];
 }
 - (void)themeChanged:(NSPopUpButton *)sender {
-    NSString *name = @[ @"", NSAppearanceNameAqua, NSAppearanceNameDarkAqua ][sender.indexOfSelectedItem];
-    [NSUserDefaults.standardUserDefaults setObject:name forKey:@"CarbonAppearance"];
-    NSApp.appearance = name.length ? [NSAppearance appearanceNamed:name] : nil;
+    [self selectTheme:sender.indexOfSelectedItem];
+}
+- (void)chooseTheme:(NSMenuItem *)sender {
+    [self selectTheme:sender.tag];
+}
+- (void)selectTheme:(NSInteger)index {
+    ApplyCarbonTheme(index);
+    [appearanceChoice selectItemAtIndex:index];
+    [self redrawTheme];
 }
 - (void)applyTint:(NSColor *)color {
     SetCarbonTint(color);
+    [self redrawTheme];
+}
+- (void)redrawTheme {
     window.backgroundColor = ThemeColor(@"background");
     sidebar.backgroundColor = ThemeColor(@"background");
     for (NSWindow *w in NSApp.windows) {

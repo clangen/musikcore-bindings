@@ -38,6 +38,9 @@ NSTextField *SettingsLabel(NSString *title);
 NSGridView *SettingsGrid(NSArray *rows);
 void FitSettingsPanel(NSView *view, NSWindow *parent);
 
+NSArray<NSString *> *CarbonThemes();
+NSInteger CarbonThemeIndex();
+void ApplyCarbonTheme(NSInteger index);
 NSColor *CarbonTint();
 void SetCarbonTint(NSColor *color);
 NSColor *ThemeColor(NSString *key);
@@ -181,6 +184,8 @@ struct LibraryScrollPositions {
 
 @interface Browser (Window)
 - (void)buildWindow;
+- (void)resetPaneSizes;
+- (void)equalizeCategories;
 - (void)zoomInterface:(NSMenuItem *)sender;
 @end
 
@@ -216,6 +221,8 @@ struct LibraryScrollPositions {
 
 @interface Browser (Drag)
 - (void)configureDragging;
+- (void)toggleGenres:(id)sender;
+- (void)resetLayout:(id)sender;
 - (void)dock:(NSString *)item index:(NSInteger)index;
 - (std::vector<size_t>)selectedPositions;
 - (void)writeFinished:(mc_result)result;
@@ -234,6 +241,7 @@ struct LibraryScrollPositions {
 
 @interface Browser (Settings)
 - (void)showAppearance:(id)sender;
+- (void)chooseTheme:(NSMenuItem *)sender;
 - (void)configureOutput:(id)sender;
 - (void)settings:(NSString *)name view:(NSView *)view;
 - (void)librarySettings:(id)sender;

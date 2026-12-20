@@ -323,19 +323,53 @@ static constexpr NSTimeInterval coverTransition = 0.18;
                    button(self, @"configure", @"Settings", @selector(settingsMenu:))
                ]];
 }
-- (void)settingsMenu:(NSButton *)sender {
-    NSMenu *menu = [NSMenu new];
-    item(menu, @"Appearance…", self, @selector(showAppearance:));
-    item(menu, @"Audio…", self, @selector(configureOutput:));
-    item(menu, @"Library…", self, @selector(librarySettings:));
-    item(menu, @"Server…", self, @selector(serverSettings:));
+- (NSMenu *)settingsMenu {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Settings"];
+    item(menu, @"Audio Settings…", self, @selector(configureOutput:));
+    item(menu, @"Server Settings…", self, @selector(serverSettings:));
     item(menu, @"Plugins…", self, @selector(plugins:));
+    item(menu, @"Connections…", self, @selector(showConnections:), @"k");
     [menu addItem:NSMenuItem.separatorItem];
+    item(menu, @"Music Folders…", self, @selector(folders:), @"o");
+    item(menu, @"Scan Library", self, @selector(rescan:));
+    item(menu, @"Stop Scan", self, @selector(cancelScan:));
+    [menu addItem:NSMenuItem.separatorItem];
+
+    NSMenu *layout = submenu(menu, @"Layout");
+    item(layout, @"Genre Pane", self, @selector(toggleGenres:)).state = !panes[0].enclosingScrollView.hidden;
+    /* floating panels leave a placeholder at their dock position. */
+    BOOL right = horizontal.arrangedSubviews.lastObject == (homeSlots[@"sources"] ?: sideView);
+    BOOL top = root.arrangedSubviews[1] == (homeSlots[@"player"] ?: transport);
+    item(layout, @"Dock Sources on Right", self, @selector(positionPane:), @"", right ? 0 : 1).state = right;
+    item(layout, @"Dock Playback at Top", self, @selector(positionPane:), @"", top ? 3 : 2).state = top;
+    [layout addItem:NSMenuItem.separatorItem];
+    item(layout, @"Reset Layout", self, @selector(resetLayout:));
+
+    NSMenu *appearance = submenu(menu, @"Appearance");
+    for (NSString *name in CarbonThemes()) {
+        item(appearance, name, self, @selector(chooseTheme:), @"", appearance.numberOfItems);
+    }
+    [appearance itemAtIndex:CarbonThemeIndex()].state = NSControlStateValueOn;
+    [appearance addItem:NSMenuItem.separatorItem];
+    item(appearance, @"Appearance Settings…", self, @selector(showAppearance:), @",");
     item(menu, @"Activity Log", self, @selector(showActivity:));
-    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:sender];
+    return menu;
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)entry {
+    if (entry.action == @selector(folders:) || entry.action == @selector(rescan:) ||
+        entry.action == @selector(cancelScan:)) {
+        return indexer && ![self browsingRemote];
+    }
+    return YES;
+}
+- (void)settingsMenu:(NSButton *)sender {
+    NSMenu *menu = [self settingsMenu];
+    NSRect button = [sender.window convertRectToScreen:[sender convertRect:sender.bounds toView:nil]];
+    NSPoint origin = NSMakePoint(NSMaxX(button) - menu.size.width, NSMinY(button));
+    [menu popUpMenuPositioningItem:nil atLocation:origin inView:nil];
 }
 - (void)cancelScan:(id)sender {
-    if (indexer) {
+    if (indexer && ![self browsingRemote]) {
         [self report:indexer->Cancel()];
     }
 }

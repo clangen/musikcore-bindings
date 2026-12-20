@@ -26,6 +26,7 @@ constexpr int scrollPlaylistCount = 24;
 @implementation TestDrop
 @end
 @interface Browser (TransportTests)
+- (NSMenu *)settingsMenu;
 - (void)displayArtwork:(NSImage *)image;
 - (void)displayTrack:(mc_playback_transport_state)state stream:(mc_playback_stream_state)stream;
 @end
@@ -600,6 +601,74 @@ static void checkLibraryScrolling(Browser *app) {
     title.width = width;
 }
 
+static void checkSettingsMenu(Browser *app) {
+    NSMenu *menu = [app settingsMenu];
+    [menu update];
+    for (NSString *name in @[ @"Music Folders…", @"Scan Library", @"Stop Scan" ]) {
+        NSMenuItem *entry = [menu itemWithTitle:name];
+        check(entry && entry.enabled == ![app browsingRemote], "library commands follow the selected library");
+    }
+    check([menu itemWithTitle:@"Server Settings…"].enabled && [menu itemWithTitle:@"Connections…"].enabled &&
+              [[menu itemWithTitle:@"Connections…"].keyEquivalent isEqual:@"k"],
+          "local server settings and Connections are available from any library");
+    if ([app browsingRemote]) {
+        return;
+    }
+    auto entry = [&](NSString *section, NSString *name) {
+        NSMenu *submenu = [[app settingsMenu] itemWithTitle:section].submenu;
+        [submenu update];
+        NSMenuItem *item = [submenu itemWithTitle:name];
+        check(item.enabled, name.UTF8String);
+        return item;
+    };
+    auto choose = [&](NSString *section, NSString *name) {
+        NSMenuItem *item = entry(section, name);
+        check([NSApp sendAction:item.action to:item.target from:item], "perform settings menu command");
+        [app->window layoutIfNeeded];
+    };
+    choose(@"Layout", @"Dock Sources on Right");
+    choose(@"Layout", @"Dock Playback at Top");
+    [app dock:@"category0" index:1];
+    choose(@"Layout", @"Genre Pane");
+    check(app->horizontal.arrangedSubviews.lastObject == app->sideView &&
+              app->root.arrangedSubviews[1] == app->transport && app->panes[0].enclosingScrollView.hidden &&
+              entry(@"Layout", @"Dock Sources on Right").state &&
+              entry(@"Layout", @"Dock Playback at Top").state && !entry(@"Layout", @"Genre Pane").state,
+          "layout checkmarks reflect the current dock positions and genre visibility");
+    NSScrollView *artists = app->panes[1].enclosingScrollView;
+    NSScrollView *albums = app->panes[2].enclosingScrollView;
+    check(NSMinX(albums.frame) - NSMaxX(artists.frame) == app->categories.dividerThickness,
+          "hiding a reordered genre pane leaves one divider between artists and albums");
+    dragDivider(app, app->categories);
+    [app dock:@"category1" index:2];
+    choose(@"Layout", @"Genre Pane");
+    check(app->categories.arrangedSubviews[1] == app->panes[0].enclosingScrollView &&
+              app->categories.arrangedSubviews.firstObject == albums,
+          "restoring Genres preserves its slot and the new order of the other categories");
+    check(NSWidth(app->panes[0].enclosingScrollView.frame) > 90, "restored genre pane has usable width");
+    [app floatPane:@"category1" at:NSMakePoint(100, 500)];
+    choose(@"Layout", @"Reset Layout");
+    check(!app->floating.count && app->horizontal.arrangedSubviews.firstObject == app->sideView &&
+              app->root.arrangedSubviews.lastObject == app->transport && entry(@"Layout", @"Genre Pane").state,
+          "reset returns floating panes and restores the default dock positions");
+    for (NSUInteger i = 0; i < app->panes.count; ++i) {
+        check(app->categories.arrangedSubviews[i] == app->panes[i].enclosingScrollView &&
+                  NSWidth(app->categories.arrangedSubviews[i].frame) > 90,
+              "reset restores the category order and widths");
+    }
+    choose(@"Appearance", @"Dark");
+    NSColor *dark = [ThemeColor(@"background") colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    choose(@"Appearance", @"Gruvbox Dark Medium");
+    check(![dark isEqual:[ThemeColor(@"background") colorUsingColorSpace:NSColorSpace.sRGBColorSpace]],
+          "switching between dark themes loads a different palette");
+    check([NSApp.appearance.name isEqual:NSAppearanceNameDarkAqua] &&
+              entry(@"Appearance", @"Gruvbox Dark Medium").state &&
+              app->appearanceChoice.indexOfSelectedItem == 3,
+          "the menu and appearance panel share the selected theme");
+    choose(@"Appearance", @"Follow System");
+    check(!NSApp.appearance && app->appearanceChoice.indexOfSelectedItem == 0, "restore the system theme");
+}
+
 static void checkTabPaging(Browser *app) {
     std::vector<LibraryTab> overflow;
     for (NSString *title in @[
@@ -1048,6 +1117,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     waitFor(app, "select Office", ^bool {
         return [app browsingRemote] && !app->pendingRemote && !app->sources.empty();
     });
+    checkSettingsMenu(app);
     checkServerSettings(app);
     [app openURI:nil];
     check(app->window.attachedSheet && centered(app->window.attachedSheet, app->window),
@@ -1110,12 +1180,6 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                                                         }];
         }
         [application finishLaunching];
-        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{
-            @"PlayerPosition" : @0,
-            @"CategoryOrder" : @[ @0, @1, @2 ],
-            @"CarbonAppearance" : @""
-        }
-                                                       forName:NSArgumentDomain];
         /* an unused loopback endpoint lets the real session fail without a server. */
         NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
         if (!restoreRemote && !restoreLocal) {
@@ -1199,6 +1263,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         checkConnections(test, interactive);
         [app showAppearance:nil];
         check(centered(app->settingsPanel, app->window), "settings open centered over the library");
+        checkSettingsMenu(app);
         check(app->appearanceChoice.window == app->settingsPanel, "theme control in settings dialog");
         check(NSApp.appearance == nil && app->appearanceChoice.indexOfSelectedItem == 0,
               "default follows system theme");
