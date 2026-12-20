@@ -56,6 +56,14 @@ static BOOL sameEndpoint(NSDictionary *a, NSDictionary *b) {
            [a[@"ws"] isEqual:b[@"ws"]] && [a[@"http"] isEqual:b[@"http"]] && [a[@"tls"] isEqual:b[@"tls"]];
 }
 
+static BOOL sameTranscoder(NSDictionary *a, NSDictionary *b) {
+    NSInteger mode = [a[@"transcode"] integerValue];
+    return mode == [b[@"transcode"] integerValue] &&
+           (mode == MC_REMOTE_TRANSCODE_ORIGINAL ||
+            ([a[@"format"] integerValue] == [b[@"format"] integerValue] &&
+             [a[@"bitrate"] integerValue] == [b[@"bitrate"] integerValue]));
+}
+
 static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *key) {
     for (NSDictionary *profile in profiles) {
         if ([profile[@"id"] isEqual:key]) {
@@ -72,6 +80,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     NSTableView *list;
     NSTextField *name, *host, *password, *ws, *http, *message;
     NSButton *tls, *server, *remove, *apply;
+    NSPopUpButton *transcode, *bitrate, *format;
 }
 - (instancetype)initWithSelection:(NSString *)key error:(NSString *)error;
 @property(nonatomic, readonly) NSArray<NSDictionary *> *profiles;
@@ -149,21 +158,45 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                                   action:@selector(fieldsChanged:)];
     tls.identifier = @"tls";
     server.identifier = @"playback";
-    NSStackView *ports = [NSStackView stackViewWithViews:@[ ws, [NSTextField labelWithString:@"Audio"], http ]];
+    NSStackView *ports = [NSStackView stackViewWithViews:@[ ws, SettingsLabel(@"Audio"), http ]];
     [ws.widthAnchor constraintEqualToConstant:75].active = YES;
     [http.widthAnchor constraintEqualToAnchor:ws.widthAnchor].active = YES;
-    NSGridView *form = [NSGridView gridViewWithViews:@[
-        @[ [NSTextField labelWithString:@"Name"], name ], @[ [NSTextField labelWithString:@"Host"], host ],
-        @[ [NSTextField labelWithString:@"Password"], password ],
-        @[ [NSTextField labelWithString:@"WebSocket"], ports ], @[ NSGridCell.emptyContentView, tls ],
-        @[ NSGridCell.emptyContentView, server ]
-    ]];
-    form.rowSpacing = 9;
-    form.columnSpacing = 10;
-    form.yPlacement = NSGridCellPlacementCenter;
-    [form columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-    [form columnAtIndex:1].xPlacement = NSGridCellPlacementLeading;
-    for (NSView *v in @[ name, host, password ]) {
+
+    auto popup = [&](NSString *key, NSString *label) {
+        NSPopUpButton *button = [NSPopUpButton new];
+        button.identifier = key;
+        [button setAccessibilityLabel:label];
+        button.target = self;
+        button.action = @selector(fieldsChanged:);
+        return button;
+    };
+    auto addItem = [](NSPopUpButton *button, NSString *title, NSInteger tag) {
+        [button addItemWithTitle:title];
+        button.lastItem.tag = tag;
+    };
+    transcode = popup(@"transcode", @"Streaming mode");
+    addItem(transcode, @"Original", MC_REMOTE_TRANSCODE_ORIGINAL);
+    addItem(transcode, @"Only unrecognized formats", MC_REMOTE_TRANSCODE_UNRECOGNIZED);
+    addItem(transcode, @"Always transcode", MC_REMOTE_TRANSCODE_ALWAYS);
+
+    format = popup(@"format", @"Transcoding format");
+    addItem(format, @"MP3", MC_REMOTE_TRANSCODER_MP3);
+    addItem(format, @"Opus", MC_REMOTE_TRANSCODER_OPUS);
+    addItem(format, @"Ogg Vorbis", MC_REMOTE_TRANSCODER_OGG);
+    addItem(format, @"FLAC (lossless)", MC_REMOTE_TRANSCODER_FLAC);
+    addItem(format, @"AAC", MC_REMOTE_TRANSCODER_AAC);
+    bitrate = popup(@"bitrate", @"Transcoding bitrate");
+    for (NSInteger rate : {64, 96, 128, 196, 256, 320}) {
+        addItem(bitrate, [NSString stringWithFormat:@"%ld kbps", (long)rate], rate);
+    }
+    NSStackView *encoding = [NSStackView stackViewWithViews:@[ format, bitrate ]];
+    NSGridView *form = SettingsGrid(@[
+        @[ SettingsLabel(@"Name"), name ], @[ SettingsLabel(@"Host"), host ],
+        @[ SettingsLabel(@"Password"), password ], @[ SettingsLabel(@"WebSocket"), ports ],
+        @[ SettingsLabel(@"Streaming"), transcode ], @[ SettingsLabel(@"Encoder"), encoding ],
+        @[ NSGridCell.emptyContentView, tls ], @[ NSGridCell.emptyContentView, server ]
+    ]);
+    for (NSView *v in @[ name, host, password, transcode ]) {
         [v.widthAnchor constraintEqualToConstant:270].active = YES;
     }
 
@@ -275,6 +308,11 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     tls.state = [profile[@"tls"] boolValue];
     server.state = [profile[@"playback"] boolValue];
     tls.enabled = server.enabled = remove.enabled = profile != nil;
+    for (NSPopUpButton *popup in @[ transcode, format, bitrate ]) {
+        if (![popup selectItemWithTag:[profile[popup.identifier] integerValue]]) {
+            [popup selectItemWithTag:popup == bitrate ? 128 : 0];
+        }
+    }
     [self validateProfiles];
 }
 - (void)controlTextDidChange:(NSNotification *)note {
@@ -292,6 +330,9 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     draft[@"tls"] = @(tls.state == NSControlStateValueOn);
     draft[@"playback"] = @(server.state == NSControlStateValueOn);
+    draft[@"transcode"] = @(transcode.selectedTag);
+    draft[@"bitrate"] = @(bitrate.selectedTag);
+    draft[@"format"] = @(format.selectedTag);
     /* a saved password belongs to the original endpoint only. */
     if (!sameEndpoint(old, draft)) {
         NSDictionary *stored = profileWithID(connections(), draft[@"id"]);
@@ -310,6 +351,10 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     [self validateProfiles];
 }
 - (void)validateProfiles {
+    transcode.enabled = server.enabled && server.state == NSControlStateValueOff;
+    format.enabled = transcode.enabled && transcode.selectedTag != MC_REMOTE_TRANSCODE_ORIGINAL;
+    bitrate.hidden = format.selectedTag == MC_REMOTE_TRANSCODER_FLAC;
+    bitrate.enabled = format.enabled && !bitrate.hidden;
     NSString *error = nil;
     NSMutableSet *names = [NSMutableSet set];
     for (NSDictionary *profile in profiles) {
@@ -537,7 +582,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         }];
 }
 - (void)applyConnections:(NSArray<NSDictionary *> *)profiles checked:(NSSet<NSString *> *)checked {
-    /* an edited name can reuse the session. changed credentials or endpoints need a fresh connection. */
+    /* changed credentials or endpoints need a fresh connection. */
     for (RemoteTab *tab in [remoteTabs copy]) {
         NSString *key = tab->profile[@"id"];
         NSDictionary *updated = profileWithID(profiles, key);
@@ -556,8 +601,29 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     if (![checked containsObject:[prefs stringForKey:selectedKey]]) {
         [prefs removeObjectForKey:selectedKey];
     }
-    for (RemoteTab *tab in remoteTabs) {
+    for (NSUInteger i = 0; i < remoteTabs.count; ++i) {
+        RemoteTab *tab = remoteTabs[i];
         NSDictionary *updated = profileWithID(profiles, tab->profile[@"id"]);
+        if (!sameTranscoder(tab->profile, updated)) {
+            /* the session copies its encoding options. replace it in place so a background
+            edit can't take focus or redirect playback. old callbacks check tab identity. */
+            if (tab == playbackRemote && ![self useLocalPlayback]) {
+                return;
+            }
+            RemoteTab *replacement = [RemoteTab new];
+            replacement->profile = updated;
+            remoteTabs[i] = replacement;
+            TabSelection selection = TabSelection::Background;
+            if (tab == activeRemote) {
+                selection = TabSelection::Immediate;
+            } else if (tab == pendingRemote) {
+                selection = TabSelection::WhenConnected;
+            }
+            [self openConnection:updated selection:selection];
+            replacement->scroll = tab->scroll;
+            [tab close];
+            continue;
+        }
         BOOL playbackChanged = ![tab->profile[@"playback"] isEqual:updated[@"playback"]];
         tab->profile = updated;
         if (playbackChanged && tab == activeRemote && [tab connected]) {
@@ -760,6 +826,11 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             options.websocket_port = [profile[@"ws"] integerValue];
             options.http_port = [profile[@"http"] integerValue];
             options.websocket_tls = options.http_tls = [profile[@"tls"] boolValue];
+            options.transcode_mode =
+                static_cast<mc_remote_transcode_mode>([profile[@"transcode"] unsignedIntValue]);
+            options.transcoder_bitrate_kbps = [profile[@"bitrate"] unsignedIntValue];
+            options.transcoder_format =
+                static_cast<mc_remote_transcoder_format>([profile[@"format"] unsignedIntValue]);
             auto session = std::make_unique<api::RemoteSession>(options);
             __weak Browser *weakSelf = self;
             tab->listener = session->RegisterListener(*core, [weakSelf](const mc_remote_session_event &event) {

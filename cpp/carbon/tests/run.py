@@ -23,13 +23,12 @@ def server_ports():
 def server(executable, plugins, directory, music=None):
     settings = directory / 'musikcube'
     settings.mkdir(parents=True)
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        port = listener.getsockname()[1]
+    port, audio_port = server_ports()
     password = secrets.token_hex(16)
     (settings / 'plugin_remoteserver.json').write_text(json.dumps({
         'websocket_server_enabled': True, 'websocket_server_port': port,
-        'http_server_enabled': False, 'use_ipv6': False, 'password': password
+        'http_server_enabled': bool(music), 'http_server_port': audio_port,
+        'use_ipv6': False, 'password': password
     }))
     args = [str(executable), '--serve', str(plugins)]
     if music:
@@ -40,7 +39,7 @@ def server(executable, plugins, directory, music=None):
     try:
         if child.stdout.readline() != b'ready\n':
             raise RuntimeError('Carbon test server failed to start')
-        yield str(port), password
+        yield str(port), password, str(audio_port)
     finally:
         child.stdin.close()
         try:
@@ -83,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
     plugins = Path(root) / 'musikcore' / 'plugins'
     plugins.mkdir(parents=True)
     for name in ('nullout', 'ffmpegdecoder', 'taglibreader', 'supereqdsp', 'gmedecoder',
-                 'openmptdecoder', 'httpdatastream', 'projectm', 'server'):
+                 'openmptdecoder', 'httpdatastream', 'stockencoders', 'projectm', 'server'):
         filename = f'lib{name}.dylib'
         (plugins / filename).symlink_to(built.parent / 'musikcore' / 'plugins' / filename)
     for name in ('musikcube-projectm', 'projectM'):
@@ -94,7 +93,13 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
             **os.environ, 'XDG_CONFIG_HOME': root,
             'CARBON_TEST_STUDIO_PORT': studio[0], 'CARBON_TEST_STUDIO_PASSWORD': studio[1],
             'CARBON_TEST_HOME_PORT': home[0], 'CARBON_TEST_HOME_PASSWORD': home[1],
+            'CARBON_TEST_HOME_AUDIO_PORT': home[2],
         }
         subprocess.run([str(executable), str(music)], env=env, check=True, timeout=50)
-        for selection in ('--restore-remote', '--restore-local'):
-            subprocess.run([str(executable), selection], env=env, check=True, timeout=12)
+        cache = Path(root) / 'home' / 'musikcube' / 'cache' / 'transcoder'
+        subprocess.run([str(executable), '--restore-remote'], env=env, check=True, timeout=12)
+        if any(cache.glob('*')):
+            raise RuntimeError('Automatic mode should stream recognized WAV files directly')
+        subprocess.run([str(executable), '--restore-local'], env=env, check=True, timeout=12)
+        if not any(path.stat().st_size for path in cache.glob('*-128.flac')):
+            raise RuntimeError('Home did not transcode the WAV fixture using the requested FLAC profile')

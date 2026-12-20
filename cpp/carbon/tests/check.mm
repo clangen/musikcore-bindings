@@ -680,6 +680,13 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(gap >= 4 && gap <= 20, "the action row sits just below the playback option");
     };
     auto press = [&](NSString *key) { [field(key) performClick:nil]; };
+    auto popup = [&](NSString *key) { return (NSPopUpButton *)field(key); };
+    auto choose = [&](NSString *key, NSString *title) {
+        auto *button = popup(key);
+        check(button.enabled && [button itemWithTitle:title], "streaming option is available");
+        [button selectItemWithTitle:title];
+        [button sendAction:button.action to:button.target];
+    };
     auto finish = [&](NSString *key) {
         NSWindow *sheet = app->window.attachedSheet;
         press(key);
@@ -724,6 +731,12 @@ static void checkConnections(TestBrowser *test, bool interactive) {
           "the saved server can be edited without connecting");
     check(NSWidth(field(@"ws").frame) >= 64 && NSWidth(field(@"http").frame) == NSWidth(field(@"ws").frame),
           "both port fields have usable widths");
+    check(popup(@"transcode").selectedTag == MC_REMOTE_TRANSCODE_ORIGINAL && !field(@"format").enabled,
+          "existing profiles stream original files by default");
+    choose(@"transcode", @"Only unrecognized formats");
+    choose(@"bitrate", @"96 kbps");
+    choose(@"format", @"Opus");
+    check([field(@"password").stringValue isEqual:@"test-only"], "encoding changes preserve credentials");
     type(@"ws", @"7907");
     check(!field(@"password").stringValue.length, "changing endpoint clears the previous password");
     type(@"password", @"discard");
@@ -842,10 +855,15 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     openEditor();
     configure(@"Studio", "CARBON_TEST_STUDIO_PORT", "CARBON_TEST_STUDIO_PASSWORD");
     press(@"playback");
+    check(!field(@"transcode").enabled && !field(@"bitrate").enabled && !field(@"format").enabled,
+          "controlling server playback disables stream settings");
     press(@"new");
     configure(@"studio", "CARBON_TEST_HOME_PORT", "CARBON_TEST_HOME_PASSWORD");
     check(!field(@"apply").enabled, "duplicate names disable saving");
     type(@"name", @"Home");
+    type(@"http", Text(getenv("CARBON_TEST_HOME_AUDIO_PORT")));
+    check(field(@"transcode").enabled && popup(@"transcode").selectedTag == MC_REMOTE_TRANSCODE_ORIGINAL,
+          "new profiles default to streaming original files");
     toggle(1);
     select(0);
     check([field(@"name").stringValue isEqual:@"Studio"] &&
@@ -914,8 +932,52 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check([(NSButton *)[list() viewAtColumn:0 row:0 makeIfNecessary:YES] state] &&
               [(NSButton *)[list() viewAtColumn:0 row:1 makeIfNecessary:YES] state],
           "the editor shows both connected servers checked");
+    choose(@"transcode", @"Always transcode");
+    choose(@"bitrate", @"128 kbps");
+    choose(@"format", @"FLAC (lossless)");
+    check(field(@"bitrate").hidden, "FLAC has no target bitrate control");
+    select(0);
+    check(!field(@"bitrate").enabled && popup(@"transcode").selectedTag == MC_REMOTE_TRANSCODE_ORIGINAL,
+          "Office keeps its own options");
+    select(1);
+    check(popup(@"format").selectedTag == MC_REMOTE_TRANSCODER_FLAC && popup(@"bitrate").selectedTag == 128,
+          "each draft retains its streaming options");
+    finish(@"apply");
+    waitFor(app, "Home reconnects after changing encoding", ^bool {
+        return !app->pendingRemote && libraryTabs(app).selectedSegment == 2 && app->rows.count == 150 &&
+               !app->rows.pending;
+    });
+    openEditor();
+    check(popup(@"format").selectedTag == MC_REMOTE_TRANSCODER_FLAC && popup(@"bitrate").selectedTag == 128,
+          "saved stream options reopen with Home");
     finish(@"cancel");
     checkLibraryScrolling(app);
+
+    /* editing the background stream must leave the controlling server selected. */
+    libraryTabs(app).selectedSegment = 1;
+    [app chooseLibrary:libraryTabs(app)];
+    check(app->activeRemote == updated, "Office is selected before editing Home");
+    openEditor();
+    select(1);
+    choose(@"transcode", @"Original");
+    check(!field(@"format").enabled, "turning off transcoding disables the format picker");
+    finish(@"apply");
+    waitFor(app, "Home reconnects in the background", ^bool {
+        return [libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-server") &&
+               [[libraryTabs(app) labelForSegment:2] isEqual:@"Home"] && !app->pendingRemote;
+    });
+    check(app->activeRemote == updated && app->playbackRemote == updated,
+          "changing Home's stream leaves Office selected and in control");
+    openEditor();
+    select(1);
+    choose(@"transcode", @"Only unrecognized formats");
+    check(popup(@"format").selectedTag == MC_REMOTE_TRANSCODER_FLAC, "Original retains the preferred encoder");
+    finish(@"apply");
+    waitFor(app, "Home restores its preferred encoder", ^bool {
+        return [[libraryTabs(app) labelForSegment:2] isEqual:@"Home"] && !app->pendingRemote;
+    });
+    libraryTabs(app).selectedSegment = 2;
+    [app chooseLibrary:libraryTabs(app)];
     auto closeTab = [&](NSInteger index) {
         NSSegmentedControl *tabs = libraryTabs(app);
         NSButton *button = nil;
@@ -1091,6 +1153,33 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                 return !app->pendingRemote && libraryTabs(app).selectedSegment == 0 &&
                        app->activeRemote == app->remoteTabs.lastObject;
             });
+            app->search.stringValue = @"Song 123";
+            [app refresh];
+            waitFor(app, "Home has the tone fixture", ^bool {
+                return !app->rows.pending && app->rows.count == 1;
+            });
+            [app playSelection:nil];
+            waitFor(app, "the remote track plays through local output", ^bool {
+                auto state = app->playback->State();
+                return state && state->stream == MC_PLAYBACK_STREAM_PLAYING;
+            });
+            check(app->playback->Control(MC_PLAYBACK_STOP) == MC_OK && app->playback->ClearQueue() == MC_OK,
+                  "stop remote streaming");
+
+            if (restoreRemote) {
+                [app showConnections:nil];
+                NSWindow *sheet = app->window.attachedSheet;
+                auto *mode = (NSPopUpButton *)findControl(sheet.contentView, @"transcode");
+                check(mode && mode.selectedTag == MC_REMOTE_TRANSCODE_UNRECOGNIZED,
+                      "Home reopens in automatic mode");
+                [mode selectItemWithTag:MC_REMOTE_TRANSCODE_ALWAYS];
+                [mode sendAction:mode.action to:mode.target];
+                [findControl(sheet.contentView, @"apply") performClick:nil];
+                waitFor(app, "Home applies always transcode", ^bool {
+                    return !app->window.attachedSheet && !app->pendingRemote && app->rows.list &&
+                           libraryTabs(app).selectedSegment == 0;
+                });
+            }
             libraryTabs(app).selectedSegment = 2;
             [app chooseLibrary:libraryTabs(app)];
             check(![app browsingRemote] && libraryTabs(app).selectedSegment == 2,
