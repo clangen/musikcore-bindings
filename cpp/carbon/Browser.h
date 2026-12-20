@@ -34,6 +34,8 @@ inline void ShowWindow(NSWindow *window) {
 
 void Confirm(NSWindow *window, NSAlert *alert, NSString *action, void (^accept)(void));
 void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size);
+NSTextField *SettingsLabel(NSString *title);
+NSGridView *SettingsGrid(NSArray *rows);
 void FitSettingsPanel(NSView *view, NSWindow *parent);
 
 NSColor *CarbonTint();
@@ -226,6 +228,7 @@ struct LibraryScrollPositions {
 @end
 
 @interface Browser (PluginSettings)
+- (void)serverSettings:(id)sender;
 - (void)plugins:(id)sender;
 @end
 

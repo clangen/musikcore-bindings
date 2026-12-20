@@ -19,8 +19,22 @@ static NSPopUpButton *choices(NSArray<NSString *> *names, id owner, SEL action) 
     view.action = action;
     return view;
 }
+NSTextField *SettingsLabel(NSString *title) {
+    NSTextField *label = [NSTextField labelWithString:title];
+    label.alignment = NSTextAlignmentRight;
+    return label;
+}
+NSGridView *SettingsGrid(NSArray *rows) {
+    NSGridView *grid = [NSGridView gridViewWithViews:rows];
+    grid.rowSpacing = 9;
+    grid.columnSpacing = 10;
+    grid.yPlacement = NSGridCellPlacementCenter;
+    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+    [grid columnAtIndex:1].xPlacement = NSGridCellPlacementLeading;
+    return grid;
+}
 static NSArray *row(NSString *name, NSView *control) {
-    return @[ [NSTextField labelWithString:name], control ];
+    return @[ SettingsLabel(name), control ];
 }
 static void redraw(NSView *view) {
     view.needsDisplay = YES;
@@ -30,13 +44,7 @@ static void redraw(NSView *view) {
 }
 @implementation Browser (Settings)
 - (void)settings:(NSString *)name fields:(NSArray *)fields {
-    NSGridView *grid = [NSGridView gridViewWithViews:fields];
-    grid.rowSpacing = 10;
-    grid.columnSpacing = 12;
-    grid.yPlacement = NSGridCellPlacementCenter;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-    [grid columnAtIndex:1].xPlacement = NSGridCellPlacementLeading;
-    [self settings:name view:grid];
+    [self settings:name view:SettingsGrid(fields)];
 }
 - (void)settings:(NSString *)name view:(NSView *)view {
     if (!settingsPanel) {

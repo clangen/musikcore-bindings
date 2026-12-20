@@ -145,11 +145,7 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
                             keyEquivalent:@""];
         item.toolTip = Text(plugin.filename);
     }
-    enabled = [NSButton checkboxWithTitle:@"Enable on next launch" target:self action:@selector(togglePlugin:)];
-    enabled.identifier = @"pluginEnabled";
-    NSStackView *header = [NSStackView stackViewWithViews:@[ picker, enabled ]];
-    header.spacing = 16;
-    [self addArrangedSubview:header];
+    [self addArrangedSubview:picker];
 
     scroll = [NSScrollView new];
     scroll.hasVerticalScroller = YES;
@@ -157,6 +153,9 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
     scroll.borderType = NSBezelBorder;
     scrollHeight = [scroll.heightAnchor constraintEqualToConstant:maxFormHeight];
     [self addArrangedSubview:scroll];
+    enabled = [NSButton checkboxWithTitle:@"Enable on next launch" target:self action:@selector(togglePlugin:)];
+    enabled.identifier = @"pluginEnabled";
+    [self addArrangedSubview:enabled];
     feedback = [NSTextField labelWithString:@""];
     feedback.textColor = NSColor.systemRedColor;
     feedback.identifier = @"pluginError";
@@ -165,7 +164,7 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
     [self addArrangedSubview:feedback];
     [NSLayoutConstraint activateConstraints:@[
         [scroll.widthAnchor constraintEqualToConstant:formWidth], scrollHeight,
-        [header.widthAnchor constraintEqualToAnchor:scroll.widthAnchor],
+        [picker.widthAnchor constraintEqualToAnchor:scroll.widthAnchor],
         [feedback.widthAnchor constraintEqualToConstant:formWidth]
     ]];
     [picker setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -210,7 +209,7 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
             [rows addObject:@[ box, NSGridCell.emptyContentView, NSGridCell.emptyContentView ]];
             continue;
         }
-        NSTextField *label = [NSTextField labelWithString:name];
+        NSTextField *label = SettingsLabel(name);
         label.lineBreakMode = NSLineBreakByTruncatingTail;
         label.toolTip = Text(field.key);
         [label.widthAnchor constraintEqualToConstant:248].active = YES;
@@ -276,6 +275,9 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
             try {
                 if (auto settings = api::ReadPluginSettings(*context, plugin.id)) {
                     fields = std::move(*settings);
+                    std::stable_partition(fields.begin(), fields.end(), [](const auto &field) {
+                        return !std::holds_alternative<bool>(field.value);
+                    });
                 }
             } catch (const std::exception &error) {
                 empty = [@"Could not load settings. " stringByAppendingString:Text(error.what())];
@@ -340,7 +342,204 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
 }
 @end
 
+static constexpr char serverPlugin[] = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
+
+/* these settings belong to the local server even when a remote tab is selected. */
+@interface ServerSettingsView : NSStackView {
+    api::Context *context;
+    std::vector<api::SettingField> fields;
+    NSDictionary<NSString *, NSControl *> *editors;
+    NSButton *incoming;
+    NSTextField *feedback;
+    BOOL pendingApply;
+}
+- (instancetype)initWithContext:(api::Context &)runtime;
+@end
+
+@implementation ServerSettingsView
+- (instancetype)initWithContext:(api::Context &)runtime {
+    self = [super initWithFrame:NSZeroRect];
+    if (!self) {
+        return nil;
+    }
+    context = &runtime;
+    auto settings = api::ReadPluginSettings(runtime, serverPlugin);
+    if (!settings) {
+        return nil;
+    }
+    fields = std::move(*settings);
+    self.orientation = NSUserInterfaceLayoutOrientationVertical;
+    self.alignment = NSLayoutAttributeLeading;
+    self.spacing = 12;
+
+    auto check = [](NSString *title) { return [NSButton checkboxWithTitle:title target:nil action:nil]; };
+    auto number = [](NSString *label) {
+        NSTextField *input = [NSTextField new];
+        input.formatter = [PluginNumberFormatter new];
+        input.usesSingleLineMode = YES;
+        [input setAccessibilityLabel:label];
+        [input.widthAnchor constraintEqualToConstant:136].active = YES;
+        return input;
+    };
+    NSString *cache = @"Transcoded files to keep in cache";
+    NSString *limit = @"Maximum simultaneous transcodes";
+    NSSecureTextField *password = [NSSecureTextField new];
+    [password setAccessibilityLabel:@"Password"];
+    [password.widthAnchor constraintEqualToConstant:136].active = YES;
+    incoming = check(@"Allow incoming remote connections");
+    incoming.identifier = @"allowIncoming";
+    editors = @{
+        @"websocket_server_enabled" : incoming,
+        @"websocket_server_port" : number(@"Metadata port"),
+        @"http_server_enabled" : incoming,
+        @"http_server_port" : number(@"Audio port"),
+        @"password" : password,
+        @"use_ipv6" : check(@"Use IPv6"),
+        @"transcoder_cache_count" : number(cache),
+        @"transcoder_max_active_count" : number(limit),
+        @"transcoder_synchronous" : check(@"Finish transcoding before streaming")
+    };
+    int listeners = 0;
+    for (NSString *key in editors) {
+        auto field =
+            std::find_if(fields.begin(), fields.end(), [&](const auto &f) { return f.key == key.UTF8String; });
+        NSControl *editor = editors[key];
+        if (field == fields.end() || !field->choices.empty() ||
+            [editor isKindOfClass:NSButton.class] != std::holds_alternative<bool>(field->value) ||
+            (editor == password) != std::holds_alternative<std::string>(field->value) ||
+            std::holds_alternative<double>(field->value)) {
+            return nil;
+        }
+        if (editor == incoming) {
+            listeners += std::get<bool>(field->value);
+        } else {
+            editor.identifier = key;
+            displayValue(editor, *field);
+        }
+    }
+
+    /* Plugins can enable either listener independently. preserve that choice until the user clicks. */
+    if (listeners == 1) {
+        incoming.allowsMixedState = YES;
+        incoming.state = NSControlStateValueMixed;
+        incoming.target = self;
+        incoming.action = @selector(resolveMixedState:);
+    } else {
+        incoming.state = listeners ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    [self addArrangedSubview:incoming];
+
+    NSGridView *grid = SettingsGrid(@[
+        @[ SettingsLabel(@"Metadata port"), editors[@"websocket_server_port"] ],
+        @[ SettingsLabel(@"Audio port"), editors[@"http_server_port"] ],
+        @[ SettingsLabel(@"Password"), password ],
+        @[ SettingsLabel(cache), editors[@"transcoder_cache_count"] ],
+        @[ SettingsLabel(limit), editors[@"transcoder_max_active_count"] ]
+    ]);
+    [self addArrangedSubview:grid];
+    NSStackView *options =
+        [NSStackView stackViewWithViews:@[ editors[@"use_ipv6"], editors[@"transcoder_synchronous"] ]];
+    options.orientation = NSUserInterfaceLayoutOrientationVertical;
+    options.alignment = NSLayoutAttributeLeading;
+    options.spacing = 8;
+    [self addArrangedSubview:options];
+    [options.widthAnchor constraintEqualToAnchor:grid.widthAnchor].active = YES;
+
+    feedback = [NSTextField wrappingLabelWithString:@""];
+    feedback.identifier = @"serverError";
+    feedback.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    feedback.textColor = NSColor.systemRedColor;
+    feedback.hidden = YES;
+    [self addArrangedSubview:feedback];
+    [feedback.widthAnchor constraintEqualToAnchor:grid.widthAnchor].active = YES;
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelOperation:)];
+    cancel.keyEquivalent = @"\e";
+    cancel.identifier = @"cancel";
+    NSButton *apply = [NSButton buttonWithTitle:@"Apply" target:self action:@selector(apply:)];
+    apply.keyEquivalent = @"\r";
+    apply.identifier = @"apply";
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[ [NSView new], cancel, apply ]];
+    [self addArrangedSubview:buttons];
+    [buttons.widthAnchor constraintEqualToAnchor:grid.widthAnchor].active = YES;
+    return self;
+}
+- (void)resolveMixedState:(NSButton *)sender {
+    sender.allowsMixedState = NO;
+    sender.state = NSControlStateValueOn;
+    sender.action = nil;
+    sender.target = nil;
+}
+- (void)cancelOperation:(id)sender {
+    [self.window close];
+}
+- (void)showError:(NSString *)message field:(NSControl *)field {
+    feedback.stringValue = message;
+    feedback.hidden = NO;
+    FitSettingsPanel(self, self.window);
+    if (field) {
+        [self.window makeFirstResponder:field];
+        [(NSTextField *)field selectText:nil];
+    }
+}
+- (void)apply:(id)sender {
+    /* the batch borrows its keys and text until the write returns. */
+    auto draft = fields;
+    std::vector<mc_setting_entry> changes;
+    for (auto &field : draft) {
+        NSControl *editor = editors[Text(field.key)];
+        if (!editor || (editor == incoming && incoming.state == NSControlStateValueMixed)) {
+            continue;
+        }
+        auto value = readValue(editor, field);
+        if (!value) {
+            NSString *message = [NSString
+                stringWithFormat:@"Enter a whole number from %.0f to %.0f.", field.minimum, field.maximum];
+            [self showError:message field:editor];
+            return;
+        }
+        if (*value != field.value) {
+            field.value = std::move(*value);
+            changes.push_back(std::visit(
+                [&](const auto &data) { return api::Setting(field.key.c_str(), data); }, field.value));
+        }
+    }
+    if (incoming.state == NSControlStateValueOn &&
+        editors[@"websocket_server_port"].intValue == editors[@"http_server_port"].intValue) {
+        [self showError:@"Choose different ports for metadata and audio streaming."
+                  field:editors[@"http_server_port"]];
+        return;
+    }
+    if (!changes.empty()) {
+        if (api::WritePluginSettings(*context, serverPlugin, changes) != MC_OK) {
+            [self showError:@"Could not save the server settings. Check the values and try again." field:nil];
+            return;
+        }
+        fields = std::move(draft);
+        pendingApply = YES;
+    }
+    /* applying restarts the listeners. retry a failed restart, but leave unchanged settings alone. */
+    if (pendingApply && api::ApplyPluginSettings(*context, serverPlugin) != MC_OK) {
+        [self showError:@"Settings were saved. Check that the ports are available and try Apply again."
+                  field:nil];
+        return;
+    }
+    [self.window close];
+}
+@end
+
 @implementation Browser (PluginSettings)
+- (void)serverSettings:(id)sender {
+    try {
+        ServerSettingsView *view = [[ServerSettingsView alloc] initWithContext:*core];
+        if (view) {
+            [self settings:@"Local Server" view:view];
+        } else {
+            [self presentError:@"Server settings unavailable. Check that the Remote Server plugin is enabled."];
+        }
+    } catch (const std::exception &error) {
+        [self presentError:Text(error.what())];
+    }
+}
 - (void)plugins:(id)sender {
     try {
         [self settings:@"Plugin" view:[[PluginSettingsView alloc] initWithContext:*core]];

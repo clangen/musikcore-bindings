@@ -79,6 +79,93 @@ static NSControl *findControl(NSView *view, NSString *identifier) {
 
 /* keep inspection of private application state in the native test target. */
 @implementation Browser (NativeChecks)
+static void checkServerSettings(Browser *app) {
+    NSMenuItem *entry =
+        [[NSApp.mainMenu itemWithTitle:@"Library"].submenu itemWithTitle:@"Local Server Settings…"];
+    auto open = [&] {
+        [NSApp sendAction:entry.action to:entry.target from:entry];
+        [app->settingsPanel layoutIfNeeded];
+        check([app->settingsPanel.title isEqual:@"Local Server Settings"] &&
+                  centered(app->settingsPanel, app->window),
+              "open local server settings from a remote library");
+    };
+    auto field = [&](NSString *key) {
+        NSControl *control = findControl(app->settingsPanel.contentView, key);
+        check(control != nil, key.UTF8String);
+        return control;
+    };
+    open();
+    auto bounds = [&](NSString *key) {
+        NSControl *control = field(key);
+        return [control convertRect:control.bounds toView:nil];
+    };
+    auto incoming = [&] { return (NSButton *)field(@"allowIncoming"); };
+    check([incoming().title isEqual:@"Allow incoming remote connections"] &&
+              NSMinY(bounds(@"allowIncoming")) > NSMaxY(bounds(@"websocket_server_port")) &&
+              NSMaxY(bounds(@"use_ipv6")) < NSMinY(bounds(@"transcoder_max_active_count")) &&
+              NSMinY(bounds(@"transcoder_synchronous")) > NSMaxY(bounds(@"apply")),
+          "one checkbox above the ports controls incoming connections and the other options stay below");
+    check([field(@"password") isKindOfClass:NSSecureTextField.class] &&
+              [field(@"password").stringValue isEqual:@"example"] && incoming().state == NSControlStateValueOff,
+          "server settings show the local plugin's masked password and disabled listeners");
+    field(@"password").stringValue = @"draft";
+    [incoming() performClick:nil];
+    field(@"http_server_port").stringValue = field(@"websocket_server_port").stringValue;
+    [field(@"apply") performClick:nil];
+    check(app->settingsPanel.visible && [field(@"serverError").stringValue containsString:@"different ports"],
+          "enabled listeners cannot share a port");
+    [field(@"cancel") performClick:nil];
+    open();
+    check([field(@"password").stringValue isEqual:@"example"] && incoming().state == NSControlStateValueOff,
+          "a rejected batch and Cancel leave the local server untouched");
+    for (NSString *key in @[ @"websocket_server_port", @"transcoder_max_active_count" ]) {
+        NSString *original = field(key).stringValue;
+        field(key).stringValue = @"100001";
+        [field(@"apply") performClick:nil];
+        check(app->settingsPanel.visible && [field(@"serverError").stringValue containsString:@"whole number"],
+              "port and transcode limits honor the plugin's ranges");
+        field(key).stringValue = original;
+    }
+    field(@"transcoder_cache_count").stringValue = @"37";
+    field(@"transcoder_max_active_count").stringValue = @"2";
+    [field(@"transcoder_synchronous") performClick:nil];
+    int synchronous = field(@"transcoder_synchronous").intValue;
+    [field(@"apply") performClick:nil];
+    check(!app->settingsPanel.visible && [app browsingRemote],
+          "applying local settings keeps the remote selected");
+    open();
+    check(field(@"transcoder_cache_count").intValue == 37 &&
+              field(@"transcoder_max_active_count").intValue == 2 &&
+              field(@"transcoder_synchronous").intValue == synchronous,
+          "the local server plugin returns the applied transcoding settings");
+    [field(@"apply") performClick:nil];
+    check(!app->settingsPanel.visible, "unchanged settings close cleanly");
+
+    /* simulate a profile that enabled only the metadata server through Plugins. */
+    check(api::WritePluginSetting(*app->core, "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9",
+                                  "websocket_server_enabled", true) == MC_OK,
+          "prepare independently configured listeners");
+    open();
+    check(incoming().state == NSControlStateValueMixed, "a partially enabled server is shown as mixed");
+    [field(@"apply") performClick:nil];
+    open();
+    check(incoming().state == NSControlStateValueMixed, "Apply preserves untouched independent settings");
+    [incoming() performClick:nil];
+    check(incoming().state == NSControlStateValueOn, "the first click enables both listeners");
+    field(@"password").stringValue = NSUUID.UUID.UUIDString;
+    [field(@"apply") performClick:nil];
+    check(!app->settingsPanel.visible, "start both local listeners on the test ports");
+    open();
+    check(incoming().state == NSControlStateValueOn, "both listeners are enabled after reopening");
+    [incoming() performClick:nil];
+    field(@"password").stringValue = @"example";
+    [field(@"apply") performClick:nil];
+    check(!app->settingsPanel.visible, "stop both local listeners");
+    open();
+    check(incoming().state == NSControlStateValueOff, "both listeners are disabled after reopening");
+    [field(@"cancel") performClick:nil];
+}
+
 static void checkPluginSettings(Browser *app) {
     auto control = [&](NSString *key) {
         NSControl *view = findControl(app->settingsPanel.contentView, key);
@@ -111,7 +198,11 @@ static void checkPluginSettings(Browser *app) {
           "large plugin forms scroll instead of expanding the panel");
     check(!NSIsEmptyRect(control(@"websocket_server_port").visibleRect), "long form opens at the first row");
     [password scrollRectToVisible:password.bounds];
-    check(!NSIsEmptyRect(password.visibleRect), "last setting is reachable");
+    check(!NSIsEmptyRect(password.visibleRect), "the password is reachable");
+    NSControl *option = control(@"websocket_server_enabled");
+    check(NSMaxY([option convertRect:option.bounds toView:nil]) < NSMinY([password convertRect:password.bounds
+                                                                                        toView:nil]),
+          "the plugin form groups checkboxes after text and numeric fields");
     check([password isKindOfClass:NSSecureTextField.class] && [password.stringValue isEqual:@"example"],
           "server password is masked");
     password.stringValue = @"";
@@ -895,6 +986,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     waitFor(app, "select Office", ^bool {
         return [app browsingRemote] && !app->pendingRemote && !app->sources.empty();
     });
+    checkServerSettings(app);
     [app openURI:nil];
     check(app->window.attachedSheet && centered(app->window.attachedSheet, app->window),
           "open audio dialog centers over the library");

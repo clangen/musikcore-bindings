@@ -11,6 +11,14 @@ import subprocess
 import sys
 import tempfile
 
+def server_ports():
+    with socket.socket() as listener, socket.socket() as audio:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+        audio.bind(('127.0.0.1', 0))
+        audio_port = audio.getsockname()[1]
+        return port, audio_port
+
 @contextmanager
 def server(executable, plugins, directory, music=None):
     settings = directory / 'musikcube'
@@ -59,11 +67,15 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
         fmt = struct.pack('<HHIIHH', 1, 1, 8000, 16000, 2, 16)
         wav = b'WAVE' + chunk(b'fmt ', fmt) + chunk(b'LIST', info) + chunk(b'data', tone if i == 123 else bytes(1600))
         (music / f'{i:03}.wav').write_bytes(chunk(b'RIFF', wav))
-    # keep the client server plugin disabled while the two test hosts listen.
+    # the server settings test briefly enables both local listeners.
     settings = Path(root) / 'musikcube'
     settings.mkdir()
-    (settings / 'plugin_remoteserver.json').write_text(
-        '{"http_server_enabled":false,"websocket_server_enabled":false,"password":"example"}')
+    port, audio_port = server_ports()
+    (settings / 'plugin_remoteserver.json').write_text(json.dumps({
+        'websocket_server_enabled': False, 'websocket_server_port': port,
+        'http_server_enabled': False, 'http_server_port': audio_port,
+        'use_ipv6': False, 'password': 'example'
+    }))
     built = Path(sys.argv[1]).resolve()
     executable = Path(root) / built.name
     shutil.copy2(built, executable)
