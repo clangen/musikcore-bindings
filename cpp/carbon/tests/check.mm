@@ -316,6 +316,15 @@ static void dragDivider(Browser *app, NSSplitView *split) {
     check(split.dividerThickness >= 5, "splitter has a usable gutter");
     NSPoint start = split.vertical ? NSMakePoint(before + split.dividerThickness / 2, NSMidY(split.bounds))
                                    : NSMakePoint(NSMidX(split.bounds), before + split.dividerThickness / 2);
+    NSRect sample = NSMakeRect(start.x - 2, start.y - 2, 4, 4);
+    NSBitmapImageRep *gap = [split bitmapImageRepForCachingDisplayInRect:sample];
+    [split cacheDisplayInRect:sample toBitmapImageRep:gap];
+    NSColor *background = [gap colorAtX:0 y:0];
+    for (NSInteger x = 0; x < gap.pixelsWide; ++x) {
+        for (NSInteger y = 0; y < gap.pixelsHigh; ++y) {
+            check([background isEqual:[gap colorAtX:x y:y]], "the resize gap has no divider line");
+        }
+    }
     NSPoint finish = start;
     if (split.vertical) {
         finish.x += 28;
@@ -940,16 +949,24 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             [app->window makeKeyAndOrderFront:nil];
             waitForKey(app->window);
         }
-        auto checkFocus = [&](NSView *focused) {
+        auto checkPaneBorders = [&] {
             for (NSTableView *list in
                  @[ app->tracks, app->sidebar, app->panes[0], app->panes[1], app->panes[2] ]) {
-                check(list.enclosingScrollView.layer.borderWidth == (list == focused ? 1 : 0),
-                      "only the focused list in the key window has a border");
+                NSScrollView *scroll = list.enclosingScrollView;
+                check(scroll.borderType == NSNoBorder, "library panes have no outer border");
+                check(list.focusRingType == NSFocusRingTypeNone &&
+                          scroll.focusRingType == NSFocusRingTypeNone && scroll.layer.borderWidth == 0,
+                      "keyboard focus leaves the library panes without a highlighted border");
             }
         };
         for (NSView *target in @[ app->tracks, app->panes[1], app->sidebar, app->search, app->tracks ]) {
             check([app->window makeFirstResponder:target], "focus moves to requested control");
-            checkFocus(interactive ? target : nil);
+            if (!interactive) {
+                /* exercise window activation without taking keyboard focus from the desktop. */
+                [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification
+                                                                  object:app->window];
+            }
+            checkPaneBorders();
         }
         if (interactive) {
             NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 200, 100)
@@ -958,11 +975,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                                                               defer:NO];
             [other makeKeyAndOrderFront:nil];
             waitForKey(other);
-            checkFocus(nil);
+            checkPaneBorders();
             [app->window makeKeyAndOrderFront:nil];
             waitForKey(app->window);
             [other orderOut:nil];
-            checkFocus(app->tracks);
+            checkPaneBorders();
         } else {
             check(!application.active && !app->window.keyWindow && app->window.alphaValue == 0 &&
                       app->window.ignoresMouseEvents,

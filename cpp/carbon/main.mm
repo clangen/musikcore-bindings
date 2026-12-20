@@ -70,16 +70,6 @@
 - (void)drawDividerInRect:(NSRect)rect {
     [ThemeColor(@"background") setFill];
     NSRectFill(rect);
-    NSRect line = rect;
-    if (self.vertical) {
-        line.origin.x = floor(NSMidX(rect));
-        line.size.width = 1;
-    } else {
-        line.origin.y = floor(NSMidY(rect));
-        line.size.height = 1;
-    }
-    [ThemeColor(@"border") setFill];
-    NSRectFill(line);
 }
 @end
 
@@ -123,10 +113,13 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
 }
 @end
 
-@interface ListScrollView : NSScrollView
-- (void)setFocusBorderVisible:(BOOL)visible;
+@interface TrackScrollView : NSScrollView {
+    NSTrackingArea *pointerArea;
+    BOOL pointerInside, interacting;
+}
+- (void)noteInteraction;
 @end
-@implementation ListScrollView
+@implementation TrackScrollView
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -137,36 +130,7 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
             [center addObserver:self selector:@selector(windowFocusChanged:) name:name object:self.window];
         }
     }
-    [self setFocusBorderVisible:self.window.keyWindow && self.window.firstResponder == self.documentView];
 }
-- (void)windowFocusChanged:(NSNotification *)note {
-    [self setFocusBorderVisible:[note.name isEqual:NSWindowDidBecomeKeyNotification] &&
-                                self.window.firstResponder == self.documentView];
-}
-- (void)setFocusBorderVisible:(BOOL)visible {
-    self.wantsLayer = YES;
-    if (visible) {
-        [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-            self.layer.borderColor = NSColor.keyboardFocusIndicatorColor.CGColor;
-        }];
-    }
-    self.layer.borderWidth = visible ? 1 : 0;
-}
-- (void)viewDidChangeEffectiveAppearance {
-    [super viewDidChangeEffectiveAppearance];
-    if (self.layer.borderWidth > 0) {
-        [self setFocusBorderVisible:YES];
-    }
-}
-@end
-
-@interface TrackScrollView : ListScrollView {
-    NSTrackingArea *pointerArea;
-    BOOL pointerInside, interacting;
-}
-- (void)noteInteraction;
-@end
-@implementation TrackScrollView
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (pointerArea) {
@@ -186,7 +150,6 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
     }
 }
 - (void)windowFocusChanged:(NSNotification *)note {
-    [super windowFocusChanged:note];
     pointerInside =
         self.window.keyWindow && NSPointInRect([self convertPoint:self.window.mouseLocationOutsideOfEventStream
                                                          fromView:nil],
@@ -268,20 +231,6 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
         return;
     }
     [super mouseDown:event];
-}
-- (BOOL)becomeFirstResponder {
-    BOOL accepted = [super becomeFirstResponder];
-    if (accepted) {
-        [(ListScrollView *)self.enclosingScrollView setFocusBorderVisible:self.window.keyWindow];
-    }
-    return accepted;
-}
-- (BOOL)resignFirstResponder {
-    BOOL accepted = [super resignFirstResponder];
-    if (accepted) {
-        [(ListScrollView *)self.enclosingScrollView setFocusBorderVisible:NO];
-    }
-    return accepted;
 }
 - (void)keyDown:(NSEvent *)event {
     if ([self.enclosingScrollView isKindOfClass:TrackScrollView.class]) {
@@ -420,9 +369,9 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
         column.minWidth = 42;
         [table addTableColumn:column];
     }
-    Class scrollClass = headers.count > 1 ? TrackScrollView.class : ListScrollView.class;
+    Class scrollClass = headers.count > 1 ? TrackScrollView.class : NSScrollView.class;
     NSScrollView *scroll = [[scrollClass alloc] initWithFrame:table.frame];
-    scroll.borderType = NSBezelBorder;
+    scroll.borderType = NSNoBorder;
     scroll.documentView = table;
     scroll.hasVerticalScroller = YES;
     scroll.focusRingType = NSFocusRingTypeNone;
