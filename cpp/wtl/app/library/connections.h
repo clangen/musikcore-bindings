@@ -31,10 +31,11 @@ public:
     bool IsConnecting(ServerId id) const;
 
 private:
+    enum class Status { Offline, Connecting, Connected };
     struct Tab {
         std::shared_ptr<musik::core::api::RemoteSession> session;
         musik::core::api::Listener listener;
-        bool connecting = false;
+        Status status = Status::Offline;
     };
 
     enum class Selection { Background, WhenConnected, Immediate };
@@ -42,6 +43,7 @@ private:
     void Open(const Server& profile, Selection selection);
     void Activate(ServerId id);
     void Remove(ServerId id);
+    void Disconnected(ServerId id, std::wstring detail);
     void Failed(ServerId id, std::wstring detail);
     void RememberSelection();
 

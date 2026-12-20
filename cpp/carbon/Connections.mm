@@ -704,7 +704,9 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     return YES;
 }
 - (void)activateTab:(RemoteTab *)tab {
-    pendingRemote = nil;
+    if (pendingRemote == tab) {
+        pendingRemote = nil;
+    }
     try {
         auto view = tab->session->OpenLibrary();
         if ([tab->profile[@"playback"] boolValue]) {
@@ -785,8 +787,8 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     RemoteTab *tab = [self tabForProfile:profile];
     if (tab && !tab->connecting && [tab connected]) {
+        pendingRemote = nil;
         if (tab == activeRemote && library) {
-            pendingRemote = nil;
             [self syncTabs];
             return;
         }
@@ -833,12 +835,29 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                 static_cast<mc_remote_transcoder_format>([profile[@"format"] unsignedIntValue]);
             auto session = std::make_unique<api::RemoteSession>(options);
             __weak Browser *weakSelf = self;
-            tab->listener = session->RegisterListener(*core, [weakSelf](const mc_remote_session_event &event) {
-                if (event.type == MC_REMOTE_SESSION_STATE_CHANGED &&
-                    event.payload.state == MC_REMOTE_DISCONNECTED) {
-                    [weakSelf syncTabs];
-                }
-            });
+            __weak RemoteTab *weakTab = tab;
+            tab->listener =
+                session->RegisterListener(*core, [weakSelf, weakTab](const mc_remote_session_event &event) {
+                    Browser *app = weakSelf;
+                    RemoteTab *remote = weakTab;
+                    if (!app || app->closing || !remote || !remote->session || remote->connecting ||
+                        event.type != MC_REMOTE_SESSION_STATE_CHANGED ||
+                        event.payload.state != remote->session->State()) {
+                        return;
+                    }
+                    /* Keep the error visible during automatic retries. Only the
+                       selected tab should reload its library when it recovers. */
+                    if (event.payload.state == MC_REMOTE_CONNECTED && remote->failure) {
+                        remote->failure = nil;
+                        if (app->activeRemote == remote) {
+                            [app activateTab:remote];
+                        } else {
+                            [app syncTabs];
+                        }
+                    } else if (event.payload.state == MC_REMOTE_DISCONNECTED && !remote->failure) {
+                        [app connectionFailed:remote message:@"The server disconnected."];
+                    }
+                });
             tab->session = std::move(session);
         }
         tab->connecting = YES;
@@ -848,9 +867,10 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             if (closing || ![remoteTabs containsObject:tab]) {
                 return;
             }
-            if (result != MC_OK) {
-                [self connectionFailed:tab
-                               message:detail.empty() ? @"Could not connect to the server." : Text(detail)];
+            /* The socket can drop or recover before the first result reaches the main thread. */
+            if (![tab connected]) {
+                NSString *message = detail.empty() ? @"Could not connect to the server." : Text(detail);
+                [self connectionFailed:tab message:result == MC_OK ? @"The server disconnected." : message];
                 return;
             }
             tab->connecting = NO;

@@ -246,7 +246,8 @@ namespace {
             wait();
 
             // The test driver stops Home while Studio is selected.
-            puts("stop home");
+            const auto beforeRecovery = reloads;
+            puts("restart home");
             fflush(stdout);
             while (manager.IsOpen(Home)) {
                 Check(context.WaitAndDispatch() == MC_OK, "dispatch lost connection");
@@ -255,7 +256,12 @@ namespace {
             Check(manager.Active() == Studio && manager.IsOpen(Studio) && manager.Profiles().size() == 2,
                 "a dropped background session leaves its profile and active neighbor intact");
 
-            puts("stop studio");
+            while (!manager.IsOpen(Home)) {
+                Check(context.WaitAndDispatch() == MC_OK, "dispatch background recovery");
+            }
+            Check(manager.Active() == Studio && reloads == beforeRecovery, "background recovery preserves focus");
+
+            puts("restart studio");
             fflush(stdout);
             while (manager.IsOpen(Studio)) {
                 Check(context.WaitAndDispatch() == MC_OK, "dispatch lost active connection");
@@ -263,6 +269,12 @@ namespace {
 
             Check(manager.Active() == Studio && !manager.Ready() && manager.Profiles().size() == 2,
                 "a dropped active session leaves its tab selected and offline");
+            while (!manager.Ready()) {
+                Check(context.WaitAndDispatch() == MC_OK, "dispatch selected tab recovery");
+            }
+            Check(manager.Active() == Studio && manager.IsOpen(Home) && context.GetLibrary().has_value() &&
+                    reloads > beforeRecovery,
+                "the selected library recovers automatically");
         }
         else {
             manager.Restore();

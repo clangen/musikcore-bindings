@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import select
 import shutil
 import socket
 import struct
@@ -20,11 +21,14 @@ def server_ports():
         return port, audio_port
 
 @contextmanager
-def server(executable, plugins, directory, music=None):
+def server(executable, plugins, directory, music=None, endpoint=None):
     settings = directory / 'musikcube'
-    settings.mkdir(parents=True)
-    port, audio_port = server_ports()
-    password = secrets.token_hex(16)
+    settings.mkdir(parents=True, exist_ok=True)
+    if endpoint:
+        port, password, audio_port = endpoint
+    else:
+        port, audio_port = server_ports()
+        password = secrets.token_hex(16)
     (settings / 'plugin_remoteserver.json').write_text(json.dumps({
         'websocket_server_enabled': True, 'websocket_server_port': port,
         'http_server_enabled': bool(music), 'http_server_port': audio_port,
@@ -39,7 +43,7 @@ def server(executable, plugins, directory, music=None):
     try:
         if child.stdout.readline() != b'ready\n':
             raise RuntimeError('Carbon test server failed to start')
-        yield str(port), password, str(audio_port)
+        yield port, password, audio_port
     finally:
         child.stdin.close()
         try:
@@ -87,19 +91,31 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
         (plugins / filename).symlink_to(built.parent / 'musikcore' / 'plugins' / filename)
     for name in ('musikcube-projectm', 'projectM'):
         (plugins / name).symlink_to(built.parent / 'musikcore' / 'plugins' / name)
-    with server(executable, plugins, Path(root) / 'studio') as studio, \
-            server(executable, plugins, Path(root) / 'home', music) as home:
-        env = {
-            **os.environ, 'XDG_CONFIG_HOME': root,
-            'CARBON_TEST_STUDIO_PORT': studio[0], 'CARBON_TEST_STUDIO_PASSWORD': studio[1],
-            'CARBON_TEST_HOME_PORT': home[0], 'CARBON_TEST_HOME_PASSWORD': home[1],
-            'CARBON_TEST_HOME_AUDIO_PORT': home[2],
-        }
-        subprocess.run([str(executable), str(music)], env=env, check=True, timeout=50)
+    studio_dir = Path(root) / 'studio'
+    with server(executable, plugins, Path(root) / 'home', music) as home:
+        with server(executable, plugins, studio_dir) as studio:
+            env = {
+                **os.environ, 'XDG_CONFIG_HOME': root,
+                'CARBON_TEST_STUDIO_PORT': str(studio[0]), 'CARBON_TEST_STUDIO_PASSWORD': studio[1],
+                'CARBON_TEST_HOME_PORT': str(home[0]), 'CARBON_TEST_HOME_PASSWORD': home[1],
+                'CARBON_TEST_HOME_AUDIO_PORT': str(home[2]),
+            }
+            subprocess.run([str(executable), str(music)], env=env, check=True, timeout=50)
         cache = Path(root) / 'home' / 'musikcube' / 'cache' / 'transcoder'
-        subprocess.run([str(executable), '--restore-remote'], env=env, check=True, timeout=12)
-        if any(cache.glob('*')):
-            raise RuntimeError('Automatic mode should stream recognized WAV files directly')
-        subprocess.run([str(executable), '--restore-local'], env=env, check=True, timeout=12)
+        # Start with Office unavailable. Bring it back only after the client
+        # has drawn the offline tab, both selected and in the background.
+        for mode in ('--restore-remote', '--restore-local'):
+            with subprocess.Popen([str(executable), mode], env=env, stdout=subprocess.PIPE) as client:
+                try:
+                    if not select.select([client.stdout], [], [], 12)[0] or client.stdout.readline() != b'offline\n':
+                        raise RuntimeError('Carbon did not report the offline tab')
+                    with server(executable, plugins, studio_dir, endpoint=studio):
+                        if client.wait(timeout=15):
+                            raise RuntimeError(f'Carbon {mode} failed')
+                finally:
+                    if client.poll() is None:
+                        client.kill()
+            if mode == '--restore-remote' and any(cache.glob('*')):
+                raise RuntimeError('Automatic mode should stream recognized WAV files directly')
         if not any(path.stat().st_size for path in cache.glob('*-128.flac')):
             raise RuntimeError('Home did not transcode the WAV fixture using the requested FLAC profile')

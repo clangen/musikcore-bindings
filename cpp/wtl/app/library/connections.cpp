@@ -24,12 +24,13 @@ Connections::Connections(
 }
 
 bool Connections::IsOpen(ServerId id) const {
-    return tabs.find(id) != tabs.end();
+    const auto tab = tabs.find(id);
+    return tab != tabs.end() && tab->second.status != Status::Offline;
 }
 
 bool Connections::IsConnecting(ServerId id) const {
     const auto tab = tabs.find(id);
-    return tab != tabs.end() && tab->second.connecting;
+    return tab != tabs.end() && tab->second.status == Status::Connecting;
 }
 
 void Connections::Restore(const std::wstring& host) {
@@ -118,7 +119,7 @@ void Connections::Apply(Servers updated) {
     std::unordered_set<ServerId> backgroundReplacements;
     bool refreshDestination = false;
     for (const auto& prior : profiles) {
-        if (!IsOpen(prior.id)) {
+        if (tabs.find(prior.id) == tabs.end()) {
             continue;
         }
 
@@ -158,7 +159,7 @@ void Connections::Apply(Servers updated) {
         }
 
         const auto tab = tabs.find(profile.id);
-        if (tab == tabs.end() || (!tab->second.connecting && tab->second.session->State() != MC_REMOTE_CONNECTED)) {
+        if (tab == tabs.end() || tab->second.status == Status::Offline) {
             const auto selection = profile.id == active    ? Selection::Immediate
                 : backgroundReplacements.count(profile.id) ? Selection::Background
                                                            : Selection::WhenConnected;
@@ -198,7 +199,7 @@ void Connections::Open(const Server& profile, Selection selection) {
 
     try {
         auto& tab = tabs[id];
-        if (tab.session && !tab.connecting && tab.session->State() == MC_REMOTE_CONNECTED) {
+        if (tab.status == Status::Connected && tab.session->State() == MC_REMOTE_CONNECTED) {
             if (selection != Selection::Background) {
                 pending = LocalLibrary;
                 if (id != active) {
@@ -213,8 +214,8 @@ void Connections::Open(const Server& profile, Selection selection) {
         // Publish the selection before waiting for the server. The SDK has no
         // disconnected library to select, so detach the previous remote view
         // and keep the UI empty until this specific session becomes ready.
-        const bool inProgress = tab.connecting;
-        tab.connecting = true;
+        const bool inProgress = tab.status == Status::Connecting;
+        tab.status = Status::Connecting;
         // A new connection from the editor takes focus only on success.
         // A direct click always selects the tab immediately.
         if (selection == Selection::Immediate && (!inProgress || active != id)) {
@@ -247,18 +248,30 @@ void Connections::Open(const Server& profile, Selection selection) {
             options.transcoder_bitrate_kbps = profile.bitrateKbps;
             tab.session = std::make_shared<api::RemoteSession>(options);
 
-            // Connect completion handles initial errors. After that, the listener
-            // also catches lost sessions on tabs that are in the background.
+            // Explicit attempts have their own completion. Keep the offline
+            // message stable while the session retries in the background.
             tab.listener = tab.session->RegisterListener(context, [this, id](const mc_remote_session_event& event) {
-                if (event.type != MC_REMOTE_SESSION_STATE_CHANGED || event.payload.state != MC_REMOTE_DISCONNECTED) {
+                const auto current = tabs.find(id);
+                if (event.type != MC_REMOTE_SESSION_STATE_CHANGED || current == tabs.end()) {
                     return;
                 }
 
-                const auto current = tabs.find(id);
-                if (current != tabs.end() && !current->second.connecting &&
-                    current->second.session->State() == MC_REMOTE_DISCONNECTED)
+                auto& remote = current->second;
+                if (remote.status == Status::Connecting || event.payload.state != remote.session->State()) {
+                    return;
+                }
+
+                if (event.payload.state == MC_REMOTE_CONNECTED && remote.status == Status::Offline) {
+                    remote.status = Status::Connected;
+                    if (active == id) {
+                        Activate(id);
+                    }
+                    tabsChanged();
+                }
+                else if (remote.status == Status::Connected && event.payload.state != MC_REMOTE_CONNECTED &&
+                    event.payload.state != MC_REMOTE_CONNECTING)
                 {
-                    Failed(id, L"Disconnected.");
+                    Disconnected(id, L"Disconnected.");
                 }
             });
         }
@@ -268,16 +281,19 @@ void Connections::Open(const Server& profile, Selection selection) {
         // and lets closing the tab release the session immediately.
         std::weak_ptr<api::RemoteSession> attempt = tab.session;
         tab.session->Connect(context, [this, id, attempt](mc_result result, mc_remote_state, std::string_view detail) {
-            if (attempt.expired()) {
+            const auto session = attempt.lock();
+            if (!session) {
                 return;
             }
 
-            tabs.at(id).connecting = false;
-            if (result != MC_OK) {
-                Failed(id, detail.empty() ? L"Could not connect to the server." : wtl::Wide(detail));
+            // The socket can drop or recover before the dispatcher delivers the first result.
+            if (session->State() != MC_REMOTE_CONNECTED) {
+                const auto message = detail.empty() ? L"Could not connect to the server." : wtl::Wide(detail);
+                Disconnected(id, result == MC_OK ? L"Disconnected." : message);
                 return;
             }
 
+            tabs.at(id).status = Status::Connected;
             // Completion order must never decide which library takes focus.
             if (pending == id || active == id) {
                 if (pending == id) {
@@ -370,7 +386,7 @@ void Connections::Close(ServerId id) {
     if (id == active) {
         Select(LocalLibrary);
     }
-    if (IsOpen(id)) {
+    if (tabs.find(id) != tabs.end()) {
         Remove(id);
     }
 
@@ -383,6 +399,18 @@ void Connections::Close(ServerId id) {
             return;
         }
     }
+}
+
+void Connections::Disconnected(ServerId id, std::wstring detail) {
+    tabs.at(id).status = Status::Offline;
+    if (pending == id) {
+        pending = LocalLibrary;
+    }
+    if (active == id) {
+        libraryChanged();
+    }
+    tabsChanged();
+    failure(id, detail);
 }
 
 void Connections::Failed(ServerId id, std::wstring detail) {

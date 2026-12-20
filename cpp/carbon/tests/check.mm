@@ -1356,7 +1356,15 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                                                notificationWithName:NSApplicationDidFinishLaunchingNotification
                                                              object:application]];
         if (restoreRemote || restoreLocal) {
-            waitFor(app, "restore all checked connections", ^bool {
+            waitFor(app, "Office starts offline", ^bool {
+                return libraryTabs(app).segmentCount == 3 && !app->pendingRemote &&
+                       [[libraryTabs(app) toolTipForSegment:1] containsString:@"Offline"] &&
+                       libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 2) &&
+                       app->horizontal.hidden == restoreRemote;
+            });
+            puts("offline");
+            fflush(stdout);
+            waitFor(app, "recover Office without clicking its tab", ^bool {
                 return libraryTabs(app).segmentCount == 3 &&
                        [[libraryTabs(app) labelForSegment:1] isEqual:@"Office"] &&
                        [[libraryTabs(app) labelForSegment:0] isEqual:@"Home"] &&

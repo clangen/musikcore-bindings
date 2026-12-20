@@ -25,12 +25,14 @@ function environment(name, port) {
     return { ...process.env, WTL_CONNECTION_TEST: '1', APPDATA: directory, LOCALAPPDATA: directory, USERPROFILE: directory, HOME: directory };
 }
 
-async function serve(name) {
-    const listener = net.createServer();
-    listener.listen(0, '127.0.0.1');
-    await once(listener, 'listening');
-    const port = listener.address().port;
-    await new Promise(resolve => listener.close(resolve));
+async function serve(name, port) {
+    if (!port) {
+        const listener = net.createServer();
+        listener.listen(0, '127.0.0.1');
+        await once(listener, 'listening');
+        port = listener.address().port;
+        await new Promise(resolve => listener.close(resolve));
+    }
 
     const child = spawn(program, ['serve', plugins], {
         env: environment(name, port),
@@ -67,8 +69,16 @@ async function run() {
         });
         const commands = createInterface({ input: client.stdout });
         commands.on('line', line => {
-            if (line.startsWith('stop ')) {
-                servers.get(line.slice(5))?.stdin.end();
+            if (line.startsWith('restart ')) {
+                const name = line.slice(8);
+                const child = servers.get(name);
+                child.once('exit', () => {
+                    serve(name, Number(name === 'home' ? home : studio)).catch(error => {
+                        console.error(error);
+                        client.kill();
+                    });
+                });
+                child.stdin.end();
             }
         });
         const [status] = await once(client, 'exit');
