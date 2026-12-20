@@ -142,7 +142,7 @@ struct Category {
 - (BOOL)isPlayingRow:(NSInteger)row inTable:(NSTableView *)table;
 - (void)presentError:(NSString *)message;
 - (BOOL)browsingRemote;
-- (void)loadLibrary;
+- (void)displayLibrary:(std::optional<api::Library>)selection;
 - (NSInteger)playlistIndexAtRow:(NSInteger)row;
 - (void)refreshSidebar;
 - (void)reloadSidebar;
@@ -185,6 +185,7 @@ struct Category {
 - (void)showConnections:(id)sender;
 - (void)localLibrary:(id)sender;
 - (BOOL)useLocalPlayback;
+- (void)syncTabs;
 - (void)chooseLibrary:(NSSegmentedControl *)sender;
 - (void)closeConnection:(NSButton *)sender;
 @end

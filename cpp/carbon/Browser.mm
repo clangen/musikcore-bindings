@@ -117,7 +117,7 @@ std::filesystem::path runtimePath() {
                 [app refreshTracks];
             }
         });
-        [self loadLibrary];
+        [self displayLibrary:core->GetLibrary()];
         [self startSpectrum];
 
         [self updateTransport];
@@ -183,12 +183,13 @@ std::filesystem::path runtimePath() {
     NSLog(@"musikcube-carbon: %@", message);
 }
 - (BOOL)browsingRemote {
-    return library && library->GetStatus().kind == MC_LIBRARY_REMOTE;
+    return activeRemote != nil;
 }
-- (void)loadLibrary {
+- (void)displayLibrary:(std::optional<api::Library>)selection {
     [self cancelPlaylistEdit];
     ++libraryGeneration;
-    library = core->GetLibrary();
+    library = std::move(selection);
+    sidebar.enabled = globalPlaylistAdd.enabled = library.has_value();
     showingQueue = false;
     playlist = 0;
     source.reset();
@@ -211,7 +212,15 @@ std::filesystem::path runtimePath() {
     }
     if (!library) {
         ++listVersion;
-        [self presentError:@"Library unavailable"];
+        /* an explicitly selected offline tab has no rows or actions from the previous library. */
+        categoryMinimum.active = NO;
+        categories.hidden = YES;
+        search.enabled = NO;
+        for (NSUInteger i = 0; i < panes.count; ++i) {
+            [self resetCategory:i];
+        }
+        [tracks reloadData];
+        status.stringValue = @"Library unavailable";
         return;
     }
     library->ClearScope();

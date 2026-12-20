@@ -4,6 +4,8 @@ static NSString *const profilesKey = @"CarbonConnections";
 static NSString *const checkedKey = @"OpenConnectionIDs";
 static NSString *const selectedKey = @"SelectedConnectionID";
 
+enum class TabSelection { Background, WhenConnected, Immediate };
+
 @interface RemoteTab : NSObject {
   @public
     NSDictionary *profile;
@@ -417,7 +419,9 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     NSArray *checked = checkedConnections();
     for (NSDictionary *profile in connections()) {
         if ([checked containsObject:profile[@"id"]]) {
-            [self openConnection:profile select:[profile[@"id"] isEqual:selected]];
+            [self openConnection:profile
+                       selection:[profile[@"id"] isEqual:selected] ? TabSelection::Immediate
+                                                                   : TabSelection::Background];
         }
     }
 }
@@ -437,20 +441,21 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     return nil;
 }
 - (void)syncTabs {
-    NSMutableArray *labels = [NSMutableArray arrayWithObject:@"Local"];
-    NSMutableDictionary *reasons = [NSMutableDictionary dictionary];
+    std::vector<LibraryTab> items{{@"local", @"Local"}};
     NSInteger selected = 0;
     for (RemoteTab *tab in remoteTabs) {
         if (tab == activeRemote) {
-            selected = labels.count;
+            selected = items.size();
         }
+        NSString *reason = nil;
         if (!tab->connecting && ![tab connected]) {
-            reasons[@(labels.count)] = tab->failure ?: @"The server disconnected.";
+            reason = tab->failure ?: @"The server disconnected.";
         }
         NSString *name = tab->profile[@"name"];
-        [labels addObject:tab->connecting ? [name stringByAppendingString:@"…"] : name];
+        NSString *title = tab->connecting ? [name stringByAppendingString:@"…"] : name;
+        items.push_back({tab->profile[@"id"], title, reason});
     }
-    [libraryBar displayTabs:labels offlineReasons:reasons selected:selected];
+    [libraryBar displayTabs:items selected:selected];
 }
 - (void)showConnections:(id)sender {
     if (!core || closing || window.attachedSheet) {
@@ -502,7 +507,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         NSDictionary *updated = profileWithID(profiles, tab->profile[@"id"]);
         BOOL playbackChanged = ![tab->profile[@"playback"] isEqual:updated[@"playback"]];
         tab->profile = updated;
-        if (playbackChanged && tab == activeRemote) {
+        if (playbackChanged && tab == activeRemote && [tab connected]) {
             [self activateTab:tab];
         }
     }
@@ -511,7 +516,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         if ([checked containsObject:profile[@"id"]]) {
             RemoteTab *tab = [self tabForProfile:profile];
             if (!tab || (!tab->connecting && ![tab connected])) {
-                [self openConnection:profile select:YES];
+                [self openConnection:profile selection:TabSelection::WhenConnected];
             }
         }
     }
@@ -531,15 +536,18 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     [NSUserDefaults.standardUserDefaults removeObjectForKey:selectedKey];
     [self syncTabs];
     /* browsing Local leaves the remote playback destination and queue alone. */
-    [self loadLibrary];
+    [self displayLibrary:core->GetLibrary()];
 }
 - (void)chooseLibrary:(NSSegmentedControl *)sender {
-    NSInteger index = sender.selectedSegment;
+    if (sender.selectedSegment < 0) {
+        return;
+    }
+    NSInteger index = [sender tagForSegment:sender.selectedSegment];
     if (index == 0) {
         [self localLibrary:sender];
     } else if (index > 0 && index <= (NSInteger)remoteTabs.count) {
         RemoteTab *tab = remoteTabs[index - 1];
-        [self openConnection:tab->profile select:YES];
+        [self openConnection:tab->profile selection:TabSelection::Immediate];
     }
 }
 - (BOOL)useLocalPlayback {
@@ -573,7 +581,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         activeRemote = tab;
         [NSUserDefaults.standardUserDefaults setObject:tab->profile[@"id"] forKey:selectedKey];
         [self syncTabs];
-        [self loadLibrary];
+        [self displayLibrary:core->GetLibrary()];
     } catch (const api::Error &error) {
         [self syncTabs];
         [self report:error.Result()];
@@ -630,18 +638,13 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     [self syncTabs];
 }
-- (void)openConnection:(NSDictionary *)profile select:(BOOL)select {
+- (void)openConnection:(NSDictionary *)profile selection:(TabSelection)selection {
     if (!core || closing) {
         return;
     }
     RemoteTab *tab = [self tabForProfile:profile];
-    if (tab && tab->connecting) {
-        pendingRemote = tab;
-        [self syncTabs];
-        return;
-    }
-    if ([tab connected]) {
-        if (tab == activeRemote) {
+    if (tab && !tab->connecting && [tab connected]) {
+        if (tab == activeRemote && library) {
             pendingRemote = nil;
             [self syncTabs];
             return;
@@ -655,9 +658,20 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         tab->profile = profile;
         [remoteTabs addObject:tab];
     }
-    if (select) {
+    /* a click selects the tab even if the retry fails. opening a new server from
+    the editor leaves the current library available until it connects. */
+    if (selection == TabSelection::Immediate && activeRemote != tab) {
+        activeRemote = tab;
+        [NSUserDefaults.standardUserDefaults setObject:profile[@"id"] forKey:selectedKey];
+        [self displayLibrary:std::nullopt];
+    }
+    if (selection != TabSelection::Background) {
         pendingRemote = tab;
         status.stringValue = [NSString stringWithFormat:@"Connecting to %@…", profile[@"name"]];
+    }
+    if (tab->connecting) {
+        [self syncTabs];
+        return;
     }
     tab->failure = nil;
     try {

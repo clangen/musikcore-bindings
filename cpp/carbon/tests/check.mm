@@ -299,6 +299,18 @@ static NSEvent *mouseEvent(NSView *view, NSEventType type, NSPoint point) {
                               pressure:1];
 }
 
+static void dragLibraryTab(Browser *app, NSInteger from, NSInteger to) {
+    [app->window layoutIfNeeded];
+    NSSegmentedControl *tabs = libraryTabs(app);
+    auto center = [&](NSInteger index) {
+        CGFloat width = (NSWidth(tabs.bounds) - 8) / tabs.segmentCount;
+        return NSMakePoint(4 + (index + 0.5) * width, NSMidY(tabs.bounds));
+    };
+    [NSApp postEvent:mouseEvent(tabs, NSEventTypeLeftMouseUp, center(to)) atStart:YES];
+    [NSApp postEvent:mouseEvent(tabs, NSEventTypeLeftMouseDragged, center(to)) atStart:YES];
+    [tabs.window sendEvent:mouseEvent(tabs, NSEventTypeLeftMouseDown, center(from))];
+}
+
 static void dragDivider(Browser *app, NSSplitView *split) {
     NSView *first = split.arrangedSubviews.firstObject;
     auto edge = [&] { return split.vertical ? NSMaxX(first.frame) : NSMaxY(first.frame); };
@@ -434,13 +446,17 @@ static void checkConnections(TestBrowser *test, bool interactive) {
           "an offline tab keeps its name and shows a distinct icon and retry hint");
     RemoteTab *failed = app->remoteTabs.firstObject;
     click(libraryTabs(app), NSMakePoint(NSMaxX(libraryTabs(app).bounds) - 70, 13));
-    check(app->pendingRemote == failed && !offline(1), "click retries the same offline tab");
+    check(app->pendingRemote == failed && !offline(1) && libraryTabs(app).selectedSegment == 1,
+          "click selects the offline tab immediately while retrying");
     waitFor(app, "retry completes", ^bool {
         return !app->pendingRemote;
     });
     check(offline(1) && app->remoteTabs.count == 1 && app->remoteTabs.firstObject == failed &&
               !app->window.attachedSheet,
           "a repeated failure keeps one editable tab");
+    check(libraryTabs(app).selectedSegment == 1 && app->activeRemote == failed && [app browsingRemote] &&
+              !app->rows.list && !app->library,
+          "the disconnected tab stays selected without exposing the previous library");
     openEditor();
     check([field(@"password").stringValue isEqual:@"test-only"], "failed profile remains editable");
     toggle(0);
@@ -518,6 +534,12 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(libraryTabs(app).segmentCount == 3 && offline(2) && app->activeRemote == updated &&
               libraryTabs(app).selectedSegment == 1 && app->playbackRemote == updated,
           "a failed tab leaves the active server and playback alone");
+    dragLibraryTab(app, 2, 1);
+    check([[libraryTabs(app) labelForSegment:1] isEqual:@"Home"] && offline(1) &&
+              libraryTabs(app).selectedSegment == 2 && !app->pendingRemote && app->activeRemote == updated &&
+              app->playbackRemote == updated,
+          "dragging an offline tab moves its badge without retrying or switching libraries");
+    dragLibraryTab(app, 1, 2);
     openEditor();
     select(1);
     type(@"ws", Text(getenv("CARBON_TEST_HOME_PORT")));
@@ -538,9 +560,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
           "the editor shows both connected servers checked");
     finish(@"cancel");
     auto closeTab = [&](NSInteger index) {
+        NSSegmentedControl *tabs = libraryTabs(app);
         NSButton *button = nil;
-        for (NSView *view in libraryTabs(app).superview.subviews) {
-            if ([view isKindOfClass:NSButton.class] && view.tag == index) {
+        for (NSView *view in tabs.superview.subviews) {
+            if ([view isKindOfClass:NSButton.class] &&
+                [view.toolTip isEqual:[@"Close " stringByAppendingString:[tabs labelForSegment:index]]]) {
                 button = (NSButton *)view;
             }
         }
@@ -555,8 +579,12 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     click(libraryTabs(app), NSMakePoint(NSMaxX(libraryTabs(app).bounds) - 70, 13));
     check(libraryTabs(app).segmentCount == 3 && libraryTabs(app).selectedSegment == 2,
           "choosing an open profile focuses the existing tab");
-    closeTab(1);
+    dragLibraryTab(app, 1, 0);
+    closeTab(0);
+    check(libraryTabs(app).selectedSegment == 2,
+          "clicking the moved close button leaves Home selected");
     respond(app->window, NSAlertSecondButtonReturn);
+    dragLibraryTab(app, 0, 1);
     check(libraryTabs(app).segmentCount == 3 && libraryTabs(app).selectedSegment == 2,
           "cancel keeps both tabs and leaves Home selected");
     closeTab(1);
@@ -620,19 +648,21 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
     check(!app->remoteTabs.count && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
           "closing the controlling server from Local restores the local transport");
-    [app->libraryBar displayTabs:@[
-        @"Local", @"One", @"Two", @"Three", @"Four", @"Five", @"Six", @"Seven", @"Eight",
-        @"Long label that should be truncated"
-    ]
-                  offlineReasons:@{}
-                        selected:9];
+    std::vector<LibraryTab> overflow;
+    for (NSString *title in @[
+             @"Local", @"One", @"Two", @"Three", @"Four", @"Five", @"Six", @"Seven", @"Eight",
+             @"Long label that should be truncated"
+         ]) {
+        overflow.push_back({title, title});
+    }
+    [app->libraryBar displayTabs:overflow selected:9];
     [app->window layoutIfNeeded];
     NSRect visibleTabs = libraryTabs(app).visibleRect;
     check(NSMaxX(visibleTabs) >= NSWidth(libraryTabs(app).bounds) - 4 &&
               NSMaxX(toolbarButton(app, @"connectionsButton").frame) <
                   NSMinX(toolbarButton(app, @"equalizerButton").frame),
           "overflow reveals the selected tab and keeps the connection picker accessible");
-    [app->libraryBar displayTabs:@[ @"Local" ] offlineReasons:@{} selected:0];
+    [app syncTabs];
 }
 
 + (int)checkApplication:(const char *)fixture {
@@ -683,21 +713,25 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             waitFor(app, "restore all checked connections", ^bool {
                 return libraryTabs(app).segmentCount == 3 &&
                        [[libraryTabs(app) labelForSegment:1] isEqual:@"Office"] &&
-                       [[libraryTabs(app) labelForSegment:2] isEqual:@"Home"] &&
+                       [[libraryTabs(app) labelForSegment:0] isEqual:@"Home"] &&
                        [libraryTabs(app) imageForSegment:1] == ThemeIcon(@"network-server") &&
-                       [libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-server") &&
+                       [libraryTabs(app) imageForSegment:0] == ThemeIcon(@"network-server") &&
                        !app->pendingRemote && app->rows.list && !app->sources.empty();
             });
-            check(libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 0) &&
+            check(libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 2) &&
                       [app browsingRemote] == restoreRemote,
                   "background connections preserve the last active tab");
             /* switching to the second server after launch must reuse its live session. */
-            libraryTabs(app).selectedSegment = 2;
+            libraryTabs(app).selectedSegment = 0;
             [app chooseLibrary:libraryTabs(app)];
             waitFor(app, "select Home", ^bool {
-                return !app->pendingRemote && libraryTabs(app).selectedSegment == 2;
+                return !app->pendingRemote && libraryTabs(app).selectedSegment == 0 &&
+                       app->activeRemote == app->remoteTabs.lastObject;
             });
-            [app localLibrary:nil];
+            libraryTabs(app).selectedSegment = 2;
+            [app chooseLibrary:libraryTabs(app)];
+            check(![app browsingRemote] && libraryTabs(app).selectedSegment == 2,
+                  "selecting the moved Local tab opens the local library");
             [app applicationWillTerminate:[NSNotification
                                               notificationWithName:NSApplicationWillTerminateNotification
                                                             object:application]];
@@ -1565,6 +1599,16 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(app->playbackRemote == app->activeRemote &&
                   app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
               "returning to Office restores its playback destination");
+        RemoteTab *office = app->activeRemote;
+        dragLibraryTab(app, 0, 2);
+        check([[libraryTabs(app) labelForSegment:2] isEqual:@"Local"] &&
+                  libraryTabs(app).selectedSegment == 0 && app->activeRemote == office &&
+                  app->playbackRemote == office,
+              "moving Local past both servers keeps Office selected");
+        dragLibraryTab(app, 0, 1);
+        check([[libraryTabs(app) labelForSegment:1] isEqual:@"Office"] &&
+                  libraryTabs(app).selectedSegment == 1 && app->activeRemote == office,
+              "dragging the active server moves its selection");
         [prefs synchronize];
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
