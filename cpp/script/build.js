@@ -1,4 +1,4 @@
-/* build the Windows WTL sample against an installed musikcore SDK. */
+/* build Carbon or WTL against an installed musikcore SDK. */
 const { existsSync, copyFileSync, cpSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { run, sdkFromArgs, stageRuntime } = require('../../script/build-common');
@@ -26,8 +26,9 @@ try {
         run('strip', ['-o', executable, join(build, name)], root);
         run('codesign', ['--force', '--sign', '-', executable], root);
         copyFileSync(executable, join(contents, 'MacOS', name));
-        for (const dest of [join(out, 'resources/wtl/themes'), join(contents, 'Resources/wtl/themes')]) {
-            cpSync(join(example, 'themes'), dest, { recursive: true });
+        for (const resources of [join(out, 'resources'), join(contents, 'Resources')]) {
+            cpSync(join(example, 'themes'), join(resources, 'wtl/themes'), { recursive: true });
+            copyFileSync(join(build, 'resources/musikcube.icns'), join(resources, 'musikcube.icns'));
         }
         copyFileSync(join(source, 'Info.plist'), join(contents, 'Info.plist'));
         run('codesign', ['--force', '--sign', '-', join(out, name + '.app')], root);

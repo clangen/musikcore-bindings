@@ -160,9 +160,9 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 - (void)buildMenus {
     NSMenu *main = [NSMenu new];
     NSApp.mainMenu = main;
-    NSMenu *app = submenu(main, @"Carbon");
+    NSMenu *app = submenu(main, @"musikcube");
     item(app, @"Appearance Settings…", self, @selector(showAppearance:), @",");
-    item(app, @"Quit musikcube-carbon", NSApp, @selector(terminate:), @"q");
+    item(app, @"Quit musikcube", NSApp, @selector(terminate:), @"q");
     NSMenu *file = submenu(main, @"Library");
     item(file, @"Open Audio File or URL…", self, @selector(openURI:));
     item(file, @"Local Library", self, @selector(localLibrary:));

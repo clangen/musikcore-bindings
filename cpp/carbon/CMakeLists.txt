@@ -5,10 +5,18 @@ set(runtime "${MUSIKCORE_SDK}/share/musikcube")
 if(NOT EXISTS "${runtime}/libmusikcore.dylib" OR NOT IS_DIRECTORY "${runtime}/plugins")
     message(FATAL_ERROR "Stage the macOS SDK first or set MUSIKCORE_SDK.")
 endif()
+set(app_icon "${CMAKE_CURRENT_BINARY_DIR}/resources/musikcube.icns")
+set(wtl_icon "${CMAKE_CURRENT_SOURCE_DIR}/../wtl/icons/musikCube.ico")
+add_custom_command(OUTPUT "${app_icon}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/resources"
+    COMMAND sips -s format icns "${wtl_icon}" --out "${app_icon}"
+    DEPENDS "${wtl_icon}" VERBATIM)
+add_custom_target(carbon-icon DEPENDS "${app_icon}")
 set(carbon_sources
     main.mm Browser.mm Connections.mm LibraryBar.mm Player.mm PlaylistEditor.mm
     Drag.mm TrackResults.mm Extras.mm Theme.mm Equalizer.mm Settings.mm PluginSettings.mm)
 add_executable(musikcube-carbon ${carbon_sources})
+add_dependencies(musikcube-carbon carbon-icon)
 set_target_properties(musikcube-carbon PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES
     BUILD_WITH_INSTALL_RPATH YES
     INSTALL_RPATH "@executable_path/musikcore;@executable_path/musikcore/lib;@executable_path/../Resources/musikcore;@executable_path/../Resources/musikcore/lib")
@@ -19,6 +27,7 @@ include(CTest)
 if(BUILD_TESTING)
     file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../wtl/themes" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/resources/wtl")
     add_executable(carbon-check EXCLUDE_FROM_ALL ${carbon_sources} tests/check.mm)
+    add_dependencies(carbon-check carbon-icon)
     set_target_properties(carbon-check PROPERTIES OBJCXX_STANDARD 17 BUILD_RPATH "${runtime};${runtime}/lib")
     target_compile_options(carbon-check PRIVATE -fobjc-arc)
     target_compile_definitions(carbon-check PRIVATE CARBON_TEST)

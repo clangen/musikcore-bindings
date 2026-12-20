@@ -804,6 +804,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             [prefs synchronize];
             return 0;
         }
+        check([app->window.title isEqual:@"musikcube"] &&
+                  [NSApp.mainMenu.itemArray.firstObject.submenu itemWithTitle:@"Quit musikcube"],
+              "the main window and application menu use the musikcube name");
         checkConnections(test, interactive);
         [app showAppearance:nil];
         check(centered(app->settingsPanel, app->window), "settings open centered over the library");

@@ -23,6 +23,14 @@ std::filesystem::path runtimePath() {
     activity = [NSMutableArray array];
     NSString *appearanceName = [NSUserDefaults.standardUserDefaults stringForKey:@"CarbonAppearance"];
     NSApp.appearance = appearanceName.length ? [NSAppearance appearanceNamed:appearanceName] : nil;
+    /* set the Dock image directly so macOS keeps the cube's transparent outline. */
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSURL *icon = [bundle URLForResource:@"musikcube"
+                           withExtension:@"icns"
+                            subdirectory:bundle.bundleIdentifier ? nil : @"resources"];
+    if (icon) {
+        NSApp.applicationIconImage = [[NSImage alloc] initWithContentsOfURL:icon];
+    }
     [self buildMenus];
     [self buildWindow];
     [self configureDragging];
