@@ -295,8 +295,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     }
     NSStackView *buttons = stack(@[ modes, actions ], YES);
     buttons.spacing = buttonGap;
-    buttonGridWidth = [buttons.widthAnchor constraintEqualToConstant:160];
-    buttonGridWidth.active = YES;
+    [buttons.widthAnchor constraintEqualToConstant:160].active = YES;
     for (NSStackView *group in @[ modes, actions ]) {
         [group.widthAnchor constraintEqualToAnchor:buttons.widthAnchor].active = YES;
     }

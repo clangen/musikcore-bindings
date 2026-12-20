@@ -749,7 +749,6 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         }
         [application finishLaunching];
         [NSUserDefaults.standardUserDefaults setVolatileDomain:@{
-            @"SourcesPosition" : @0,
             @"PlayerPosition" : @0,
             @"CategoryOrder" : @[ @0, @1, @2 ],
             @"CarbonAppearance" : @""
@@ -780,6 +779,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             check(libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 2) &&
                       [app browsingRemote] == restoreRemote,
                   "background connections preserve the last active tab");
+            [app->window layoutIfNeeded];
+            check(app->horizontal.arrangedSubviews.lastObject == app->sideView &&
+                      NSWidth(app->sideView.frame) < NSWidth(app->vertical.frame),
+                  "Sources restores on the right with its own width");
+            dragDivider(app, app->horizontal);
             /* switching to the second server after launch must reuse its live session. */
             libraryTabs(app).selectedSegment = 0;
             [app chooseLibrary:libraryTabs(app)];
@@ -1128,9 +1132,24 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         [app->categories setPosition:categoryWidth / 3 ofDividerAtIndex:0];
         [app->categories setPosition:2 * categoryWidth / 3 ofDividerAtIndex:1];
         [app->window layoutIfNeeded];
-        for (NSSplitView *split in @[ app->horizontal, app->vertical, app->categories ]) {
-            dragDivider(app, split);
+        NSSize playSize = app->playButton.frame.size;
+        NSSize shuffleSize = app->shuffleButton.frame.size;
+        for (NSInteger dock : {0, 1, 0}) {
+            CGFloat width = NSWidth(app->sideView.frame);
+            [app dock:@"sources" index:dock];
+            [app->window layoutIfNeeded];
+            check(app->horizontal.arrangedSubviews[dock] == app->sideView &&
+                      std::abs(NSWidth(app->sideView.frame) - width) <= 1,
+                  "moving Sources between docks preserves its width");
+            dragDivider(app, app->horizontal);
+            check(dock ? NSWidth(app->sideView.frame) < width : NSWidth(app->sideView.frame) > width,
+                  "dragging the divider resizes Sources on either side");
+            check(NSEqualSizes(app->playButton.frame.size, playSize) &&
+                      NSEqualSizes(app->shuffleButton.frame.size, shuffleSize),
+                  "resizing Sources leaves both transport rows unchanged");
         }
+        dragDivider(app, app->vertical);
+        dragDivider(app, app->categories);
         NSScrollView *scroll = app->tracks.enclosingScrollView;
         check(scroll.autohidesScrollers, "tracks hide the horizontal scrollbar when columns fit");
         NSTableColumn *title = [app->tracks tableColumnWithIdentifier:@"Title"];

@@ -1,8 +1,6 @@
 #import "Browser.h"
 
-@interface BrowserSplit : NSSplitView {
-    NSMapTable<NSView *, NSLayoutConstraint *> *userSizes;
-}
+@interface BrowserSplit : NSSplitView
 @end
 @implementation BrowserSplit
 - (NSView *)hitTest:(NSPoint)point {
@@ -41,19 +39,6 @@
             CGFloat minimum = [self minPossiblePositionOfDividerAtIndex:i],
                     maximum = [self maxPossiblePositionOfDividerAtIndex:i];
             CGFloat position = std::clamp(value, minimum, maximum);
-            if (!userSizes) {
-                userSizes = [NSMapTable weakToStrongObjectsMapTable];
-            }
-            NSLayoutConstraint *size = [userSizes objectForKey:before];
-            CGFloat length = position - (self.vertical ? NSMinX(before.frame) : NSMinY(before.frame));
-            if (!size) {
-                size = [(self.vertical ? before.widthAnchor
-                                       : before.heightAnchor) constraintEqualToConstant:length];
-                size.priority = 999;
-                [userSizes setObject:size forKey:before];
-            }
-            size.constant = length;
-            size.active = YES;
             [self setPosition:position ofDividerAtIndex:i];
             [self.window layoutIfNeeded];
             if (next.type == NSEventTypeLeftMouseUp) {
@@ -516,10 +501,6 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
         }
     }
     [horizontal addArrangedSubview:side];
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(sidebarResized:)
-                                               name:NSSplitViewDidResizeSubviewsNotification
-                                             object:horizontal];
     vertical = [BrowserSplit new];
     vertical.vertical = NO;
     vertical.dividerStyle = NSSplitViewDividerStyleThin;
@@ -539,7 +520,8 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     categoryMinimum.active = YES;
     NSLayoutConstraint *browseHeight = [categories.heightAnchor constraintEqualToAnchor:root.heightAnchor
                                                                              multiplier:0.19];
-    browseHeight.priority = NSLayoutPriorityDefaultLow;
+    /* the initial height must yield to the split view's saved or dragged position. */
+    browseHeight.priority = NSLayoutPriorityDefaultLow - 1;
     browseHeight.active = YES;
     NSScrollView *list = tablePane(self, @[ @"#", @"Title", @"Album", @"Artist", @"Genre", @"Rating", @"Time" ],
                                    @[ @42, @232, @147, @146, @78, @67, @52 ]);
@@ -580,19 +562,10 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     [window layoutIfNeeded];
     [horizontal setPosition:round(NSWidth(root.bounds) * 0.17) ofDividerAtIndex:0];
     [vertical setPosition:round(NSHeight(root.bounds) * 0.19) ofDividerAtIndex:0];
-    horizontal.autosaveName = @"CarbonSources";
     vertical.autosaveName = @"CarbonBrowser";
     categories.autosaveName = @"CarbonCategories";
-    [horizontal setHoldingPriority:NSLayoutPriorityDefaultHigh forSubviewAtIndex:0];
-    [vertical setHoldingPriority:NSLayoutPriorityDefaultHigh forSubviewAtIndex:0];
+    [vertical setHoldingPriority:NSLayoutPriorityDragThatCannotResizeWindow - 1 forSubviewAtIndex:0];
     ShowWindow(window);
-}
-- (void)sidebarResized:(NSNotification *)note {
-    if (sidebar.enclosingScrollView.window == window && !sidebar.enclosingScrollView.hidden) {
-        buttonGridWidth.constant =
-            std::clamp(NSWidth(sidebar.enclosingScrollView.frame) - transport.edgeInsets.left - 2, 96.,
-                       std::max(96., NSWidth(root.bounds) * 0.5));
-    }
 }
 - (void)viewportChanged:(NSNotification *)note {
     [rows updateViewport];

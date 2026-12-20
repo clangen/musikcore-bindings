@@ -80,7 +80,7 @@ struct Category {
     NSView *dockTitle, *sideView;
     NSMutableDictionary<NSString *, NSPanel *> *floating;
     NSMutableDictionary<NSString *, NSView *> *homeSlots;
-    NSLayoutConstraint *categoryMinimum, *buttonGridWidth;
+    NSLayoutConstraint *categoryMinimum;
 
     LibraryBar *libraryBar;
     NSTextField *connectionMessage;

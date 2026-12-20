@@ -218,6 +218,8 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     sidebar.menu = sideMenu;
     auto prefs = NSUserDefaults.standardUserDefaults;
     [self dock:@"sources" index:[prefs integerForKey:@"SourcesPosition"]];
+    /* AppKit restores widths by position. put Sources on its saved side first. */
+    horizontal.autosaveName = @"CarbonSources";
     NSArray *saved = [prefs arrayForKey:@"CategoryOrder"];
     if (saved.count == 3 && [NSSet setWithArray:saved].count == 3) {
         for (NSNumber *n in saved) {
@@ -241,8 +243,12 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
             CGFloat width = NSWidth(sideView.frame);
             [sideView removeFromSuperview];
             [horizontal insertArrangedSubview:sideView atIndex:index];
-            [horizontal setPosition:index ? NSWidth(horizontal.bounds) - width : width ofDividerAtIndex:0];
+            [window layoutIfNeeded];
+            CGFloat position = index ? NSWidth(horizontal.bounds) - horizontal.dividerThickness - width : width;
+            [horizontal setPosition:position ofDividerAtIndex:0];
         }
+        [horizontal setHoldingPriority:NSLayoutPriorityDefaultLow forSubviewAtIndex:1 - index];
+        [horizontal setHoldingPriority:NSLayoutPriorityDragThatCannotResizeWindow - 1 forSubviewAtIndex:index];
         [NSUserDefaults.standardUserDefaults setInteger:index forKey:@"SourcesPosition"];
     } else if ([part isEqual:@"player"]) {
         [root removeArrangedSubview:transport];
