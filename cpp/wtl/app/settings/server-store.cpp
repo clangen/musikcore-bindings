@@ -11,6 +11,7 @@
 namespace {
     namespace api = musik::core::api;
     constexpr auto ProfilesKey = "WtlProtectedConnections";
+    constexpr auto StreamingProfilesHeader = "v2";
     constexpr auto TabOrderKey = "WtlLibraryTabOrder";
     constexpr auto SelectedKey = "WtlSelectedConnection";
     constexpr auto LegacyServerKey = "WtlProtectedServer";
@@ -135,8 +136,16 @@ bool Server::SameEndpoint(const Server& other) const {
         tls == other.tls;
 }
 
-bool Server::CanReuse(const Server& other) const {
+bool Server::SameConnection(const Server& other) const {
     return SameEndpoint(other) && password == other.password && allowUntrusted == other.allowUntrusted;
+}
+
+bool Server::SameStreaming(const Server& other) const {
+    // Keep the preferred encoder while streaming originals. It has no
+    // effect on the current session until transcoding is enabled again.
+    return transcodeMode == other.transcodeMode &&
+        (transcodeMode == MC_REMOTE_TRANSCODE_ORIGINAL ||
+            (encoder == other.encoder && bitrateKbps == other.bitrateKbps));
 }
 
 const Server* FindServer(const Servers& profiles, ServerId id) {
@@ -162,6 +171,13 @@ std::wstring ValidateServers(const Servers& profiles) {
     for (auto it = profiles.begin(); it != profiles.end(); ++it) {
         if (it->host.empty() || !it->metadata || it->metadata > UINT16_MAX || !it->audio || it->audio > UINT16_MAX) {
             return L"Enter a host and ports from 1 to 65535.";
+        }
+
+        const auto ratesEnd = std::end(StreamingBitratesKbps);
+        if (it->transcodeMode > MC_REMOTE_TRANSCODE_ALWAYS || it->encoder > MC_REMOTE_TRANSCODER_AAC ||
+            std::find(std::begin(StreamingBitratesKbps), ratesEnd, it->bitrateKbps) == ratesEnd)
+        {
+            return L"Invalid streaming options.";
         }
 
         const auto title = it->Title();
@@ -197,6 +213,17 @@ SavedConnections LoadConnections() {
     }
 
     std::istringstream data(Unprotect(encoded));
+    // Unversioned lists start with a numeric ID. Keep their original-file
+    // defaults without consuming any fields from the following server.
+    data >> std::ws;
+    const bool hasStreaming = data.peek() == 'v';
+    if (hasStreaming) {
+        std::string version;
+        if (!(data >> version) || version != StreamingProfilesHeader) {
+            throw std::runtime_error("Unknown saved connection format.");
+        }
+    }
+
     std::unordered_set<ServerId> ids;
     while (data >> std::ws && !data.eof()) {
         ServerId id;
@@ -209,6 +236,16 @@ SavedConnections LoadConnections() {
         }
 
         auto server = ReadEndpoint(data, false);
+        if (hasStreaming) {
+            unsigned mode, encoder;
+            if (!(data >> mode >> encoder >> server.bitrateKbps)) {
+                throw std::runtime_error("Invalid saved streaming options.");
+            }
+
+            server.transcodeMode = static_cast<mc_remote_transcode_mode>(mode);
+            server.encoder = static_cast<mc_remote_transcoder_format>(encoder);
+        }
+
         server.id = id;
         server.name = wtl::Wide(name);
         server.open = server.open && open;
@@ -231,13 +268,14 @@ SavedConnections LoadConnections() {
 void SaveConnections(const Servers& profiles, ServerId selected) {
     std::ostringstream data;
     // Protect the entire list together, including the empty list after the last removal.
-    data << '\n';
-    // Preserve the old field position for readers of the protected profile format.
+    data << StreamingProfilesHeader << '\n';
+    // Keep the endpoint layout shared with ReadEndpoint, including the retired daemon flag.
     constexpr bool legacyDaemon = false;
     for (const auto& s : profiles) {
         data << s.id << ' ' << s.open << ' ' << std::quoted(wtl::Utf8(s.name)) << ' ' << std::quoted(wtl::Utf8(s.host))
              << ' ' << s.metadata << ' ' << s.audio << ' ' << s.tls << ' ' << s.allowUntrusted << ' '
-             << std::quoted(wtl::Utf8(s.password)) << ' ' << legacyDaemon << ' ' << s.controlPlaybackOnServer << '\n';
+             << std::quoted(wtl::Utf8(s.password)) << ' ' << legacyDaemon << ' ' << s.controlPlaybackOnServer << ' '
+             << s.transcodeMode << ' ' << s.encoder << ' ' << s.bitrateKbps << '\n';
     }
 
     const auto encoded = Protect(data.str());

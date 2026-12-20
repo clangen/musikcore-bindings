@@ -2,6 +2,7 @@
 #include "shared/text/encoding.h"
 #include <algorithm>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace api = musik::core::api;
 
@@ -114,6 +115,7 @@ void Connections::Apply(Servers updated) {
 
     // Names and playback preferences can change without reconnecting.
     // Retire changed sessions before creating replacements under the same ID.
+    std::unordered_set<ServerId> backgroundReplacements;
     bool refreshDestination = false;
     for (const auto& prior : profiles) {
         if (!IsOpen(prior.id)) {
@@ -121,7 +123,16 @@ void Connections::Apply(Servers updated) {
         }
 
         const auto* next = FindServer(updated, prior.id);
-        if (!next || !next->open || !prior.CanReuse(*next)) {
+        if (!next || !next->open || !prior.SameConnection(*next)) {
+            Remove(prior.id);
+        }
+        else if (!prior.SameStreaming(*next)) {
+            // The session copies its encoding options at creation. Replacing
+            // a background session must not select it when it reconnects.
+            if (prior.id != active && prior.id != pending) {
+                backgroundReplacements.insert(prior.id);
+            }
+
             Remove(prior.id);
         }
         else if (active == prior.id && Ready() && prior.controlPlaybackOnServer != next->controlPlaybackOnServer) {
@@ -148,7 +159,10 @@ void Connections::Apply(Servers updated) {
 
         const auto tab = tabs.find(profile.id);
         if (tab == tabs.end() || (!tab->second.connecting && tab->second.session->State() != MC_REMOTE_CONNECTED)) {
-            Open(profile, profile.id == active ? Selection::Immediate : Selection::WhenConnected);
+            const auto selection = profile.id == active    ? Selection::Immediate
+                : backgroundReplacements.count(profile.id) ? Selection::Background
+                                                           : Selection::WhenConnected;
+            Open(profile, selection);
         }
     }
 
@@ -228,6 +242,9 @@ void Connections::Open(const Server& profile, Selection selection) {
             options.http_port = static_cast<uint16_t>(profile.audio);
             options.websocket_tls = options.http_tls = profile.tls;
             options.http_tls_allow_untrusted_certificate = profile.allowUntrusted;
+            options.transcode_mode = profile.transcodeMode;
+            options.transcoder_format = profile.encoder;
+            options.transcoder_bitrate_kbps = profile.bitrateKbps;
             tab.session = std::make_shared<api::RemoteSession>(options);
 
             // Connect completion handles initial errors. After that, the listener

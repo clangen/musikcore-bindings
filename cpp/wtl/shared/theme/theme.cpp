@@ -219,8 +219,16 @@ namespace wtl { namespace Theme {
                         SetDCBrushColor(dc, palette.border);
                         FrameRect(dc, &mark, brush);
 
-                        if (SendMessageW(button, BM_GETCHECK, 0, 0) != BST_UNCHECKED) {
-                            if (radio) {
+                        const auto state = SendMessageW(button, BM_GETCHECK, 0, 0);
+                        if (state != BST_UNCHECKED) {
+                            if (state == BST_INDETERMINATE) {
+                                RECT dash = mark;
+                                InflateRect(&dash, -size / 5, -size * 2 / 5);
+                                SetDCBrushColor(
+                                    dc, IsWindowEnabled(button) ? palette.checkmark : palette.mutedForeground);
+                                FillRect(dc, &dash, brush);
+                            }
+                            else if (radio) {
                                 RECT dot = mark;
                                 InflateRect(&dot, -size / 3, -size / 3);
                                 SetDCBrushColor(dc, palette.foreground);

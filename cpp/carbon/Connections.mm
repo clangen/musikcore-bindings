@@ -176,7 +176,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     };
     transcode = popup(@"transcode", @"Streaming mode");
     addItem(transcode, @"Original", MC_REMOTE_TRANSCODE_ORIGINAL);
-    addItem(transcode, @"Only unrecognized formats", MC_REMOTE_TRANSCODE_UNRECOGNIZED);
+    addItem(transcode, @"Transcode unrecognized formats", MC_REMOTE_TRANSCODE_UNRECOGNIZED);
     addItem(transcode, @"Always transcode", MC_REMOTE_TRANSCODE_ALWAYS);
 
     format = popup(@"format", @"Transcoding format");

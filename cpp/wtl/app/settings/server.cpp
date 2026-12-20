@@ -18,6 +18,31 @@ namespace {
         return text.substr(first, text.find_last_not_of(whitespace) - first + 1);
     }
 
+    // Store SDK values on each item so display order and translated labels
+    // never determine the saved mode, encoder or bitrate.
+    void AddChoice(HWND dialog, int control, const std::wstring& label, uint32_t value) {
+        const auto index =
+            SendDlgItemMessageW(dialog, control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        SendDlgItemMessageW(dialog, control, CB_SETITEMDATA, index, value);
+    }
+
+    void SelectChoice(HWND dialog, int control, uint32_t value) {
+        const int count = static_cast<int>(SendDlgItemMessageW(dialog, control, CB_GETCOUNT, 0, 0));
+        for (int index = 0; index < count; ++index) {
+            if (SendDlgItemMessageW(dialog, control, CB_GETITEMDATA, index, 0) == value) {
+                SendDlgItemMessageW(dialog, control, CB_SETCURSEL, index, 0);
+                return;
+            }
+        }
+    }
+
+    template<class T> void ReadChoice(HWND dialog, int control, T& value) {
+        const auto index = SendDlgItemMessageW(dialog, control, CB_GETCURSEL, 0, 0);
+        if (index != CB_ERR) {
+            value = static_cast<T>(SendDlgItemMessageW(dialog, control, CB_GETITEMDATA, index, 0));
+        }
+    }
+
     // Editing a row and checking it are separate operations. All changes stay
     // in this copy until Apply, including changes made before switching rows.
     class Editor {
@@ -70,6 +95,23 @@ namespace {
             wtl::CenterDialog(dialog);
             SendDlgItemMessageW(dialog, IDC_SERVER_NAME, EM_SETCUEBANNER, FALSE,
                 reinterpret_cast<LPARAM>(Localize(L"default_connection_name").c_str()));
+
+            SendDlgItemMessageW(dialog, IDC_SERVER_PASSWORD, EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(Localize(L"optional").c_str()));
+
+            AddChoice(dialog, IDC_STREAMING_MODE, Localize(L"stream_original"), MC_REMOTE_TRANSCODE_ORIGINAL);
+            AddChoice(dialog, IDC_STREAMING_MODE, Localize(L"stream_unrecognized"), MC_REMOTE_TRANSCODE_UNRECOGNIZED);
+            AddChoice(dialog, IDC_STREAMING_MODE, Localize(L"stream_transcode"), MC_REMOTE_TRANSCODE_ALWAYS);
+
+            AddChoice(dialog, IDC_STREAMING_ENCODER, L"MP3", MC_REMOTE_TRANSCODER_MP3);
+            AddChoice(dialog, IDC_STREAMING_ENCODER, L"Opus", MC_REMOTE_TRANSCODER_OPUS);
+            AddChoice(dialog, IDC_STREAMING_ENCODER, L"Ogg Vorbis", MC_REMOTE_TRANSCODER_OGG);
+            AddChoice(dialog, IDC_STREAMING_ENCODER, Localize(L"flac_lossless"), MC_REMOTE_TRANSCODER_FLAC);
+            AddChoice(dialog, IDC_STREAMING_ENCODER, L"AAC", MC_REMOTE_TRANSCODER_AAC);
+
+            for (const auto rate : StreamingBitratesKbps) {
+                AddChoice(dialog, IDC_STREAMING_BITRATE, std::to_wstring(rate) + L" kbps", rate);
+            }
 
             const auto& palette = wtl::Theme::Current();
             ListView_SetBkColor(list, palette.surface);
@@ -153,6 +195,9 @@ namespace {
                 SetDlgItemTextW(dialog, IDC_AUDIO_PORT, L"");
             }
 
+            SelectChoice(dialog, IDC_STREAMING_MODE, s.transcodeMode);
+            SelectChoice(dialog, IDC_STREAMING_ENCODER, s.encoder);
+            SelectChoice(dialog, IDC_STREAMING_BITRATE, s.bitrateKbps);
             CheckDlgButton(dialog, IDC_SERVER_TLS, s.tls);
             CheckDlgButton(dialog, IDC_ALLOW_UNTRUSTED, s.allowUntrusted);
             CheckDlgButton(dialog, IDC_SERVER_PLAYBACK, s.controlPlaybackOnServer);
@@ -170,6 +215,16 @@ namespace {
             }
 
             EnableWindow(GetDlgItem(dialog, IDC_ALLOW_UNTRUSTED), available && draft[current].tls);
+
+            // Server playback bypasses local streaming. Disable the choices
+            // without clearing the user's preferred encoder or lossy bitrate.
+            const bool streaming = available && !draft[current].controlPlaybackOnServer;
+            const bool encoding = streaming && draft[current].transcodeMode != MC_REMOTE_TRANSCODE_ORIGINAL;
+            const bool lossless = available && draft[current].encoder == MC_REMOTE_TRANSCODER_FLAC;
+            EnableWindow(GetDlgItem(dialog, IDC_STREAMING_MODE), streaming);
+            EnableWindow(GetDlgItem(dialog, IDC_STREAMING_ENCODER), encoding);
+            EnableWindow(GetDlgItem(dialog, IDC_STREAMING_BITRATE), encoding && !lossless);
+            ShowWindow(GetDlgItem(dialog, IDC_STREAMING_BITRATE), lossless ? SW_HIDE : SW_SHOWNA);
         }
 
         bool Validate() {
@@ -187,6 +242,9 @@ namespace {
             s.password = wtl::DialogText(dialog, IDC_SERVER_PASSWORD);
             s.metadata = wtl::DialogUnsigned(dialog, IDC_METADATA_PORT).value_or(0);
             s.audio = wtl::DialogUnsigned(dialog, IDC_AUDIO_PORT).value_or(0);
+            ReadChoice(dialog, IDC_STREAMING_MODE, s.transcodeMode);
+            ReadChoice(dialog, IDC_STREAMING_ENCODER, s.encoder);
+            ReadChoice(dialog, IDC_STREAMING_BITRATE, s.bitrateKbps);
             s.tls = IsDlgButtonChecked(dialog, IDC_SERVER_TLS) == BST_CHECKED;
             s.allowUntrusted = s.tls && IsDlgButtonChecked(dialog, IDC_ALLOW_UNTRUSTED) == BST_CHECKED;
             s.controlPlaybackOnServer = IsDlgButtonChecked(dialog, IDC_SERVER_PLAYBACK) == BST_CHECKED;
@@ -242,7 +300,7 @@ namespace {
             else if (current >= 0 && id == IDC_SERVER_REMOVE) {
                 Remove();
             }
-            else if (current >= 0 && (event == EN_CHANGE || event == BN_CLICKED)) {
+            else if (current >= 0 && (event == EN_CHANGE || event == BN_CLICKED || event == CBN_SELCHANGE)) {
                 ReadFields();
             }
             else {

@@ -733,7 +733,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
           "both port fields have usable widths");
     check(popup(@"transcode").selectedTag == MC_REMOTE_TRANSCODE_ORIGINAL && !field(@"format").enabled,
           "existing profiles stream original files by default");
-    choose(@"transcode", @"Only unrecognized formats");
+    choose(@"transcode", @"Transcode unrecognized formats");
     choose(@"bitrate", @"96 kbps");
     choose(@"format", @"Opus");
     check([field(@"password").stringValue isEqual:@"test-only"], "encoding changes preserve credentials");
@@ -970,7 +970,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
           "changing Home's stream leaves Office selected and in control");
     openEditor();
     select(1);
-    choose(@"transcode", @"Only unrecognized formats");
+    choose(@"transcode", @"Transcode unrecognized formats");
     check(popup(@"format").selectedTag == MC_REMOTE_TRANSCODER_FLAC, "Original retains the preferred encoder");
     finish(@"apply");
     waitFor(app, "Home restores its preferred encoder", ^bool {

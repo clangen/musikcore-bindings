@@ -20,9 +20,10 @@ namespace {
         const char* key;
     };
 
+    constexpr Binding Metadata { IDC_ALLOW_INCOMING, "websocket_server_enabled" };
+    constexpr Binding Audio { IDC_ALLOW_INCOMING, "http_server_enabled" };
+
     constexpr Binding Options[] {
-        { IDC_METADATA_ENABLED, "websocket_server_enabled" },
-        { IDC_AUDIO_ENABLED, "http_server_enabled" },
         { IDC_USE_IPV6, "use_ipv6" },
         { IDC_WAIT_FOR_TRANSCODING, "transcoder_synchronous" },
     };
@@ -63,6 +64,15 @@ namespace {
         }
 
         void Load(HWND dialog) {
+            // Plugins can enable either listener independently. Preserve that
+            // configuration until the user explicitly toggles the combined box.
+            const bool metadata = std::get<bool>(Field(Metadata).value);
+            const bool audio = std::get<bool>(Field(Audio).value);
+            CheckDlgButton(dialog, IDC_ALLOW_INCOMING,
+                metadata != audio ? BST_INDETERMINATE
+                    : metadata    ? BST_CHECKED
+                                  : BST_UNCHECKED);
+
             for (const auto& option : Options) {
                 CheckDlgButton(
                     dialog, option.control, std::get<bool>(Field(option).value) ? BST_CHECKED : BST_UNCHECKED);
@@ -78,11 +88,17 @@ namespace {
 
         bool Save(HWND dialog) {
             std::vector<mc_setting_entry> changes;
-            for (const auto& option : Options) {
-                const bool enabled = IsDlgButtonChecked(dialog, option.control) == BST_CHECKED;
-                if (enabled != std::get<bool>(Field(option).value)) {
-                    changes.push_back(api::Setting(option.key, enabled));
+            auto saveOption = [&](const Binding& option) {
+                const auto state = IsDlgButtonChecked(dialog, option.control);
+                if (state != BST_INDETERMINATE && (state == BST_CHECKED) != std::get<bool>(Field(option).value)) {
+                    changes.push_back(api::Setting(option.key, state == BST_CHECKED));
                 }
+            };
+
+            saveOption(Metadata);
+            saveOption(Audio);
+            for (const auto& option : Options) {
+                saveOption(option);
             }
 
             for (const auto& number : Numbers) {
@@ -99,7 +115,7 @@ namespace {
                 }
             }
 
-            if (IsDlgButtonChecked(dialog, IDC_METADATA_ENABLED) && IsDlgButtonChecked(dialog, IDC_AUDIO_ENABLED) &&
+            if (IsDlgButtonChecked(dialog, IDC_ALLOW_INCOMING) == BST_CHECKED &&
                 GetDlgItemInt(dialog, IDC_METADATA_PORT, nullptr, FALSE) ==
                     GetDlgItemInt(dialog, IDC_AUDIO_PORT, nullptr, FALSE))
             {
@@ -144,6 +160,13 @@ namespace {
                 wtl::ApplyCaptionTheme(dialog);
                 wtl::CenterDialog(dialog);
                 reinterpret_cast<Editor*>(l)->Load(dialog);
+                return TRUE;
+            }
+
+            if (message == WM_COMMAND && LOWORD(w) == IDC_ALLOW_INCOMING && HIWORD(w) == BN_CLICKED) {
+                // Mixed is a display-only state. The first click enables both.
+                const bool on = IsDlgButtonChecked(dialog, IDC_ALLOW_INCOMING) == BST_CHECKED;
+                CheckDlgButton(dialog, IDC_ALLOW_INCOMING, on ? BST_UNCHECKED : BST_CHECKED);
                 return TRUE;
             }
 

@@ -36,7 +36,7 @@ namespace {
         input.join();
     }
 
-    void SaveLegacyFixture(std::string legacy) {
+    void SaveLegacyFixture(std::string legacy, const char* key = "WtlProtectedServer") {
         DATA_BLOB plain { static_cast<DWORD>(legacy.size()), reinterpret_cast<BYTE*>(legacy.data()) };
         DATA_BLOB encrypted {};
         Check(CryptProtectData(&plain, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &encrypted),
@@ -50,7 +50,7 @@ namespace {
         LocalFree(encrypted.pbData);
 
         api::Settings settings(MC_SETTINGS_APPLICATION);
-        settings.SetString("WtlProtectedServer", encoded.c_str());
+        settings.SetString(key, encoded.c_str());
         settings.SetBool("WtlRemoteLibrarySelected", true);
         Check(settings.Save() == MC_OK, "save fixture");
     }
@@ -74,6 +74,22 @@ namespace {
         Check(first.password == L"test only" && first.open && first.controlPlaybackOnServer && first.allowUntrusted,
             "keep saved options and password");
         Check(settings.GetString("WtlProtectedServer").empty(), "retire the legacy setting");
+
+        // Multi-server profiles written before streaming options have no
+        // version tag and the next token belongs to the next connection.
+        SaveLegacyFixture(R"(1 1 "Studio" "localhost" 7905 7906 0 0 "one" 0 1
+2 0 "Home" "localhost" 8105 8106 0 0 "two" 0 0
+)",
+            "WtlProtectedConnections");
+        const auto previous = LoadConnections();
+        Check(previous.profiles.size() == 2 && previous.profiles[1].password == L"two" &&
+                previous.profiles[0].controlPlaybackOnServer && !previous.profiles[1].open,
+            "preserve each old profile and its playback settings");
+        for (const auto& profile : previous.profiles) {
+            Check(profile.transcodeMode == MC_REMOTE_TRANSCODE_ORIGINAL &&
+                    profile.encoder == MC_REMOTE_TRANSCODER_MP3 && profile.bitrateKbps == 128,
+                "existing profiles stream originals by default");
+        }
 
         SaveConnections({}, LocalLibrary);
         Check(LoadConnections().profiles.empty(), "deleting the last profile does not resurrect it");
@@ -129,6 +145,9 @@ namespace {
             home.metadata = UINT16_MAX + 1;
             Check(!ValidateServers({ studio, home }).empty(), "reject ports outside the wire format");
             home.metadata = validPort;
+            home.bitrateKbps = 0;
+            Check(!ValidateServers({ studio, home }).empty(), "reject bitrates the editor cannot restore");
+            home.bitrateKbps = 128;
             home.open = false;
 
             manager.Apply({ studio, home });
@@ -168,8 +187,34 @@ namespace {
             manager.Select(Home);
             Check(manager.Active() == Home && playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
                 "switch to Home with local playback");
+            home.transcodeMode = MC_REMOTE_TRANSCODE_ALWAYS;
+            home.encoder = MC_REMOTE_TRANSCODER_FLAC;
+            manager.Apply({ studio, home });
+            Check(manager.Active() == Home && manager.IsConnecting(Home), "replace the selected streaming session");
+            wait();
+            Check(manager.Active() == Home && manager.Ready(), "the updated stream stays selected");
+
             manager.Select(Studio);
             Check(manager.Active() == Studio, "reuse the existing session");
+            const auto beforeEncoding = reloads;
+            home.transcodeMode = MC_REMOTE_TRANSCODE_ORIGINAL;
+            manager.Apply({ studio, home });
+            Check(manager.IsConnecting(Home), "switch the background stream back to originals");
+            wait();
+            Check(manager.Active() == Studio && reloads == beforeEncoding &&
+                    playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+                "editing background encoding keeps the active library and playback destination");
+
+            home.encoder = MC_REMOTE_TRANSCODER_OPUS;
+            home.bitrateKbps = 96;
+            manager.Apply({ studio, home });
+            Check(!manager.IsConnecting(Home), "inactive encoder preferences do not restart original streaming");
+
+            home.transcodeMode = MC_REMOTE_TRANSCODE_UNRECOGNIZED;
+            manager.Apply({ studio, home });
+            Check(manager.IsConnecting(Home), "enable conditional transcoding for one connection");
+            wait();
+            Check(manager.Active() == Studio && reloads == beforeEncoding, "background stream stays in the background");
             const auto beforeMove = reloads;
             manager.Move(Home, Studio);
             Check(manager.Active() == Studio && manager.Ready() && reloads == beforeMove && manager.IsOpen(Home) &&
@@ -223,6 +268,10 @@ namespace {
             manager.Restore();
             wait();
             Check(manager.IsOpen(Studio) && manager.IsOpen(Home), "restore both sessions");
+            const auto& home = manager.Profiles().back();
+            Check(home.transcodeMode == MC_REMOTE_TRANSCODE_UNRECOGNIZED && home.encoder == MC_REMOTE_TRANSCODER_OPUS &&
+                    home.bitrateKbps == 96 && manager.Profiles().front().transcodeMode == MC_REMOTE_TRANSCODE_ORIGINAL,
+                "restore independent streaming settings after restart");
             Check(manager.TabOrder() == std::vector<ServerId> { Home, Studio, LocalLibrary } &&
                     manager.Profiles().front().name == L"Office",
                 "restore tab order and the edited title");
