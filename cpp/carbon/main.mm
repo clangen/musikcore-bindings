@@ -282,7 +282,7 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
     const auto &entry = *item;
     BOOL heading = entry.kind == SourcePaneRow::Heading, selected = [self isRowSelected:row];
     BOOL hover = !heading && entry.kind != SourcePaneRow::Pending && row == hoveredRow;
-    CGFloat bandWidth = [self convertSizeFromBacking:NSMakeSize(16, 0)].width;
+    CGFloat bandWidth = [self convertSizeFromBacking:NSMakeSize(12, 0)].width;
     NSRect rect = [self rectOfRow:row];
     [ThemeColor(heading ? @"panel" : selected ? @"surface" : hover ? @"hover" : @"background") setFill];
     NSRectFill(rect);

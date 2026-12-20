@@ -1110,8 +1110,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         [app->sidebar cacheDisplayInRect:selectedRow toBitmapImageRep:stripe];
         NSInteger middle = stripe.pixelsHigh / 2;
         NSColor *accent = [stripe colorAtX:0 y:middle];
-        check([accent isEqual:[stripe colorAtX:15 y:middle]] && ![accent isEqual:[stripe colorAtX:16 y:middle]],
-              "the source selection band spans exactly 16 display pixels");
+        check([accent isEqual:[stripe colorAtX:11 y:middle]] && ![accent isEqual:[stripe colorAtX:12 y:middle]],
+              "the source selection band spans exactly 12 display pixels");
         const char *path = getenv("CARBON_WINDOW_PNG");
         if (path && !interactive) {
             NSView *view = app->window.contentView;
