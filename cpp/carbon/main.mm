@@ -205,6 +205,13 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
 - (void)mouseDown:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger column = [self columnAtPoint:point], row = [self rowAtPoint:point];
+    /* All is an action. handle the click before AppKit starts tracking a selection. */
+    if (row == 0 && !(event.modifierFlags & NSEventModifierFlagControl) &&
+        [(Browser *)self.dataSource resetFiltersFromCategory:self])
+    {
+        [self.window makeFirstResponder:self];
+        return;
+    }
     if (row >= 0 && column >= 0 && [self.tableColumns[column].identifier isEqual:@"Rating"] &&
         !(event.modifierFlags & NSEventModifierFlagControl)) {
         NSRect frame = [self frameOfCellAtColumn:column row:row];
@@ -215,18 +222,15 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
         }
         return;
     }
-    /* clicking All again doesn't send a selection change. */
-    BOOL reselect = row == 0 && [self isRowSelected:0] && !(event.modifierFlags & NSEventModifierFlagControl);
     [super mouseDown:event];
-    if (reselect && [self isRowSelected:0]) {
-        [(Browser *)self.dataSource resetFiltersFromCategory:self];
-    }
 }
 - (void)keyDown:(NSEvent *)event {
     if ([self.enclosingScrollView isKindOfClass:TrackScrollView.class]) {
         [(TrackScrollView *)self.enclosingScrollView noteInteraction];
     }
-    [super keyDown:event];
+    if (![(Browser *)self.dataSource handleCategoryKeyInTable:self event:event]) {
+        [super keyDown:event];
+    }
 }
 @end
 

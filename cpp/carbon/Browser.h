@@ -61,7 +61,10 @@ struct Category {
     std::map<size_t, api::CategoryPage> pages;
     std::map<size_t, mc_request_id> pending;
     std::set<int64_t> selection;
+    size_t selectionOrder = 0;
     std::string nameFilter;
+    std::vector<int64_t> matchingKeys;
+    mc_request_id filterRequest = 0;
 };
 
 class TableScrollPosition {
@@ -162,7 +165,9 @@ struct LibraryScrollPositions {
     NSTableView *activityTable;
     NSPanel *activityPanel;
 }
-- (api::LibraryFilter)filterExcept:(NSInteger)pane;
+- (BOOL)resetFiltersFromCategory:(NSTableView *)table;
+- (BOOL)handleCategoryKeyInTable:(NSTableView *)table event:(NSEvent *)event;
+- (std::optional<api::LibraryFilter>)filterExcept:(NSInteger)pane;
 - (BOOL)isPlayingRow:(NSInteger)row inTable:(NSTableView *)table;
 - (void)presentError:(NSString *)message;
 - (BOOL)browsingRemote;
@@ -176,7 +181,6 @@ struct LibraryScrollPositions {
 - (void)trackResultsChanged;
 - (void)trackOrderChanged;
 - (void)resetCategory:(NSUInteger)i;
-- (void)resetFiltersFromCategory:(NSTableView *)table;
 - (void)refreshQueue;
 - (void)report:(mc_result)result;
 - (void)find:(id)sender;

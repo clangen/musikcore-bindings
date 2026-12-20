@@ -10,8 +10,7 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
 
 @interface Browser (LayoutTargets)
 - (NSInteger)categoryAtPoint:(NSPoint)point inView:(NSView *)view;
-- (NSString *)headingForCategory:(NSTableView *)table;
-- (void)editFilterForCategory:(NSTableView *)table;
+- (NSString *)headingForCategory:(NSTableView *)table filtered:(BOOL *)filtered;
 - (void)showLayoutGuide:(NSView *)guide;
 - (BOOL)containsScreenPoint:(NSPoint)point;
 @end
@@ -75,22 +74,31 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
     }
     [ThemeColor(@"heading") setFill];
     NSRectFill(dirty);
-    NSString *title = [_app headingForCategory:self.tableView];
+    BOOL filtered = NO;
+    NSString *title = [_app headingForCategory:self.tableView filtered:&filtered];
     if (!title) {
         return;
     }
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
     NSDictionary *attrs = @{
-        NSForegroundColorAttributeName : ThemeColor(@"headingText"),
+        NSParagraphStyleAttributeName : style,
+        NSForegroundColorAttributeName : ThemeColor(filtered ? @"categoryFilterText" : @"headingText"),
         NSFontAttributeName : [NSFont boldSystemFontOfSize:11]
     };
-    [@"⌄" drawAtPoint:NSMakePoint(NSWidth(self.bounds) - 16, 0) withAttributes:attrs];
-    [title drawAtPoint:NSMakePoint(6, (NSHeight(self.bounds) - [title sizeWithAttributes:attrs].height) / 2)
+    CGFloat height = [title sizeWithAttributes:attrs].height;
+    [title drawInRect:NSMakeRect(6, (NSHeight(self.bounds) - height) / 2, NSWidth(self.bounds) - 12, height)
         withAttributes:attrs];
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    return self.tableView != nil;
 }
 - (void)mouseDown:(NSEvent *)event {
     NSEvent *next = [self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp];
     if (next.type != NSEventTypeLeftMouseDragged) {
-        [_app editFilterForCategory:self.tableView];
+        if (self.tableView) {
+            [self.window makeFirstResponder:self.tableView];
+        }
         return;
     }
     LayoutGuide *guide = [LayoutGuide new];
@@ -134,36 +142,19 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
     }
     return -1;
 }
-- (NSString *)headingForCategory:(NSTableView *)table {
+- (NSString *)headingForCategory:(NSTableView *)table filtered:(BOOL *)filtered {
     NSUInteger i = [panes indexOfObjectIdenticalTo:table];
     if (i == NSNotFound) {
         return nil;
     }
-    return [NSString stringWithFormat:@"%@ (%zu visible)", @[ @"Genres", @"Artists", @"Albums" ][i],
-                                      categoryStates[i].count];
-}
-- (void)editFilterForCategory:(NSTableView *)table {
-    if (!table) {
-        return;
+    NSString *name = @[ @"Genres", @"Artists", @"Albums" ][i];
+    const auto &category = categoryStates[i];
+    *filtered = !category.nameFilter.empty();
+    if (*filtered) {
+        return [NSString
+            stringWithFormat:@"%@ (filter: '%@') · %zu", name, Text(category.nameFilter), category.count];
     }
-    NSUInteger i = [panes indexOfObjectIdenticalTo:table];
-    if (i == NSNotFound) {
-        return;
-    }
-    NSAlert *dialog = [NSAlert new];
-    dialog.messageText = [NSString stringWithFormat:@"Filter %@", table.tableColumns.firstObject.title];
-    NSTextField *field = [NSTextField textFieldWithString:Text(categoryStates[i].nameFilter)];
-    field.frame = NSMakeRect(0, 0, 240, 24);
-    dialog.accessoryView = field;
-    [dialog addButtonWithTitle:@"Apply"];
-    [dialog addButtonWithTitle:@"Cancel"];
-    [dialog beginSheetModalForWindow:table.window
-                   completionHandler:^(NSModalResponse result) {
-                       if (!closing && result == NSAlertFirstButtonReturn) {
-                           categoryStates[i].nameFilter = field.stringValue.UTF8String;
-                           [self resetCategory:i];
-                       }
-                   }];
+    return [NSString stringWithFormat:@"%@ (%zu visible)", name, category.count];
 }
 - (void)showLayoutGuide:(NSView *)guide {
     guide.frame = root.bounds;
@@ -198,6 +189,7 @@ static NSArray<NSNumber *> *categoryOrder() {
         header.app = self;
         header.part = index ? [NSString stringWithFormat:@"category%d", index - 1] : @"sources";
         if (index) {
+            header.toolTip = @"Type to filter, Backspace to edit, or Escape to clear. Drag to move.";
             table.headerView = header;
         } else {
             table.headerView = nil;
@@ -575,7 +567,11 @@ static NSArray<NSNumber *> *categoryOrder() {
         auto ticket = libraryGeneration;
         auto &c = categoryStates[dragCategory];
         api::TrackSearch query;
-        query.filter = [self filterExcept:dragCategory];
+        auto filter = [self filterExcept:dragCategory];
+        if (!filter || filter->selections.size() + dragRows.count > MC_LIBRARY_FILTER_MAX_SELECTIONS) {
+            return NO;
+        }
+        query.filter = std::move(*filter);
         for (NSNumber *n in dragRows) {
             size_t j = n.unsignedIntegerValue - 1;
             auto page = c.pages.find(j / 64 * 64);

@@ -462,6 +462,74 @@ static NSString *sidebarTitle(Browser *app, NSInteger row) {
     return [app tableView:app->sidebar objectValueForTableColumn:app->sidebar.tableColumns.firstObject row:row];
 }
 
+static void typeCategory(NSTableView *table, NSString *text, NSEventModifierFlags flags = 0,
+                         unsigned short keyCode = 0)
+{
+    check([table.window makeFirstResponder:table], "category accepts focus before typing");
+    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                      location:NSZeroPoint
+                                 modifierFlags:flags
+                                     timestamp:NSProcessInfo.processInfo.systemUptime
+                                  windowNumber:table.window.windowNumber
+                                       context:nil
+                                    characters:text
+                   charactersIgnoringModifiers:text
+                                     isARepeat:NO
+                                       keyCode:keyCode];
+    [table.window sendEvent:event];
+}
+
+static void checkCategoryFiltering(Browser *app) {
+    NSTableView *artists = app->panes[1], *albums = app->panes[2];
+    typeCategory(artists, @"Artist");
+    waitFor(app, "matching artists beyond the visible page contribute to the result", ^bool {
+        return app->rows.count == 149 && artists.numberOfRows == 150;
+    });
+    typeCategory(artists, @" ");
+    typeCategory(artists, @"1");
+    typeCategory(artists, @"2");
+    check(app->categoryStates[1].nameFilter == "Artist 12", "typing filters the focused category");
+    waitFor(app, "artist filter narrows albums and tracks", ^bool {
+        return artists.numberOfRows == 11 && albums.numberOfRows == 11 && app->rows.count == 10;
+    });
+    typeCategory(artists, @"3");
+    typeCategory(artists, @"e\u0301");
+    waitFor(app, "the latest filter with no matches empties every result", ^bool {
+        return artists.numberOfRows == 1 && albums.numberOfRows == 1 && !app->rows.count;
+    });
+    typeCategory(artists, @"\x7f");
+    waitFor(app, "backspace restores just the matching artist", ^bool {
+        return artists.numberOfRows == 2 && app->rows.count == 1;
+    });
+    typeCategory(albums, @"Album 12");
+    typeCategory(artists, @"\e");
+    waitFor(app, "Escape clears only the focused filter", ^bool {
+        return app->categoryStates[1].nameFilter.empty() && app->categoryStates[2].nameFilter == "Album 12" &&
+               artists.numberOfRows == 11 && app->rows.count == 10;
+    });
+    [artists selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    waitFor(app, "an explicit selection further narrows a typed filter", ^bool {
+        return app->rows.count == 1 && albums.numberOfRows == 2;
+    });
+    [albums selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    waitFor(app, "the selected album limits the artist pane", ^bool {
+        return artists.numberOfRows == 2;
+    });
+    typeCategory(artists, @"Artist 12");
+    waitFor(app, "typing replaces the artist and subsequent album selections but keeps the album filter",
+            ^bool {
+                return artists.numberOfRows == 11 && !artists.numberOfSelectedRows &&
+                       !albums.numberOfSelectedRows && app->categoryStates[2].nameFilter == "Album 12" &&
+                       app->rows.count == 10;
+            });
+    NSRect all = [artists rectOfRow:0];
+    click(artists, NSMakePoint(NSMidX(all), NSMidY(all)));
+    waitFor(app, "All clears typed filters and selections", ^bool {
+        return app->categoryStates[2].nameFilter.empty() && app->rows.count == 150 &&
+               artists.numberOfRows >= 150;
+    });
+}
+
 static void checkLibraryScrolling(Browser *app) {
     auto choose = [&](NSInteger index) {
         NSSegmentedControl *tabs = libraryTabs(app);
@@ -567,15 +635,15 @@ static void checkLibraryScrolling(Browser *app) {
     [genres selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
     waitForHome();
     checkTop("All Genres scrolls other categories and tracks to the top");
+    check(!genres.numberOfSelectedRows, "All Genres resets without remaining selected");
 
     scrollResults();
     NSRect allGenres = [genres rectOfRow:0];
     click(genres, NSMakePoint(NSMidX(allGenres), NSMidY(allGenres)));
-    checkTop("clicking the selected All Genres row returns the related lists to the top");
+    checkTop("clicking All Genres again returns the related lists to the top");
 
     app->search.stringValue = @"Song 123";
-    app->categoryStates[1].nameFilter = "Artist 123";
-    [app refresh];
+    typeCategory(artists, @"Artist 123");
     waitFor(app, "search and category filters narrow Home to one song", ^bool {
         return app->rows.count == 1 && app->categoryStates[1].count == 1 && app->categoryStates[2].count == 1;
     });
@@ -584,8 +652,8 @@ static void checkLibraryScrolling(Browser *app) {
         return app->categoryStates[2].count == 1 && [artists isRowSelected:1];
     });
     [albums selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
-    waitFor(app, "All Genres remains selected with artist and album filters", ^bool {
-        return !app->rows.pending && app->categoryStates[0].count == 1 && [genres isRowSelected:0] &&
+    waitFor(app, "Genres stays unselected with artist and album filters", ^bool {
+        return !app->rows.pending && app->categoryStates[0].count == 1 && !genres.numberOfSelectedRows &&
                [artists isRowSelected:1] && [albums isRowSelected:1];
     });
     [app->tracks selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
@@ -593,8 +661,7 @@ static void checkLibraryScrolling(Browser *app) {
     check(!app->search.stringValue.length, "clicking All clears the track search");
     waitForHome();
     for (NSTableView *table in app->panes) {
-        check(table.numberOfSelectedRows == 1 && [table isRowSelected:0],
-              "All resets every category selection");
+        check(!table.numberOfSelectedRows, "All leaves every category deselected after loading");
     }
     check(!app->tracks.numberOfSelectedRows, "All clears the previous track selection");
     checkTop("All returns all three categories and the full track list to the top");
@@ -1692,9 +1759,17 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         }
 
         NSTableView *artists = app->panes[1];
-        waitFor(app, "All Artists is selected with individual artists available", ^bool {
-            return artists.numberOfRows > 2 && [artists isRowSelected:0];
+        waitFor(app, "individual artists are available", ^bool {
+            return artists.numberOfRows > 2;
         });
+        check(!artists.numberOfSelectedRows, "the initial list has no selected artist");
+        [app->window layoutIfNeeded];
+        NSPoint headingPoint =
+            NSMakePoint(NSMidX(artists.headerView.visibleRect), NSMidY(artists.headerView.visibleRect));
+        click(artists.headerView, headingPoint);
+        check(!artists.window.attachedSheet && artists.window.firstResponder == artists,
+              "clicking a category heading focuses inline filtering without a dialog");
+        checkCategoryFiltering(app);
         auto extendSelection = [&](NSUInteger row) {
             [artists selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:YES];
         };
@@ -1706,17 +1781,14 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return app->tracks.numberOfRows == 2;
         });
         extendSelection(0);
-        check(artists.numberOfSelectedRows == 1 && [artists isRowSelected:0],
-              "adding All Artists clears the other selections");
+        check(!artists.numberOfSelectedRows, "adding All Artists clears every selection");
         waitFor(app, "All Artists removes the artist filter", ^bool {
             return app->tracks.numberOfRows == 150;
         });
-        [artists deselectRow:0];
-        check([artists isRowSelected:0], "clearing the last selection leaves All Artists selected");
-        extendSelection(1);
-        check(artists.numberOfSelectedRows == 1 && [artists isRowSelected:1],
-              "adding an artist replaces All Artists");
-        extendSelection(0);
+        typeCategory(artists, @"\uf701", NSEventModifierFlagFunction | NSEventModifierFlagNumericPad, 125);
+        check([artists isRowSelected:1], "Down reaches the first artist after resetting the list");
+        [artists deselectRow:1];
+        check(!artists.numberOfSelectedRows, "clearing the last artist keeps All Artists deselected");
 
         app->search.stringValue = @"Song 000";
         [app refresh];

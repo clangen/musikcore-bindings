@@ -242,6 +242,8 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     [self clearTracks];
     for (auto &c : categoryStates) {
         c.selection.clear();
+        c.nameFilter.clear();
+        [self cancelFilter:c];
     }
     if (!library) {
         ++listVersion;
@@ -417,13 +419,180 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];
     suppress = false;
 }
-- (api::LibraryFilter)filterExcept:(NSInteger)excluded {
+- (BOOL)handleCategoryKeyInTable:(NSTableView *)table event:(NSEvent *)event {
+    NSUInteger i = [panes indexOfObjectIdenticalTo:table];
+    if (i == NSNotFound || closing || !library || showingQueue || playlist ||
+        (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)))
+    {
+        return NO;
+    }
+    NSString *input = event.characters;
+    /* starting on the reset row would leave Down stuck with no selection. */
+    if (!table.numberOfSelectedRows && input.length == 1 &&
+        [input characterAtIndex:0] == NSDownArrowFunctionKey)
+    {
+        if (table.numberOfRows > 1) {
+            [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+            [table scrollRowToVisible:1];
+        }
+        return YES;
+    }
+    if (event.modifierFlags & NSEventModifierFlagFunction) {
+        return NO;
+    }
+    NSString *filter = Text(categoryStates[i].nameFilter);
+    if ([input isEqual:@"\e"]) {
+        if (!filter.length) {
+            return NO;
+        }
+        filter = @"";
+    } else if ([input isEqual:@"\x7f"] || [input isEqual:@"\b"]) {
+        if (!filter.length) {
+            return YES;
+        }
+        NSRange last = [filter rangeOfComposedCharacterSequenceAtIndex:filter.length - 1];
+        filter = [filter substringToIndex:last.location];
+    } else {
+        if (!input.length ||
+            [input rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound)
+        {
+            return NO;
+        }
+        filter = [filter stringByAppendingString:input];
+    }
+    [self setCategoryFilter:filter atIndex:i];
+    return YES;
+}
+
+- (void)setCategoryFilter:(NSString *)text atIndex:(NSUInteger)i {
+    auto &category = categoryStates[i];
+    category.nameFilter = text.UTF8String;
+    /* typing replaces the selected values and any choices made under them. */
+    if (!category.selection.empty()) {
+        for (auto &other : categoryStates) {
+            if (other.selectionOrder >= category.selectionOrder) {
+                other.selection.clear();
+            }
+        }
+    }
+    panes[i].headerView.needsDisplay = YES;
+    auto &positions = [self scrollPositions];
+    for (NSUInteger j = 0; j < panes.count; ++j) {
+        positions.categories[j].ScrollToTop(panes[j]);
+    }
+    positions.tracks.ScrollToTop(tracks);
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
+    filterText = search.stringValue.UTF8String;
+    [self cancelFilter:category];
+    if (category.nameFilter.empty()) {
+        [self applyFilters];
+    } else {
+        [self resolveFilter:i];
+    }
+}
+
+- (void)cancelFilter:(Category &)category {
+    if (category.filterRequest) {
+        core->Cancel(std::exchange(category.filterRequest, 0));
+    }
+    category.matchingKeys.clear();
+}
+
+/* nameFilter limits one category query. other panes and the track search need
+the keys for every matching value, including those outside the visible page. */
+- (void)resolveFilter:(NSUInteger)i {
+    auto &category = categoryStates[i];
+    api::RelatedCategoriesQuery query;
+    query.field = category.field;
+    query.nameFilter = category.nameFilter;
+    query.offset = category.matchingKeys.size();
+    query.limit = MC_CATEGORY_QUERY_MAX_LIMIT;
+    auto request = std::make_shared<mc_request_id>(0);
+    try {
+        *request = library->GetRelatedCategories(
+            *core, query, [self, i, request](mc_result result, api::CategoryPage page, std::string_view) {
+                auto &state = categoryStates[i];
+                if (closing || state.filterRequest != *request) {
+                    return;
+                }
+                state.filterRequest = 0;
+                if (result != MC_OK || page.total > MC_LIBRARY_FILTER_MAX_SELECTIONS ||
+                    (page.entries.empty() && state.matchingKeys.size() < page.total))
+                {
+                    state.matchingKeys.clear();
+                    [self applyFilters];
+                    if (result != MC_OK) {
+                        [self report:result];
+                    } else {
+                        [self presentError:@"Could not load all matches. Try a more specific category filter."];
+                    }
+                    return;
+                }
+                for (const auto &entry : page.entries) {
+                    state.matchingKeys.push_back(entry.key);
+                }
+                if (state.matchingKeys.size() < page.total) {
+                    [self resolveFilter:i];
+                } else {
+                    [self applyFilters];
+                }
+            });
+        category.filterRequest = *request;
+    } catch (const api::Error &error) {
+        category.matchingKeys.clear();
+        [self applyFilters];
+        [self presentError:Text(error.what())];
+    }
+}
+
+- (BOOL)resolvingFilters {
+    for (const auto &category : categoryStates) {
+        if (category.filterRequest) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (void)applyFilters {
+    if ([self resolvingFilters]) {
+        return;
+    }
+    for (NSUInteger i = 0; i < panes.count; ++i) {
+        [self resetCategory:i];
+    }
+    [self refreshTracks];
+}
+
+- (std::optional<api::LibraryFilter>)filterExcept:(NSInteger)excluded {
     api::LibraryFilter result;
     result.trackFilter = filterText;
     for (NSInteger i = 0; i < 3; ++i) {
-        if (i != excluded) {
-            for (auto key : categoryStates[i].selection) {
-                result.selections.push_back({categoryStates[i].field, key});
+        if (i == excluded) {
+            continue;
+        }
+        const auto &category = categoryStates[i];
+        size_t count = category.selection.empty() ? category.matchingKeys.size() : category.selection.size();
+        if (count > MC_LIBRARY_FILTER_MAX_SELECTIONS - result.selections.size()) {
+            if (excluded < 0) {
+                [self presentError:@"Too many matches. Try a more specific category filter."];
+            }
+            return std::nullopt;
+        }
+        if (!category.selection.empty()) {
+            for (auto key : category.selection) {
+                result.selections.push_back({category.field, key});
+            }
+        } else if (!category.nameFilter.empty()) {
+            /* an empty SDK selection would show every track when no names matched. */
+            if (category.filterRequest || category.matchingKeys.empty()) {
+                if (excluded < 0) {
+                    status.stringValue = @"0 tracks";
+                }
+                return std::nullopt;
+            }
+            for (auto key : category.matchingKeys) {
+                result.selections.push_back({category.field, key});
             }
         }
     }
@@ -438,20 +607,29 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     c.pending.clear();
     c.pages.clear();
     c.count = 0;
+    panes[i].headerView.needsDisplay = YES;
     [self loadCategory:i offset:0];
 }
 - (void)loadCategory:(NSUInteger)i offset:(size_t)offset {
     auto &c = categoryStates[i];
-    if (c.pending.count(offset) || c.pages.count(offset) || !library || closing) {
+    if (c.pending.count(offset) || c.pages.count(offset) || !library || closing || [self resolvingFilters]) {
+        return;
+    }
+    auto filter = [self filterExcept:i];
+    if (!filter) {
+        suppress = true;
+        [panes[i] reloadData];
+        [panes[i] deselectAll:nil];
+        suppress = false;
         return;
     }
     api::RelatedCategoriesQuery query;
     query.field = c.field;
-    query.filter = [self filterExcept:i];
+    query.filter = std::move(*filter);
     query.nameFilter = c.nameFilter;
     query.offset = offset;
     query.limit = pageSize;
-    // Discard obsolete requests when a fast scroll jumps to a different set of pages.
+    /* discard obsolete requests when a fast scroll jumps to a different set of pages. */
     for (auto it = c.pending.begin(); it != c.pending.end();) {
         if (it->first + 4 * pageSize < offset || it->first > offset + 4 * pageSize) {
             core->Cancel(it->second);
@@ -499,9 +677,6 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
                                  columnIndexes:[NSIndexSet indexSetWithIndex:0]];
             }
             NSMutableIndexSet *selected = [NSMutableIndexSet indexSet];
-            if (state.selection.empty()) {
-                [selected addIndex:0];
-            }
             for (auto &[start, loaded] : state.pages) {
                 for (size_t j = 0; j < loaded.entries.size(); ++j) {
                     if (state.selection.count(loaded.entries[j].key)) {
@@ -522,12 +697,19 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     categoryMinimum.active = !(showingQueue || playlist);
     categories.hidden = showingQueue || playlist;
     search.enabled = !categories.hidden;
-    if (!categories.hidden) {
-        for (NSUInteger i = 0; i < 3; ++i) {
-            [self resetCategory:i];
+    for (auto &category : categoryStates) {
+        [self cancelFilter:category];
+    }
+    if (categories.hidden) {
+        [self refreshTracks];
+        return;
+    }
+    for (NSUInteger i = 0; i < panes.count; ++i) {
+        if (!categoryStates[i].nameFilter.empty()) {
+            [self resolveFilter:i];
         }
     }
-    [self refreshTracks];
+    [self applyFilters];
 }
 - (void)clearTracks {
     [rows clear];
@@ -545,8 +727,17 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     } else if (playlist) {
         [rows openPlaylist:playlist inLibrary:*library];
     } else {
+        if ([self resolvingFilters]) {
+            return;
+        }
+        auto filter = [self filterExcept:-1];
+        if (!filter) {
+            [rows clear];
+            [self trackResultsChanged];
+            return;
+        }
         api::TrackSearch query;
-        query.filter = [self filterExcept:-1];
+        query.filter = std::move(*filter);
         query.order = order;
         [rows search:query inLibrary:*library reversed:reverse];
     }
@@ -683,9 +874,9 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     }
     return Text(item->Title());
 }
-- (void)resetFiltersFromCategory:(NSTableView *)table {
+- (BOOL)resetFiltersFromCategory:(NSTableView *)table {
     if (closing || !library || ![panes containsObject:table]) {
-        return;
+        return NO;
     }
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
     search.stringValue = @"";
@@ -697,7 +888,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         filtered = filtered || !category.selection.empty() || !category.nameFilter.empty();
         category.selection.clear();
         category.nameFilter.clear();
-        [panes[i] selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        [panes[i] deselectAll:nil];
         positions.categories[i].ScrollToTop(panes[i]);
     }
     [tracks deselectAll:nil];
@@ -708,6 +899,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     if (filtered) {
         [self refresh];
     }
+    return YES;
 }
 - (void)tableViewSelectionDidChange:(NSNotification *)note {
     if (suppress || closing || !library) {
@@ -751,33 +943,27 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         if (i >= 3) {
             return;
         }
-        auto &c = categoryStates[i];
         if ([table isRowSelected:0]) {
-            if (table.numberOfSelectedRows == 1 || !c.selection.empty()) {
-                [self resetFiltersFromCategory:table];
-                return;
-            }
-            /* extending All with specific rows selects only those rows. */
-            suppress = true;
-            [table deselectRow:0];
-            suppress = false;
-        } else if (!table.numberOfSelectedRows) {
-            /* deselecting the last value removes just this category's filter. */
-            suppress = true;
-            [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
-            suppress = false;
+            [self resetFiltersFromCategory:table];
+            return;
         }
 
+        auto &c = categoryStates[i];
         std::set<int64_t> keys;
         for (NSUInteger row = table.selectedRowIndexes.firstIndex; row != NSNotFound;
              row = [table.selectedRowIndexes indexGreaterThanIndex:row]) {
-            if (!row) {
-                continue;
-            }
             size_t index = row - 1, offset = index / pageSize * pageSize;
             auto p = c.pages.find(offset);
             if (p != c.pages.end() && index - offset < p->second.entries.size()) {
                 keys.insert(p->second.entries[index - offset].key);
+            }
+        }
+        if (c.selection.empty() && !keys.empty()) {
+            c.selectionOrder = 0;
+            for (const auto &other : categoryStates) {
+                if (!other.selection.empty()) {
+                    c.selectionOrder = std::max(c.selectionOrder, other.selectionOrder + 1);
+                }
             }
         }
         c.selection = std::move(keys);
