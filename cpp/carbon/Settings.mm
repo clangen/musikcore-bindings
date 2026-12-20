@@ -108,7 +108,10 @@ static void redraw(NSView *view) {
 }
 - (void)redrawTheme {
     window.backgroundColor = ThemeColor(@"background");
-    sidebar.backgroundColor = ThemeColor(@"background");
+    sidebar.enclosingScrollView.backgroundColor = sidebar.backgroundColor = ThemeColor(@"background");
+    for (NSTableView *table in [panes arrayByAddingObject:tracks]) {
+        table.enclosingScrollView.backgroundColor = table.backgroundColor = ThemeColor(@"surface");
+    }
     for (NSWindow *w in NSApp.windows) {
         redraw(w.contentView);
     }

@@ -292,8 +292,15 @@ static void waitFor(Browser *app, const char *what, bool (^ready)(void)) {
         check(false, what);
     }
 }
-static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInteger x = 4) {
-    NSRect rect = [table rectOfRow:row];
+static bool matchesColor(NSColor *actual, NSColor *expected) {
+    actual = [actual colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    expected = [expected colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return actual && expected && std::abs(actual.redComponent - expected.redComponent) < .02 &&
+           std::abs(actual.greenComponent - expected.greenComponent) < .02 &&
+           std::abs(actual.blueComponent - expected.blueComponent) < .02;
+}
+
+static NSBitmapImageRep *render(NSView *view, NSRect rect, void (^draw)(void)) {
     NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil
                                                                        pixelsWide:NSWidth(rect)
                                                                        pixelsHigh:NSHeight(rect)
@@ -304,22 +311,26 @@ static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInte
                                                                    colorSpaceName:NSCalibratedRGBColorSpace
                                                                       bytesPerRow:0
                                                                      bitsPerPixel:0];
-    __block NSColor *expected;
-    [table.effectiveAppearance performAsCurrentDrawingAppearance:^{
+    [view.effectiveAppearance performAsCurrentDrawingAppearance:^{
         [NSGraphicsContext saveGraphicsState];
         NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
         NSAffineTransform *transform = [NSAffineTransform transform];
         [transform translateXBy:0 yBy:-NSMinY(rect)];
         [transform concat];
-        [table drawRow:row clipRect:rect];
-        expected = [ThemeColor(key) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        draw();
         [NSGraphicsContext restoreGraphicsState];
     }];
-    NSColor *actual =
-        [[bitmap colorAtX:x y:bitmap.pixelsHigh / 2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    return actual && expected && std::abs(actual.redComponent - expected.redComponent) < .02 &&
-           std::abs(actual.greenComponent - expected.greenComponent) < .02 &&
-           std::abs(actual.blueComponent - expected.blueComponent) < .02;
+    return bitmap;
+}
+
+static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInteger x = 4) {
+    NSRect rect = [table rectOfRow:row];
+    __block NSColor *expected;
+    NSBitmapImageRep *bitmap = render(table, rect, ^{
+        [table drawRow:row clipRect:rect];
+        expected = [ThemeColor(key) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    });
+    return matchesColor([bitmap colorAtX:x y:bitmap.pixelsHigh / 2], expected);
 }
 
 static NSSegmentedControl *libraryTabs(Browser *app) {
@@ -662,10 +673,80 @@ static void checkLibraryScrolling(Browser *app) {
     waitForHome();
     for (NSTableView *table in app->panes) {
         check(!table.numberOfSelectedRows, "All leaves every category deselected after loading");
+        check(rowHasColor(table, 0, @"surface", 0), "All has no selection highlight");
     }
     check(!app->tracks.numberOfSelectedRows, "All clears the previous track selection");
     checkTop("All returns all three categories and the full track list to the top");
     title.width = width;
+}
+
+static void checkTheme(Browser *app) {
+    [app->window layoutIfNeeded];
+    [app->window displayIfNeeded];
+    NSTableHeaderView *header = app->tracks.headerView;
+    NSRect frame = [header headerRectOfColumn:1];
+    NSTableHeaderView *categories = app->panes[1].headerView;
+    NSBitmapImageRep *categoryHeading = render(categories, categories.bounds, ^{
+        [categories drawRect:categories.bounds];
+    });
+    NSBitmapImageRep *heading = render(header, header.bounds, ^{
+        [header drawRect:header.bounds];
+    });
+    [header.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        check(
+            matchesColor([categoryHeading colorAtX:2 y:categoryHeading.pixelsHigh / 2], ThemeColor(@"heading")),
+            "category headings use the standard theme heading color");
+        check(
+            matchesColor([heading colorAtX:NSMidX(frame) y:heading.pixelsHigh / 2], ThemeColor(@"surfaceAlt")),
+            "track column headings use a neutral theme surface");
+    }];
+    for (NSTableView *table in [app->panes arrayByAddingObject:app->tracks]) {
+        check(table.rowHeight >= 18, "track and category rows have room above and below the text");
+    }
+    for (NSSlider *slider in @[ app->seek, app->volume ]) {
+        double value = slider.doubleValue;
+        BOOL enabled = slider.enabled;
+        slider.enabled = YES;
+        slider.doubleValue = 0.5;
+        NSBitmapImageRep *bitmap = render(slider, slider.bounds, ^{
+            [slider drawRect:slider.bounds];
+        });
+        [slider.effectiveAppearance performAsCurrentDrawingAppearance:^{
+            check(matchesColor([bitmap colorAtX:bitmap.pixelsWide / 4 y:bitmap.pixelsHigh / 2],
+                               ThemeColor(@"accent")),
+                  "transport slider uses the theme accent for progress");
+            check(matchesColor([bitmap colorAtX:3 * bitmap.pixelsWide / 4 y:bitmap.pixelsHigh / 2],
+                               ThemeColor(@"background")),
+                  "transport slider uses the theme background for the unfilled bar");
+        }];
+        NSSliderCell *cell = slider.cell;
+        NSInteger center = NSMidX([cell knobRectFlipped:slider.flipped]);
+        [slider.effectiveAppearance performAsCurrentDrawingAppearance:^{
+            NSString *thumb = CarbonThemeIndex() == 1 ? @"surface" : @"mutedForeground";
+            check(matchesColor([bitmap colorAtX:center y:bitmap.pixelsHigh / 2], ThemeColor(thumb)) &&
+                      matchesColor([bitmap colorAtX:center + 3 y:bitmap.pixelsHigh / 2 + 5], ThemeColor(thumb)),
+                  "rectangular slider thumbs stay light in all themes");
+        }];
+        for (double fraction : {0.1, 0.9}) {
+            slider.doubleValue = slider.minValue + fraction * (slider.maxValue - slider.minValue);
+            NSBitmapImageRep *bar = render(slider, slider.bounds, ^{
+                [cell drawBarInside:cell.trackRect flipped:slider.flipped];
+            });
+            NSInteger center = NSMidX([cell knobRectFlipped:slider.flipped]);
+            [slider.effectiveAppearance performAsCurrentDrawingAppearance:^{
+                check(
+                    matchesColor([bar colorAtX:center - 2 y:bar.pixelsHigh / 2], ThemeColor(@"accent")) &&
+                        matchesColor([bar colorAtX:center + 2 y:bar.pixelsHigh / 2], ThemeColor(@"background")),
+                    "the progress boundary stays underneath the slider thumb");
+            }];
+        }
+        slider.doubleValue = value;
+        slider.enabled = enabled;
+    }
+    for (NSTextField *label in
+         @[ app->song, app->credits, app->clockLabel, app->durationLabel, app->volumePercent, app->status ]) {
+        check(matchesColor(label.textColor, ThemeColor(@"foreground")), "readouts use the theme foreground");
+    }
 }
 
 static void checkSettingsMenu(Browser *app) {
@@ -723,7 +804,10 @@ static void checkSettingsMenu(Browser *app) {
                   NSWidth(app->categories.arrangedSubviews[i].frame) > 90,
               "reset restores the category order and widths");
     }
+    choose(@"Appearance", @"Light");
+    checkTheme(app);
     choose(@"Appearance", @"Dark");
+    checkTheme(app);
     NSColor *dark = [ThemeColor(@"background") colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     choose(@"Appearance", @"Gruvbox Dark Medium");
     check(![dark isEqual:[ThemeColor(@"background") colorUsingColorSpace:NSColorSpace.sRGBColorSpace]],
@@ -732,6 +816,7 @@ static void checkSettingsMenu(Browser *app) {
               entry(@"Appearance", @"Gruvbox Dark Medium").state &&
               app->appearanceChoice.indexOfSelectedItem == 3,
           "the menu and appearance panel share the selected theme");
+    checkTheme(app);
     choose(@"Appearance", @"Follow System");
     check(!NSApp.appearance && app->appearanceChoice.indexOfSelectedItem == 0, "restore the system theme");
 }
@@ -1600,6 +1685,36 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check([app->song.stringValue isEqual:@"Loading…"], "late metadata does not flash the idle title");
         [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_OPEN_FAILED];
         check([app->song.stringValue isEqual:@"Nothing playing"], "failed open clears loading");
+        NSSlider *volume = app->volume;
+        double savedVolume = volume.doubleValue;
+        volume.doubleValue = volume.maxValue;
+        check([app->window makeFirstResponder:volume] && volume.focusRingType == NSFocusRingTypeNone,
+              "full volume accepts keyboard focus without the native slider ring");
+        NSBitmapImageRep *fullVolume = render(volume, volume.bounds, ^{
+            [volume drawRect:volume.bounds];
+        });
+        /* vary native knob metrics without resizing the view, then repaint just AppKit's narrow track. */
+        NSControlSize size = volume.controlSize;
+        NSBitmapImageRep *partial = render(volume, volume.bounds, ^{
+            volume.controlSize = NSControlSizeLarge;
+            [volume drawRect:volume.bounds];
+            volume.controlSize = size;
+            NSRect strip = NSInsetRect(volume.bounds, 0, (NSHeight(volume.bounds) - 4) / 2);
+            [NSBezierPath clipRect:strip];
+            [volume drawRect:strip];
+        });
+        for (NSInteger x = 0; x < fullVolume.pixelsWide / 2; ++x) {
+            for (NSInteger y = 0; y < fullVolume.pixelsHigh; ++y) {
+                check(matchesColor([partial colorAtX:x y:y], [fullVolume colorAtX:x y:y]),
+                      "a partial volume redraw keeps the left edge identical to a full redraw");
+            }
+        }
+        [volume.effectiveAppearance performAsCurrentDrawingAppearance:^{
+            check(matchesColor([fullVolume colorAtX:5 y:fullVolume.pixelsHigh / 2], ThemeColor(@"background")),
+                  "the left edge of the focused volume slider is clear at full volume");
+        }];
+        volume.doubleValue = savedVolume;
+        [app->window makeFirstResponder:app->tracks];
         auto *volumeGroup = (NSStackView *)app->volume.superview;
         auto *label = (NSTextField *)volumeGroup.arrangedSubviews.firstObject;
         auto labelFrame = [label convertRect:label.bounds toView:app->transport];
@@ -1769,6 +1884,13 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         click(artists.headerView, headingPoint);
         check(!artists.window.attachedSheet && artists.window.firstResponder == artists,
               "clicking a category heading focuses inline filtering without a dialog");
+        for (NSInteger index : {1, 2, 3, 0}) {
+            [app->appearanceChoice selectItemAtIndex:index];
+            [NSApp sendAction:app->appearanceChoice.action to:app from:app->appearanceChoice];
+            check(rowHasColor(artists, 0, @"surface", 0), "All Artists stays unhighlighted");
+            check(rowHasColor(artists, 1, @"surface", 0), "unselected categories use the theme surface");
+            check(rowHasColor(app->tracks, 1, @"surfaceAlt", 0), "alternate tracks use the theme surface");
+        }
         checkCategoryFiltering(app);
         auto extendSelection = [&](NSUInteger row) {
             [artists selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:YES];
@@ -1780,6 +1902,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         waitFor(app, "both artists filter the track list", ^bool {
             return app->tracks.numberOfRows == 2;
         });
+        check(rowHasColor(artists, 1, @"selection", 0), "a selected artist uses the theme selection");
         extendSelection(0);
         check(!artists.numberOfSelectedRows, "adding All Artists clears every selection");
         waitFor(app, "All Artists removes the artist filter", ^bool {

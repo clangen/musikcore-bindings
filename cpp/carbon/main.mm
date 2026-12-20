@@ -171,20 +171,33 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
 }
 @end
 
+@interface TrackHeaderCell : NSTableHeaderCell
+@end
+@implementation TrackHeaderCell
+- (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
+    /* leave the native column divider and sort indicator to AppKit. */
+    NSRect background = frame;
+    background.size.width -= 1;
+    [ThemeColor(@"surfaceAlt") setFill];
+    NSRectFill(background);
+    [super drawWithFrame:frame inView:view];
+}
+@end
+
 @interface ListTable : NSTableView
 @end
 @implementation ListTable
 - (void)drawRow:(NSInteger)row clipRect:(NSRect)clip {
-    if (![(Browser *)self.dataSource isPlayingRow:row inTable:self]) {
-        [super drawRow:row clipRect:clip];
-        return;
-    }
-
     /* playback takes precedence over selection without changing the selected rows. */
-    [ThemeColor(@"playing") setFill];
+    BOOL playing = [(Browser *)self.dataSource isPlayingRow:row inTable:self];
+    BOOL category = self.numberOfColumns == 1;
+    BOOL selected = (!category || row != 0) && [self isRowSelected:row];
+    NSString *surface = !category && row % 2 ? @"surfaceAlt" : @"surface";
+    [ThemeColor(playing ? @"playing" : selected ? @"selection" : surface) setFill];
+    NSColor *text = ThemeColor(playing ? @"playingText" : selected ? @"selectionText" : @"foreground");
     NSRect rect = [self rectOfRow:row];
     NSRectFill(rect);
-    if ([self isRowSelected:row]) {
+    if (playing && selected) {
         [ThemeColor(@"playingText") setFill];
         NSFrameRectWithWidth(rect, 1);
     }
@@ -193,11 +206,14 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
         if (!NSIntersectsRect(frame, clip)) {
             continue;
         }
-        NSTextFieldCell *cell = [[self preparedCellAtColumn:column row:row] copy];
+        NSTextFieldCell *cell = (NSTextFieldCell *)[self preparedCellAtColumn:column row:row];
+        if (playing) {
+            cell = [cell copy];
+            cell.font = [NSFont boldSystemFontOfSize:cell.font.pointSize];
+        }
         cell.highlighted = NO;
         cell.backgroundStyle = NSBackgroundStyleNormal;
-        cell.font = [NSFont boldSystemFontOfSize:cell.font.pointSize];
-        cell.textColor = ThemeColor(@"playingText");
+        cell.textColor = text;
         [cell drawWithFrame:frame inView:self];
     }
 }
@@ -340,11 +356,12 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     NSTableView *table = [[tableClass alloc] initWithFrame:NSMakeRect(0, 0, 220, 200)];
     table.focusRingType = NSFocusRingTypeNone;
     table.style = NSTableViewStylePlain;
-    table.rowHeight = 16;
+    table.rowHeight = 18;
     table.intercellSpacing = NSMakeSize(4, 1);
     table.delegate = app;
     table.dataSource = app;
-    table.usesAlternatingRowBackgroundColors = YES;
+    table.backgroundColor = ThemeColor(@"surface");
+    table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
     table.allowsMultipleSelection = YES;
     table.allowsColumnResizing = YES;
     table.columnAutoresizingStyle =
@@ -366,6 +383,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     Class scrollClass = headers.count > 1 ? TrackScrollView.class : NSScrollView.class;
     NSScrollView *scroll = [[scrollClass alloc] initWithFrame:table.frame];
     scroll.borderType = NSNoBorder;
+    scroll.backgroundColor = table.backgroundColor;
     scroll.documentView = table;
     scroll.hasVerticalScroller = YES;
     scroll.focusRingType = NSFocusRingTypeNone;
@@ -500,7 +518,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     sidebar.intercellSpacing = NSZeroSize;
     sidebar.allowsMultipleSelection = NO;
     sidebar.usesAlternatingRowBackgroundColors = NO;
-    sidebar.backgroundColor = ThemeColor(@"background");
+    sidebar.backgroundColor = side.backgroundColor = ThemeColor(@"background");
     search.frame = NSInsetRect([sidebar rectOfRow:3], 4, 0);
     search.autoresizingMask = NSViewWidthSizable;
     [sidebar addSubview:search];
@@ -553,6 +571,11 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     tracks.target = self;
     tracks.doubleAction = @selector(playSelection:);
     for (NSTableColumn *column in tracks.tableColumns) {
+        TrackHeaderCell *header = [[TrackHeaderCell alloc] initTextCell:column.title];
+        header.attributedStringValue = [[NSAttributedString alloc]
+            initWithString:column.title
+                attributes:@{NSForegroundColorAttributeName : ThemeColor(@"foreground")}];
+        column.headerCell = header;
         column.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:column.identifier
                                                                        ascending:YES];
     }
@@ -561,6 +584,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     trackPane.distribution = NSStackViewDistributionFill;
     trackPane.spacing = 0;
     status = [NSTextField labelWithString:@"Opening library…"];
+    status.textColor = ThemeColor(@"foreground");
     status.alignment = NSTextAlignmentCenter;
     status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     summaryPanel = [NSView new];

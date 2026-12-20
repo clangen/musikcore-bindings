@@ -1,5 +1,6 @@
 #import "Browser.h"
 #import <QuartzCore/QuartzCore.h>
+#include <algorithm>
 #include <charconv>
 
 static NSMenuItem *item(NSMenu *menu, NSString *title, id target, SEL action, NSString *key = @"",
@@ -14,6 +15,58 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
     entry.submenu = [[NSMenu alloc] initWithTitle:title];
     return entry.submenu;
 }
+
+@interface TransportSliderCell : NSSliderCell
+@end
+@implementation TransportSliderCell
+- (NSRect)barRectFlipped:(BOOL)flipped {
+    /* AppKit can invalidate just the native four-point strip. our track and
+    thumb fill more of the control, so repaint their full height together. */
+    return self.controlView.bounds;
+}
+- (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped {
+    NSRect bounds = self.controlView.bounds;
+    [ThemeColor(@"background") setFill];
+    NSRectFill(bounds);
+
+    /* keep the endpoints fixed even when AppKit changes the native knob width. */
+    constexpr CGFloat inset = 9;
+    NSRect bar = NSInsetRect(bounds, inset, (NSHeight(bounds) - 10) / 2);
+    if (NSIsEmptyRect(bar)) {
+        return;
+    }
+    NSRect fill = bar;
+    CGFloat center = NSMidX([self knobRectFlipped:flipped]);
+    fill.size.width = std::clamp(center - NSMinX(bar), 0., NSWidth(bar));
+    [ThemeColor(self.enabled ? @"accent" : @"border") setFill];
+    NSRectFill(fill);
+    [ThemeColor(@"border") setFill];
+    NSFrameRectWithWidth(bar, 1);
+}
+- (void)drawKnob:(NSRect)knob {
+    NSAppearance *appearance = self.controlView.effectiveAppearance;
+    NSString *match =
+        [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    BOOL dark = [match isEqual:NSAppearanceNameDarkAqua];
+    NSString *color = dark ? @"mutedForeground" : @"surface";
+    if (self.highlighted) {
+        color = dark ? @"foreground" : @"hover";
+    }
+    NSRect thumb = NSMakeRect(NSMidX(knob) - 5, NSMidY(self.controlView.bounds) - 7, 10, 14);
+    [ThemeColor(color) setFill];
+    NSRectFill(thumb);
+    [ThemeColor(@"border") setFill];
+    NSFrameRectWithWidth(thumb, 1);
+}
+@end
+
+@interface TransportSlider : NSSlider
+@end
+@implementation TransportSlider
++ (Class)cellClass {
+    return TransportSliderCell.class;
+}
+@end
 
 /* AppKit advances the cell before sending the action, even for momentary buttons.
 only playback and visualizer updates should change the selected state. */
@@ -217,7 +270,8 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     song = [NSTextField labelWithString:@"Nothing playing"];
     song.lineBreakMode = NSLineBreakByTruncatingTail;
     song.font = [NSFont systemFontOfSize:13];
-    seek = [NSSlider sliderWithValue:0 minValue:0 maxValue:1 target:self action:@selector(seek:)];
+    seek = [TransportSlider sliderWithValue:0 minValue:0 maxValue:1 target:self action:@selector(seek:)];
+    seek.focusRingType = NSFocusRingTypeNone;
     seek.continuous = NO;
     clockLabel = [NSTextField labelWithString:@"0:00"];
     clockLabel.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular];
@@ -235,14 +289,18 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     shuffleButton =
         button(self, @"media-playlist-shuffle", @"Shuffle", @selector(command:), MC_PLAYBACK_TOGGLE_SHUFFLE);
     muteButton = button(self, @"audio-volume-high", @"Mute", @selector(command:), MC_PLAYBACK_TOGGLE_MUTE);
-    volume = [NSSlider sliderWithValue:1 minValue:0 maxValue:1 target:self action:@selector(volume:)];
+    volume = [TransportSlider sliderWithValue:1 minValue:0 maxValue:1 target:self action:@selector(volume:)];
     [volume.widthAnchor constraintEqualToConstant:62].active = YES;
     volume.controlSize = NSControlSizeSmall;
+    volume.focusRingType = NSFocusRingTypeNone;
     volumePercent = [NSTextField labelWithString:@"100%"];
     volumePercent.font = clockLabel.font;
     volumePercent.alignment = NSTextAlignmentRight;
     [volumePercent.widthAnchor constraintEqualToConstant:34].active = YES;
     NSTextField *volumeLabel = [NSTextField labelWithString:@"vol:"];
+    for (NSTextField *label in @[ song, credits, clockLabel, durationLabel, volumeLabel, volumePercent ]) {
+        label.textColor = ThemeColor(@"foreground");
+    }
     volumeLabel.font = volumePercent.font;
     volumeLabel.alignment = NSTextAlignmentRight;
     [volumeLabel.widthAnchor constraintEqualToConstant:volumeLabel.intrinsicContentSize.width].active = YES;
