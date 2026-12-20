@@ -130,6 +130,21 @@ namespace {
         { L"time", 7, MC_TRACK_SEARCH_DURATION }, { L"rating", 9, MC_TRACK_SEARCH_RATING_ASC } };
 }
 
+TrackList::View TrackList::SaveView() const {
+    // The result can still be in flight when the user switches tabs again.
+    const auto position = pendingPosition ? *pendingPosition : wtl::ListPosition::Capture(control);
+    return { position, order, reverseOrder, sortColumn, manualColumn, manualDescending };
+}
+
+void TrackList::RestoreView(const View& view) {
+    order = view.order;
+    reverseOrder = view.reverseOrder;
+    sortColumn = view.sortColumn;
+    manualColumn = view.manualColumn;
+    manualDescending = view.manualDescending;
+    pendingPosition = view.position;
+}
+
 void TrackList::InsertColumns() {
     for (int i = 0; i < std::size(columns); ++i) {
         control.InsertColumn(i, Localize(columns[i].labelKey).c_str(), LVCFMT_LEFT, columns[i].width);
@@ -425,6 +440,12 @@ void TrackList::Install(api::Context& context, api::TrackList found, std::functi
             }
         });
     control.SetItemCountEx((int) std::min<size_t>(count, INT_MAX), LVSICF_NOSCROLL);
+
+    // Restore before LoadVisible chooses the first page of metadata.
+    if (pendingPosition) {
+        pendingPosition->Restore(control);
+        pendingPosition.reset();
+    }
 }
 
 void TrackList::ReadSortPage(api::Context& context, bool manual, size_t version, int column, bool descending,
@@ -500,6 +521,7 @@ bool TrackList::SelectSort(int column, bool manual) {
         return false;
     }
 
+    CancelScrollRestore();
     auto& selected = manual ? manualColumn : sortColumn;
     auto& descending = manual ? manualDescending : reverseOrder;
     descending = selected == column && !descending;
@@ -513,6 +535,7 @@ bool TrackList::SelectSort(int column, bool manual) {
 }
 
 void TrackList::ResetLibrarySort() {
+    CancelScrollRestore();
     sortColumn = -1;
     reverseOrder = false;
     order = MC_TRACK_SEARCH_ALBUM;

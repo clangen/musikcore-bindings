@@ -1,0 +1,241 @@
+#include "app/main-window.h"
+
+void MainWindow::SizeLibraryTabs() {
+    constexpr int SingleWidth = 88;
+    constexpr int TabWidth = 130;
+    constexpr int TabHeight = 27;
+    TabCtrl_SetItemSize(libraryChoice, Scale(libraryTabs.size() == 1 ? SingleWidth : TabWidth), Scale(TabHeight));
+}
+
+void MainWindow::SyncLibraryTabs() {
+    std::vector<wtl::TabStrip::Item> items;
+    const auto& order = connections->TabOrder();
+
+    // Explicit close, uncheck and deletion all retire a tab. A network
+    // failure keeps it in the order so reconnect can restore its position.
+    for (auto id : libraryTabs) {
+        if (std::find(order.begin(), order.end(), id) == order.end()) {
+            savedViews.erase(id);
+            navigation.ForgetSource(id);
+        }
+    }
+
+    const bool resize = libraryTabs.size() != order.size();
+    libraryTabs = order;
+    if (resize) {
+        SizeLibraryTabs();
+    }
+
+    int selected = 0;
+    for (const auto id : order) {
+        if (id == connections->Active()) {
+            selected = static_cast<int>(items.size());
+        }
+
+        if (id == LocalLibrary) {
+            items.push_back({ Localize(L"local"), L"computer" });
+            continue;
+        }
+
+        const auto* profile = FindServer(connections->Profiles(), id);
+        wtl::TabStrip::Item item { profile->Title(), L"network-server", true };
+        const bool connecting = connections->IsConnecting(id);
+        if (connections->IsOpen(id)) {
+            connectionErrors.erase(id);
+        }
+
+        const auto error = connectionErrors.find(id);
+        if (!connections->IsOpen(id)) {
+            item.muted = true;
+            item.tooltip = item.text + L" \u2014 " + Localize(L"disconnected_tab_hint");
+            if (error != connectionErrors.end()) {
+                item.tooltip += L"\n" + error->second;
+            }
+        }
+
+        if (connecting || item.muted) {
+            auto title = Localize(connecting ? L"server_connecting" : L"server_disconnected");
+            constexpr wchar_t NameToken[] = L"{name}";
+            const auto placeholder = title.find(NameToken);
+            if (placeholder != std::wstring::npos) {
+                title.replace(placeholder, std::size(NameToken) - 1, item.text);
+            }
+            if (connecting) {
+                item.tooltip = title;
+            }
+
+            if (id == connections->Active()) {
+                connectionMessage.connecting = connecting;
+                connectionMessage.title = title;
+                connectionMessage.detail = !connecting && error != connectionErrors.end() ? error->second : L"";
+                const auto text = title + (connectionMessage.detail.empty() ? L"" : L"\n" + connectionMessage.detail);
+                status.SetWindowText(text.c_str());
+                status.Invalidate(FALSE);
+                reconnect.EnableWindow(!connecting);
+            }
+        }
+        items.push_back(std::move(item));
+    }
+
+    tabs.SetItems(std::move(items), selected);
+    folders.EnableWindow(!navigation.BrowsingRemote());
+}
+
+void MainWindow::SelectLibraryTab(int index) {
+    if (index < 0 || static_cast<size_t>(index) >= libraryTabs.size()) {
+        return;
+    }
+
+    try {
+        connections->Select(libraryTabs[index]);
+    }
+    catch (const std::exception& error) {
+        SyncLibraryTabs();
+        ConnectionError(LocalLibrary, wtl::Wide(error.what()));
+    }
+}
+
+void MainWindow::MoveLibraryTab(int from, int to) {
+    if (from < 0 || to < 0 || static_cast<size_t>(std::max(from, to)) >= libraryTabs.size()) {
+        return;
+    }
+
+    try {
+        connections->Move(libraryTabs[from], libraryTabs[to]);
+    }
+    catch (const std::exception& error) {
+        ConnectionError(LocalLibrary, wtl::Wide(error.what()));
+    }
+}
+
+LRESULT MainWindow::OnLibraryChoice(int, LPNMHDR, BOOL&) {
+    SelectLibraryTab(libraryChoice.GetCurSel());
+    return 0;
+}
+
+void MainWindow::RestoreLibrarySelection(const std::wstring& remoteHost) {
+    try {
+        connections->Restore(remoteHost);
+    }
+    catch (const std::exception& error) {
+        ConnectionError(LocalLibrary, wtl::Wide(error.what()));
+    }
+}
+
+void MainWindow::ConnectionError(ServerId id, const std::wstring& message) {
+    const auto* profile = FindServer(connections->Profiles(), id);
+    session.activityLog.Append(profile ? profile->Title() + L": " + message : message);
+    // Connection callbacks may arrive after another tab was selected. Never
+    // open a modal window or replace a different server's status from here.
+    if (id != LocalLibrary) {
+        connectionErrors[id] = message;
+        SyncLibraryTabs();
+        if (id == connections->Active()) {
+            LayoutBrowse();
+        }
+        return;
+    }
+
+    status.SetWindowText(message.c_str());
+}
+
+void MainWindow::ShowConnections(ServerId selected) {
+    if (editingConnections || closing) {
+        return;
+    }
+
+    editingConnections = true;
+    const auto found = connectionErrors.find(selected);
+    const auto error = found == connectionErrors.end() ? std::wstring {} : found->second;
+    auto draft = EditConnections(m_hWnd, connections->Profiles(), selected, error);
+    editingConnections = false;
+    if (!draft) {
+        return;
+    }
+
+    try {
+        std::vector<ServerId> changedServers;
+        for (const auto& profile : *draft) {
+            const auto* prior = FindServer(connections->Profiles(), profile.id);
+            if (prior && !prior->SameEndpoint(profile)) {
+                changedServers.push_back(profile.id);
+            }
+        }
+
+        connections->Apply(std::move(*draft));
+
+        // Apply can save the outgoing view while detaching the old session.
+        // Never send that library's search or selection IDs to a new host.
+        for (auto id : changedServers) {
+            savedViews.erase(id);
+            navigation.ForgetSource(id);
+        }
+
+        for (auto it = connectionErrors.begin(); it != connectionErrors.end();) {
+            const auto* profile = FindServer(connections->Profiles(), it->first);
+            if (!profile || !profile->open) {
+                it = connectionErrors.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
+    }
+    catch (const std::exception& failure) {
+        ConnectionError(LocalLibrary, wtl::Wide(failure.what()));
+    }
+}
+
+LRESULT MainWindow::OnCollection(WORD, WORD command, HWND, BOOL&) {
+    if (command == IDM_LOCAL_LIBRARY) {
+        const auto local = std::find(libraryTabs.begin(), libraryTabs.end(), LocalLibrary);
+        SelectLibraryTab(static_cast<int>(local - libraryTabs.begin()));
+    }
+    else if (command == IDC_RECONNECT) {
+        if (!connections->Ready() && !connections->IsConnecting(connections->Active())) {
+            libraryChoice.SetFocus();
+            SelectLibraryTab(libraryChoice.GetCurSel());
+        }
+    }
+    else if (command == IDM_CLOSE_CONNECTION) {
+        PostMessage(CloseLibraryTab, connections->Active());
+    }
+    else {
+        auto selected = connections->Active();
+        if (selected == LocalLibrary) {
+            for (auto id : libraryTabs) {
+                if (connectionErrors.count(id)) {
+                    selected = id;
+                    break;
+                }
+            }
+        }
+        ShowConnections(selected);
+    }
+
+    return 0;
+}
+
+LRESULT MainWindow::OnCloseLibraryTab(UINT, WPARAM value, LPARAM, BOOL&) {
+    const auto id = static_cast<ServerId>(value);
+    const auto* profile = FindServer(connections->Profiles(), id);
+    if (!profile || !profile->open) {
+        return 0;
+    }
+
+    const auto prompt = Localize(L"close_connection") + L" \u201c" + profile->Title() + L"\u201d?\n\n" +
+        Localize(L"close_connection_detail");
+    if (::MessageBoxW(m_hWnd, prompt.c_str(), Localize(L"connections").c_str(),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES)
+    {
+        try {
+            connections->Close(id);
+            connectionErrors.erase(id);
+        }
+        catch (const std::exception& error) {
+            ConnectionError(LocalLibrary, wtl::Wide(error.what()));
+        }
+    }
+
+    return 0;
+}

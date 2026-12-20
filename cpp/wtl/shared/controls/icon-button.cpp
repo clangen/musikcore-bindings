@@ -1,6 +1,8 @@
 #include "icon-button.h"
 #include "theme/theme.h"
 #include <commctrl.h>
+#include <objidl.h>
+#include <gdiplus.h>
 
 namespace wtl {
     namespace {
@@ -60,7 +62,8 @@ namespace wtl {
         POINT cursor {};
         GetCursorPos(&cursor);
         ::ScreenToClient(button, &cursor);
-        bool hover = PtInRect(&bounds, cursor);
+        const bool enabled = IsWindowEnabled(button) != FALSE;
+        bool hover = enabled && PtInRect(&bounds, cursor);
         bool pressed = (state & ODS_SELECTED) || toggled;
         const auto& palette = Theme::Current();
         COLORREF fill = pressed ? palette.controlPressed : hover ? palette.controlHover : palette.control;
@@ -77,8 +80,18 @@ namespace wtl {
         }
 
         HICON icon = (HICON) SendMessageW(button, BM_GETIMAGE, IMAGE_ICON, 0);
-        DrawIconEx(dc, (bounds.left + bounds.right - size) / 2 + (pressed ? 1 : 0),
-            (bounds.top + bounds.bottom - size) / 2 + (pressed ? 1 : 0), icon, size, size, 0, nullptr, DI_NORMAL);
+        const int x = (bounds.left + bounds.right - size) / 2 + (pressed ? 1 : 0);
+        const int y = (bounds.top + bounds.bottom - size) / 2 + (pressed ? 1 : 0);
+        DrawIconEx(dc, x, y, icon, size, size, 0, nullptr, DI_NORMAL);
+        if (!enabled) {
+            // The native disabled effect loses the alpha channel on themed icons.
+            constexpr BYTE disabledOverlayAlpha = 155;
+            Gdiplus::Graphics graphics(dc);
+            Gdiplus::SolidBrush shade(
+                Gdiplus::Color(disabledOverlayAlpha, GetRValue(fill), GetGValue(fill), GetBValue(fill)));
+            graphics.FillRectangle(&shade, x, y, size, size);
+        }
+
         if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
             SetDCBrushColor(dc, palette.accent);
             FrameRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));

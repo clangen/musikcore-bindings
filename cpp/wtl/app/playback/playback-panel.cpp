@@ -243,7 +243,7 @@ void PlaybackPanel::DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFO
                 draw(this->songLabel, bold);
             }
             else {
-                draw(this->loadingTrack ? L"Loading\u2026" : L"Nothing playing", regular);
+                draw(this->songLabel, regular);
             }
 
             return;

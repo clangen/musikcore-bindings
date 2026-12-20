@@ -1,0 +1,314 @@
+#include "app/library/connections.h"
+#include <wincrypt.h>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <stdexcept>
+#include <thread>
+
+namespace {
+    namespace api = musik::core::api;
+    constexpr ServerId Studio = 1;
+    constexpr ServerId Home = 2;
+
+    void Check(bool condition, const char* description) {
+        if (!condition) {
+            throw std::runtime_error(description);
+        }
+    }
+
+    void Serve(api::Context& context) {
+        bool done = false;
+        std::thread input([&] {
+            getchar();
+            Check(context.PostAsync([&] {
+                done = true;
+            }) == MC_OK,
+                "stop test server");
+        });
+
+        puts("ready");
+        fflush(stdout);
+        while (!done) {
+            Check(context.WaitAndDispatch() == MC_OK, "dispatch test server");
+        }
+
+        input.join();
+    }
+
+    void SaveLegacyFixture(std::string legacy) {
+        DATA_BLOB plain { static_cast<DWORD>(legacy.size()), reinterpret_cast<BYTE*>(legacy.data()) };
+        DATA_BLOB encrypted {};
+        Check(CryptProtectData(&plain, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &encrypted),
+            "protect fixture");
+
+        std::string encoded(encrypted.cbData * 2 + 4, '\0');
+        DWORD size = static_cast<DWORD>(encoded.size());
+        Check(CryptBinaryToStringA(
+                  encrypted.pbData, encrypted.cbData, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, encoded.data(), &size),
+            "encode fixture");
+        LocalFree(encrypted.pbData);
+
+        api::Settings settings(MC_SETTINGS_APPLICATION);
+        settings.SetString("WtlProtectedServer", encoded.c_str());
+        settings.SetBool("WtlRemoteLibrarySelected", true);
+        Check(settings.Save() == MC_OK, "save fixture");
+    }
+
+    void CheckMigration() {
+        // Old daemon profiles could contain stale values from the disabled fields.
+        SaveLegacyFixture(R"("unused" 0 0 1 1 "unused" 1 1)");
+        const auto daemon = LoadConnections();
+        Check(daemon.profiles.size() == 1 && daemon.selected == LocalLibrary, "retire automatic daemon login");
+        const auto& local = daemon.profiles.front();
+        Check(!local.open && local.host == L"localhost" && local.password.empty() && !local.allowUntrusted &&
+                ValidateServers(daemon.profiles).empty(),
+            "convert daemon to a disconnected loopback profile");
+
+        api::Settings settings(MC_SETTINGS_APPLICATION);
+        settings.SetString("WtlProtectedConnections", "");
+        SaveLegacyFixture(R"("localhost" 7905 7906 1 1 "test only" 0 1)");
+        const auto migrated = LoadConnections();
+        Check(migrated.profiles.size() == 1 && migrated.selected == Studio, "restore original selection");
+        const auto& first = migrated.profiles.front();
+        Check(first.password == L"test only" && first.open && first.controlPlaybackOnServer && first.allowUntrusted,
+            "keep saved options and password");
+        Check(settings.GetString("WtlProtectedServer").empty(), "retire the legacy setting");
+
+        SaveConnections({}, LocalLibrary);
+        Check(LoadConnections().profiles.empty(), "deleting the last profile does not resurrect it");
+    }
+
+    Server MakeServer(ServerId id, const wchar_t* name, UINT port) {
+        Server profile;
+        profile.id = id;
+        profile.name = name;
+        profile.host = L"127.0.0.1";
+        profile.metadata = port;
+        profile.password = L"fixture-" + std::to_wstring(port);
+        return profile;
+    }
+
+    void Exercise(api::Context& context, std::wstring_view mode, UINT firstPort, UINT secondPort) {
+        auto playback = context.GetPlayback();
+        std::wstring failure;
+        ServerId failed = LocalLibrary;
+        int reloads = 0;
+        Connections manager(
+            context, playback,
+            [] {
+            },
+            [&] {
+                ++reloads;
+            },
+            [&](ServerId id, const std::wstring& error) {
+                failed = id;
+                failure = error;
+            });
+
+        auto wait = [&] {
+            while (manager.IsConnecting(Studio) || manager.IsConnecting(Home)) {
+                Check(context.WaitAndDispatch() == MC_OK, "dispatch connection");
+            }
+
+            if (!failure.empty()) {
+                fwprintf(stderr, L"Connection error: %ls\n", failure.c_str());
+                throw std::runtime_error("connection failed");
+            }
+        };
+
+        if (mode == L"setup") {
+            CheckMigration();
+            manager.Restore();
+            auto studio = MakeServer(Studio, L"Studio", firstPort);
+            studio.controlPlaybackOnServer = true;
+            auto home = MakeServer(Home, L"studio", secondPort);
+            Check(!ValidateServers({ studio, home }).empty(), "reject duplicate names");
+            home.name = L"Home";
+            const auto validPort = home.metadata;
+            home.metadata = UINT16_MAX + 1;
+            Check(!ValidateServers({ studio, home }).empty(), "reject ports outside the wire format");
+            home.metadata = validPort;
+            home.open = false;
+
+            manager.Apply({ studio, home });
+            Check(manager.Active() == LocalLibrary && manager.Ready() && manager.IsConnecting(Studio),
+                "opening from the manager leaves the current library available");
+            wait();
+            Check(manager.Ready(), "enable the selected library on success");
+            const auto beforeRename = reloads;
+            Check(manager.Active() == Studio && !manager.IsOpen(Home), "only checked profiles open");
+            Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE, "control the first server");
+
+            studio.name = L"Office";
+            manager.Apply({ studio, home });
+            Check(!manager.IsConnecting(Studio) && reloads == beforeRename, "renaming keeps the session");
+
+            studio.controlPlaybackOnServer = false;
+            manager.Apply({ studio, home });
+            Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+                "apply a playback change to the active tab without reconnecting");
+
+            studio.controlPlaybackOnServer = true;
+            manager.Apply({ studio, home });
+
+            // Replace a pending endpoint before the dispatcher gets its reply.
+            // Only the replacement may open the Home tab or report errors.
+            home.open = true;
+            auto replaced = home;
+            replaced.metadata = firstPort;
+            replaced.password = studio.password;
+            manager.Apply({ studio, replaced });
+            manager.Apply({ studio, home });
+            manager.Select(LocalLibrary);
+            wait();
+            Check(manager.Active() == LocalLibrary, "background completion cannot steal focus");
+            Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE, "Local keeps remote playback");
+
+            manager.Select(Home);
+            Check(manager.Active() == Home && playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+                "switch to Home with local playback");
+            manager.Select(Studio);
+            Check(manager.Active() == Studio, "reuse the existing session");
+            const auto beforeMove = reloads;
+            manager.Move(Home, Studio);
+            Check(manager.Active() == Studio && manager.Ready() && reloads == beforeMove && manager.IsOpen(Home) &&
+                    manager.TabOrder() == std::vector<ServerId> { LocalLibrary, Home, Studio },
+                "dragging a background tab preserves both sessions and selection");
+            manager.Move(LocalLibrary, Studio);
+            Check(manager.TabOrder() == std::vector<ServerId> { Home, Studio, LocalLibrary } &&
+                    manager.Profiles().front().id == Studio,
+                "Local can move without rearranging the editor");
+        }
+        else if (mode == L"disconnected") {
+            manager.Restore();
+            Check(manager.Profiles().size() == 2 && !manager.IsOpen(Home) && !manager.IsOpen(Studio),
+                "restore disconnected profiles without opening sessions");
+            Check(manager.Active() == LocalLibrary && manager.TabOrder() == std::vector<ServerId> { LocalLibrary },
+                "closed tabs stay unchecked after restart");
+            auto updated = manager.Profiles();
+            for (auto& profile : updated) {
+                profile.open = true;
+            }
+            manager.Apply(updated);
+            manager.Select(Home);
+            Check(manager.Active() == Home && !manager.Ready() && manager.IsConnecting(Home),
+                "clicking selects a server before its reply");
+            manager.Move(Home, Studio);
+            wait();
+            Check(manager.Active() == Home && manager.Ready(), "pending connection survives a reorder");
+            manager.Select(Studio);
+            wait();
+
+            // The test driver stops Home while Studio is selected.
+            puts("stop home");
+            fflush(stdout);
+            while (manager.IsOpen(Home)) {
+                Check(context.WaitAndDispatch() == MC_OK, "dispatch lost connection");
+            }
+
+            Check(manager.Active() == Studio && manager.IsOpen(Studio) && manager.Profiles().size() == 2,
+                "a dropped background session leaves its profile and active neighbor intact");
+
+            puts("stop studio");
+            fflush(stdout);
+            while (manager.IsOpen(Studio)) {
+                Check(context.WaitAndDispatch() == MC_OK, "dispatch lost active connection");
+            }
+
+            Check(manager.Active() == Studio && !manager.Ready() && manager.Profiles().size() == 2,
+                "a dropped active session leaves its tab selected and offline");
+        }
+        else {
+            manager.Restore();
+            wait();
+            Check(manager.IsOpen(Studio) && manager.IsOpen(Home), "restore both sessions");
+            Check(manager.TabOrder() == std::vector<ServerId> { Home, Studio, LocalLibrary } &&
+                    manager.Profiles().front().name == L"Office",
+                "restore tab order and the edited title");
+            if (mode == L"local") {
+                manager.Move(Home, Studio);
+            }
+
+            if (mode == L"remote") {
+                Check(manager.Active() == Studio, "restore selected server");
+                manager.Select(LocalLibrary);
+            }
+            else {
+                Check(manager.Active() == LocalLibrary, "restore Local with two open tabs");
+                auto edited = manager.Profiles();
+                edited.back().password.clear();
+                manager.Apply(edited);
+                while (manager.IsConnecting(Home)) {
+                    Check(context.WaitAndDispatch() == MC_OK, "dispatch rejected connection");
+                }
+
+                Check(failed == Home && !manager.IsOpen(Home) && manager.Active() == LocalLibrary && manager.Ready() &&
+                        manager.TabOrder().size() == 3,
+                    "failed manager connection stays visible without taking focus");
+                failure.clear();
+
+                // Browsing an unavailable server must leave Studio's transport
+                // attached throughout the connection attempt and after failure.
+                manager.Select(Studio);
+                manager.Select(Home);
+                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+                    "keep the current playback destination while connecting");
+                Check(manager.Active() == Home && !manager.Ready(), "retry selects the tab immediately");
+                while (manager.IsConnecting(Home)) {
+                    Check(context.WaitAndDispatch() == MC_OK, "dispatch failed retry");
+                }
+                Check(!failure.empty() && manager.Active() == Home && !manager.Ready(), "failed retry stays selected");
+                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+                    "keep the current playback destination after a failed retry");
+
+                failure.clear();
+                edited.back().password = L"fixture-" + std::to_wstring(secondPort);
+                manager.Apply(edited);
+                wait();
+                Check(manager.Active() == Home, "retry the corrected connection");
+
+                manager.Select(Studio);
+                manager.Select(LocalLibrary);
+                manager.Close(Studio);
+                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL, "detach closing server");
+                Check(manager.IsOpen(Home), "closing a background tab keeps its neighbor");
+                manager.Select(Home);
+                manager.Close(Home);
+                Check(manager.Active() == LocalLibrary && manager.Ready() && manager.TabOrder().size() == 1,
+                    "explicit close removes the tab and returns to Local");
+                const auto saved = LoadConnections();
+                Check(saved.profiles.size() == 2 && !saved.profiles[0].open && !saved.profiles[1].open,
+                    "closed servers remain saved and unchecked");
+            }
+        }
+
+        manager.Shutdown();
+        Check(!manager.IsOpen(Studio) && !manager.IsOpen(Home), "release all sessions");
+    }
+}
+
+int wmain(int argc, wchar_t** argv) {
+    try {
+        Check(argc == 3 || argc == 5, "expected mode, plugin directory and optional server ports");
+        Check(GetEnvironmentVariableW(L"WTL_CONNECTION_TEST", nullptr, 0) != 0,
+            "run via connections.js to use an isolated profile");
+        const auto plugins = std::filesystem::path(argv[2]).u8string();
+        mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
+        options.plugin_directory = plugins.c_str();
+        options.flags = MC_CONTEXT_START_LOCAL;
+        api::Context context(options);
+        if (argc == 3) {
+            Serve(context);
+        }
+        else {
+            Exercise(context, argv[1], _wtoi(argv[3]), _wtoi(argv[4]));
+        }
+
+        return 0;
+    }
+    catch (const std::exception& error) {
+        fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
+}

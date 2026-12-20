@@ -4,6 +4,30 @@ DockTree::DockTree() {
     Reset(false, { 0, 1, 2 });
 }
 
+bool DockTree::Restore(const std::wstring& saved, bool& playbackTop) {
+    if (!Deserialize(saved)) {
+        return false;
+    }
+
+    // Older layouts could store Playback inside a split. Keep its nearest
+    // top/bottom placement and collapse that branch without resetting siblings.
+    auto locate = [&](auto&& self, const Node& node, bool top) -> void {
+        if (!node.split) {
+            if (node.item == DockItem::Playback) {
+                playbackTop = top;
+            }
+            return;
+        }
+
+        self(self, *node.first, node.horizontal ? top : true);
+        self(self, *node.second, node.horizontal ? top : false);
+    };
+
+    locate(locate, *root, playbackTop);
+    Remove(DockItem::Playback);
+    return true;
+}
+
 void DockTree::Reset(bool sourcesRight, const std::array<int, 3>& order, SIZE stockExtents) {
     constexpr int categoryShare = RatioScale / 3;
     constexpr int browserShare = RatioScale / 5;

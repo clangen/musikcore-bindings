@@ -31,10 +31,17 @@ int main() {
     restored.Arrange({ 0, 0, 1000, 700 }, false, true);
     auto hidden = restored.Bounds(DockItem::Genres);
     assert(IsRectEmpty(&hidden));
-    assert(restored.MoveToRoot(DockItem::Playback, DockEdge::Bottom));
-    restored.Arrange({ 0, 0, 1000, 700 }, true, true);
-    assert(restored.Bounds(DockItem::Playback).top > restored.Bounds(DockItem::Tracks).top);
-    assert(restored.Deserialize(restored.Serialize()));
+    // A legacy transport split must not reappear after restarting. Keep
+    // other panes and their ratios intact on either side of the strip.
+    const auto libraryLayout = restored.Serialize();
+    bool playbackTop = true;
+    assert(restored.Restore(L"V8000(" + libraryLayout + L",6)", playbackTop));
+    assert(!playbackTop && restored.Serialize() == libraryLayout);
+    assert(restored.Restore(L"H3000(0,V2500(6,4))", playbackTop));
+    assert(playbackTop && restored.Serialize() == L"H3000(0,4)");
+    assert(!restored.Contains(DockItem::Playback));
+    assert(restored.Restore(libraryLayout, playbackTop));
+    assert(playbackTop && restored.Serialize() == libraryLayout);
     assert(restored.Remove(DockItem::Artists));
     assert(restored.Deserialize(restored.Serialize()));
     assert(!restored.Contains(DockItem::Artists));

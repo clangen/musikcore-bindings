@@ -1,8 +1,10 @@
 #pragma once
 #include "shared/wtl-controls.h"
+#include "app/settings/server.h"
 #include <musikcore/musikcore.hpp>
 #include <optional>
 #include <vector>
+#include <unordered_map>
 
 struct SidebarRow {
     int source = -1;
@@ -20,12 +22,17 @@ public:
     bool CanAddPlaylist(int row) const;
     int ActiveRow() const;
     bool BrowseVisible() const;
+    std::wstring SearchText() const;
     void Rebuild();
 
     std::optional<int32_t> SelectedSource() const;
     void SelectSource(std::optional<int32_t> source);
 
-    bool browsingRemote = false;
+    void Browse(ServerId id) { sourceOwner = id; }
+    ServerId BrowsedLibrary() const { return sourceOwner; }
+    bool BrowsingRemote() const { return sourceOwner != LocalLibrary; }
+    void ForgetSource(ServerId id) { selectedSources.erase(id); }
+
     bool showQueue = false;
     int64_t selectedPlaylist = 0;
     std::vector<musik::core::api::PlaylistEntry> playlists;
@@ -46,6 +53,7 @@ public:
     std::optional<int32_t> playlistEditSource;
 
 private:
-    std::optional<int32_t> localSource;
-    std::optional<int32_t> remoteSource;
+    // Source IDs are scoped to a library. Two servers can both have source 1.
+    ServerId sourceOwner = LocalLibrary;
+    std::unordered_map<ServerId, int32_t> selectedSources;
 };

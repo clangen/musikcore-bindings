@@ -203,10 +203,19 @@ LRESULT MainWindow::OnRelease(UINT, WPARAM, LPARAM l, BOOL&) {
                 }
             }
             else {
+                UnhostPane(PaneIndex::Playback);
                 frameLayout.playbackTop = *target;
             }
 
             CommitDocking();
+        }
+        else if (pane == DockPane::Playback) {
+            RECT client {};
+            GetClientRect(&client);
+            const POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            if (!PtInRect(&client, point)) {
+                FloatPane(PaneIndex::Playback, point);
+            }
         }
 
         return 0;

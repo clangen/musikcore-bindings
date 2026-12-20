@@ -1,10 +1,26 @@
 # WTL library player
 
-The Windows example uses the public musikcore C++ SDK, WTL, and native Windows controls. Select a local or remote library in the sidebar. Click an artist or album to narrow the track list, or use Ctrl+F to search. Double-click a track to play it.
+The Windows example uses the public musikcore C++ SDK, WTL, and native Windows controls. Switch between Local and connected servers using the tabs above the library. Click an artist or album to narrow the track list, or use Ctrl+F to search. Double-click a track to play it.
 
-Use **New playlist...** at the bottom of the sidebar, or right-click the sidebar. Drag a track onto a playlist to append it. In a playlist or Now Playing, drag between rows to reorder or right-click a row for playback and editing commands. At the bottom of the sidebar, the gear opens settings, the sliders open the equalizer, and the spectrum icon opens visualizers. Drag the divider beside the sidebar or below the category panes to resize them.
+Use **New playlist...** at the bottom of the sidebar, or right-click the sidebar. Drag a track onto a playlist to append it. In a playlist or Now Playing, drag between rows to reorder or right-click a row for playback and editing commands. The gear opens settings, the sliders open the equalizer, and the spectrum icon opens visualizers. Drag the divider beside the sidebar or below the category panes to resize them.
 
-Drag the sidebar’s **Library** heading to the left or right edge to dock Sources. Drag the current song title (or **Nothing playing**) to the top or bottom edge to dock playback. A guide marks the drop location. Escape cancels the drag. The gear menu offers both docking choices, and the app restores them on restart.
+### Remote connections
+
+Open **Connections** with the server button beside Music folders, the settings menu, or Ctrl+Shift+K. Choose **New** for each server. A blank name uses the host. Give servers sharing a host distinct names. Check the profiles you want to connect and choose **Apply**. Cancel discards changes to the whole list.
+
+Each checked server has a tab. A connection started from the manager opens in the background until it succeeds. A failed connection keeps its tab, marked with a red slash. Select that tab to retry immediately. While it is selected, the server name and error replace the library panes, with **Reconnect** below the error. Playback and transport controls remain available while the selected library is connecting or offline. Right-click any server tab to edit its profile.
+
+Each open tab remembers its category and track list scroll positions, filters and sort order while the app is running. Closing a tab clears its saved view.
+
+Drag any tab, including Local, to reorder it. The player restores tab order, checked connections and the selected library on startup. Use × or Ctrl+W to close a tab and uncheck its server. **Remove** in Connections deletes the saved profile when you apply the changes.
+
+Select **Control playback on server** to use that server's transport. Browsing Local keeps the current playback destination until you start local playback. Older daemon profiles appear as disconnected `localhost` entries. Enter the server ports and password before reconnecting.
+
+### Layout
+
+The main window and each floating pane follow the display scale of their own monitor. App zoom applies on top of Windows display scaling.
+
+Drag the sidebar’s **Library** heading to the left or right edge to dock Sources. Drag the current song title (or **Nothing playing**) to the top or bottom edge to dock playback. The transport keeps a fixed height at either edge. Drag it outside the window to float it. Narrowing the floating window automatically stacks the controls. A guide marks the drop location. Escape cancels the drag. The gear menu offers both docking choices, and the app restores them on restart.
 
 Drag a genre, artist, or album heading onto another category pane to exchange their positions. Drag either splitter to resize the panes in real time. Global playlists remain available when a source is selected.
 

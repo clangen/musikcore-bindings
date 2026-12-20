@@ -56,8 +56,59 @@ const api::CategoryEntry* CategoryBrowser::Entry(CategoryField field, int row) c
     return found == state.entries.end() ? nullptr : &found->second;
 }
 
+CategoryBrowser::View CategoryBrowser::TakeView() {
+    View view;
+    view.constraints = std::move(constraints);
+
+    for (auto field : { CategoryField::Genre, CategoryField::Artist, CategoryField::Album }) {
+        auto& saved = view.fields[static_cast<size_t>(field)];
+        saved = std::move(static_cast<FieldView&>(State(field)));
+
+        // Rapid tab changes can interrupt an earlier restore before any rows arrive.
+        if (!saved.position && List(field).GetItemCount()) {
+            saved.position = wtl::ListPosition::Capture(List(field));
+        }
+    }
+
+    return view;
+}
+
+void CategoryBrowser::RestoreView(View view) {
+    constraints = std::move(view.constraints);
+    for (size_t i = 0; i < states.size(); ++i) {
+        static_cast<FieldView&>(states[i]) = std::move(view.fields[i]);
+    }
+
+    restoringView = true;
+}
+
+void CategoryBrowser::Reset() {
+    restoringView = false;
+    ++categoryGeneration;
+    context = nullptr;
+    library = nullptr;
+    initialRetryPending = false;
+    constraints.clear();
+
+    updatingCategories = true;
+    for (auto field : { CategoryField::Genre, CategoryField::Artist, CategoryField::Album }) {
+        // Filter requests use their own generation, independent of page reads.
+        auto& state = State(field);
+        const auto nextFilter = state.filterGeneration + 1;
+        state = {};
+        state.filterGeneration = nextFilter;
+        List(field).SetItemCountEx(0, 0);
+        const auto title = field == CategoryField::Genre ? L"genres"
+            : field == CategoryField::Artist             ? L"artists"
+                                                         : L"albums";
+        Heading(field).SetWindowText((L" " + Localize(title)).c_str());
+    }
+    updatingCategories = false;
+}
+
 void CategoryBrowser::ClearFilters() {
     for (auto& state : states) {
+        state.position.reset();
         state.nameFilter.clear();
         state.matchingKeys.clear();
         ++state.filterGeneration;
@@ -298,8 +349,11 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& se
     std::function<void(mc_result)> reportValue, std::function<void()> retryValue,
     std::function<void(CategoryField)> selectionReadyValue, bool selectionUpdate, bool retrying,
     const std::array<std::string, 3>& revealNames) {
-    const bool sameScope =
-        context == &contextValue && library == &selectedLibrary && lastRefreshGeneration == categoryGeneration;
+    // Returning to a tab reuses its selection context. Refresh still reads
+    // fresh pages and validates selected keys against the new result.
+    const bool sameScope = restoringView ||
+        (context == &contextValue && library == &selectedLibrary && lastRefreshGeneration == categoryGeneration);
+    restoringView = false;
     context = &contextValue;
     library = &selectedLibrary;
     report = std::move(reportValue);
@@ -512,6 +566,11 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& se
                         list.SetItemState(selection, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
                         list.SetSelectionMark(selection);
                         list.EnsureVisible(selection, FALSE);
+                    }
+
+                    if (current.position) {
+                        current.position->Restore(list);
+                        current.position.reset();
                     }
 
                     updatingCategories = false;

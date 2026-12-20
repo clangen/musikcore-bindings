@@ -3,6 +3,7 @@
 #include <atlapp.h>
 #include <atlwin.h>
 #include <atlctrls.h>
+#include <atlgdi.h>
 #include <string>
 
 namespace wtl {
@@ -12,6 +13,7 @@ namespace wtl {
         BEGIN_MSG_MAP(ActivityLog)
         MESSAGE_HANDLER(WM_CREATE, OnCreate)
         MESSAGE_HANDLER(WM_SIZE, OnSize)
+        MESSAGE_HANDLER(WM_DPICHANGED, OnDpi)
         MESSAGE_HANDLER(WM_CLOSE, OnClose)
         MESSAGE_HANDLER(WM_CTLCOLORSTATIC, OnTextColor)
         MESSAGE_HANDLER(WM_CTLCOLOREDIT, OnTextColor)
@@ -26,6 +28,9 @@ namespace wtl {
         LRESULT OnSize(UINT, WPARAM, LPARAM, BOOL&);
         LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&);
         LRESULT OnTextColor(UINT, WPARAM, LPARAM, BOOL&);
+        LRESULT OnDpi(UINT, WPARAM, LPARAM, BOOL&);
+        void UpdateFont();
+        CFont font;
         CEdit view;
         std::wstring history;
     };

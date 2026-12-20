@@ -8,6 +8,10 @@ LRESULT MainWindow::OnLog(WORD, WORD, HWND, BOOL&) {
 }
 
 LRESULT MainWindow::OnView(WORD, WORD id, HWND, BOOL&) {
+    if (!library) {
+        return 0;
+    }
+
     if (id == IDM_TOGGLE_SEARCH) {
         navigation.sidebar.SetTopIndex(0);
         navigation.searchVisible = true;
@@ -65,9 +69,9 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
         if (id == IDC_SETTINGS) {
             AppendMenuW(menu, MF_STRING, IDM_AUDIO_SETTINGS, Localize(L"audio_settings_action").c_str());
             AppendMenuW(menu, MF_STRING, IDM_PLUGINS, Localize(L"plugins_action").c_str());
-            AppendMenuW(menu, MF_STRING, IDM_REMOTE_LIBRARY, Localize(L"configure_remote_library_action").c_str());
+            AppendMenuW(menu, MF_STRING, IDM_REMOTE_LIBRARY, (Localize(L"connections") + L"...\tCtrl+Shift+K").c_str());
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-            UINT flags = MF_STRING | (navigation.browsingRemote ? MF_GRAYED : MF_ENABLED);
+            UINT flags = MF_STRING | (navigation.BrowsingRemote() ? MF_GRAYED : MF_ENABLED);
             AppendMenuW(menu, flags, Folders, Localize(L"music_folders_action").c_str());
             AppendMenuW(menu, flags, Scan, Localize(L"scan_library").c_str());
             AppendMenuW(menu, flags, CancelScan, Localize(L"stop_scan").c_str());
@@ -201,6 +205,10 @@ LRESULT MainWindow::OnCancelScan(WORD, WORD, HWND, BOOL&) {
 }
 
 LRESULT MainWindow::OnContextMenu(UINT, WPARAM control, LPARAM coordinates, BOOL&) {
+    if (!library) {
+        return 0;
+    }
+
     POINT point { GET_X_LPARAM(coordinates), GET_Y_LPARAM(coordinates) };
     bool keyboard = point.x == -1 && point.y == -1;
 

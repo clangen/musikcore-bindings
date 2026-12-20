@@ -43,13 +43,15 @@ namespace wtl {
 
     void ActivityLog::Open(HWND owner, const wchar_t* title) {
         if (!m_hWnd) {
-            const int dpi = GetDpiForWindow(owner);
-            RECT bounds { 0, 0, MulDiv(600, dpi, 96), MulDiv(280, dpi, USER_DEFAULT_SCREEN_DPI) };
-
+            RECT bounds {};
+            ::GetWindowRect(owner, &bounds);
+            bounds.right = bounds.left + 1;
+            bounds.bottom = bounds.top + 1;
             if (!Create(owner, bounds, title, WS_OVERLAPPEDWINDOW, WS_EX_TOOLWINDOW)) {
                 return;
             }
 
+            SizeInitialWindow(m_hWnd, { 600, 280 });
             CenterWindowInWorkArea(this->m_hWnd, owner);
         }
 
@@ -64,8 +66,28 @@ namespace wtl {
     LRESULT ActivityLog::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
         view.Create(m_hWnd, rcDefault, nullptr,
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL);
-        view.SetFont((HFONT) GetStockObject(DEFAULT_GUI_FONT));
+        UpdateFont();
         view.SetLimitText(65536);
+        return 0;
+    }
+
+    void ActivityLog::UpdateFont() {
+        NONCLIENTMETRICSW metrics { sizeof(metrics) };
+        if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, GetDpiForWindow(m_hWnd)))
+        {
+            if (auto next = CreateFontIndirectW(&metrics.lfMessageFont)) {
+                view.SetFont(next);
+                if (font) {
+                    font.DeleteObject();
+                }
+                font.Attach(next);
+            }
+        }
+    }
+
+    LRESULT ActivityLog::OnDpi(UINT, WPARAM, LPARAM l, BOOL&) {
+        UpdateFont();
+        ApplyDpiBounds(m_hWnd, l);
         return 0;
     }
 

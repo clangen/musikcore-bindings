@@ -1,3 +1,4 @@
+#include "layout/display-scale.h"
 #include "tab-strip.h"
 #include "drawing/buffered-paint.h"
 #include "drawing/icon-cache.h"
@@ -9,9 +10,134 @@
 #include <algorithm>
 
 namespace wtl {
-    void TabStrip::Attach(HWND tabs, std::vector<std::wstring> names) {
-        icons = std::move(names);
+    namespace {
+        constexpr UINT_PTR DragScrollTimer = 0x574C;
+        constexpr UINT DragScrollIntervalMs = 240;
+    }
+
+    void TabStrip::Attach(HWND tabs, std::function<void(int)> onClose, std::function<void(int)> onSelect,
+        std::function<void(int, int)> onMove, std::function<void(int)> onConfigure) {
+        window = tabs;
+        close = std::move(onClose);
+        select = std::move(onSelect);
+        move = std::move(onMove);
+        configure = std::move(onConfigure);
         SetWindowSubclass(tabs, Input, 1, reinterpret_cast<DWORD_PTR>(this));
+    }
+
+    void TabStrip::SetItems(std::vector<Item> updated, int selected) {
+        // Keep native tab selection, keyboard navigation and overflow scrolling.
+        // Updating labels in place also keeps the scroll position on a rename.
+        // A background connection may finish while the pointer is down.
+        // Keep the gesture intact when only the labels or icons changed.
+        if (updated.size() != items.size() && pressed >= 0 && GetCapture() == window) {
+            ReleaseCapture();
+        }
+
+        while (TabCtrl_GetItemCount(window) > static_cast<int>(updated.size())) {
+            TabCtrl_DeleteItem(window, TabCtrl_GetItemCount(window) - 1);
+        }
+
+        for (int i = 0; i < static_cast<int>(updated.size()); ++i) {
+            TCITEMW item {};
+            item.mask = TCIF_TEXT;
+            item.pszText = updated[i].text.data();
+
+            if (i >= TabCtrl_GetItemCount(window)) {
+                TabCtrl_InsertItem(window, i, &item);
+            }
+            else if (updated[i].text != items[i].text) {
+                TabCtrl_SetItem(window, i, &item);
+            }
+        }
+
+        items = std::move(updated);
+        if (TabCtrl_GetCurSel(window) != selected) {
+            TabCtrl_SetCurSel(window, selected);
+        }
+        InvalidateRect(window, nullptr, FALSE);
+    }
+
+    int TabStrip::Scale(int logical) const {
+        return DisplayScale::For(window, zoomPercent).Pixels(logical);
+    }
+
+    RECT TabStrip::CloseBounds(RECT tab) const {
+        const int size = Scale(18);
+        const int top = (tab.top + tab.bottom - size) / 2;
+        const int right = tab.right - Scale(6);
+        return { right - size, top, right, top + size };
+    }
+
+    int TabStrip::Hit(POINT point, int offset) const {
+        TCHITTESTINFO hit { { point.x, point.y - offset } };
+        return TabCtrl_HitTest(window, &hit);
+    }
+
+    int TabStrip::DropTarget(POINT point) const {
+        RECT bounds {};
+        GetClientRect(window, &bounds);
+        // Allow small overshoots while dropping at either end of the strip.
+        InflateRect(&bounds, Scale(12), Scale(8));
+        if (!PtInRect(&bounds, point)) {
+            return -1;
+        }
+
+        int last = -1;
+        for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+            RECT tab {};
+            if (TabCtrl_GetItemRect(window, i, &tab)) {
+                last = i;
+                if (point.x < tab.right) {
+                    break;
+                }
+            }
+        }
+
+        return last;
+    }
+
+    void TabStrip::ScrollDuringDrag() {
+        HWND arrows = FindWindowExW(window, nullptr, UPDOWN_CLASSW, nullptr);
+        if (!arrows || !IsWindowVisible(arrows) || target < 0) {
+            return;
+        }
+
+        RECT buttons {};
+        GetWindowRect(arrows, &buttons);
+        MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&buttons), 2);
+        const int margin = Scale(20);
+        const int direction = pointer.x < margin ? -1 : pointer.x >= buttons.left - margin ? 1 : 0;
+        if (!direction) {
+            return;
+        }
+
+        // Scroll without selecting any of the tabs passing under the pointer.
+        const int position = static_cast<int>(SendMessageW(arrows, UDM_GETPOS32, 0, 0));
+        int first = 0, last = 0;
+        SendMessageW(arrows, UDM_GETRANGE32, reinterpret_cast<WPARAM>(&first), reinterpret_cast<LPARAM>(&last));
+        const int next = std::clamp(position + direction, first, last);
+        if (next != position) {
+            SendMessageW(arrows, UDM_SETPOS32, 0, next);
+            SendMessageW(window, WM_HSCROLL, MAKEWPARAM(SB_THUMBPOSITION, next), reinterpret_cast<LPARAM>(arrows));
+            target = DropTarget(pointer);
+            InvalidateRect(window, nullptr, FALSE);
+        }
+    }
+
+    int TabStrip::CloseAt(POINT point, int offset) const {
+        for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+            RECT tab {};
+            if (items[i].closable && TabCtrl_GetItemRect(window, i, &tab)) {
+                OffsetRect(&tab, 0, offset);
+                const auto button = CloseBounds(tab);
+                if (PtInRect(&button, point)) {
+                    return i;
+                }
+            }
+        }
+
+        return -1;
     }
 
     void TabStrip::SetMetrics(int zoom, int edge) {
@@ -19,11 +145,38 @@ namespace wtl {
         paneEdge = edge;
     }
 
+    RECT TabStrip::PaintBackground(HDC dc, const RECT& bounds) const {
+        const auto& palette = Theme::Current();
+        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, palette.tabStrip);
+        FillRect(dc, &bounds, brush);
+
+        RECT surface = bounds;
+        surface.top = paneEdge;
+        RECT seam { bounds.left, paneEdge - 1, bounds.right, paneEdge };
+
+        SetDCBrushColor(dc, palette.tabEdge);
+        FillRect(dc, &seam, brush);
+        SetDCBrushColor(dc, palette.tabSurface);
+        FillRect(dc, &surface, brush);
+        return seam;
+    }
+
     LRESULT CALLBACK TabStrip::Input(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto& self = *reinterpret_cast<TabStrip*>(data);
         auto scale = [&](int logical) {
-            return MulDiv(logical, GetDpiForWindow(hwnd) * self.zoomPercent, USER_DEFAULT_SCREEN_DPI * 100);
+            return self.Scale(logical);
         };
+
+        if (message == WM_NOTIFY) {
+            auto* header = reinterpret_cast<NMHDR*>(l);
+            if (header->code == TTN_GETDISPINFOW && header->idFrom < self.items.size()) {
+                auto* tip = reinterpret_cast<NMTTDISPINFOW*>(l);
+                auto& item = self.items[header->idFrom];
+                tip->lpszText = item.tooltip.empty() ? item.text.data() : item.tooltip.data();
+                return 0;
+            }
+        }
 
         if (message == TCM_GETITEMRECT) {
             return DefSubclassProc(hwnd, message, w, l);
@@ -36,13 +189,102 @@ namespace wtl {
             return 1;
         }
 
-        if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP || message == WM_LBUTTONDBLCLK ||
-            message == WM_MOUSEMOVE)
-        {
-            l = MAKELPARAM(GET_X_LPARAM(l), GET_Y_LPARAM(l) - offset);
+        const POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        if (message == WM_RBUTTONDOWN) {
+            return 0;
+        }
+
+        if (message == WM_RBUTTONUP) {
+            const int index = self.Hit(point, offset);
+            if (index >= 0 && self.configure) {
+                self.configure(index);
+            }
+            return 0;
+        }
+
+        // Wait until release to select. A drag or a close on a background
+        // tab must never activate it or start a connection attempt.
+        if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
+            self.origin = point;
+            self.pressed = self.CloseAt(point, offset);
+            self.closing = self.pressed >= 0;
+            if (!self.closing) {
+                self.pressed = self.Hit(point, offset);
+            }
+
+            if (self.pressed >= 0) {
+                SetFocus(hwnd);
+                SetCapture(hwnd);
+            }
+            return 0;
+        }
+
+        if (message == WM_TIMER && w == DragScrollTimer) {
+            self.ScrollDuringDrag();
+            return 0;
+        }
+
+        if (message == WM_CAPTURECHANGED) {
+            KillTimer(hwnd, DragScrollTimer);
+            self.pressed = self.target = -1;
+            self.dragging = false;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+
+        if (self.pressed >= 0 && GetCapture() == hwnd) {
+            if (message == WM_CANCELMODE || (message == WM_KEYDOWN && w == VK_ESCAPE)) {
+                ReleaseCapture();
+                return 0;
+            }
+
+            if (message == WM_MOUSEMOVE && !self.closing) {
+                const UINT dpi = GetDpiForWindow(hwnd);
+                if (self.dragging || std::abs(point.x - self.origin.x) >= GetSystemMetricsForDpi(SM_CXDRAG, dpi) ||
+                    std::abs(point.y - self.origin.y) >= GetSystemMetricsForDpi(SM_CYDRAG, dpi))
+                {
+                    if (!self.dragging) {
+                        self.dragging = true;
+                        SetTimer(hwnd, DragScrollTimer, DragScrollIntervalMs, nullptr);
+                    }
+
+                    self.pointer = point;
+                    self.target = self.DropTarget(point);
+                    SetCursor(LoadCursor(nullptr, self.target < 0 ? IDC_NO : IDC_SIZEWE));
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
+            }
+
+            if (message == WM_LBUTTONUP) {
+                const int pressed = self.pressed;
+                const bool dragged = self.dragging;
+                const bool closing = self.closing;
+                ReleaseCapture();
+
+                if (dragged) {
+                    const int target = self.DropTarget(point);
+                    if (target >= 0 && pressed != target && self.move) {
+                        self.move(pressed, target);
+                    }
+                }
+                else if (closing) {
+                    if (self.close && pressed == self.CloseAt(point, offset)) {
+                        self.close(pressed);
+                    }
+                }
+                else if (pressed == self.Hit(point, offset) && self.select) {
+                    self.select(pressed);
+                }
+                return 0;
+            }
+        }
+
+        if (message == WM_LBUTTONUP) {
+            return 0;
         }
 
         if (message == WM_MOUSEMOVE) {
+            l = MAKELPARAM(point.x, point.y - offset);
             TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tracking);
             ::InvalidateRect(hwnd, nullptr, FALSE);
@@ -64,23 +306,12 @@ namespace wtl {
             ::GetClientRect(hwnd, &bounds);
             PaintBuffered(output, bounds, [&](HDC dc) {
                 const auto& palette = Theme::Current();
-                const COLORREF strip = palette.tabStrip;
                 const COLORREF page = palette.tabSurface;
                 const COLORREF edge = palette.tabEdge;
                 const COLORREF hover = palette.tabHover;
                 HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
                 SelectObject(dc, brush);
-                SetDCBrushColor(dc, strip);
-                FillRect(dc, &bounds, brush);
-                RECT surface = bounds;
-                surface.top = self.paneEdge;
-                RECT seam = surface;
-                seam.top--;
-                seam.bottom = surface.top;
-                SetDCBrushColor(dc, edge);
-                FillRect(dc, &seam, brush);
-                SetDCBrushColor(dc, page);
-                FillRect(dc, &surface, brush);
+                const RECT seam = self.PaintBackground(dc, bounds);
                 SelectObject(dc, GetStockObject(DC_PEN));
                 SetDCPenColor(dc, palette.tabOutline);
                 POINT cursor {};
@@ -109,7 +340,7 @@ namespace wtl {
                         InflateRect(&body, -scale(1), 0);
                         const int radius = scale(10);
                         const int foot = scale(4);
-                        const int base = active ? surface.top : seam.top;
+                        const int base = active ? self.paneEdge : seam.top;
 
                         // Draw the filled outline with antialiasing, including the outward lower corners.
                         {
@@ -164,25 +395,71 @@ namespace wtl {
                         }
                     }
 
-                    SetTextColor(dc, ::IsWindowEnabled(hwnd) ? palette.foreground : GetSysColor(COLOR_GRAYTEXT));
-                    wchar_t label[80] {};
-                    TCITEMW item {};
-                    item.mask = TCIF_TEXT;
-                    item.pszText = label;
-                    item.cchTextMax = _countof(label);
-                    TabCtrl_GetItem(hwnd, i, &item);
-                    UINT textFlags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+                    if (static_cast<size_t>(i) >= self.items.size()) {
+                        continue;
+                    }
+
+                    const auto& item = self.items[i];
+                    const auto foreground = item.muted && !hot ? palette.mutedForeground : palette.foreground;
+                    SetTextColor(dc, ::IsWindowEnabled(hwnd) ? foreground : GetSysColor(COLOR_GRAYTEXT));
+                    const auto* label = item.text.c_str();
+                    UINT textFlags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
                     RECT textRect = rect;
+                    textRect.left += scale(9);
+                    textRect.right -= scale(9);
+
+                    if (item.closable) {
+                        RECT button = self.CloseBounds(rect);
+                        if (PtInRect(&button, cursor)) {
+                            SetDCBrushColor(dc, palette.controlHover);
+                            FillRect(dc, &button, brush);
+                        }
+
+                        const int x = (button.left + button.right) / 2;
+                        const int y = (button.top + button.bottom) / 2;
+                        const int arm = scale(4);
+                        Gdiplus::Graphics graphics(dc);
+                        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                        const auto color = palette.foreground;
+                        Gdiplus::Pen stroke(Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color)),
+                            static_cast<float>(scale(1)));
+                        graphics.DrawLine(&stroke, x - arm, y - arm, x + arm, y + arm);
+                        graphics.DrawLine(&stroke, x - arm, y + arm, x + arm, y - arm);
+                        textRect.right = button.left - scale(3);
+                    }
+
                     const int size = scale(16);
-                    HICON icon = static_cast<size_t>(i) < self.icons.size()
-                        ? LoadThemedIcon(self.icons[i].c_str(), size, active)
-                        : nullptr;
+                    HICON icon = item.icon.empty() ? nullptr : LoadThemedIcon(item.icon.c_str(), size, active);
                     if (icon) {
                         SIZE textSize {};
                         GetTextExtentPoint32W(dc, label, lstrlenW(label), &textSize);
                         const int gap = scale(4);
-                        const int x = (rect.left + rect.right - size - gap - textSize.cx) / 2;
-                        DrawIconEx(dc, x, (rect.top + rect.bottom - size) / 2, icon, size, size, 0, nullptr, DI_NORMAL);
+                        const int x =
+                            std::max(textRect.left, (textRect.left + textRect.right - size - gap - textSize.cx) / 2);
+                        const int y = (rect.top + rect.bottom - size) / 2;
+                        DrawIconEx(dc, x, y, icon, size, size, 0, nullptr, DI_NORMAL);
+
+                        // Keep the muted state distinguishable without relying on color.
+                        if (item.muted) {
+                            Gdiplus::Graphics graphics(dc);
+                            graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                            const auto background = active ? page : (hot ? hover : palette.tabStrip);
+                            Gdiplus::SolidBrush fade(Gdiplus::Color(
+                                90, GetRValue(background), GetGValue(background), GetBValue(background)));
+                            graphics.FillRectangle(&fade, x, y, size, size);
+                            auto slash = [&](COLORREF color, float width) {
+                                Gdiplus::Pen pen(
+                                    Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color)),
+                                    width * size / 16.0f);
+                                pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+                                const int inset = scale(2);
+                                graphics.DrawLine(&pen, x + inset, y + inset, x + size - inset, y + size - inset);
+                            };
+
+                            slash(background, 3.5f);
+                            slash(Theme::IsDark() ? RGB(255, 69, 58) : RGB(255, 59, 48), 1.75f);
+                        }
+
                         textRect.left = x + size + gap;
                         textFlags = (textFlags & ~DT_CENTER) | DT_LEFT;
                     }
@@ -196,6 +473,17 @@ namespace wtl {
                         InflateRect(&focus, -3, -3);
                         DrawFocusRect(dc, &focus);
                     }
+                }
+
+                RECT destination {};
+                if (self.dragging && self.target >= 0 && self.target != self.pressed &&
+                    TabCtrl_GetItemRect(hwnd, self.target, &destination))
+                {
+                    const int edgeX = self.target < self.pressed ? destination.left : destination.right;
+                    const int stroke = scale(1);
+                    RECT marker { edgeX - stroke, scale(3), edgeX + stroke, seam.top };
+                    SetDCBrushColor(dc, palette.accent);
+                    FillRect(dc, &marker, brush);
                 }
             });
 

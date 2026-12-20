@@ -1,0 +1,386 @@
+#include "connections.h"
+#include "shared/text/encoding.h"
+#include <algorithm>
+#include <stdexcept>
+
+namespace api = musik::core::api;
+
+namespace {
+    void Check(mc_result result) {
+        if (result != MC_OK) {
+            throw api::Error(result);
+        }
+    }
+}
+
+Connections::Connections(
+    api::Context& context, api::Playback& playback, Changed tabsChanged, Changed libraryChanged, Failure failure)
+: context(context)
+, playback(playback)
+, tabsChanged(std::move(tabsChanged))
+, libraryChanged(std::move(libraryChanged))
+, failure(std::move(failure)) {
+}
+
+bool Connections::IsOpen(ServerId id) const {
+    return tabs.find(id) != tabs.end();
+}
+
+bool Connections::IsConnecting(ServerId id) const {
+    const auto tab = tabs.find(id);
+    return tab != tabs.end() && tab->second.connecting;
+}
+
+void Connections::Restore(const std::wstring& host) {
+    auto saved = LoadConnections();
+    profiles = std::move(saved.profiles);
+
+    // A command-line host overrides the selected tab without replacing the
+    // other saved servers or copying credentials from an unrelated profile.
+    if (!host.empty()) {
+        Server requested;
+        requested.host = host;
+        const auto found = std::find_if(profiles.begin(), profiles.end(), [&](const Server& s) {
+            return s.SameEndpoint(requested);
+        });
+
+        if (found != profiles.end()) {
+            found->open = true;
+            saved.selected = found->id;
+        }
+        else {
+            requested.id = NextServerId(profiles);
+            requested.name = host;
+            auto nameInUse = [&](const Server& profile) {
+                return _wcsicmp(profile.Title().c_str(), requested.name.c_str()) == 0;
+            };
+
+            int suffix = 2;
+            while (std::any_of(profiles.begin(), profiles.end(), nameInUse)) {
+                requested.name = host + L" (" + std::to_wstring(suffix++) + L")";
+            }
+
+            saved.selected = requested.id;
+            profiles.push_back(std::move(requested));
+        }
+
+        SaveConnections(profiles, saved.selected);
+    }
+
+    order = LoadTabOrder();
+    SyncOrder();
+    for (const auto& profile : profiles) {
+        if (profile.open) {
+            Open(profile, profile.id == saved.selected ? Selection::Immediate : Selection::Background);
+        }
+    }
+
+    tabsChanged();
+}
+
+void Connections::SyncOrder() {
+    // Profile order belongs to the editor. Display order includes Local and
+    // only checked profiles, even when their current session is unavailable.
+    std::vector<ServerId> visible;
+    auto append = [&](ServerId id) {
+        if (std::find(visible.begin(), visible.end(), id) == visible.end()) {
+            visible.push_back(id);
+        }
+    };
+
+    for (auto id : order) {
+        const auto* profile = FindServer(profiles, id);
+        if (id == LocalLibrary || (profile && profile->open)) {
+            append(id);
+        }
+    }
+
+    if (std::find(visible.begin(), visible.end(), LocalLibrary) == visible.end()) {
+        visible.insert(visible.begin(), LocalLibrary);
+    }
+    for (const auto& profile : profiles) {
+        if (profile.open) {
+            append(profile.id);
+        }
+    }
+    order = std::move(visible);
+}
+
+void Connections::Apply(Servers updated) {
+    const auto error = ValidateServers(updated);
+    if (!error.empty()) {
+        throw std::runtime_error(wtl::Utf8(error));
+    }
+
+    // Names and playback preferences can change without reconnecting.
+    // Retire changed sessions before creating replacements under the same ID.
+    bool refreshDestination = false;
+    for (const auto& prior : profiles) {
+        if (!IsOpen(prior.id)) {
+            continue;
+        }
+
+        const auto* next = FindServer(updated, prior.id);
+        if (!next || !next->open || !prior.CanReuse(*next)) {
+            Remove(prior.id);
+        }
+        else if (active == prior.id && Ready() && prior.controlPlaybackOnServer != next->controlPlaybackOnServer) {
+            refreshDestination = true;
+        }
+    }
+
+    const auto* selected = FindServer(updated, active);
+    if (active != LocalLibrary && (!selected || !selected->open)) {
+        Select(LocalLibrary);
+    }
+
+    SaveConnections(updated, active);
+    profiles = std::move(updated);
+    SyncOrder();
+    if (refreshDestination) {
+        Activate(active);
+    }
+
+    for (const auto& profile : profiles) {
+        if (!profile.open) {
+            continue;
+        }
+
+        const auto tab = tabs.find(profile.id);
+        if (tab == tabs.end() || (!tab->second.connecting && tab->second.session->State() != MC_REMOTE_CONNECTED)) {
+            Open(profile, profile.id == active ? Selection::Immediate : Selection::WhenConnected);
+        }
+    }
+
+    tabsChanged();
+}
+
+void Connections::Select(ServerId id) {
+    pending = LocalLibrary;
+    if (id == LocalLibrary) {
+        if (active != LocalLibrary) {
+            // Browsing Local leaves a remote queue attached until local
+            // playback starts or its controlling server is closed.
+            Check(context.SelectLibrary(MC_LIBRARY_LOCAL));
+            active = LocalLibrary;
+            libraryChanged();
+        }
+
+        RememberSelection();
+        tabsChanged();
+        return;
+    }
+
+    if (const auto* profile = FindServer(profiles, id); profile && profile->open) {
+        Open(*profile, Selection::Immediate);
+    }
+}
+
+void Connections::Open(const Server& profile, Selection selection) {
+    const ServerId id = profile.id;
+    if (selection != Selection::Background) {
+        pending = id;
+    }
+
+    try {
+        auto& tab = tabs[id];
+        if (tab.session && !tab.connecting && tab.session->State() == MC_REMOTE_CONNECTED) {
+            if (selection != Selection::Background) {
+                pending = LocalLibrary;
+                if (id != active) {
+                    Activate(id);
+                }
+            }
+
+            tabsChanged();
+            return;
+        }
+
+        // Publish the selection before waiting for the server. The SDK has no
+        // disconnected library to select, so detach the previous remote view
+        // and keep the UI empty until this specific session becomes ready.
+        const bool inProgress = tab.connecting;
+        tab.connecting = true;
+        // A new connection from the editor takes focus only on success.
+        // A direct click always selects the tab immediately.
+        if (selection == Selection::Immediate && (!inProgress || active != id)) {
+            if (active != LocalLibrary && active != id) {
+                Check(context.SelectLibrary(MC_LIBRARY_LOCAL));
+            }
+
+            active = id;
+            RememberSelection();
+            libraryChanged();
+        }
+
+        tabsChanged();
+        if (inProgress) {
+            return;
+        }
+
+        if (!tab.session) {
+            const auto host = wtl::Utf8(profile.host);
+            const auto password = wtl::Utf8(profile.password);
+            mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
+            options.host = host.c_str();
+            options.password = password.c_str();
+            options.websocket_port = static_cast<uint16_t>(profile.metadata);
+            options.http_port = static_cast<uint16_t>(profile.audio);
+            options.websocket_tls = options.http_tls = profile.tls;
+            options.http_tls_allow_untrusted_certificate = profile.allowUntrusted;
+            tab.session = std::make_shared<api::RemoteSession>(options);
+
+            // Connect completion handles initial errors. After that, the listener
+            // also catches lost sessions on tabs that are in the background.
+            tab.listener = tab.session->RegisterListener(context, [this, id](const mc_remote_session_event& event) {
+                if (event.type != MC_REMOTE_SESSION_STATE_CHANGED || event.payload.state != MC_REMOTE_DISCONNECTED) {
+                    return;
+                }
+
+                const auto current = tabs.find(id);
+                if (current != tabs.end() && !current->second.connecting &&
+                    current->second.session->State() == MC_REMOTE_DISCONNECTED)
+                {
+                    Failed(id, L"Disconnected.");
+                }
+            });
+        }
+
+        // The profile may be closed, edited and reopened before dispatch.
+        // A weak reference distinguishes the attempt from its replacement
+        // and lets closing the tab release the session immediately.
+        std::weak_ptr<api::RemoteSession> attempt = tab.session;
+        tab.session->Connect(context, [this, id, attempt](mc_result result, mc_remote_state, std::string_view detail) {
+            if (attempt.expired()) {
+                return;
+            }
+
+            tabs.at(id).connecting = false;
+            if (result != MC_OK) {
+                Failed(id, detail.empty() ? L"Could not connect to the server." : wtl::Wide(detail));
+                return;
+            }
+
+            // Completion order must never decide which library takes focus.
+            if (pending == id || active == id) {
+                if (pending == id) {
+                    pending = LocalLibrary;
+                }
+                Activate(id);
+            }
+
+            tabsChanged();
+        });
+    }
+    catch (const std::exception& error) {
+        Failed(id, wtl::Wide(error.what()));
+    }
+}
+
+void Connections::Activate(ServerId id) {
+    try {
+        auto view = tabs.at(id).session->OpenLibrary();
+        const bool control = FindServer(profiles, id)->controlPlaybackOnServer;
+        Check(control ? context.ConfigurePlaybackDestination(view)
+                      : context.ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL));
+        playbackServer = control ? id : LocalLibrary;
+        context.SetLibrary(view);
+        active = id;
+        RememberSelection();
+        libraryChanged();
+    }
+    catch (const std::exception& error) {
+        Failed(id, wtl::Wide(error.what()));
+    }
+}
+
+void Connections::RememberSelection() {
+    try {
+        SaveSelectedConnection(active);
+    }
+    catch (const std::exception& error) {
+        failure(LocalLibrary, wtl::Wide(error.what()));
+    }
+}
+
+void Connections::Remove(ServerId id) {
+    if (pending == id) {
+        pending = LocalLibrary;
+    }
+
+    if (id == playbackServer) {
+        if (playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
+            Check(context.ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL));
+        }
+
+        playbackServer = LocalLibrary;
+    }
+
+    tabs.erase(id);
+    if (active == id) {
+        Check(context.SelectLibrary(MC_LIBRARY_LOCAL));
+        libraryChanged();
+    }
+
+    tabsChanged();
+}
+
+void Connections::Move(ServerId id, ServerId destination) {
+    auto updated = order;
+    auto from = std::find(updated.begin(), updated.end(), id);
+    auto to = std::find(updated.begin(), updated.end(), destination);
+    if (from == to || from == updated.end() || to == updated.end()) {
+        return;
+    }
+
+    if (from < to) {
+        std::rotate(from, from + 1, to + 1);
+    }
+    else {
+        std::rotate(to, from, from + 1);
+    }
+
+    SaveTabOrder(updated);
+    order = std::move(updated);
+    tabsChanged();
+}
+
+void Connections::Close(ServerId id) {
+    if (id == LocalLibrary) {
+        return;
+    }
+
+    if (id == active) {
+        Select(LocalLibrary);
+    }
+    if (IsOpen(id)) {
+        Remove(id);
+    }
+
+    for (auto& profile : profiles) {
+        if (profile.id == id) {
+            profile.open = false;
+            SaveConnections(profiles, active);
+            SyncOrder();
+            tabsChanged();
+            return;
+        }
+    }
+}
+
+void Connections::Failed(ServerId id, std::wstring detail) {
+    try {
+        Remove(id);
+    }
+    catch (const std::exception& error) {
+        failure(LocalLibrary, wtl::Wide(error.what()));
+        return;
+    }
+
+    failure(id, detail);
+}
+
+void Connections::Shutdown() {
+    tabs.clear();
+    active = playbackServer = pending = LocalLibrary;
+}

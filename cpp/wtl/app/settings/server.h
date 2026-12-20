@@ -1,19 +1,47 @@
-﻿#pragma once
+#pragma once
+
 #include <windows.h>
-#include <string>
+#include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
+
+using ServerId = int32_t;
+inline constexpr ServerId LocalLibrary = 0;
+
 struct Server {
-    std::wstring host, password;
-    UINT metadata = 7905, audio = 7906;
-    bool tls = false, allowUntrusted = false;
-    bool connectLocal = false, controlPlaybackOnServer = false;
-    bool MatchesEndpoint(const Server& other) const {
-        return host == other.host && password == other.password && metadata == other.metadata && audio == other.audio &&
-            tls == other.tls && allowUntrusted == other.allowUntrusted;
-    }
+    ServerId id = LocalLibrary;
+    bool open = true;
+    std::wstring name;
+    std::wstring host;
+    std::wstring password;
+    UINT metadata = 7905;
+    UINT audio = 7906;
+    bool tls = false;
+    bool allowUntrusted = false;
+    bool controlPlaybackOnServer = false;
+
+    std::wstring Title() const;
+    bool SameEndpoint(const Server& other) const;
+    bool CanReuse(const Server& other) const;
 };
 
-std::optional<Server> EditServer(HWND parent, Server initial);
+using Servers = std::vector<Server>;
 
-Server LoadServer();
-void SaveServer(const Server& server);
+const Server* FindServer(const Servers& profiles, ServerId id);
+ServerId NextServerId(const Servers& profiles);
+std::wstring ValidateServers(const Servers& profiles);
+
+struct SavedConnections {
+    Servers profiles;
+    ServerId selected = LocalLibrary;
+};
+
+SavedConnections LoadConnections();
+void SaveConnections(const Servers& profiles, ServerId selected);
+void SaveSelectedConnection(ServerId selected);
+std::vector<ServerId> LoadTabOrder();
+void SaveTabOrder(const std::vector<ServerId>& order);
+
+std::optional<Servers> EditConnections(
+    HWND parent, const Servers& profiles, ServerId selected, const std::wstring& error);

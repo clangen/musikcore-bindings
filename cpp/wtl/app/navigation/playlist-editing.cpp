@@ -79,12 +79,12 @@ void MainWindow::PositionPlaylistEditor() {
     }
 
     bounds = InlineEditBounds(bounds);
-    InflateRect(&bounds, 0, -Scale(2));
+    InflateRect(&bounds, 0, -frameLayout.Pixels(navigation.sidebar, 2));
 
     if (navigation.playlistEditRow < navigation.globalPlaylistRow) {
         HDC dc = ::GetDC(navigation.sidebar);
         auto previous =
-            SelectObject(dc, navigation.playlistEditRow == navigation.sidebar.GetCurSel() ? boldFont : regularFont);
+            SelectObject(dc, FontFor(navigation.sidebar, navigation.playlistEditRow == navigation.sidebar.GetCurSel()));
         SIZE indentation {};
         GetTextExtentPoint32W(dc, L"  ", 2, &indentation);
         SelectObject(dc, previous);
@@ -180,11 +180,11 @@ void MainWindow::BeginPlaylistEdit(int row, int64_t target, std::optional<int32_
     PositionSearch();
     navigation.sidebar.GetItemRect(row, &bounds);
     bounds = InlineEditBounds(bounds);
-    InflateRect(&bounds, 0, -Scale(2));
+    InflateRect(&bounds, 0, -frameLayout.Pixels(navigation.sidebar, 2));
 
     if (row < navigation.globalPlaylistRow) {
         HDC dc = ::GetDC(navigation.sidebar);
-        auto previous = SelectObject(dc, row == navigation.sidebar.GetCurSel() ? boldFont : regularFont);
+        auto previous = SelectObject(dc, FontFor(navigation.sidebar, row == navigation.sidebar.GetCurSel()));
         SIZE indentation {};
         GetTextExtentPoint32W(dc, L"  ", 2, &indentation);
         SelectObject(dc, previous);
@@ -224,7 +224,7 @@ void MainWindow::BeginPlaylistEdit(int row, int64_t target, std::optional<int32_
     }
 
     wtl::Theme::ApplyNativeControl(navigation.playlistEditor);
-    HFONT editFont = row == navigation.sidebar.GetCurSel() ? boldFont : regularFont;
+    HFONT editFont = FontFor(navigation.sidebar, row == navigation.sidebar.GetCurSel());
     ::SendMessageW(navigation.playlistEditor, WM_SETFONT, (WPARAM) editFont, TRUE);
     wtl::AlignInlineEdit(navigation.playlistEditor, bounds);
     PositionPlaylistEditor();

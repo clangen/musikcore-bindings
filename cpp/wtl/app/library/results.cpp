@@ -1,16 +1,12 @@
 #include "app/main-window.h"
 
 void MainWindow::Refresh(int64_t revealTrack) {
-    if (!session.musikcore || navigation.showQueue || navigation.selectedPlaylist) {
+    if (!library || !session.musikcore || navigation.showQueue || navigation.selectedPlaylist) {
         return;
     }
 
     trackResultReady = false;
-    int length = navigation.search.GetWindowTextLength();
-    std::wstring input(length + 1, L'\0');
-    navigation.search.GetWindowText(input.data(), length + 1);
-    input.resize(length);
-    auto text = wtl::Utf8(input);
+    auto text = wtl::Utf8(navigation.SearchText());
 
     // The previous query may finish after this one. Only the newest result
     // can replace the list or reveal a track in the current selection.
@@ -61,7 +57,7 @@ void MainWindow::Refresh(int64_t revealTrack) {
 }
 
 void MainWindow::RefreshPlaylists() {
-    if (!session.musikcore) {
+    if (!library || !session.musikcore) {
         return;
     }
 
@@ -184,6 +180,7 @@ void MainWindow::RefreshQueue(bool reloadMetadata) {
 }
 
 void MainWindow::ClearDisplayedResult() {
+    trackList.CancelScrollRestore();
     pendingPlaylistSelection.reset();
     pendingSelectionPlaylist = 0;
     pendingSourceRefresh = false;

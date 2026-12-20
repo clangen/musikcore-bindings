@@ -275,15 +275,15 @@ LRESULT CALLBACK MainWindow::CategoryDockInput(HWND hwnd, UINT message, WPARAM w
             wchar_t title[80] {};
             ::GetWindowTextW(hwnd, title, 80);
             RECT text = bounds;
-            text.left += self.Scale(6);
-            text.right -= self.Scale(HeadingMenuWidth);
+            text.left += self.frameLayout.Pixels(hwnd, 6);
+            text.right -= self.frameLayout.Pixels(hwnd, HeadingMenuWidth);
             DrawTextW(dc, title, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
             RECT button = bounds;
-            button.left = std::max(button.left, button.right - self.Scale(19));
+            button.left = std::max(button.left, button.right - self.frameLayout.Pixels(hwnd, 19));
 
             if (self.dock.hoverDockMenu == category) {
                 RECT highlight = button;
-                InflateRect(&highlight, -self.Scale(2), -self.Scale(2));
+                InflateRect(&highlight, -self.frameLayout.Pixels(hwnd, 2), -self.frameLayout.Pixels(hwnd, 2));
                 SetDCBrushColor(dc,
                     self.dock.pressedDockMenu == category ? wtl::Theme::Current().dockPressed
                                                           : wtl::Theme::Current().dockHover);
@@ -292,7 +292,7 @@ LRESULT CALLBACK MainWindow::CategoryDockInput(HWND hwnd, UINT message, WPARAM w
 
             int cx = (button.left + button.right) / 2;
             int cy = (button.top + button.bottom) / 2;
-            const int size = self.Scale(12);
+            const int size = self.frameLayout.Pixels(hwnd, 12);
             DrawIconEx(dc, cx - size / 2, cy - size / 2, wtl::LoadThemedIcon(L"pan-down", size), size, size, 0, nullptr,
                 DI_NORMAL);
         });
@@ -308,7 +308,8 @@ LRESULT CALLBACK MainWindow::CategoryDockInput(HWND hwnd, UINT message, WPARAM w
         RECT bounds {};
         ::GetClientRect(hwnd, &bounds);
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-        bool over = PtInRect(&bounds, point) && point.x >= bounds.right - self.Scale(HeadingMenuWidth);
+        bool over =
+            PtInRect(&bounds, point) && point.x >= bounds.right - self.frameLayout.Pixels(hwnd, HeadingMenuWidth);
         int next = over ? category : -1;
 
         if (self.dock.hoverDockMenu != next) {
@@ -334,7 +335,8 @@ LRESULT CALLBACK MainWindow::CategoryDockInput(HWND hwnd, UINT message, WPARAM w
         RECT bounds {};
         ::GetClientRect(hwnd, &bounds);
         POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-        bool activate = PtInRect(&bounds, pointer) && pointer.x >= bounds.right - self.Scale(HeadingMenuWidth);
+        bool activate =
+            PtInRect(&bounds, pointer) && pointer.x >= bounds.right - self.frameLayout.Pixels(hwnd, HeadingMenuWidth);
         self.dock.pressedDockMenu = -1;
         ReleaseCapture();
         ::InvalidateRect(hwnd, nullptr, FALSE);
@@ -359,7 +361,7 @@ LRESULT CALLBACK MainWindow::CategoryDockInput(HWND hwnd, UINT message, WPARAM w
         RECT bounds {};
         ::GetClientRect(hwnd, &bounds);
 
-        if (GET_X_LPARAM(l) >= bounds.right - self.Scale(HeadingMenuWidth)) {
+        if (GET_X_LPARAM(l) >= bounds.right - self.frameLayout.Pixels(hwnd, HeadingMenuWidth)) {
             self.dock.hoverDockMenu = self.dock.pressedDockMenu = category;
             ::SetCapture(hwnd);
             ::InvalidateRect(hwnd, nullptr, FALSE);
@@ -389,7 +391,7 @@ LRESULT CALLBACK MainWindow::PlaybackDockInput(HWND hwnd, UINT message, WPARAM w
         auto& self = *reinterpret_cast<MainWindow*>(data);
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         ::MapWindowPoints(hwnd, self.m_hWnd, &point, 1);
-        self.dock.BeginDockGesture(self.m_hWnd, DockPane::None, PaneIndex::Playback, point);
+        self.dock.BeginDockGesture(self.m_hWnd, DockPane::Playback, -1, point);
         return 0;
     }
 

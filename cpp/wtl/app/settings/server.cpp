@@ -3,113 +3,292 @@
 #include "shared/layout/window-placement.h"
 #include "localization.h"
 #include "server.h"
+#include <commctrl.h>
+#include <algorithm>
 
 namespace {
-    void UpdateEndpointControls(HWND dialog) {
-        const bool custom = IsDlgButtonChecked(dialog, IDC_CONNECT_LOCAL) != BST_CHECKED;
-
-        for (int id = IDC_SERVER_HOST; id <= IDC_ALLOW_UNTRUSTED; ++id) {
-            EnableWindow(GetDlgItem(dialog, id), custom);
-        }
-    }
-
-    std::wstring ReadText(HWND h, int id) {
-        std::wstring text(GetWindowTextLengthW(GetDlgItem(h, id)) + 1, 0);
-        text.resize(GetDlgItemTextW(h, id, text.data(), (int) text.size()));
-
+    std::wstring ReadText(HWND dialog, int id) {
+        std::wstring text(GetWindowTextLengthW(GetDlgItem(dialog, id)) + 1, 0);
+        text.resize(GetDlgItemTextW(dialog, id, text.data(), static_cast<int>(text.size())));
         return text;
     }
 
-    INT_PTR CALLBACK Edit(HWND h, UINT msg, WPARAM w, LPARAM l) {
-        if (msg == WM_INITDIALOG) {
-            LocalizeDialog(h);
-            wtl::ApplyCaptionTheme(h);
-            wtl::CenterDialog(h);
-            auto& s = *reinterpret_cast<Server*>(l);
-            SetDlgItemTextW(h, IDC_SERVER_HOST, s.host.c_str());
-            SetDlgItemTextW(h, IDC_SERVER_PASSWORD, s.password.c_str());
-            SetDlgItemInt(h, IDC_METADATA_PORT, s.metadata, FALSE);
-            SetDlgItemInt(h, IDC_AUDIO_PORT, s.audio, FALSE);
-            CheckDlgButton(h, IDC_SERVER_TLS, s.tls);
-            CheckDlgButton(h, IDC_ALLOW_UNTRUSTED, s.allowUntrusted);
-            CheckDlgButton(h, IDC_CONNECT_LOCAL, s.connectLocal);
-            CheckDlgButton(h, IDC_SERVER_PLAYBACK, s.controlPlaybackOnServer);
-            UpdateEndpointControls(h);
-            SendDlgItemMessageW(h, IDC_SERVER_PASSWORD, EM_SETMODIFY, FALSE, 0);
-            SetWindowLongPtr(h, DWLP_USER, l);
-
-            return TRUE;
+    UINT ReadPort(HWND dialog, int id) {
+        const auto text = ReadText(dialog, id);
+        if (text.empty() || text.find_first_not_of(L"0123456789") != std::wstring::npos) {
+            return 0;
         }
 
-        if (msg != WM_COMMAND) {
-            return FALSE;
-        }
-
-        auto* s = reinterpret_cast<Server*>(GetWindowLongPtr(h, DWLP_USER));
-        int id = LOWORD(w);
-
-        if (!s) {
-            return FALSE;
-        }
-
-        if (id == IDC_CONNECT_LOCAL && HIWORD(w) == BN_CLICKED) {
-            UpdateEndpointControls(h);
-
-            return TRUE;
-        }
-
-        if ((HIWORD(w) == EN_CHANGE && (id == IDC_SERVER_HOST || id == IDC_METADATA_PORT || id == IDC_AUDIO_PORT)) ||
-            id == IDC_SERVER_TLS)
-        {
-            // Discard credentials carried over from a saved endpoint, but keep a password
-            // the user typed for this connection while completing the rest of the form.
-            if (!SendDlgItemMessageW(h, IDC_SERVER_PASSWORD, EM_GETMODIFY, 0, 0)) {
-                SetDlgItemTextW(h, IDC_SERVER_PASSWORD, L"");
-            }
-
-            CheckDlgButton(h, IDC_ALLOW_UNTRUSTED, FALSE);
-
-            return TRUE;
-        }
-
-        if (id == IDOK) {
-            s->connectLocal = IsDlgButtonChecked(h, IDC_CONNECT_LOCAL) == BST_CHECKED;
-            s->controlPlaybackOnServer = IsDlgButtonChecked(h, IDC_SERVER_PLAYBACK) == BST_CHECKED;
-            s->host = ReadText(h, IDC_SERVER_HOST);
-            auto first = s->host.find_first_not_of(L" \t\r\n");
-            s->host = first == std::wstring::npos
-                ? L""
-                : s->host.substr(first, s->host.find_last_not_of(L" \t\r\n") - first + 1);
-            s->password = ReadText(h, IDC_SERVER_PASSWORD);
-            s->metadata = GetDlgItemInt(h, IDC_METADATA_PORT, nullptr, FALSE);
-            s->audio = GetDlgItemInt(h, IDC_AUDIO_PORT, nullptr, FALSE);
-
-            if (!s->connectLocal &&
-                (s->host.empty() || !s->metadata || !s->audio || s->metadata > 65535 || s->audio > 65535))
-            {
-                MessageBoxW(
-                    h, L"Enter a server and port numbers between 1 and 65535.", L"Remote library", MB_ICONERROR);
-                return TRUE;
-            }
-
-            s->tls = IsDlgButtonChecked(h, IDC_SERVER_TLS) == BST_CHECKED;
-            s->allowUntrusted = s->tls && IsDlgButtonChecked(h, IDC_ALLOW_UNTRUSTED) == BST_CHECKED;
-        }
-        else if (id != IDCANCEL) {
-            return FALSE;
-        }
-
-        EndDialog(h, id);
-
-        return TRUE;
+        return GetDlgItemInt(dialog, id, nullptr, FALSE);
     }
+
+    std::wstring Trim(const std::wstring& text) {
+        constexpr auto whitespace = L" \t\r\n";
+        const auto first = text.find_first_not_of(whitespace);
+        if (first == std::wstring::npos) {
+            return {};
+        }
+
+        return text.substr(first, text.find_last_not_of(whitespace) - first + 1);
+    }
+
+    // Editing a row and checking it are separate operations. All changes stay
+    // in this copy until Apply, including changes made before switching rows.
+    class Editor {
+    public:
+        Editor(const Servers& profiles, ServerId selected, const std::wstring& error)
+        : draft(profiles)
+        , original(profiles)
+        , selected(selected)
+        , error(error)
+        , nextId(NextServerId(profiles)) {}
+
+        static INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w, LPARAM l) {
+            if (message == WM_INITDIALOG) {
+                auto* editor = reinterpret_cast<Editor*>(l);
+                SetWindowLongPtrW(window, DWLP_USER, l);
+                editor->Initialize(window);
+                return !editor->original.empty();
+            }
+
+            auto* editor = reinterpret_cast<Editor*>(GetWindowLongPtrW(window, DWLP_USER));
+            if (!editor || editor->loading) {
+                return FALSE;
+            }
+
+            if (message == WM_DPICHANGED) {
+                // Let the dialog manager resize the controls before fitting
+                // the single server column to the new client width.
+                PostMessageW(editor->list, LVM_SETCOLUMNWIDTH, 0, LVSCW_AUTOSIZE_USEHEADER);
+            }
+            else if (message == WM_NOTIFY) {
+                auto* header = reinterpret_cast<NMHDR*>(l);
+                if (header->idFrom == IDC_SERVER_LIST && header->code == LVN_ITEMCHANGED) {
+                    editor->RowChanged(*reinterpret_cast<NMLISTVIEW*>(l));
+                }
+            }
+            else if (message == WM_COMMAND) {
+                return editor->Command(LOWORD(w), HIWORD(w));
+            }
+
+            return FALSE;
+        }
+
+        Servers draft;
+
+    private:
+        void Initialize(HWND window) {
+            dialog = window;
+            list = GetDlgItem(dialog, IDC_SERVER_LIST);
+            LocalizeDialog(dialog);
+            wtl::ApplyCaptionTheme(dialog);
+            wtl::CenterDialog(dialog);
+            SendDlgItemMessageW(dialog, IDC_SERVER_NAME, EM_SETCUEBANNER, FALSE,
+                reinterpret_cast<LPARAM>(Localize(L"default_connection_name").c_str()));
+
+            const auto& palette = wtl::Theme::Current();
+            ListView_SetBkColor(list, palette.surface);
+            ListView_SetTextBkColor(list, palette.surface);
+            ListView_SetTextColor(list, palette.foreground);
+            ListView_SetExtendedListViewStyle(list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+            LVCOLUMNW column {};
+            column.mask = LVCF_WIDTH;
+            ListView_InsertColumn(list, 0, &column);
+
+            if (draft.empty()) {
+                Add();
+            }
+            else {
+                const auto* initial = FindServer(draft, selected);
+                Populate(initial ? static_cast<int>(initial - draft.data()) : 0);
+            }
+
+            if (!error.empty()) {
+                SetDlgItemTextW(dialog, IDC_SERVER_MESSAGE, error.c_str());
+            }
+        }
+
+        void Populate(int index) {
+            loading = true;
+            ListView_DeleteAllItems(list);
+
+            for (int i = 0; i < static_cast<int>(draft.size()); ++i) {
+                auto title = draft[i].Title();
+                LVITEMW item {};
+                item.mask = LVIF_TEXT;
+                item.iItem = i;
+                item.pszText = title.data();
+                ListView_InsertItem(list, &item);
+                ListView_SetCheckState(list, i, draft[i].open);
+            }
+
+            RECT bounds {};
+            GetClientRect(list, &bounds);
+            ListView_SetColumnWidth(list, 0, bounds.right);
+
+            if (index >= 0) {
+                constexpr UINT state = LVIS_SELECTED | LVIS_FOCUSED;
+                ListView_SetItemState(list, index, state, state);
+                ListView_EnsureVisible(list, index, FALSE);
+            }
+
+            LoadRow(index);
+        }
+
+        void RowChanged(const NMLISTVIEW& change) {
+            const int row = change.iItem;
+            if (row < 0 || row >= static_cast<int>(draft.size()) || !(change.uChanged & LVIF_STATE)) {
+                return;
+            }
+
+            const UINT changed = change.uOldState ^ change.uNewState;
+            if (changed & LVIS_STATEIMAGEMASK) {
+                draft[row].open = ListView_GetCheckState(list, row) != FALSE;
+                ListView_SetItemState(list, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+            }
+
+            if ((changed & LVIS_SELECTED) && (change.uNewState & LVIS_SELECTED)) {
+                LoadRow(row);
+            }
+        }
+
+        void LoadRow(int row) {
+            // Filling controls sends synchronous EN_CHANGE notifications. They
+            // must never copy a previous row's credentials into the new row.
+            loading = true;
+            current = row;
+            const Server empty;
+            const Server& s = row < 0 ? empty : draft[row];
+            SetDlgItemTextW(dialog, IDC_SERVER_NAME, s.name.c_str());
+            SetDlgItemTextW(dialog, IDC_SERVER_HOST, s.host.c_str());
+            SetDlgItemTextW(dialog, IDC_SERVER_PASSWORD, s.password.c_str());
+
+            if (row >= 0) {
+                SetDlgItemInt(dialog, IDC_METADATA_PORT, s.metadata, FALSE);
+                SetDlgItemInt(dialog, IDC_AUDIO_PORT, s.audio, FALSE);
+            }
+            else {
+                SetDlgItemTextW(dialog, IDC_METADATA_PORT, L"");
+                SetDlgItemTextW(dialog, IDC_AUDIO_PORT, L"");
+            }
+
+            CheckDlgButton(dialog, IDC_SERVER_TLS, s.tls);
+            CheckDlgButton(dialog, IDC_ALLOW_UNTRUSTED, s.allowUntrusted);
+            CheckDlgButton(dialog, IDC_SERVER_PLAYBACK, s.controlPlaybackOnServer);
+            EnableFields();
+            loading = false;
+            Validate();
+        }
+
+        void EnableFields() {
+            const bool available = current >= 0;
+            for (int id : { IDC_SERVER_NAME, IDC_SERVER_HOST, IDC_SERVER_PASSWORD, IDC_METADATA_PORT, IDC_AUDIO_PORT,
+                     IDC_SERVER_TLS, IDC_SERVER_PLAYBACK, IDC_SERVER_REMOVE })
+            {
+                EnableWindow(GetDlgItem(dialog, id), available);
+            }
+
+            EnableWindow(GetDlgItem(dialog, IDC_ALLOW_UNTRUSTED), available && draft[current].tls);
+        }
+
+        bool Validate() {
+            const auto problem = ValidateServers(draft);
+            SetDlgItemTextW(dialog, IDC_SERVER_MESSAGE, problem.c_str());
+            EnableWindow(GetDlgItem(dialog, IDOK), problem.empty());
+            return problem.empty();
+        }
+
+        void ReadFields() {
+            auto& s = draft[current];
+            const Server previous = s;
+            s.name = Trim(ReadText(dialog, IDC_SERVER_NAME));
+            s.host = Trim(ReadText(dialog, IDC_SERVER_HOST));
+            s.password = ReadText(dialog, IDC_SERVER_PASSWORD);
+            s.metadata = ReadPort(dialog, IDC_METADATA_PORT);
+            s.audio = ReadPort(dialog, IDC_AUDIO_PORT);
+            s.tls = IsDlgButtonChecked(dialog, IDC_SERVER_TLS) == BST_CHECKED;
+            s.allowUntrusted = s.tls && IsDlgButtonChecked(dialog, IDC_ALLOW_UNTRUSTED) == BST_CHECKED;
+            s.controlPlaybackOnServer = IsDlgButtonChecked(dialog, IDC_SERVER_PLAYBACK) == BST_CHECKED;
+
+            if (!s.SameEndpoint(previous)) {
+                // Never carry a saved password or trust exception to a new
+                // endpoint. A new profile can still be filled in top to bottom.
+                loading = true;
+                if (const auto* saved = FindServer(original, s.id)) {
+                    s.password = s.SameEndpoint(*saved) ? saved->password : L"";
+                    SetDlgItemTextW(dialog, IDC_SERVER_PASSWORD, s.password.c_str());
+                }
+
+                s.allowUntrusted = false;
+                CheckDlgButton(dialog, IDC_ALLOW_UNTRUSTED, FALSE);
+                loading = false;
+            }
+
+            auto title = s.Title();
+            ListView_SetItemText(list, current, 0, title.data());
+            EnableFields();
+            Validate();
+        }
+
+        void Add() {
+            Server profile;
+            profile.id = nextId++;
+            profile.host = L"localhost";
+            draft.push_back(std::move(profile));
+            Populate(static_cast<int>(draft.size()) - 1);
+            SetFocus(GetDlgItem(dialog, IDC_SERVER_NAME));
+        }
+
+        void Remove() {
+            const auto prompt = Localize(L"remove_connection") + L"\n\n" + draft[current].Title();
+            if (MessageBoxW(dialog, prompt.c_str(), Localize(L"connections").c_str(),
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
+            {
+                return;
+            }
+
+            draft.erase(draft.begin() + current);
+            Populate(std::min(current, static_cast<int>(draft.size()) - 1));
+        }
+
+        INT_PTR Command(int id, int event) {
+            if (id == IDCANCEL || (id == IDOK && Validate())) {
+                EndDialog(dialog, id);
+            }
+            else if (id == IDC_SERVER_NEW) {
+                Add();
+            }
+            else if (current >= 0 && id == IDC_SERVER_REMOVE) {
+                Remove();
+            }
+            else if (current >= 0 && (event == EN_CHANGE || event == BN_CLICKED)) {
+                ReadFields();
+            }
+            else {
+                return FALSE;
+            }
+
+            return TRUE;
+        }
+
+        const Servers& original;
+        ServerId selected;
+        std::wstring error;
+        ServerId nextId;
+        HWND dialog = nullptr;
+        HWND list = nullptr;
+        int current = -1;
+        bool loading = true;
+    };
 }
 
-std::optional<Server> EditServer(HWND parent, Server initial) {
-    if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SERVER), parent, Edit, (LPARAM) &initial) ==
-        IDOK)
-    {
-        return initial;
+std::optional<Servers> EditConnections(
+    HWND parent, const Servers& profiles, ServerId selected, const std::wstring& error) {
+    Editor editor(profiles, selected, error);
+    const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SERVER), parent,
+        Editor::DialogProc, reinterpret_cast<LPARAM>(&editor));
+    if (result == IDOK) {
+        return std::move(editor.draft);
     }
 
     return {};

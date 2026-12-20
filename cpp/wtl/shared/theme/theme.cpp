@@ -529,6 +529,12 @@ namespace wtl { namespace Theme {
             SetWindowSubclass(control, FramedEdit, 1, 0);
         }
 
+        // Use the same push button styling inside a frame as in a dialog.
+        // Owner-drawn toolbar buttons handle their own painting.
+        if (_wcsicmp(name, L"Button") == 0 && (style & BS_TYPEMASK) == BS_PUSHBUTTON) {
+            SetWindowSubclass(control, DialogButton, 1, 0);
+        }
+
         const bool scrollable = (GetWindowLongPtrW(control, GWL_STYLE) & WS_VSCROLL) != 0;
 
         if (scrollable || _wcsicmp(name, L"ListBox") == 0 || _wcsicmp(name, L"Edit") == 0 ||

@@ -59,6 +59,13 @@ int Navigation::ActiveRow() const {
     return 1;
 }
 
+std::wstring Navigation::SearchText() const {
+    const int length = search.GetWindowTextLength();
+    std::wstring text(length + 1, L'\0');
+    text.resize(search.GetWindowText(text.data(), length + 1));
+    return text;
+}
+
 bool Navigation::BrowseVisible() const {
     if (showQueue || selectedPlaylist) {
         return false;
@@ -216,14 +223,19 @@ void Navigation::Rebuild() {
 }
 
 std::optional<int32_t> Navigation::SelectedSource() const {
-    return browsingRemote ? remoteSource : localSource;
+    const auto entry = selectedSources.find(sourceOwner);
+    if (entry == selectedSources.end()) {
+        return std::nullopt;
+    }
+
+    return entry->second;
 }
 
 void Navigation::SelectSource(std::optional<int32_t> source) {
-    if (browsingRemote) {
-        remoteSource = source;
+    if (source) {
+        selectedSources[sourceOwner] = *source;
     }
     else {
-        localSource = source;
+        selectedSources.erase(sourceOwner);
     }
 }

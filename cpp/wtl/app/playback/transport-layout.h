@@ -8,8 +8,9 @@
 // that converts to the destination window's DPI and queues each child once.
 namespace TransportLayout {
     constexpr int CompactThreshold = 300;
-    constexpr int MaxButtonsWidth = 156;
-    constexpr int ButtonHeight = 23;
+    constexpr int CompactSeekTop = 88;
+    constexpr int MaxButtonsWidth = 160;
+    constexpr int ButtonHeight = 24;
     constexpr int ButtonGap = 2;
     constexpr int CoverSize = 50;
     constexpr int CoverGap = 8;
@@ -18,6 +19,7 @@ namespace TransportLayout {
     constexpr int PercentWidth = 34;
     constexpr int LabelGap = 4;
     constexpr int SeekHeight = 22;
+    constexpr int CompactHeight = CompactSeekTop + SeekHeight + 5;
     constexpr int TimeWidth = 34;
     constexpr int DurationWidth = 37;
 
@@ -77,19 +79,17 @@ namespace TransportLayout {
         const int rowWidth = compact ? std::max(0, controlsWidth - coverSpace) : std::min(MaxButtonsWidth, width / 3);
         const int rowLeft = compact ? left : left + 4;
         const int rowTop = compact ? top + 3 : top + 7;
-        const int buttonWidth = rowWidth / count - ButtonGap;
+        const int usable = rowWidth - (count - 1) * ButtonGap;
 
         for (int i = 0; i < count; ++i) {
-            move(options[i], rowLeft + rowWidth * i / count, rowTop, buttonWidth, ButtonHeight);
-        }
-
-        for (int i = 0; i < count; ++i) {
-            move(buttons[i], rowLeft + rowWidth * i / count, rowTop + ButtonHeight + ButtonGap, buttonWidth,
-                ButtonHeight);
+            const int x = rowLeft + usable * i / count + i * ButtonGap;
+            const int buttonWidth = usable * (i + 1) / count - usable * i / count;
+            move(options[i], x, rowTop, buttonWidth, ButtonHeight);
+            move(buttons[i], x, rowTop + ButtonHeight + ButtonGap, buttonWidth, ButtonHeight);
         }
 
         if (!compact) {
-            const int lastButtonRight = rowLeft + rowWidth * (count - 1) / count + buttonWidth;
+            const int lastButtonRight = rowLeft + rowWidth;
             PlaceDetails(lastButtonRight + CoverGap, top, playback.right - 5, coverView, transport, coverReveal, move);
             return;
         }
@@ -103,7 +103,7 @@ namespace TransportLayout {
         move(transport.nowPlaying, textLeft, showCredits ? top + 54 : volumeCenter - 8, textRight - textLeft, 16);
         move(transport.credits, textLeft, top + 71, textRight - textLeft, 15, showCredits);
 
-        const int seekTop = top + 88;
+        const int seekTop = top + CompactSeekTop;
         move(transport.elapsed, textLeft, seekTop, TimeWidth - 2, SeekHeight);
         move(transport.position, left + TimeWidth, seekTop, controlsWidth - 2 * TimeWidth, SeekHeight);
         move(transport.durationLabel, right - TimeWidth, seekTop, TimeWidth, SeekHeight);

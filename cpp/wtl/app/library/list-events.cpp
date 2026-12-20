@@ -1,10 +1,20 @@
 #include "app/main-window.h"
+#include "shared/layout/display-scale.h"
 #include "shared/drawing/icon-cache.h"
 #include <uxtheme.h>
 #include <vsstyle.h>
 #include <vssym32.h>
 
+namespace {
+    void InsetCell(RECT& cell, const wtl::DisplayScale& scale) {
+        cell.left += scale.Pixels(4);
+        cell.right -= scale.Pixels(3);
+    }
+}
+
 void MainWindow::CreateLibraryControls() {
+    reconnect.Create(m_hWnd, CWindow::rcDefault, Localize(L"reconnect").c_str(), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
+        0, IDC_RECONNECT);
     navigation.search.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | ES_MULTILINE | ES_AUTOHSCROLL, 0, Search);
     navigation.search.SetParent(navigation.sidebar);
     SetWindowSubclass(navigation.search, SearchInput, 1, reinterpret_cast<DWORD_PTR>(this));
@@ -127,7 +137,9 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
         FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, playing ? palette.activeRowText : selected ? palette.selectionText : palette.foreground);
-        auto savedFont = SelectObject(dc, (playing || (hdr->idFrom != Tracks && row == 0)) ? boldFont : regularFont);
+        const bool bold = playing || (hdr->idFrom != Tracks && row == 0);
+        auto savedFont = SelectObject(dc, FontFor(list, bold));
+        const auto scale = wtl::DisplayScale::For(list, frameLayout.zoomPercent);
         auto header = list.GetHeader();
 
         for (int column = 0; column < header.GetItemCount(); ++column) {
@@ -136,8 +148,7 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
             ::MapWindowPoints(header, list, (POINT*) &cell, 2);
             cell.top = line.top;
             cell.bottom = line.bottom;
-            cell.left += 4;
-            cell.right -= 3;
+            InsetCell(cell, scale);
 
             if (hdr->idFrom == Tracks && column == RatingColumn && trackList.window) {
                 if (auto track = trackList.DisplayRow(row)) {
@@ -317,8 +328,9 @@ LRESULT MainWindow::OnTrackClick(int, LPNMHDR header, BOOL&) {
     }
 
     ::MapWindowPoints(columnHeader, trackList.control, reinterpret_cast<POINT*>(&cell), 2);
-    const int width = this->RatingSlotPixels(cell.right - cell.left - 7);
-    const int offset = click.ptAction.x - cell.left - 4;
+    InsetCell(cell, wtl::DisplayScale::For(trackList.control, frameLayout.zoomPercent));
+    const int width = this->RatingSlotPixels(cell.right - cell.left);
+    const int offset = click.ptAction.x - cell.left;
 
     if (offset < 0 || offset >= width * 5) {
         return 0;

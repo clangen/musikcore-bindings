@@ -12,6 +12,7 @@ namespace wtl {
             return true;
         }
 
+        const SidebarMetrics metrics(iconSize);
         const bool selected = !heading && (item.itemState & ODS_SELECTED);
         const int saved = SaveDC(item.hDC);
         RECT rect = item.rcItem;
@@ -27,7 +28,7 @@ namespace wtl {
             SetDCBrushColor(item.hDC, palette.sidebarSelectionBorder);
             FrameRect(item.hDC, &rect, brush);
             RECT stripe = rect;
-            stripe.right = stripe.left + std::max(2, iconSize / 4);
+            stripe.right = stripe.left + metrics.stripe;
             SetDCBrushColor(item.hDC, Theme::Current().accent);
             FillRect(item.hDC, &stripe, brush);
         }
@@ -51,15 +52,16 @@ namespace wtl {
             FrameRect(item.hDC, &rect, brush);
         }
 
-        rect.left += iconSize / 2;
-
-        if (!heading) {
+        if (heading) {
+            rect.left += iconSize / 2;
+        }
+        else {
             if (icon) {
-                DrawIconEx(item.hDC, rect.left, (rect.top + rect.bottom - iconSize) / 2, icon, iconSize, iconSize, 0,
-                    nullptr, DI_NORMAL);
+                DrawIconEx(item.hDC, rect.left + metrics.iconLeft, (rect.top + rect.bottom - iconSize) / 2, icon,
+                    iconSize, iconSize, 0, nullptr, DI_NORMAL);
             }
 
-            rect.left += iconSize + iconSize / 4;
+            rect.left += metrics.textLeft;
         }
 
         if (showAddButton) {

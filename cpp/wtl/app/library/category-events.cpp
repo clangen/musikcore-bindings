@@ -15,6 +15,14 @@ void MainWindow::QueueCategorySelection(CategoryField field, int row) {
 LRESULT CALLBACK MainWindow::CategoryTyping(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
     auto& self = *reinterpret_cast<MainWindow*>(data);
 
+    // The frame sizes docked columns after its layout batch. A detached
+    // list receives its size and DPI changes independently of that batch.
+    if ((message == WM_SIZE || message == WM_DPICHANGED_AFTERPARENT) && ::GetParent(window) != self.m_hWnd) {
+        const auto result = DefSubclassProc(window, message, w, l);
+        self.frameLayout.FitCategoryColumn(window);
+        return result;
+    }
+
     if (message == WM_CHAR && !(GetKeyState(VK_CONTROL) & 0x8000) &&
         self.categories.TypeFilter(CategoryFor(::GetDlgCtrlID(window)), static_cast<wchar_t>(w)))
     {
@@ -79,15 +87,19 @@ LRESULT MainWindow::OnApplyCategorySelection(UINT, WPARAM value, LPARAM, BOOL&) 
     }
 
     if (*row == 0) {
+        CancelStartupReveal();
         categorySelectionChanges = {};
         categories.constraints.clear();
         categories.ClearFilters();
         categories.updatingCategories = true;
 
+        // The virtual lists preserve their scroll offsets on refresh. Reset
+        // them now so the new queries load the first page of each list.
         for (HWND window : { categories.genres.m_hWnd, categories.artists.m_hWnd, categories.albums.m_hWnd }) {
             CListViewCtrl list(window);
             list.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
             list.SetItemState(0, LVIS_SELECTED, LVIS_SELECTED);
+            list.EnsureVisible(0, FALSE);
         }
 
         categories.updatingCategories = false;
@@ -97,6 +109,7 @@ LRESULT MainWindow::OnApplyCategorySelection(UINT, WPARAM value, LPARAM, BOOL&) 
         }
 
         trackList.ResetLibrarySort();
+        trackList.control.EnsureVisible(0, FALSE);
         RefreshCategories();
         Refresh();
     }
@@ -114,12 +127,8 @@ void MainWindow::RefreshCategories(bool selectionUpdate, int64_t revealTrack) {
         return;
     }
 
-    int length = navigation.search.GetWindowTextLength();
-    std::wstring input(length + 1, L'\0');
-    navigation.search.GetWindowText(input.data(), length + 1);
-    input.resize(length);
     categories.Refresh(
-        *session.musikcore, *library, wtl::Utf8(input),
+        *session.musikcore, *library, wtl::Utf8(navigation.SearchText()),
         [this](mc_result error) {
             Report(error);
         },

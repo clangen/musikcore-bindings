@@ -22,7 +22,6 @@ LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
             LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
         0, Sidebar);
     SetWindowSubclass(navigation.sidebar, SidebarInput, 1, (DWORD_PTR) this);
-    RebuildSidebar();
 
     CreateToolbar();
     CreateLibraryControls();
@@ -35,18 +34,27 @@ LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
 
     transport.toolIcons.Attach(m_hWnd,
         { settingsButton, eqButton, visualsButton, transport.shuffle, transport.repeat, transport.mute,
-            transport.previous, transport.playPause, transport.stop, transport.next, folders });
+            transport.previous, transport.playPause, transport.stop, transport.next, folders, connectionsButton });
     SetFonts();
     ApplyTheme();
 
     try {
-        server = LoadServer();
         session.Open(m_hWnd, Wake);
+        connections = std::make_unique<Connections>(
+            *session.musikcore, *session.playback,
+            [this] {
+                SyncLibraryTabs();
+            },
+            [this] {
+                LoadCollection();
+            },
+            [this](ServerId id, const std::wstring& error) {
+                ConnectionError(id, error);
+            });
+
         ListenForUpdates();
 
         LoadCollection();
-        UpdatePlayback();
-        ReadCover();
 
         if (frameLayout.flexible && frameLayout.tree.Contains(DockItem::Equalizer)) {
             equalizer = CreateDockedEqualizer(*session.musikcore, m_hWnd);
@@ -81,7 +89,7 @@ void MainWindow::ListenForUpdates() {
     });
 
     session.indexerListener = session.indexer->RegisterListener([this](const mc_indexer_event& notification) {
-        if (notification.type > MC_INDEXER_CANCELLED) {
+        if (!library || notification.type > MC_INDEXER_CANCELLED) {
             return;
         }
 
@@ -91,7 +99,7 @@ void MainWindow::ListenForUpdates() {
         if (notification.type == MC_INDEXER_FINISHED || notification.type == MC_INDEXER_CANCELLED) {
             this->RefreshCategories();
 
-            if (navigation.selectedPlaylist && !navigation.browsingRemote) {
+            if (navigation.selectedPlaylist && !navigation.BrowsingRemote()) {
                 this->OpenSelectedPlaylist();
             }
             else {
@@ -141,10 +149,15 @@ LRESULT MainWindow::OnDestroy(UINT, WPARAM, LPARAM, BOOL&) {
     ++trackList.generation;
     ResetSummary();
     trackList.window.reset();
+    visibleQueue.reset();
+    library.reset();
+    if (connections) {
+        connections->Shutdown();
+    }
+
     session.Close();
 
-    DeleteObject(regularFont);
-    DeleteObject(boldFont);
+    connectionMessage.ClearFonts();
     PostQuitMessage(0);
     return 0;
 }
@@ -202,7 +215,9 @@ void MainWindow::Report(mc_result result) {
     if (result != MC_OK) {
         auto message = L"musikcore error " + std::to_wstring(result);
         session.activityLog.Append(message);
-        status.SetWindowText(message.c_str());
+        if (library) {
+            status.SetWindowText(message.c_str());
+        }
     }
 }
 
@@ -214,7 +229,7 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
     }
 
     constexpr SIZE initialClient { 1000, 650 };
-    window.ResizeClient(initialClient.cx, initialClient.cy);
+    wtl::SizeInitialWindow(window, initialClient);
     wtl::CenterWindowInWorkArea(window);
 
     // Hold back the first composed dark frame until the native children have painted.
@@ -233,12 +248,7 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
         window.PostMessage(WM_COMMAND, MainWindow::Folders);
     }
 
-    if (!remoteHost.empty()) {
-        window.ConnectHost(std::move(remoteHost));
-    }
-    else {
-        window.RestoreLibrarySelection();
-    }
+    window.RestoreLibrarySelection(remoteHost);
 
     constexpr int zoomStep = 10;
     constexpr LPARAM keyWasDown = 1L << 30;
@@ -258,9 +268,19 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
         if (message.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0) {
             if (message.wParam == 'K') {
                 if (!(message.lParam & keyWasDown)) {
-                    window.RevealPlayingTrack();
+                    if (GetKeyState(VK_SHIFT) < 0) {
+                        window.SendMessage(WM_COMMAND, IDM_REMOTE_LIBRARY);
+                    }
+                    else {
+                        window.RevealPlayingTrack();
+                    }
                 }
 
+                continue;
+            }
+
+            if (message.wParam == 'W' && !(message.lParam & keyWasDown)) {
+                window.SendMessage(WM_COMMAND, IDM_CLOSE_CONNECTION);
                 continue;
             }
 

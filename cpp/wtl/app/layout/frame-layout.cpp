@@ -1,7 +1,9 @@
 #include "frame-layout.h"
+#include "shared/layout/display-scale.h"
 #include "shared/layout/child-layout.h"
 #include "app/library/category-browser.h"
 #include "app/library/track-list.h"
+#include "app/library/summary-bar.h"
 #include "app/playback/playback-panel.h"
 #include <windowsx.h>
 #include <algorithm>
@@ -18,7 +20,6 @@ namespace {
     constexpr int FrameInset = 3;
     constexpr int DividerOffset = 6;
     constexpr int MaximumDockZone = 96;
-    constexpr int BaseScale = USER_DEFAULT_SCREEN_DPI * 100;
 
     int SidebarWidth(int requested, int width) {
         const int preferred = requested ? requested : width * 17 / 100;
@@ -52,11 +53,11 @@ void FrameLayout::ArrangeFloatingPlayback(wtl::ChildLayout& layout, int header, 
 }
 
 int FrameLayout::Pixels(HWND frame, int logical) const {
-    return MulDiv(logical, GetDpiForWindow(frame) * zoomPercent, BaseScale);
+    return wtl::DisplayScale::For(frame, zoomPercent).Pixels(logical);
 }
 
 int FrameLayout::Logical(HWND frame, int pixels) const {
-    return MulDiv(pixels, BaseScale, GetDpiForWindow(frame) * zoomPercent);
+    return wtl::DisplayScale::For(frame, zoomPercent).Logical(pixels);
 }
 
 void FrameLayout::Arrange(wtl::ChildLayout& layout, const FrameControls& controls, CategoryBrowser& categories,
@@ -75,33 +76,15 @@ void FrameLayout::Arrange(wtl::ChildLayout& layout, const FrameControls& control
 
     int width = Logical(frame, client.right);
     int height = Logical(frame, client.bottom) - ToolbarHeight;
-    int contentTop = (playbackTop ? PlaybackHeight : 0) + ToolbarHeight;
+    const int contentTop = LibraryTop();
     int side = SidebarWidth(sideWidth, width);
     sidebarEdge = Scale(sourcesRight ? width - side - DividerOffset : side + DividerOffset);
     const int sourceX = sourcesRight ? width - side - 2 : 4;
-    bool placingTransport = false;
-    auto move = [&](HWND child, int x, int y, int w, int h, std::optional<bool> visibility = {}) {
-        layout.Place(child, Scale(x), Scale(y + (placingTransport ? ToolbarHeight : contentTop)), Scale(std::max(0, w)),
-            Scale(std::max(0, h)), visibility);
+    auto move = [&](HWND child, int x, int y, int w, int h, bool visible = true) {
+        layout.Place(child, Scale(x), Scale(y + contentTop), Scale(std::max(0, w)), Scale(std::max(0, h)), visible);
     };
 
-    int bottom = height - PlaybackHeight;
-    auto iconRow = [&](std::initializer_list<HWND> buttons, int y) {
-        const int count = static_cast<int>(buttons.size());
-        const int spacing = Scale(2);
-        const int left = Scale(placingTransport ? 4 : sourceX);
-        const int usable = Scale(side - 2) - (count - 1) * spacing;
-        int index = 0;
-
-        for (HWND button : buttons) {
-            int start = usable * index / count;
-            int end = usable * (index + 1) / count;
-            layout.Place(button, left + start + index * spacing,
-                Scale(y + (placingTransport ? ToolbarHeight : contentTop)), end - start, Scale(23));
-            ++index;
-        }
-    };
-
+    const int bottom = height - ReservedPlaybackHeight();
     move(controls.sourcePane, sourceX, 3, side - 2, bottom - 3);
     int x = sourcesRight ? 4 : side + 10;
     int area = std::max(0, width - side - 14);
@@ -133,35 +116,127 @@ void FrameLayout::Arrange(wtl::ChildLayout& layout, const FrameControls& control
     pane = browseVisible ? pane : 0;
     move(controls.status, x, pane + 10, area, 26);
     move(trackList.control, x, pane + 37, area, bottom - pane - 39);
-    placingTransport = true;
-
-    if (playbackTop) {
-        bottom = 0;
+    if (!playbackFloating) {
+        ArrangeFixedPlayback(layout, controls, transport, coverReveal);
     }
-
-    iconRow({ transport.shuffle, transport.repeat, transport.mute, controls.visualizer }, bottom + 7);
-    iconRow({ transport.previous, transport.playPause, transport.stop, transport.next }, bottom + 32);
-
-    TransportLayout::PlaceDetails(side + 10, bottom, width - 5, controls.coverView, transport, coverReveal, move);
 
     layout.Apply(resizing ? &previewBounds : nullptr);
 
     if (!resizing) {
-        trackList.FitColumns(std::max(Scale(MinimumTracksWidth), Scale(area) - GetSystemMetrics(SM_CXVSCROLL) - 4));
+        trackList.FitColumns(std::max(Scale(MinimumTracksWidth),
+            Scale(area) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(frame)) - Scale(4)));
     }
 
     for (auto* list : { &categories.artists, &categories.albums, &categories.genres }) {
-        RECT bounds {};
-        list->GetWindowRect(&bounds);
+        FitCategoryColumn(*list);
+    }
+}
 
-        // Reserve the vertical scrollbar even while an asynchronous category is empty.
-        const int width = std::max(0,
-            int(bounds.right - bounds.left) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(list->m_hWnd)) -
-                Scale(4));
-        if (list->GetColumnWidth(0) != width) {
-            list->SetColumnWidth(0, width);
+void FrameLayout::FitCategoryColumn(HWND list) const {
+    // Reserve space for the scrollbar before the first async page arrives.
+    RECT bounds {};
+    GetWindowRect(list, &bounds);
+    const int scrollbar = GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(list));
+    const int width = std::max(0L, bounds.right - bounds.left - scrollbar - Pixels(list, 4));
+
+    if (ListView_GetColumnWidth(list, 0) != width) {
+        ListView_SetColumnWidth(list, 0, width);
+    }
+}
+
+void FrameLayout::ArrangeFixedPlayback(
+    wtl::ChildLayout& layout, const FrameControls& controls, PlaybackPanel& transport, double coverReveal) const {
+    HWND frame = layout.Parent();
+    RECT client {};
+    GetClientRect(frame, &client);
+    const int width = Logical(frame, client.right);
+    const int top = playbackTop ? ToolbarHeight : Logical(frame, client.bottom) - PlaybackHeight;
+    const int side = SidebarWidth(sideWidth, width);
+    auto scale = [&](int value) {
+        return Pixels(frame, value);
+    };
+
+    auto iconRow = [&](std::initializer_list<HWND> buttons, int offset) {
+        const int count = static_cast<int>(buttons.size());
+        const int spacing = scale(TransportLayout::ButtonGap);
+        const int left = scale(4);
+        const int usable = scale(side - 2) - (count - 1) * spacing;
+        int index = 0;
+
+        for (HWND button : buttons) {
+            const int start = usable * index / count;
+            const int end = usable * (index + 1) / count;
+            layout.Place(button, left + start + index * spacing, scale(top + offset), end - start,
+                scale(TransportLayout::ButtonHeight));
+            ++index;
+        }
+    };
+
+    constexpr int firstRow = (PlaybackHeight - 2 * TransportLayout::ButtonHeight - TransportLayout::ButtonGap) / 2;
+    constexpr int secondRow = firstRow + TransportLayout::ButtonHeight + TransportLayout::ButtonGap;
+    iconRow({ transport.shuffle, transport.repeat, transport.mute, controls.visualizer }, firstRow);
+    iconRow({ transport.previous, transport.playPause, transport.stop, transport.next }, secondRow);
+
+    auto move = [&](HWND child, int x, int y, int w, int h, bool visible = true) {
+        layout.Place(child, scale(x), scale(y), scale(std::max(0, w)), scale(std::max(0, h)), visible);
+    };
+    TransportLayout::PlaceDetails(side + 10, top, width - 5, controls.coverView, transport, coverReveal, move);
+}
+
+void FrameLayout::ArrangeDisconnected(wtl::ChildLayout& layout, const FrameControls& controls, PlaybackPanel& transport,
+    double coverReveal, const ConnectionMessage& message) {
+    // The empty view is temporary. Leave the user's dock tree and splitter
+    // extents untouched so a reconnect restores the exact previous layout.
+    const HWND frame = layout.Parent();
+    RECT body {};
+    GetClientRect(frame, &body);
+    body.top = Pixels(frame, ToolbarHeight);
+
+    if (!playbackFloating) {
+        const int width = Logical(frame, body.right);
+        const int height = Logical(frame, body.bottom);
+        const int top = playbackTop ? ToolbarHeight : height - PlaybackHeight;
+        if (flexible) {
+            const RECT strip { 0, top, width, top + PlaybackHeight };
+            auto move = [&](HWND child, int x, int y, int w, int h, bool visible = true) {
+                const int left = Pixels(frame, x);
+                const int upper = Pixels(frame, y);
+                layout.Place(child, left, upper, Pixels(frame, x + std::max(0, w)) - left,
+                    Pixels(frame, y + std::max(0, h)) - upper, visible);
+            };
+
+            TransportLayout::Arrange(strip, controls.coverView, controls.visualizer, transport, coverReveal, move);
+        }
+        else {
+            ArrangeFixedPlayback(layout, controls, transport, coverReveal);
+        }
+
+        if (playbackTop) {
+            body.top = Pixels(frame, top + PlaybackHeight);
+        }
+        else {
+            body.bottom = Pixels(frame, top);
         }
     }
+
+    // Keep the text centered between the toolbar and transport, independent
+    // of the button's visibility or the number of wrapped detail lines.
+    constexpr int HorizontalInset = 24;
+    constexpr int ButtonHeight = 28;
+    constexpr int ButtonWidth = 104;
+    constexpr int ButtonGap = 14;
+    const int inset = Pixels(frame, HorizontalInset);
+    const int width = std::max(1L, body.right - 2 * inset);
+    const int gap = Pixels(frame, ButtonGap);
+    const int buttonHeight = Pixels(frame, ButtonHeight);
+    const int buttonWidth = Pixels(frame, ButtonWidth);
+    const int room = std::max(0L, body.bottom - body.top - 2 * (gap + buttonHeight));
+    const int height = std::min(room, message.Height(controls.status, width));
+    const int y = body.top + (body.bottom - body.top - height) / 2;
+    layout.Place(controls.status, inset, y, width, height, true);
+    layout.Place(controls.reconnect, (body.right - buttonWidth) / 2, y + height + gap, buttonWidth, buttonHeight,
+        !message.connecting);
+    layout.Apply(resizing ? &previewBounds : nullptr);
 }
 
 void FrameLayout::PrepareDocking(CWindow frame, bool showGenres, bool browseVisible) {
@@ -183,14 +258,12 @@ void FrameLayout::ArrangeDockTree(DockTree& layout, CWindow frame, bool showGenr
     frame.GetClientRect(&client);
     int width = Logical(frame, client.right);
     int height = Logical(frame, client.bottom);
-    // Reserve space for playback only when the frame still owns that strip.
-    const bool reservePlayback = !playbackFloating && !layout.Contains(DockItem::Playback);
-    const int top = FrameInset + (reservePlayback && playbackTop ? PlaybackHeight : 0);
-    const int bottom = FrameInset + (reservePlayback && !playbackTop ? PlaybackHeight : 0);
+    const int top = LibraryTop() + FrameInset;
+    const int bottom = LibraryBottomInset() + FrameInset;
     constexpr int side = 4;
 
-    layout.Arrange({ side, ToolbarHeight + top, std::max(side, width - side), std::max(FrameInset, height - bottom) },
-        showGenres, browseVisible);
+    layout.Arrange(
+        { side, top, std::max(side, width - side), std::max(FrameInset, height - bottom) }, showGenres, browseVisible);
 }
 
 void FrameLayout::ArrangeDocked(wtl::ChildLayout& layout, const FrameControls& controls, CategoryBrowser& categories,
@@ -247,16 +320,12 @@ void FrameLayout::ArrangeDocked(wtl::ChildLayout& layout, const FrameControls& c
                 continue;
             }
 
-            int column = std::max(0,
-                scale(r.right - r.left) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(lists[i])) - scale(4));
-            if (ListView_GetColumnWidth(lists[i], 0) != column) {
-                ListView_SetColumnWidth(lists[i], 0, column);
-            }
+            FitCategoryColumn(lists[i]);
         }
 
         if (!resizing) {
-            trackList.FitColumns(
-                std::max(scale(MinimumTracksWidth), scale(trackWidth) - GetSystemMetrics(SM_CXVSCROLL) - 4));
+            trackList.FitColumns(std::max(scale(MinimumTracksWidth),
+                scale(trackWidth) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(frame)) - scale(4)));
         }
     };
 
@@ -268,10 +337,8 @@ void FrameLayout::ArrangeDocked(wtl::ChildLayout& layout, const FrameControls& c
     RECT client {};
     frame.GetClientRect(&client);
     int width = Logical(frame, client.right), height = Logical(frame, client.bottom);
-    RECT playback = tree.Contains(DockItem::Playback)
-        ? tree.Bounds(DockItem::Playback)
-        : RECT { 0, playbackTop ? long(ToolbarHeight) : long(height - PlaybackHeight), long(width),
-              playbackTop ? long(ToolbarHeight + PlaybackHeight) : long(height) };
+    const int top = playbackTop ? ToolbarHeight : height - PlaybackHeight;
+    const RECT playback { 0, top, width, top + PlaybackHeight };
     TransportLayout::Arrange(playback, controls.coverView, controls.visualizer, transport, coverReveal, move);
     finish();
 }
@@ -284,9 +351,7 @@ Divider FrameLayout::DividerAt(CWindow frame, POINT p, bool browseVisible) const
     RECT bounds {};
     frame.GetClientRect(&bounds);
 
-    if (p.y < (Scale(ToolbarHeight + (playbackTop ? PlaybackHeight : 0))) ||
-        p.y >= bounds.bottom - (playbackTop ? 0 : Scale(PlaybackHeight)))
-    {
+    if (p.y < Scale(LibraryTop()) || p.y >= bounds.bottom - Scale(LibraryBottomInset())) {
         return Divider::None;
     }
 
@@ -326,24 +391,21 @@ int FrameLayout::Preview(
             dividerGuide.SetWindowPos(HWND_TOP,
                 (sourcesRight ? bounds.right - Scale(width + DividerOffset) : Scale(width + DividerOffset)) -
                     thickness / 2,
-                Scale(ToolbarHeight + (playbackTop ? PlaybackHeight + FrameInset : FrameInset)), thickness,
-                std::max(0, int(bounds.bottom) - Scale(ToolbarHeight + PlaybackHeight + FrameInset)),
+                Scale(LibraryTop() + FrameInset), thickness,
+                std::max(0, int(bounds.bottom) - Scale(ToolbarHeight + ReservedPlaybackHeight() + FrameInset)),
                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
 
         return width;
     }
 
-    int height = std::clamp(logical(GET_Y_LPARAM(pointer)) -
-            (ToolbarHeight + (playbackTop ? PlaybackHeight + DividerOffset : DividerOffset)),
-        MinimumBrowserHeight, std::max(MinimumBrowserHeight, logical(bounds.bottom) / 2));
+    int height = std::clamp(logical(GET_Y_LPARAM(pointer)) - (LibraryTop() + DividerOffset), MinimumBrowserHeight,
+        std::max(MinimumBrowserHeight, logical(bounds.bottom) / 2));
     int left = sourcesRight ? Scale(4) : sidebarEdge + Scale(4);
     int right = sourcesRight ? sidebarEdge - Scale(4) : int(bounds.right) - Scale(4);
 
     if (showGuide) {
-        dividerGuide.SetWindowPos(HWND_TOP, left,
-            Scale(height + (ToolbarHeight + (playbackTop ? PlaybackHeight + DividerOffset : DividerOffset))) -
-                thickness / 2,
+        dividerGuide.SetWindowPos(HWND_TOP, left, Scale(height + (LibraryTop() + DividerOffset)) - thickness / 2,
             std::max(0, right - left), thickness, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
@@ -391,7 +453,7 @@ void FrameLayout::LoadDocking() {
         }
 
         this->tree.Reset(this->sourcesRight, this->categoryOrder);
-        this->flexible = !saved.empty() && this->tree.Deserialize(wtl::Wide(saved));
+        this->flexible = !saved.empty() && this->tree.Restore(wtl::Wide(saved), this->playbackTop);
     }
     catch (const api::Error&) {
         // Keep the stock layout if the settings provider is unavailable.

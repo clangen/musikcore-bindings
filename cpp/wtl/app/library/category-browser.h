@@ -1,5 +1,6 @@
 #pragma once
 #include "shared/wtl-controls.h"
+#include "shared/controls/list-position.h"
 #include <musikcore/library.hpp>
 #include <array>
 #include <map>
@@ -10,9 +11,33 @@ enum class CategoryField { Genre, Artist, Album };
 
 class CategoryBrowser {
 public:
+    // Keep only the selection and filter context needed to reconstruct a
+    // scrolled result. Page caches and in-flight requests belong to the
+    // current library and are always discarded on a tab switch.
+    struct FieldView {
+        std::map<size_t, musik::core::api::CategoryEntry> selectedRows;
+        std::optional<musik::core::api::CategoryEntry> pinned;
+        std::optional<musik::core::api::CategoryEntry> selectedEntry;
+        std::vector<musik::core::api::CategorySelection> selections;
+        std::string search;
+        std::wstring nameFilter;
+        std::vector<int64_t> matchingKeys;
+        size_t total = 0;
+        bool initialized = false;
+        std::optional<wtl::ListPosition> position;
+    };
+
+    struct View {
+        std::array<FieldView, 3> fields;
+        std::vector<musik::core::api::CategorySelection> constraints;
+    };
+
+    View TakeView();
+    void RestoreView(View view);
     bool Select(CategoryField field, int row);
     bool TypeFilter(CategoryField field, wchar_t character);
     bool HasNameFilter(CategoryField field) const { return !this->State(field).nameFilter.empty(); }
+    void Reset();
     void ClearFilters();
     void ResolveFilter(CategoryField field, std::function<void()> complete);
     std::vector<musik::core::api::CategorySelection> EffectiveSelections(
@@ -33,25 +58,16 @@ public:
     bool updatingCategories = false;
 
 private:
-    struct PageState {
+    struct PageState : FieldView {
         std::map<size_t, musik::core::api::CategoryEntry> entries;
-        std::map<size_t, musik::core::api::CategoryEntry> selectedRows;
         std::set<size_t> pending;
         std::set<size_t> failed;
         std::set<size_t> retryPending;
         std::set<size_t> validationPages;
         std::map<size_t, unsigned> retryCounts;
-        std::optional<musik::core::api::CategoryEntry> pinned;
-        std::optional<musik::core::api::CategoryEntry> selectedEntry;
-        std::vector<musik::core::api::CategorySelection> selections;
-        std::string search;
-        std::wstring nameFilter;
         std::string revealName;
-        std::vector<int64_t> matchingKeys;
         size_t filterGeneration = 0;
-        size_t total = 0;
         bool loading = false;
-        bool initialized = false;
         bool selectionPending = false;
     };
 
@@ -65,6 +81,7 @@ private:
     size_t lastRefreshGeneration = 0;
     unsigned initialRetryCount = 0;
     bool initialRetryPending = false;
+    bool restoringView = false;
 
     PageState& State(CategoryField field) { return states[static_cast<size_t>(field)]; }
     const PageState& State(CategoryField field) const { return states[static_cast<size_t>(field)]; }

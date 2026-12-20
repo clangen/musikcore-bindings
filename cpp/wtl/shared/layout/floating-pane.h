@@ -21,12 +21,17 @@ namespace wtl {
         SIZE initial {};
         std::vector<std::pair<HWND, RECT>> children;
 
+        static constexpr int HeaderHeight = 20;
+        std::function<void()> dpiChanged;
         std::function<int(int)> scale;
         std::function<HFONT()> font;
+        // An optional content height leaves only the side borders resizable.
+        std::function<int(int)> clientHeight;
         std::function<void(ChildLayout&, int)> arrangeContent;
         bool fixedHeading = false;
 
         void Arrange(int width, int height);
+        void RefreshLayout();
         static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l);
         static LRESULT CALLBACK HeadingInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     };

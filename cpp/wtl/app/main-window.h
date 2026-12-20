@@ -12,13 +12,16 @@
 #include "shared/controls/pane-host.h"
 #include "app/playback/playback-panel.h"
 #include "app/library/result-summary.h"
+#include "app/library/summary-bar.h"
 #include "app/playback/artwork.h"
-#include "app/settings/server.h"
+#include "app/library/connections.h"
 #include "resources/resources.h"
 #include "app/settings/localization.h"
 #include <windowsx.h>
 #include <shlwapi.h>
 #include <algorithm>
+#include <atlgdi.h>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -56,12 +59,17 @@ public:
         Wake = WM_APP + 1,
         LoadVisible,
         LoadCategoryPages,
-        ApplyCategorySelection
+        ApplyCategorySelection,
+        CloseLibraryTab
     };
 
     // clang-format off
     BEGIN_MSG_MAP(MainWindow)
         MESSAGE_HANDLER(WM_CREATE, OnCreate)
+        MESSAGE_HANDLER(CloseLibraryTab, OnCloseLibraryTab)
+        COMMAND_ID_HANDLER(IDC_CONNECTIONS, OnCollection)
+        COMMAND_ID_HANDLER(IDC_RECONNECT, OnCollection)
+        COMMAND_ID_HANDLER(IDM_CLOSE_CONNECTION, OnCollection)
         MESSAGE_HANDLER(ApplyCategorySelection, OnApplyCategorySelection)
         MESSAGE_HANDLER(FloatingMoving, OnFloatingMove)
         MESSAGE_HANDLER(FloatingMoved, OnFloatingMoveEnd)
@@ -158,8 +166,7 @@ public:
 
     void Zoom(int delta);
     bool CancelDrag();
-    void RestoreLibrarySelection();
-    void ConnectHost(std::wstring host);
+    void RestoreLibrarySelection(const std::wstring& remoteHost);
     void RevealPlayingTrack();
     void CancelStartupReveal();
     bool SelectAll(HWND target);
@@ -172,7 +179,6 @@ private:
     };
 
     static constexpr DWORD ToolbarStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_ICON | BS_OWNERDRAW;
-    static constexpr auto RemoteLibrarySelected = "WtlRemoteLibrarySelected";
     static constexpr int RatingColumn = 6;
     static constexpr int RatingSlotWidth = 14;
     static constexpr UINT SearchTimer = 1;
@@ -208,7 +214,9 @@ private:
     LRESULT OnTheme(UINT, WPARAM, LPARAM, BOOL& handled);
     LRESULT OnAppearance(WORD, WORD id, HWND, BOOL&);
     int Scale(int v) const;
+    HFONT FontFor(HWND control, bool bold = false);
     void SetFonts();
+    void SetWindowIcons();
     LRESULT OnDpi(UINT, WPARAM, LPARAM l, BOOL&);
     int TabPaneEdge() const;
     LRESULT OnMenuChar(UINT, WPARAM key, LPARAM menu, BOOL& handled);
@@ -281,14 +289,18 @@ private:
     LRESULT SelectSidebar(bool resetSearch = true, int64_t revealTrack = 0);
 
     // Local and remote libraries
-    void UpdateLibraryToggle();
+    void SizeLibraryTabs();
+    void SyncLibraryTabs();
+    void SelectLibraryTab(int index);
+    void MoveLibraryTab(int from, int to);
+    void EnableLibraryControls(bool enabled);
+    void ShowConnections(ServerId selected);
+    void ConnectionError(ServerId id, const std::wstring& message);
     LRESULT OnLibraryChoice(int, LPNMHDR, BOOL&);
     LRESULT OnCollection(WORD, WORD command, HWND, BOOL&);
-    void StartRemote(Server settings);
-    void SelectRemote(
-        const std::shared_ptr<api::RemoteSession>& remoteSession, const Server& settings, const Server& endpoint);
-    void SaveLibrarySelection();
-    void ConnectionFailed(const Server& endpoint, mc_result result, std::string_view detail);
+    LRESULT OnCloseLibraryTab(UINT, WPARAM id, LPARAM, BOOL&);
+    void SaveLibraryView();
+    void RestoreLibraryView();
     void LoadCollection();
 
     // Menus and commands
@@ -391,15 +403,25 @@ private:
     CategoryBrowser categories;
     ResultSummary summary;
 
-    Server server;
-    std::optional<Server> connectionDraft;
-    std::shared_ptr<api::RemoteSession> remote;
-    std::optional<Server> connectedEndpoint;
-    unsigned connectionTicket = 0, collectionTicket = 0;
+    // Only inactive tabs need a saved view. The displayed controls own the
+    // active view until the next tab switch or disconnect.
+    struct LibraryView {
+        CategoryBrowser::View categories;
+        TrackList::View tracks;
+        std::wstring search;
+        int64_t playlist = 0;
+        bool queue = false;
+    };
+
+    std::unordered_map<ServerId, LibraryView> savedViews;
+    std::unique_ptr<Connections> connections;
+    std::vector<ServerId> libraryTabs;
+    bool editingConnections = false;
+    std::unordered_map<ServerId, std::wstring> connectionErrors;
+    unsigned collectionTicket = 0;
     std::optional<api::PlayQueue> visibleQueue;
     bool writePending = false;
     std::array<std::optional<int>, 3> categorySelectionChanges;
-    bool connecting = false;
     bool closing = false;
     std::optional<api::Library> library;
 
@@ -416,7 +438,8 @@ private:
     bool visibleQueued = false;
     bool categoryPagesQueued = false;
     bool showGenres = true;
-    HFONT regularFont = nullptr;
+    // Controls borrow these handles until they are destroyed or reparented.
+    std::map<std::pair<int, bool>, WTL::CFont> fonts;
     HFONT boldFont = nullptr;
 
     Artwork cover;
@@ -424,11 +447,13 @@ private:
     CStatic coverView;
     size_t playlistTicket = 0;
     wtl::TabStrip tabs;
-    CButton settingsButton, eqButton, visualsButton;
+    CButton settingsButton, eqButton, visualsButton, connectionsButton;
     std::vector<std::string> availableLocales;
     CTabCtrl libraryChoice;
     CButton folders, scan, cancelScan;
     CStatic status;
+    CButton reconnect;
+    ConnectionMessage connectionMessage;
     CStatic equalizerHeading;
     HWND equalizer = nullptr;
 

@@ -13,17 +13,19 @@ namespace wtl {
         RECT Channel(HWND bar) {
             RECT r {};
             GetClientRect(bar, &r);
-            const int thickness = MulDiv(10, GetDpiForWindow(bar), USER_DEFAULT_SCREEN_DPI);
+            const auto dpi = GetDpiForWindow(bar);
+            const int thickness = MulDiv(10, dpi, USER_DEFAULT_SCREEN_DPI);
+            const int inset = MulDiv(2, dpi, USER_DEFAULT_SCREEN_DPI);
 
             if (Vertical(bar)) {
                 r.left = (r.right - thickness) / 2;
                 r.right = r.left + thickness;
-                InflateRect(&r, 0, -2);
+                InflateRect(&r, 0, -inset);
             }
             else {
                 r.top = (r.bottom - thickness) / 2;
                 r.bottom = r.top + thickness;
-                InflateRect(&r, -2, 0);
+                InflateRect(&r, -inset, 0);
             }
 
             return r;

@@ -1,13 +1,30 @@
 #include "floating-pane.h"
+#include "window-placement.h"
 #include "drawing/buffered-paint.h"
 #include "theme/theme.h"
 #include <commctrl.h>
 #include <algorithm>
 
 namespace wtl {
+    void FloatingPane::RefreshLayout() {
+        RECT bounds {};
+        GetClientRect(window, &bounds);
+        if (clientHeight && bounds.bottom != clientHeight(bounds.right)) {
+            // Reapply the height constraint when zoom changes without a resize.
+            RECT outer {};
+            GetWindowRect(window, &outer);
+            SetWindowPos(window, nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top,
+                SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+            GetClientRect(window, &bounds);
+        }
+
+        Arrange(bounds.right, bounds.bottom);
+        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+
     void FloatingPane::Arrange(int width, int height) {
         ChildLayout layout(window);
-        const int headerHeight = scale(20);
+        const int headerHeight = scale(HeaderHeight);
 
         if (heading) {
             layout.Place(heading, 0, 0, width, headerHeight);
@@ -15,6 +32,9 @@ namespace wtl {
 
         if (arrangeContent && !children.empty()) {
             arrangeContent(layout, headerHeight);
+        }
+        else if (heading && children.size() == 1) {
+            layout.Place(children.front().first, 0, headerHeight, width, std::max(0, height - headerHeight));
         }
         else if (fixedHeading && children.size() == 2) {
             const int top = std::min(height, scale(17));
@@ -57,6 +77,43 @@ namespace wtl {
             FillRect((HDC) w, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
 
             return TRUE;
+        }
+
+        if (message == WM_NCHITTEST && pane->clientHeight) {
+            const auto hit = DefWindowProcW(hwnd, message, w, l);
+            switch (hit) {
+                case HTTOP:
+                case HTBOTTOM:
+                    return HTBORDER;
+                case HTTOPLEFT:
+                case HTBOTTOMLEFT:
+                    return HTLEFT;
+                case HTTOPRIGHT:
+                case HTBOTTOMRIGHT:
+                    return HTRIGHT;
+                default:
+                    return hit;
+            }
+        }
+
+        if (message == WM_WINDOWPOSCHANGING && pane->clientHeight) {
+            auto& position = *reinterpret_cast<WINDOWPOS*>(l);
+            if (!(position.flags & SWP_NOSIZE)) {
+                RECT border {};
+                AdjustWindowRectExForDpi(&border, GetWindowLongW(hwnd, GWL_STYLE), FALSE,
+                    GetWindowLongW(hwnd, GWL_EXSTYLE), GetDpiForWindow(hwnd));
+                const int width = std::max(0L, position.cx - (border.right - border.left));
+                position.cy = pane->clientHeight(width) + border.bottom - border.top;
+            }
+        }
+
+        if (message == WM_DPICHANGED) {
+            if (pane->dpiChanged) {
+                pane->dpiChanged();
+            }
+            ApplyDpiBounds(hwnd, l);
+            pane->RefreshLayout();
+            return 0;
         }
 
         if (message == WM_ENTERSIZEMOVE) {

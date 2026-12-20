@@ -1,8 +1,34 @@
 #pragma once
 #include <windows.h>
+#include "display-scale.h"
 #include <algorithm>
 
 namespace wtl {
+    inline void ApplyDpiBounds(HWND window, LPARAM suggested) {
+        const auto& r = *reinterpret_cast<const RECT*>(suggested);
+        SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    // The desired size is a client area in logical pixels. Account for the
+    // monitor's actual frame and caption before fitting it to the work area.
+    inline void SizeInitialWindow(HWND window, SIZE client) {
+        const UINT dpi = GetDpiForWindow(window);
+        const DisplayScale scale(dpi);
+        RECT outer { 0, 0, scale.Pixels(client.cx), scale.Pixels(client.cy) };
+        AdjustWindowRectExForDpi(&outer, GetWindowLongW(window, GWL_STYLE), GetMenu(window) != nullptr,
+            GetWindowLongW(window, GWL_EXSTYLE), dpi);
+        LONG width = outer.right - outer.left;
+        LONG height = outer.bottom - outer.top;
+        MONITORINFO info { sizeof(info) };
+
+        if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info)) {
+            width = std::min(width, info.rcWork.right - info.rcWork.left);
+            height = std::min(height, info.rcWork.bottom - info.rcWork.top);
+        }
+
+        SetWindowPos(window, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     inline void CenterWindowInWorkArea(HWND window, HWND owner = nullptr) {
         const HMONITOR monitor = MonitorFromWindow(owner ? owner : window, MONITOR_DEFAULTTONEAREST);
         MONITORINFO info { sizeof(info) };

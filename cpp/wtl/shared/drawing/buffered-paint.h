@@ -4,8 +4,9 @@
 
 namespace wtl {
     // Paint in the caller's coordinates, then copy through the target DC's existing clip.
+    // Snapshot the bounds in case the painter adjusts its layout rectangle.
     // If a buffer cannot be created or copied, the same painter is run directly.
-    template<typename Painter> void PaintBuffered(HDC target, const RECT& bounds, Painter&& paint) {
+    template<typename Painter> void PaintBuffered(HDC target, const RECT bounds, Painter&& paint) {
         const int width = bounds.right - bounds.left;
         const int height = bounds.bottom - bounds.top;
 

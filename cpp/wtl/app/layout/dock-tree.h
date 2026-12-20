@@ -11,6 +11,7 @@ using PaneTree = wtl::DockTree<DockItem, DockItem::Tracks, static_cast<size_t>(D
 class DockTree : public PaneTree {
 public:
     DockTree();
+    bool Restore(const std::wstring& saved, bool& playbackTop);
     void Reset(bool sourcesRight, const std::array<int, 3>& order, SIZE stockExtents = {});
     void Arrange(RECT bounds, bool showGenres, bool browseVisible);
 };

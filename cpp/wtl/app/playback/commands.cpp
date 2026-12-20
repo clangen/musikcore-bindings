@@ -10,8 +10,9 @@ void MainWindow::CreatePlayerControls() {
     transport.next.Create(m_hWnd, CWindow::rcDefault, L"Next", ToolbarStyle, 0, Next);
     folders.Create(m_hWnd, CWindow::rcDefault, L"Folders", ToolbarStyle, 0, Folders);
 
-    for (HWND button : { settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd, folders.m_hWnd,
-             transport.previous.m_hWnd, transport.playPause.m_hWnd, transport.stop.m_hWnd, transport.next.m_hWnd })
+    for (HWND button :
+        { connectionsButton.m_hWnd, settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd, folders.m_hWnd,
+            transport.previous.m_hWnd, transport.playPause.m_hWnd, transport.stop.m_hWnd, transport.next.m_hWnd })
     {
         wtl::ConfigureIconButton(button);
     }
@@ -61,6 +62,10 @@ void MainWindow::CreatePlayerControls() {
 }
 
 void MainWindow::RevealPlayingTrack() {
+    if (!library) {
+        return;
+    }
+
     CancelStartupReveal();
     const auto id = transport.hasActiveTrack ? transport.playingId : 0;
 
@@ -137,7 +142,7 @@ LRESULT MainWindow::OnScroll(UINT, WPARAM event, LPARAM control, BOOL&) {
         ::InvalidateRect((HWND) control, nullptr, FALSE);
     }
 
-    if (!session.playback) {
+    if (closing || !session.playback) {
         return 0;
     }
 
@@ -189,6 +194,10 @@ LRESULT MainWindow::OnCoverReady(UINT, WPARAM, LPARAM, BOOL&) {
 }
 
 void MainWindow::ReadCover() {
+    if (closing || !session.playback) {
+        return;
+    }
+
     try {
         this->cover.Read(*session.musikcore, *session.playback, this->coverView);
     }
@@ -198,7 +207,7 @@ void MainWindow::ReadCover() {
 }
 
 void MainWindow::UpdatePlayback() {
-    if (!session.playback) {
+    if (closing || !session.playback) {
         return;
     }
 
@@ -210,6 +219,11 @@ void MainWindow::UpdatePlayback() {
 
         if ((transport.playingId || transport.loadingTrack) != hadTrackLine) {
             Relayout();
+        }
+
+        // Only the library view needs track highlighting and startup selection.
+        if (!library) {
+            return;
         }
 
         if (transport.playingId != previousId || transport.hasActiveTrack != hadActiveTrack) {
@@ -226,7 +240,7 @@ void MainWindow::UpdatePlayback() {
 }
 
 void MainWindow::PlayLibraryTracks(const api::TrackList& tracks, size_t row) {
-    if (!navigation.browsingRemote && session.playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
+    if (!navigation.BrowsingRemote() && session.playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
         const auto result = session.musikcore->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
 
         if (result != MC_OK) {
@@ -256,7 +270,7 @@ void MainWindow::PlaySelection() {
 }
 
 void MainWindow::UpdatePlaybackClock() {
-    if (!session.playback) {
+    if (closing || !session.playback) {
         return;
     }
 

@@ -18,6 +18,14 @@ add_subdirectory(shared)
 if(MUSIKCUBE_WTL_TESTS)
     enable_testing()
 
+    add_executable(wtl-display-scale-test tests/shared/display-scale.cpp)
+    target_link_libraries(wtl-display-scale-test PRIVATE wtl-shared)
+    add_test(NAME wtl-display-scale COMMAND wtl-display-scale-test)
+
+    add_executable(wtl-list-position-test tests/shared/list-position.cpp)
+    target_link_libraries(wtl-list-position-test PRIVATE wtl-shared)
+    add_test(NAME wtl-list-position COMMAND wtl-list-position-test)
+
     add_executable(wtl-child-layout-test tests/shared/child-layout.cpp)
     target_link_libraries(wtl-child-layout-test PRIVATE wtl-shared)
     add_test(NAME wtl-child-layout COMMAND wtl-child-layout-test)
@@ -69,6 +77,8 @@ add_executable(musikcube-wtl WIN32
     app/library/category-browser.cpp
     app/library/category-events.cpp
     app/library/collection.cpp
+    app/library/connections.cpp
+    app/library/library-tabs.cpp
     app/library/drag-drop.cpp
     app/library/list-events.cpp
     app/library/result-summary.cpp
@@ -105,6 +115,14 @@ if(MUSIKCUBE_WTL_TESTS)
     target_include_directories(musikcube-wtl-dock-test PRIVATE .)
     target_link_libraries(musikcube-wtl-dock-test PRIVATE wtl-shared)
     add_test(NAME wtl-dock-tree COMMAND musikcube-wtl-dock-test)
+
+    add_executable(musikcube-wtl-connections-test tests/app/connections.cpp
+        app/library/connections.cpp app/settings/server-store.cpp)
+    target_include_directories(musikcube-wtl-connections-test PRIVATE . "${MUSIKCORE_SDK}/include")
+    target_link_libraries(musikcube-wtl-connections-test PRIVATE wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib" crypt32)
+    add_test(NAME wtl-connections COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/app/connections.js"
+        "$<TARGET_FILE:musikcube-wtl-connections-test>" "$<TARGET_FILE_DIR:musikcube-wtl>/plugins")
+    set_tests_properties(wtl-connections PROPERTIES TIMEOUT 60)
 
     add_executable(musikcube-wtl-theme-test tests/app/theme.cpp app/settings/theme-settings.cpp)
     target_include_directories(musikcube-wtl-theme-test PRIVATE . "${MUSIKCORE_SDK}/include")

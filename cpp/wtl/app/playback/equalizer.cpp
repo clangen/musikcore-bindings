@@ -16,6 +16,7 @@
 
 namespace api = musik::core::api;
 namespace {
+    constexpr UINT RefreshBandLayout = WM_APP + 1;
     constexpr int Slider = 3200;
     constexpr int Readout = 3300;
     constexpr int Frequency = 3400;
@@ -298,7 +299,16 @@ namespace {
             return FALSE;
         }
 
-        if (message == WM_SIZE && state && (GetWindowLongPtrW(dialog, GWL_STYLE) & WS_CHILD)) {
+        if (message == WM_DPICHANGED_AFTERPARENT && state) {
+            // Dialog fonts can change after the parent's first resize.
+            data->measuredDpi = 0;
+            PostMessageW(dialog, RefreshBandLayout, 0, 0);
+            return FALSE;
+        }
+
+        if ((message == WM_SIZE || message == RefreshBandLayout) && state &&
+            (GetWindowLongPtrW(dialog, GWL_STYLE) & WS_CHILD))
+        {
             RECT bounds {};
             GetClientRect(dialog, &bounds);
             int dpi = GetDpiForWindow(dialog);

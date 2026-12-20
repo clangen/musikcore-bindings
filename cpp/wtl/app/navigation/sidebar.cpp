@@ -1,5 +1,6 @@
 #include "app/main-window.h"
 #include "shared/controls/inline-editor.h"
+#include "shared/controls/sidebar.h"
 #include "shared/drawing/buffered-paint.h"
 
 bool MainWindow::ResetTrackSearch() {
@@ -144,7 +145,8 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         self.ChangeSidebarHighlight(self.navigation.hoverSidebarRow, heading(row) ? -1 : row);
         RECT bounds {};
         bool overAdd = self.navigation.CanAddPlaylist(row) &&
-            self.navigation.sidebar.GetItemRect(row, &bounds) != LB_ERR && point.x >= bounds.right - self.Scale(32);
+            self.navigation.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
+            point.x >= bounds.right - self.frameLayout.Pixels(hwnd, 32);
         self.ChangeSidebarHighlight(self.navigation.hoverAddRow, overAdd ? row : -1);
         TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd, 0 };
         TrackMouseEvent(&tracking);
@@ -162,7 +164,8 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         int row = self.SidebarRowAt(point);
         RECT bounds {};
         bool activate = row == pressed && self.navigation.CanAddPlaylist(row) &&
-            self.navigation.sidebar.GetItemRect(row, &bounds) != LB_ERR && point.x >= bounds.right - self.Scale(32);
+            self.navigation.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
+            point.x >= bounds.right - self.frameLayout.Pixels(hwnd, 32);
         self.ChangeSidebarHighlight(self.navigation.pressedAddRow, -1);
         ReleaseCapture();
 
@@ -194,7 +197,7 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
 
         if (row >= 0 && self.navigation.CanAddPlaylist(row) &&
             self.navigation.sidebar.GetItemRect(row, &bounds) != LB_ERR && PtInRect(&bounds, pointer) &&
-            pointer.x >= bounds.right - self.Scale(32))
+            pointer.x >= bounds.right - self.frameLayout.Pixels(hwnd, 32))
         {
             self.ChangeSidebarHighlight(self.navigation.hoverAddRow, row);
             self.ChangeSidebarHighlight(self.navigation.pressedAddRow, row);
@@ -254,7 +257,7 @@ void MainWindow::PositionSearch() {
         row.bottom <= client.bottom;
     if (visible) {
         RECT edit = InlineEditBounds(row);
-        const int inset = std::max(1, Scale(1));
+        const int inset = std::max(1, frameLayout.Pixels(navigation.sidebar, 1));
         edit.top += inset;
         edit.bottom = std::max(edit.top, edit.bottom - inset);
         RECT current {};
@@ -274,9 +277,9 @@ void MainWindow::PositionSearch() {
 }
 
 RECT MainWindow::InlineEditBounds(RECT row) const {
-    const int iconSize = Scale(16);
-    row.left += iconSize / 2 + iconSize + iconSize / 4;
-    row.right = std::max(row.left, row.right - Scale(4));
+    const int iconSize = frameLayout.Pixels(navigation.sidebar, 16);
+    row.left += wtl::SidebarMetrics(iconSize).textLeft;
+    row.right = std::max(row.left, row.right - frameLayout.Pixels(navigation.sidebar, 4));
 
     return row;
 }
@@ -317,7 +320,9 @@ void MainWindow::LayoutBrowse() {
 }
 
 void MainWindow::RebuildSidebar() {
-    navigation.Rebuild();
+    if (library) {
+        navigation.Rebuild();
+    }
     PositionSearch();
 }
 

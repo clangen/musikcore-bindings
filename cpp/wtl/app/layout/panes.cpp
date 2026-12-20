@@ -1,4 +1,5 @@
 #include "app/main-window.h"
+#include "app/playback/transport-layout.h"
 #include "shared/theme/caption-theme.h"
 
 std::vector<HWND> MainWindow::PaneChildren(int index) {
@@ -39,6 +40,9 @@ void MainWindow::UnhostPane(int index) {
     }
 
     ::DestroyWindow(pane->window);
+    if (!closing) {
+        SetFonts();
+    }
 
     if (index == PaneIndex::Playback) {
         frameLayout.playbackFloating = false;
@@ -50,10 +54,14 @@ void MainWindow::DockFloating(int index) {
         return;
     }
 
-    const SIZE originalSize = this->DockPaneSize(index);
-    UnhostPane(index);
-    frameLayout.tree.Move(PaneItem(index), DockItem::Tracks,
-        index == PaneIndex::Playback ? DockEdge::Bottom : DockEdge::Left, originalSize);
+    if (index == PaneIndex::Playback) {
+        UnhostPane(index);
+    }
+    else {
+        const SIZE originalSize = DockPaneSize(index);
+        UnhostPane(index);
+        frameLayout.tree.Move(PaneItem(index), DockItem::Tracks, DockEdge::Left, originalSize);
+    }
     CommitDocking();
 }
 
@@ -82,18 +90,20 @@ SIZE MainWindow::DockPaneSize(int index) {
         }
     }
 
+    HWND host = m_hWnd;
     RECT bounds = this->DockPaneBounds(index);
 
     if (const auto& pane = dock.floating[index]) {
-        ::GetClientRect(pane->window, &bounds);
+        host = pane->window;
+        ::GetClientRect(host, &bounds);
 
         if (pane->heading) {
-            bounds.bottom = std::max(bounds.top, bounds.bottom - this->Scale(20));
+            bounds.bottom = std::max(bounds.top, bounds.bottom - pane->scale(wtl::FloatingPane::HeaderHeight));
         }
     }
 
-    return { frameLayout.Logical(m_hWnd, bounds.right - bounds.left),
-        frameLayout.Logical(m_hWnd, bounds.bottom - bounds.top) };
+    return { frameLayout.Logical(host, bounds.right - bounds.left),
+        frameLayout.Logical(host, bounds.bottom - bounds.top) };
 }
 
 void MainWindow::FloatPane(int index, POINT point) {
@@ -113,25 +123,39 @@ void MainWindow::FloatPane(int index, POINT point) {
     pane->movingMessage = FloatingMoving;
     pane->movedMessage = FloatingMoved;
     pane->closeMessage = FloatingClose;
-    pane->scale = [this](int value) {
-        return Scale(value);
+    // A detached pane follows its own monitor even when the main frame stays put.
+    pane->scale = [this, host = pane.get()](int value) {
+        return frameLayout.Pixels(host->window, value);
     };
 
-    pane->font = [this] {
-        return regularFont;
+    pane->font = [this, host = pane.get()] {
+        return FontFor(host->window);
+    };
+
+    pane->dpiChanged = [this] {
+        SetFonts();
     };
 
     pane->fixedHeading = index < PaneIndex::Sources;
 
     if (index == PaneIndex::Playback) {
+        pane->clientHeight = [this, host = pane.get()](int width) {
+            const int logicalWidth = frameLayout.Logical(host->window, width);
+            const int height = logicalWidth < TransportLayout::CompactThreshold ? TransportLayout::CompactHeight
+                                                                                : FrameLayout::PlaybackHeight;
+            return host->scale(wtl::FloatingPane::HeaderHeight + height);
+        };
+
         pane->arrangeContent = [this](wtl::ChildLayout& layout, int header) {
             frameLayout.ArrangeFloatingPlayback(layout, header, coverView, visualsButton, transport, cover.Reveal());
         };
     }
 
     pane->index = index;
-    pane->initial = { std::max(180L, bounds.right - bounds.left), std::max(70L, bounds.bottom - bounds.top) };
-    int extraHeader = index >= PaneIndex::Sources ? Scale(20) : 0;
+    constexpr SIZE MinimumPane { 180, 70 };
+    pane->initial = { std::max<LONG>(Scale(MinimumPane.cx), bounds.right - bounds.left),
+        std::max<LONG>(Scale(MinimumPane.cy), bounds.bottom - bounds.top) };
+    int extraHeader = index >= PaneIndex::Sources ? Scale(wtl::FloatingPane::HeaderHeight) : 0;
     pane->initial.cy += extraHeader;
     static const wchar_t* titles[] { L"Genres", L"Artists", L"Albums", L"Equalizer", L"Sources", L"Playback" };
     WNDCLASSW wc {};
@@ -145,9 +169,10 @@ void MainWindow::FloatPane(int index, POINT point) {
     ClientToScreen(&screen);
     DWORD style = WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN;
     RECT outer { 0, 0, pane->initial.cx, pane->initial.cy };
-    AdjustWindowRectEx(&outer, style, FALSE, WS_EX_TOOLWINDOW);
-    HWND host = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, titles[index], style, screen.x - 40, screen.y - 20,
-        outer.right - outer.left, outer.bottom - outer.top, m_hWnd, nullptr, wc.hInstance, pane.get());
+    AdjustWindowRectExForDpi(&outer, style, FALSE, WS_EX_TOOLWINDOW, GetDpiForWindow(m_hWnd));
+    HWND host = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, titles[index], style, screen.x - Scale(40),
+        screen.y - Scale(20), outer.right - outer.left, outer.bottom - outer.top, m_hWnd, nullptr, wc.hInstance,
+        pane.get());
     if (!host) {
         return;
     }
@@ -175,29 +200,53 @@ void MainWindow::FloatPane(int index, POINT point) {
     }
 
     dock.floating[index] = std::move(pane);
-    frameLayout.flexible = true;
-    frameLayout.tree.Remove(PaneItem(index));
-
     if (index == PaneIndex::Playback) {
         frameLayout.playbackFloating = true;
     }
+    else {
+        frameLayout.flexible = true;
+        frameLayout.tree.Remove(PaneItem(index));
+    }
 
+    SetFonts();
+    dock.floating[index]->RefreshLayout();
     ::ShowWindow(host, SW_SHOWNOACTIVATE);
     Relayout();
 }
 
 LRESULT MainWindow::OnFloatingMove(UINT, WPARAM index, LPARAM l, BOOL&) {
+    const POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+    if (index == PaneIndex::Playback) {
+        if (dock.activePane != DockPane::Playback) {
+            dock.activePane = DockPane::Playback;
+            ShowDockTargets();
+        }
+
+        dock.hover = frameLayout.DockTarget(m_hWnd, dock.dividerGuide, DockPane::Playback, point);
+        return 0;
+    }
+
     dock.categoryDrag = static_cast<int>(index);
-    UpdatePaneDrop({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+    UpdatePaneDrop(point);
     return 0;
 }
 
 LRESULT MainWindow::OnFloatingMoveEnd(UINT, WPARAM index, LPARAM, BOOL&) {
+    const auto playbackTop = dock.hover;
     auto target = dock.itemHover;
     auto edge = dock.edgeHover;
     bool root = dock.rootHover;
     BOOL handled = FALSE;
     OnLostCapture(0, 0, 0, handled);
+
+    if (index == PaneIndex::Playback) {
+        if (playbackTop && dock.floating[index]) {
+            frameLayout.playbackTop = *playbackTop;
+            DockFloating(PaneIndex::Playback);
+        }
+
+        return 0;
+    }
 
     if (index < dock.floating.size() && dock.floating[index] && edge && (target || root)) {
         const SIZE originalSize = this->DockPaneSize(static_cast<int>(index));
@@ -293,9 +342,7 @@ LRESULT MainWindow::OnDockCommand(WORD, WORD id, HWND, BOOL&) {
     else {
         frameLayout.playbackTop = !frameLayout.playbackTop;
 
-        if (frameLayout.flexible && frameLayout.tree.Contains(DockItem::Playback)) {
-            frameLayout.tree.MoveToRoot(DockItem::Playback, frameLayout.playbackTop ? DockEdge::Top : DockEdge::Bottom);
-        }
+        UnhostPane(PaneIndex::Playback);
     }
 
     CommitDocking();

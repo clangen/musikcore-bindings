@@ -20,34 +20,64 @@ LRESULT MainWindow::OnSize(UINT, WPARAM, LPARAM value, BOOL&) {
 void MainWindow::ArrangeChildren() {
     RECT client {};
     GetClientRect(&client);
-    int topHeight = Scale(FrameLayout::ToolbarHeight);
-    int margin = Scale(3);
     wtl::ChildLayout layout(m_hWnd);
-    layout.Place(libraryChoice, 0, 0, client.right, topHeight, {}, HWND_BOTTOM);
-    int buttonWidth = Scale(23);
+    const int topHeight = Scale(FrameLayout::ToolbarHeight);
+    constexpr int ToolbarGap = 3;
+    const int gap = Scale(ToolbarGap);
+    const int rightInset = Scale(4);
 
-    // Match the gutter's parity so the toolbar has equal space above and below.
-    buttonWidth += (TabPaneEdge() - buttonWidth) & 1;
-    int buttonTop = (TabPaneEdge() - buttonWidth) / 2;
-    const bool foldersEnabled = !navigation.browsingRemote && !connecting;
+    // Derive the square from the already scaled strip. This keeps the top,
+    // bottom and inter-button gaps identical even at fractional DPI.
+    const int side = TabPaneEdge() - 2 * gap;
+    const int stride = side + gap;
+    const bool foldersEnabled = !navigation.BrowsingRemote();
 
     if (bool(folders.IsWindowEnabled()) != foldersEnabled) {
         folders.EnableWindow(foldersEnabled);
     }
 
-    HWND tools[] { settingsButton, eqButton, folders };
+    HWND tools[] { settingsButton, eqButton, folders, connectionsButton };
+    constexpr int count = _countof(tools);
 
-    for (int i = 0; i < 3; ++i) {
-        int x = client.right - margin - buttonWidth * (i + 1) - margin * i;
-        layout.Place(tools[i], x, buttonTop, buttonWidth, buttonWidth, {}, HWND_TOP);
+    // Reserve the toolbar width so the native tab overflow arrows remain clickable.
+    const int tabsWidth = std::max(0L, client.right - count * stride - rightInset);
+    layout.Place(libraryChoice, 0, 0, tabsWidth, topHeight, {}, HWND_BOTTOM);
+
+    for (int i = 0; i < count; ++i) {
+        const int x = client.right - rightInset - side - i * stride;
+        layout.Place(tools[i], x, gap, side, side, {}, HWND_TOP);
     }
 
-    frameLayout.Arrange(layout, { sourcePane.Window(), status, coverView, equalizer, equalizerHeading, visualsButton },
-        categories, trackList, transport, navigation.BrowseVisible(), showGenres, cover.Reveal());
+    const FrameControls controls { sourcePane.Window(), status, reconnect, coverView, equalizer, equalizerHeading,
+        visualsButton };
+    if (connections && !connections->Ready()) {
+        // Hide the panes in the same layout batch that expands the status
+        // area. ChildLayout skips children owned by floating windows.
+        for (int pane = 0; pane < PaneIndex::Count; ++pane) {
+            if (pane != PaneIndex::Playback) {
+                for (HWND child : PaneChildren(pane)) {
+                    layout.Place(child, 0, 0, 0, 0, false);
+                }
+            }
+        }
+
+        layout.Place(trackList.control, 0, 0, 0, 0, false);
+        frameLayout.ArrangeDisconnected(layout, controls, transport, cover.Reveal(), connectionMessage);
+        return;
+    }
+
+    layout.Place(reconnect, 0, 0, 0, 0, false);
+    frameLayout.Arrange(
+        layout, controls, categories, trackList, transport, navigation.BrowseVisible(), showGenres, cover.Reveal());
     RequestVisible();
 }
 
 LRESULT MainWindow::OnDividerCursor(UINT, WPARAM child, LPARAM, BOOL& handled) {
+    if (!library) {
+        handled = FALSE;
+        return 0;
+    }
+
     POINT p {};
     GetCursorPos(&p);
     ScreenToClient(&p);
@@ -82,15 +112,18 @@ LRESULT MainWindow::OnDividerCursor(UINT, WPARAM child, LPARAM, BOOL& handled) {
 }
 
 LRESULT MainWindow::OnSplitter(UINT, WPARAM, LPARAM l, BOOL&) {
+    if (!library) {
+        return 0;
+    }
+
     POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
     RECT bounds {};
     GetClientRect(&bounds);
 
-    if (!frameLayout.playbackFloating && !frameLayout.tree.Contains(DockItem::Playback) &&
-        (frameLayout.playbackTop ? pointer.y < Scale(FrameLayout::PlaybackHeight)
-                                 : pointer.y >= bounds.bottom - Scale(FrameLayout::PlaybackHeight)))
-    {
-        dock.BeginDockGesture(m_hWnd, DockPane::None, PaneIndex::Playback, pointer);
+    const int top = frameLayout.playbackTop ? Scale(FrameLayout::ToolbarHeight)
+                                            : bounds.bottom - Scale(FrameLayout::PlaybackHeight);
+    if (!frameLayout.playbackFloating && pointer.y >= top && pointer.y < top + Scale(FrameLayout::PlaybackHeight)) {
+        dock.BeginDockGesture(m_hWnd, DockPane::Playback, -1, pointer);
         return 0;
     }
 

@@ -2,12 +2,12 @@
 #include "shared/drawing/icon-cache.h"
 #include <commctrl.h>
 
-void ButtonIcons::Attach(HWND parent, std::array<HWND, 11> handles) {
+void ButtonIcons::Attach(HWND parent, std::array<HWND, Count> handles) {
     buttons = handles;
     HWND tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP, CW_USEDEFAULT,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
     const wchar_t* labels[] { L"Settings", L"Equalizer", L"Visualizers", L"Shuffle", L"Repeat", L"Mute / unmute",
-        L"Previous track", L"Play / pause", L"Stop", L"Next track", L"Music folders" };
+        L"Previous track", L"Play / pause", L"Stop", L"Next track", L"Music folders", L"Connections (Ctrl+Shift+K)" };
     for (size_t i = 0; i < buttons.size(); ++i) {
         TOOLINFOW tool { sizeof(tool) };
         tool.hwnd = parent;
@@ -18,16 +18,26 @@ void ButtonIcons::Attach(HWND parent, std::array<HWND, 11> handles) {
     }
 }
 
-void ButtonIcons::Resize(int size) {
-    if (size == pixels) {
-        return;
+void ButtonIcons::Resize(int size, int toolbarSize, int paddedSize) {
+    std::array<int, Count> next;
+    next.fill(size);
+    next[Settings] = next[Equalizer] = paddedSize;
+    next[Folders] = next[Connections] = toolbarSize;
+
+    if (pixels != next) {
+        pixels = next;
+        Refresh();
     }
+}
 
-    pixels = size;
-
+int ButtonIcons::Size(HWND button) const {
     for (size_t i = 0; i < buttons.size(); ++i) {
-        Draw(i);
+        if (buttons[i] == button) {
+            return pixels[i];
+        }
     }
+
+    return 0;
 }
 
 void ButtonIcons::Refresh() {
@@ -37,7 +47,7 @@ void ButtonIcons::Refresh() {
 }
 
 void ButtonIcons::Draw(size_t i) {
-    HICON icon = wtl::LoadThemedIcon(this->symbols[i], this->pixels);
+    HICON icon = wtl::LoadThemedIcon(this->symbols[i], this->pixels[i]);
     SendMessageW(this->buttons[i], BM_SETIMAGE, IMAGE_ICON, reinterpret_cast<LPARAM>(icon));
 }
 
@@ -49,7 +59,7 @@ void ButtonIcons::PlaybackState(bool playing, bool muted, bool repeatOne) {
         }
     };
 
-    update(7, playing ? L"media-playback-pause" : L"media-playback-start");
-    update(5, muted ? L"audio-volume-muted" : L"audio-volume-high");
-    update(4, repeatOne ? L"media-playlist-repeat-song" : L"media-playlist-repeat");
+    update(PlayPause, playing ? L"media-playback-pause" : L"media-playback-start");
+    update(Mute, muted ? L"audio-volume-muted" : L"audio-volume-high");
+    update(Repeat, repeatOne ? L"media-playlist-repeat-song" : L"media-playlist-repeat");
 }

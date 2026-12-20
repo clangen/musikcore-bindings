@@ -84,9 +84,15 @@ int main() {
     wtl::PaintBuffered(target, item, [&](HDC dc) {
         SetDCBrushColor(dc, RGB(100, 110, 120));
         FillRect(dc, &item, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+
+        // Advancing to a second line must not shift the final buffer copy.
+        item.top = 11;
+        SetDCBrushColor(dc, RGB(140, 150, 160));
+        FillRect(dc, &item, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     });
     RestoreDC(target, saved);
     assert(GetPixel(target, 9, 9) == RGB(100, 110, 120));
+    assert(GetPixel(target, 9, 12) == RGB(140, 150, 160));
     assert(GetPixel(target, 5, 6) == RGB(10, 20, 30));
     assert(GetPixel(target, 21, 19) == RGB(10, 20, 30));
 

@@ -1,5 +1,6 @@
 #include "app/settings/theme-settings.h"
 #include "main-window.h"
+#include "shared/layout/window-placement.h"
 #include "shared/controls/icon-button.h"
 #include "shared/controls/sidebar.h"
 #include "shared/theme/menu.h"
@@ -8,22 +9,42 @@
 #include "shared/theme/caption-theme.h"
 #include "shared/drawing/icon-cache.h"
 
-void MainWindow::CreateToolbar() {
+void MainWindow::SetWindowIcons() {
+    const UINT dpi = GetDpiForWindow(m_hWnd);
     SetIcon(static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_MUSIKCUBE), IMAGE_ICON,
-                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)),
+                GetSystemMetricsForDpi(SM_CXSMICON, dpi), GetSystemMetricsForDpi(SM_CYSMICON, dpi), LR_SHARED)),
         FALSE);
     SetIcon(static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_MUSIKCUBE), IMAGE_ICON,
-                GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED)),
+                GetSystemMetricsForDpi(SM_CXICON, dpi), GetSystemMetricsForDpi(SM_CYICON, dpi), LR_SHARED)),
         TRUE);
+}
+
+void MainWindow::CreateToolbar() {
+    SetWindowIcons();
+    connectionsButton.Create(m_hWnd, rcDefault, Localize(L"connections").c_str(), ToolbarStyle, 0, IDC_CONNECTIONS);
     settingsButton.Create(m_hWnd, rcDefault, L"Settings", ToolbarStyle, 0, IDC_SETTINGS);
     eqButton.Create(m_hWnd, rcDefault, L"Equalizer", ToolbarStyle, 0, IDC_EQUALIZER);
     visualsButton.Create(m_hWnd, rcDefault, L"Visualizers", ToolbarStyle, 0, IDC_VISUALIZERS);
-    libraryChoice.Create(m_hWnd, CWindow::rcDefault, nullptr, WS_CHILD | WS_VISIBLE | WS_TABSTOP | TCS_FIXEDWIDTH, 0,
-        IDC_LIBRARY_CHOICE);
-    tabs.Attach(libraryChoice, { L"computer", L"network-server" });
-    libraryChoice.InsertItem(0, Localize(L"local").c_str());
-    libraryChoice.InsertItem(1, Localize(L"remote").c_str());
-    UpdateLibraryToggle();
+    libraryChoice.Create(m_hWnd, CWindow::rcDefault, nullptr,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | TCS_FIXEDWIDTH | TCS_TOOLTIPS, 0, IDC_LIBRARY_CHOICE);
+    tabs.Attach(
+        libraryChoice,
+        [this](int index) {
+            if (index >= 0 && static_cast<size_t>(index) < libraryTabs.size() && libraryTabs[index] != LocalLibrary) {
+                PostMessage(CloseLibraryTab, libraryTabs[index]);
+            }
+        },
+        [this](int index) {
+            SelectLibraryTab(index);
+        },
+        [this](int from, int to) {
+            MoveLibraryTab(from, to);
+        },
+        [this](int index) {
+            if (index >= 0 && static_cast<size_t>(index) < libraryTabs.size() && libraryTabs[index] != LocalLibrary) {
+                ShowConnections(libraryTabs[index]);
+            }
+        });
 }
 
 void MainWindow::ApplyTheme() {
@@ -86,46 +107,72 @@ int MainWindow::Scale(int v) const {
     return frameLayout.Pixels(m_hWnd, v);
 }
 
+HFONT MainWindow::FontFor(HWND control, bool bold) {
+    constexpr int FontSizePoints = 8;
+    const auto scale = wtl::DisplayScale::For(control, frameLayout.zoomPercent);
+    const int height = scale.FontHeight(FontSizePoints);
+    auto& font = fonts[{ height, bold }];
+
+    if (!font) {
+        LOGFONTW face {};
+        face.lfHeight = height;
+        face.lfWeight = bold ? FW_BOLD : FW_NORMAL;
+        wcscpy_s(face.lfFaceName, L"Tahoma");
+        font.CreateFontIndirect(&face);
+    }
+
+    return font;
+}
+
 void MainWindow::SetFonts() {
     sourcePane.SetZoom(frameLayout.zoomPercent);
-    LOGFONTW face {};
-    constexpr int fontSizePoints = 8;
-    constexpr int pointsPerInch = 72;
-    face.lfHeight = -MulDiv(fontSizePoints, GetDpiForWindow(m_hWnd) * frameLayout.zoomPercent, pointsPerInch * 100);
-    wcscpy_s(face.lfFaceName, L"Tahoma");
-    HFONT oldRegular = regularFont, oldBold = boldFont;
-    regularFont = CreateFontIndirectW(&face);
-    face.lfWeight = FW_BOLD;
-    boldFont = CreateFontIndirectW(&face);
+    const HFONT regularFont = FontFor(m_hWnd);
+    boldFont = FontFor(m_hWnd, true);
 
-    for (HWND control :
-        { settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd, libraryChoice.m_hWnd, transport.elapsed.m_hWnd,
-            transport.durationLabel.m_hWnd, transport.volumeLabel.m_hWnd, transport.volumePercent.m_hWnd,
-            navigation.sidebar.m_hWnd, navigation.search.m_hWnd, trackList.control.m_hWnd, transport.previous.m_hWnd,
-            transport.playPause.m_hWnd, transport.stop.m_hWnd, transport.next.m_hWnd, folders.m_hWnd, scan.m_hWnd,
-            cancelScan.m_hWnd, transport.shuffle.m_hWnd, transport.repeat.m_hWnd, transport.mute.m_hWnd,
-            transport.nowPlaying.m_hWnd, transport.credits.m_hWnd, status.m_hWnd, categories.artists.m_hWnd,
-            categories.albums.m_hWnd, categories.artistHeading.m_hWnd, categories.albumHeading.m_hWnd })
+    for (HWND control : { connectionsButton.m_hWnd, settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd,
+             libraryChoice.m_hWnd, transport.elapsed.m_hWnd, transport.durationLabel.m_hWnd,
+             transport.volumeLabel.m_hWnd, transport.volumePercent.m_hWnd, navigation.sidebar.m_hWnd,
+             navigation.search.m_hWnd, trackList.control.m_hWnd, transport.previous.m_hWnd, transport.playPause.m_hWnd,
+             transport.stop.m_hWnd, transport.next.m_hWnd, folders.m_hWnd, scan.m_hWnd, cancelScan.m_hWnd,
+             transport.shuffle.m_hWnd, transport.repeat.m_hWnd, transport.mute.m_hWnd, transport.nowPlaying.m_hWnd,
+             transport.credits.m_hWnd, reconnect.m_hWnd, categories.genres.m_hWnd, categories.genreHeading.m_hWnd,
+             equalizerHeading.m_hWnd, categories.artists.m_hWnd, categories.albums.m_hWnd,
+             categories.artistHeading.m_hWnd, categories.albumHeading.m_hWnd })
     {
-        ::SendMessage(control, WM_SETFONT, (WPARAM) regularFont, TRUE);
+        const auto font = FontFor(control);
+        if (reinterpret_cast<HFONT>(::SendMessageW(control, WM_GETFONT, 0, 0)) != font) {
+            ::SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
     }
 
     status.SetFont(boldFont);
-    categories.genres.SetFont(regularFont);
-    categories.genreHeading.SetFont(regularFont);
-    equalizerHeading.SetFont(regularFont);
     tabs.SetMetrics(frameLayout.zoomPercent, TabPaneEdge());
-    TabCtrl_SetItemSize(libraryChoice, Scale(88), Scale(27));
-    transport.toolIcons.Resize(Scale(16));
-    navigation.sidebar.SetItemHeight(0, Scale(26));
+    SizeLibraryTabs();
+    connectionMessage.SetFonts(regularFont, Scale(16), Scale(13), Scale(5));
 
-    if (oldRegular) {
-        DeleteObject(oldRegular);
+    // Both sides of the toolbar icon need an equal integer inset. The buttons
+    // have the same parity as the strip because both outer gaps are equal.
+    auto centered = [&](int size) {
+        const int pixels = Scale(size);
+        return pixels + ((TabPaneEdge() - pixels) & 1);
+    };
+
+    // The gear and sliders have an extra pixel of transparent padding on
+    // each side in the bundled themes. Match the other two symbols' extent.
+    constexpr int IconSize = 16;
+    constexpr int PaddedIconSize = IconSize + 2;
+    transport.toolIcons.Resize(
+        frameLayout.Pixels(transport.playPause, IconSize), centered(IconSize), centered(PaddedIconSize));
+    navigation.sidebar.SetItemHeight(0, frameLayout.Pixels(navigation.sidebar, 26));
+
+    if (navigation.playlistEditor) {
+        const bool selected = navigation.playlistEditRow == navigation.sidebar.GetCurSel();
+        const auto font = FontFor(navigation.sidebar, selected);
+        ::SendMessageW(navigation.playlistEditor, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        PositionPlaylistEditor();
     }
 
-    if (oldBold) {
-        DeleteObject(oldBold);
-    }
+    PositionSearch();
 }
 
 void MainWindow::Zoom(int delta) {
@@ -135,15 +182,22 @@ void MainWindow::Zoom(int delta) {
 
     frameLayout.zoomPercent = delta ? std::clamp(frameLayout.zoomPercent + delta, minZoom, maxZoom) : defaultZoom;
     SetFonts();
-    RECT rc;
-    GetClientRect(&rc);
-    SendMessage(WM_SIZE, 0, MAKELPARAM(rc.right, rc.bottom));
+    ArrangeChildren();
+
+    for (auto& pane : dock.floating) {
+        if (pane) {
+            pane->RefreshLayout();
+        }
+    }
 }
 
 LRESULT MainWindow::OnDpi(UINT, WPARAM, LPARAM l, BOOL&) {
+    SetWindowIcons();
     SetFonts();
-    RECT* r = (RECT*) l;
-    SetWindowPos(nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+    wtl::ApplyDpiBounds(m_hWnd, l);
+    // A DPI change can leave a maximized window at its previous pixel size.
+    ArrangeChildren();
+    RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
     return 0;
 }
 
@@ -182,13 +236,7 @@ void MainWindow::DrawToolbarButton(HWND button, HDC dc, const RECT& bounds, UINT
     const bool toggled = (id == Shuffle && transport.shuffleActive) || (id == Repeat && transport.repeatActive) ||
         (id == Mute && transport.muteActive);
 
-    int size = Scale(16);
-
-    if (id == Folders || id == IDC_SETTINGS || id == IDC_EQUALIZER) {
-        size += (bounds.right - bounds.left - size) & 1;
-    }
-
-    wtl::DrawIconButton(button, dc, bounds, state, size, toggled);
+    wtl::DrawIconButton(button, dc, bounds, state, transport.toolIcons.Size(button), toggled);
 }
 
 LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
@@ -198,8 +246,8 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         return TRUE;
     }
 
-    if (id == Folders || (id >= IDC_SETTINGS && id <= IDC_VISUALIZERS) || (id >= Previous && id <= Next) ||
-        id == Shuffle || id == Repeat || id == Mute)
+    if (id == IDC_CONNECTIONS || id == Folders || (id >= IDC_SETTINGS && id <= IDC_VISUALIZERS) ||
+        (id >= Previous && id <= Next) || id == Shuffle || id == Repeat || id == Mute)
     {
         this->DrawToolbarButton(item->hwndItem, item->hDC, item->rcItem, item->itemState);
 
@@ -207,7 +255,7 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     }
 
     if (id == IDC_CREDITS || item->hwndItem == transport.nowPlaying.m_hWnd) {
-        transport.DrawTrackInfo(*item, this->regularFont, this->boldFont);
+        transport.DrawTrackInfo(*item, FontFor(item->hwndItem), FontFor(item->hwndItem, true));
 
         return TRUE;
     }
@@ -221,6 +269,11 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     }
 
     if (id == IDC_STATUS) {
+        if (connections && !connections->Ready()) {
+            connectionMessage.Draw(item->hDC, item->rcItem);
+            return TRUE;
+        }
+
         wchar_t caption[512] {};
         status.GetWindowText(caption, _countof(caption));
         bool showSpectrum = trackList.window && trackList.window->Result().Size();
@@ -257,10 +310,11 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         kind = label == L"Audio CDs" || label == L"Audio CD" ? L"media-optical-audio" : L"folder";
     }
 
-    const int size = Scale(16);
+    const int size = frameLayout.Pixels(item->hwndItem, 16);
 
-    return wtl::DrawSidebarItem(*item, heading, boldFont, heading ? nullptr : wtl::LoadThemedIcon(kind, size), size,
-        row == navigation.dropPlaylistRow, row == navigation.hoverSidebarRow, navigation.CanAddPlaylist(row),
+    return wtl::DrawSidebarItem(*item, heading, FontFor(item->hwndItem, true),
+        heading ? nullptr : wtl::LoadThemedIcon(kind, size), size, row == navigation.dropPlaylistRow,
+        row == navigation.hoverSidebarRow, navigation.CanAddPlaylist(row),
         row == navigation.pressedAddRow && row == navigation.hoverAddRow ? 2
             : row == navigation.hoverAddRow                              ? 1
                                                                          : 0,
@@ -273,6 +327,9 @@ LRESULT MainWindow::OnBackground(UINT, WPARAM dc, LPARAM, BOOL&) {
     GetClientRect(&bounds);
     SetDCBrushColor((HDC) dc, wtl::Theme::Current().background);
     FillRect((HDC) dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+
+    bounds.bottom = Scale(FrameLayout::ToolbarHeight);
+    tabs.PaintBackground(reinterpret_cast<HDC>(dc), bounds);
 
     return TRUE;
 }

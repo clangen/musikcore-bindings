@@ -1,11 +1,25 @@
 #pragma once
 #include "shared/wtl-controls.h"
+#include "shared/controls/list-position.h"
 #include "track-sort.h"
 #include <array>
 #include <musikcore/track-list-window.hpp>
 
 class TrackList {
 public:
+    struct View {
+        wtl::ListPosition position;
+        mc_track_search_order order = MC_TRACK_SEARCH_ALBUM;
+        bool reverseOrder = false;
+        int sortColumn = -1;
+        int manualColumn = -1;
+        bool manualDescending = false;
+    };
+
+    View SaveView() const;
+    void RestoreView(const View& view);
+    void CancelScrollRestore() { pendingPosition.reset(); }
+
     using SortedResult = std::function<void(std::vector<int64_t>)>;
     using ReportError = std::function<void(mc_result)>;
     void ApplySort(musik::core::api::Context&, bool manual, SortedResult, ReportError, std::function<void()>);
@@ -34,6 +48,7 @@ public:
     TrackSortRows sortedRows;
 
 private:
+    std::optional<wtl::ListPosition> pendingPosition;
     RECT Gutter() const;
     static LRESULT CALLBACK PaintInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     void ReadSortPage(musik::core::api::Context&, bool manual, size_t version, int column, bool descending,

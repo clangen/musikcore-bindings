@@ -1,0 +1,59 @@
+#pragma once
+
+#include "app/settings/server.h"
+#include <musikcore/musikcore.hpp>
+#include <functional>
+#include <map>
+#include <memory>
+
+// Active identifies the selected tab, including during a connection attempt.
+// Only a ready tab has a library that the UI can query.
+class Connections {
+public:
+    using Changed = std::function<void()>;
+    using Failure = std::function<void(ServerId, const std::wstring&)>;
+
+    Connections(musik::core::api::Context& context, musik::core::api::Playback& playback, Changed tabsChanged,
+        Changed libraryChanged, Failure failure);
+
+    void Restore(const std::wstring& host = {});
+    void Apply(Servers updated);
+    void Select(ServerId id);
+    void Close(ServerId id);
+    void Move(ServerId id, ServerId destination);
+    void Shutdown();
+
+    const Servers& Profiles() const { return profiles; }
+    const std::vector<ServerId>& TabOrder() const { return order; }
+    ServerId Active() const { return active; }
+    bool Ready() const { return active == LocalLibrary || (IsOpen(active) && !IsConnecting(active)); }
+    bool IsOpen(ServerId id) const;
+    bool IsConnecting(ServerId id) const;
+
+private:
+    struct Tab {
+        std::shared_ptr<musik::core::api::RemoteSession> session;
+        musik::core::api::Listener listener;
+        bool connecting = false;
+    };
+
+    enum class Selection { Background, WhenConnected, Immediate };
+    void SyncOrder();
+    void Open(const Server& profile, Selection selection);
+    void Activate(ServerId id);
+    void Remove(ServerId id);
+    void Failed(ServerId id, std::wstring detail);
+    void RememberSelection();
+
+    musik::core::api::Context& context;
+    musik::core::api::Playback& playback;
+    Changed tabsChanged;
+    Changed libraryChanged;
+    Failure failure;
+    Servers profiles;
+    std::map<ServerId, Tab> tabs;
+    std::vector<ServerId> order { LocalLibrary };
+    ServerId pending = LocalLibrary;
+    ServerId active = LocalLibrary;
+    ServerId playbackServer = LocalLibrary;
+};
