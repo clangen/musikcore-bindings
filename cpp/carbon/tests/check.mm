@@ -443,6 +443,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(offline(1) && [[libraryTabs(app) labelForSegment:1] isEqual:@"127.0.0.1"],
           "an offline tab keeps its name and shows a distinct icon and retry hint");
     RemoteTab *failed = app->remoteTabs.firstObject;
+    check(!app->horizontal.hidden, "a background failure leaves the selected library visible");
     click(libraryTabs(app), NSMakePoint(NSMaxX(libraryTabs(app).bounds) - 70, 13));
     check(app->pendingRemote == failed && !offline(1) && libraryTabs(app).selectedSegment == 1,
           "click selects the offline tab immediately while retrying");
@@ -455,6 +456,54 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(libraryTabs(app).selectedSegment == 1 && app->activeRemote == failed && [app browsingRemote] &&
               !app->rows.list && !app->library,
           "the disconnected tab stays selected without exposing the previous library");
+    [app->window layoutIfNeeded];
+    auto message = (NSTextField *)findControl(app->root, @"connectionMessage");
+    NSString *detail = [[libraryTabs(app) toolTipForSegment:1] componentsSeparatedByString:@"\n"].lastObject;
+    check(message && !message.hiddenOrHasHiddenAncestor && [message.stringValue containsString:detail] &&
+              app->sidebar.hiddenOrHasHiddenAncestor && app->tracks.hiddenOrHasHiddenAncestor &&
+              app->categories.hiddenOrHasHiddenAncestor,
+          "the selected server's connection error replaces the library panes");
+    NSRect messageFrame = [message convertRect:message.bounds toView:nil];
+    NSRect bar = [app->libraryBar convertRect:app->libraryBar.bounds toView:nil];
+    NSRect player = [app->transport convertRect:app->transport.bounds toView:nil];
+    check(std::abs(NSMidX(messageFrame) - NSMidX(bar)) < 1 &&
+              std::abs(NSMidY(messageFrame) - (NSMinY(bar) + NSMaxY(player)) / 2) < 1,
+          "the connection error is centered between the tab bar and transport");
+    NSAttributedString *formatted = [message.attributedStringValue copy];
+    click(message, NSMakePoint(NSMidX(message.bounds), NSHeight(message.bounds) * 0.75));
+    [app->window displayIfNeeded];
+    check(!message.selectable && !message.currentEditor, "the connection error cannot be selected");
+    check([message.attributedStringValue isEqualToAttributedString:formatted],
+          "clicking the connection error preserves its formatting");
+    /* a centered field can still draw its attributed text flush left. */
+    NSBitmapImageRep *bitmap = [message bitmapImageRepForCachingDisplayInRect:message.bounds];
+    [message cacheDisplayInRect:message.bounds toBitmapImageRep:bitmap];
+    NSInteger left = bitmap.pixelsWide, right = 0;
+    for (NSInteger y = 0; y < bitmap.pixelsHigh; y += 2) {
+        for (NSInteger x = 0; x < bitmap.pixelsWide; x += 2) {
+            if ([bitmap colorAtX:x y:y].alphaComponent > 0.3) {
+                left = std::min(left, x);
+                right = std::max(right, x);
+            }
+        }
+    }
+    check(left < right && left > 0 && std::abs(left + right - bitmap.pixelsWide) <= 8,
+          "the rendered error text has equal margins");
+    auto reconnect = (NSButton *)findControl(app->root, @"reconnectButton");
+    check(reconnect && !reconnect.hiddenOrHasHiddenAncestor && [reconnect.title isEqual:@"Reconnect"],
+          "a disconnected library offers Reconnect");
+    NSRect buttonFrame = [reconnect convertRect:reconnect.bounds toView:nil];
+    check(NSMaxY(buttonFrame) < NSMinY(messageFrame) && std::abs(NSMidX(buttonFrame) - NSMidX(bar)) < 1,
+          "Reconnect is centered below the error");
+    click(reconnect, NSMakePoint(NSMidX(reconnect.bounds), NSMidY(reconnect.bounds)));
+    check(app->pendingRemote == failed && reconnect.hidden && !message.hidden &&
+              [message.stringValue containsString:@"Connecting"],
+          "Reconnect retries the selected server and hides the button during the attempt");
+    waitFor(app, "button retry completes", ^bool {
+        return !app->pendingRemote;
+    });
+    check(!reconnect.hidden && offline(1) && app->activeRemote == failed && app->remoteTabs.count == 1,
+          "failed retry restores Reconnect on the same tab");
     openEditor();
     check([field(@"password").stringValue isEqual:@"test-only"], "failed profile remains editable");
     toggle(0);
@@ -463,6 +512,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check([[[prefs arrayForKey:@"CarbonConnections"] firstObject][@"password"] length] == 0 &&
               !app->remoteTabs.count,
           "save credentials without connecting");
+    check(message.hidden && reconnect.hidden && !app->sidebar.hiddenOrHasHiddenAncestor &&
+              !app->tracks.hiddenOrHasHiddenAncestor,
+          "returning to Local restores the library panes");
     openEditor();
     press(@"remove");
     respond(app->window.attachedSheet, NSAlertSecondButtonReturn);

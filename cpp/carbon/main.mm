@@ -513,6 +513,27 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     [transport.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     [horizontal setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
     [horizontal.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
+    /* keep the message in the library's space as the transport moves or the window resizes. */
+    connectionMessage = [NSTextField wrappingLabelWithString:@""];
+    connectionMessage.selectable = NO;
+    connectionMessage.identifier = @"connectionMessage";
+    connectionMessage.hidden = YES;
+    connectionMessage.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:connectionMessage];
+
+    reconnectButton = [NSButton buttonWithTitle:@"Reconnect" target:self action:@selector(reconnect:)];
+    reconnectButton.identifier = @"reconnectButton";
+    reconnectButton.hidden = YES;
+    reconnectButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:reconnectButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [connectionMessage.centerXAnchor constraintEqualToAnchor:horizontal.centerXAnchor],
+        [connectionMessage.centerYAnchor constraintEqualToAnchor:horizontal.centerYAnchor],
+        [connectionMessage.widthAnchor constraintEqualToAnchor:horizontal.widthAnchor constant:-48],
+        [reconnectButton.centerXAnchor constraintEqualToAnchor:connectionMessage.centerXAnchor],
+        [reconnectButton.topAnchor constraintEqualToAnchor:connectionMessage.bottomAnchor constant:14]
+    ]];
+
     NSScrollView *side = tablePane(self, @[ @"Sources" ], @[ @150 ]);
     sidebar = side.documentView;
     sidebar.rowHeight = 26;

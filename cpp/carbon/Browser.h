@@ -83,6 +83,8 @@ struct Category {
     NSLayoutConstraint *categoryMinimum, *buttonGridWidth;
 
     LibraryBar *libraryBar;
+    NSTextField *connectionMessage;
+    NSButton *reconnectButton;
     NSMutableArray<RemoteTab *> *remoteTabs;
     /* browsing Local can leave a server playing while another connection opens. */
     RemoteTab *activeRemote, *pendingRemote, *playbackRemote;
@@ -188,6 +190,7 @@ struct Category {
 - (void)syncTabs;
 - (void)chooseLibrary:(NSSegmentedControl *)sender;
 - (void)closeConnection:(NSButton *)sender;
+- (void)reconnect:(id)sender;
 @end
 
 @interface Browser (Drag)

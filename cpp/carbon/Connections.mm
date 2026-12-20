@@ -440,6 +440,47 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     return nil;
 }
+- (void)showConnectionMessage:(NSString *)title detail:(NSString *)detail {
+    BOOL unavailable = title != nil;
+    if (horizontal.hidden != unavailable) {
+        horizontal.hidden = unavailable;
+        connectionMessage.hidden = !unavailable;
+        for (NSString *part in floating) {
+            if ([part isEqual:@"player"]) {
+                continue;
+            }
+            if (unavailable) {
+                [floating[part] orderOut:nil];
+            } else {
+                [floating[part] orderFront:nil];
+            }
+        }
+        [self updateTransport];
+    }
+    if (!unavailable) {
+        return;
+    }
+
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
+        initWithString:title
+            attributes:@{
+                NSFontAttributeName : [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold],
+                NSForegroundColorAttributeName : ThemeColor(@"foreground")
+            }];
+    if (detail.length) {
+        [text appendAttributedString:[[NSAttributedString alloc]
+                                         initWithString:[@"\n" stringByAppendingString:detail]
+                                             attributes:@{
+                                                 NSFontAttributeName : [NSFont systemFontOfSize:13],
+                                                 NSForegroundColorAttributeName : NSColor.secondaryLabelColor
+                                             }]];
+    }
+    NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+    paragraph.alignment = NSTextAlignmentCenter;
+    paragraph.paragraphSpacing = 5;
+    [text addAttribute:NSParagraphStyleAttributeName value:paragraph range:NSMakeRange(0, text.length)];
+    connectionMessage.attributedStringValue = text;
+}
 - (void)syncTabs {
     std::vector<LibraryTab> items{{@"local", @"Local"}};
     NSInteger selected = 0;
@@ -456,6 +497,17 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         items.push_back({tab->profile[@"id"], title, reason});
     }
     [libraryBar displayTabs:items selected:selected];
+
+    reconnectButton.hidden = !items[selected].offlineReason;
+    if (items[selected].offlineReason) {
+        NSString *title = [NSString stringWithFormat:@"%@ is disconnected", items[selected].title];
+        [self showConnectionMessage:title detail:activeRemote->failure];
+    } else if (activeRemote && activeRemote->connecting) {
+        NSString *title = [NSString stringWithFormat:@"Connecting to %@…", activeRemote->profile[@"name"]];
+        [self showConnectionMessage:title detail:nil];
+    } else {
+        [self showConnectionMessage:nil detail:nil];
+    }
 }
 - (void)showConnections:(id)sender {
     if (!core || closing || window.attachedSheet) {
@@ -548,6 +600,11 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     } else if (index > 0 && index <= (NSInteger)remoteTabs.count) {
         RemoteTab *tab = remoteTabs[index - 1];
         [self openConnection:tab->profile selection:TabSelection::Immediate];
+    }
+}
+- (void)reconnect:(id)sender {
+    if (activeRemote && !activeRemote->connecting && ![activeRemote connected]) {
+        [self openConnection:activeRemote->profile selection:TabSelection::Immediate];
     }
 }
 - (BOOL)useLocalPlayback {

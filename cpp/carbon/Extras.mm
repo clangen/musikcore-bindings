@@ -111,7 +111,7 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
 }
 - (void)setSpectrumPlaying:(BOOL)playing {
     Spectrum *view = (Spectrum *)spectrumView;
-    BOOL visible = [self spectrumVisible];
+    BOOL visible = !horizontal.hidden && [self spectrumVisible];
     BOOL capture = playing && visible;
     if (spectrumCapturing != capture) {
         if (mc_visualizer_set_spectrum_enabled(core->Get(), capture) != MC_OK) {
