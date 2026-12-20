@@ -1,4 +1,5 @@
 #include "drawing/buffered-paint.h"
+#include "drawing/bitmap-slide.h"
 #include "layout/child-layout.h"
 #undef NDEBUG
 #include <cassert>
@@ -6,6 +7,71 @@
 namespace {
     int previews = 0;
     bool paused = false;
+
+    void CheckBitmapSlide(HDC target) {
+        // Use a nonzero origin and a different color for every source column.
+        // A slide to the left must capture negative coordinates as well.
+        const RECT view { 4, 5, 20, 18 };
+        const auto color = [](int x) {
+            return RGB(x + 32, 80, 120);
+        };
+        wtl::BitmapSlide slide;
+        int captures = 0;
+        RECT captured {};
+        auto paint = [&](HDC dc, const RECT& canvas) {
+            ++captures;
+            captured = canvas;
+            for (int x = canvas.left; x < canvas.right; ++x) {
+                RECT column { x, canvas.top, x + 1, canvas.bottom };
+                SetDCBrushColor(dc, color(x));
+                FillRect(dc, &column, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            }
+        };
+
+        const auto frame = [&](int offset) {
+            assert(slide.Offset() == offset);
+            assert(slide.Paint(target, view, paint));
+            for (int x = view.left; x < view.right; ++x) {
+                assert(GetPixel(target, x, view.top) == color(x - offset));
+                assert(GetPixel(target, x, view.bottom - 1) == color(x - offset));
+            }
+        };
+
+        assert(slide.Start(8, 100, 0));
+        frame(8);
+        assert(captured.left == -4 && captured.right == view.right);
+
+        // Travel less in the first quarter than in the second, then
+        // decelerate symmetrically on the way back.
+        assert(slide.Advance(25));
+        frame(7);
+        assert(slide.Advance(50));
+        frame(4);
+        assert(captures == 1);
+
+        // Reverse at the midpoint, starting from the four-pixel offset.
+        assert(slide.Start(-8, 100, 50));
+        frame(-4);
+        assert(captured.left == view.left && captured.right == 24);
+        assert(captures == 2);
+        slide.Invalidate();
+        frame(-4);
+        assert(slide.Advance(125));
+        frame(-1);
+        assert(captures == 3);
+        assert(!slide.Advance(150));
+        assert(slide.Offset() == 0);
+        assert(!slide.Paint(target, view, paint));
+
+        // A subsequent gesture must not reuse the previous slide's pixels.
+        assert(slide.Start(-4, 100, 200));
+        frame(-4);
+        assert(captures == 4);
+        assert(!slide.Start(4, 100, 200));
+        assert(!slide.Start(8, 0, 200));
+        assert(slide.Offset() == 0);
+        assert(GetPixel(target, view.right, view.top) == RGB(10, 20, 30));
+    }
 
     LRESULT CALLBACK ChildProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         if (message == WM_SETREDRAW) {
@@ -96,6 +162,7 @@ int main() {
     assert(GetPixel(target, 5, 6) == RGB(10, 20, 30));
     assert(GetPixel(target, 21, 19) == RGB(10, 20, 30));
 
+    CheckBitmapSlide(target);
     SelectObject(target, previous);
     DeleteObject(bitmap);
     DeleteDC(target);

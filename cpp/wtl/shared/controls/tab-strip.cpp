@@ -8,7 +8,6 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <algorithm>
-#include <cmath>
 
 namespace wtl {
     namespace {
@@ -39,39 +38,32 @@ namespace wtl {
 
     void TabStrip::SlidePage(int distance) {
         BOOL animate = FALSE;
-        if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) || !animate) {
+        if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) || !animate ||
+            !slide.Start(distance, SlideDurationMs) || !SetTimer(window, PageSlideTimer, SlideFrameMs, nullptr))
+        {
             StopPaging();
-            return;
         }
-
-        // The native control has already scrolled. Start at the last painted
-        // position so another arrow click can redirect a slide in progress.
-        slideDistance = pageShift + distance;
-        slideStart = GetTickCount64();
-        if (!slideDistance || !SetTimer(window, PageSlideTimer, SlideFrameMs, nullptr)) {
-            StopPaging();
-            return;
-        }
-        pageShift = slideDistance;
     }
 
     void TabStrip::TickPaging() {
-        const auto elapsed = GetTickCount64() - slideStart;
-        if (elapsed >= SlideDurationMs) {
-            StopPaging();
-        }
-        else {
-            const double remaining = 1.0 - static_cast<double>(elapsed) / SlideDurationMs;
-            pageShift = static_cast<int>(std::lround(slideDistance * remaining * remaining));
+        if (!slide.Advance()) {
+            KillTimer(window, PageSlideTimer);
+            InvalidateRect(window, nullptr, FALSE);
+            return;
         }
 
-        InvalidateRect(window, nullptr, FALSE);
+        const RECT view = SlideBounds();
+        InvalidateRect(window, &view, FALSE);
     }
 
     void TabStrip::StopPaging() {
         KillTimer(window, PageSlideTimer);
-        slideDistance = 0;
-        pageShift = 0;
+        slide.Stop();
+    }
+
+    void TabStrip::Invalidate() {
+        slide.Invalidate();
+        InvalidateRect(window, nullptr, FALSE);
     }
 
     void TabStrip::SetItems(std::vector<Item> updated, int selected) {
@@ -109,7 +101,7 @@ namespace wtl {
             TabCtrl_SetCurSel(window, selected);
         }
         UpdatePager();
-        InvalidateRect(window, nullptr, FALSE);
+        Invalidate();
     }
 
     int TabStrip::Scale(int logical) const {
@@ -135,13 +127,13 @@ namespace wtl {
 
     int TabStrip::Hit(POINT point, int offset) const {
         // Windows still hit-tests the next tab behind the wider button group.
-        TCHITTESTINFO hit { { point.x - pageShift, point.y - offset } };
+        TCHITTESTINFO hit { { point.x - slide.Offset(), point.y - offset } };
         const int index = TabCtrl_HitTest(window, &hit);
         RECT tab {};
         if (index < 0 || !TabCtrl_GetItemRect(window, index, &tab)) {
             return -1;
         }
-        OffsetRect(&tab, pageShift, 0);
+        OffsetRect(&tab, slide.Offset(), 0);
         return tab.left >= 0 && tab.right <= TabEnd() ? index : -1;
     }
 
@@ -207,7 +199,7 @@ namespace wtl {
             return -1;
         }
 
-        OffsetRect(&tab, pageShift, offset);
+        OffsetRect(&tab, slide.Offset(), offset);
         const auto button = CloseBounds(tab);
         return PtInRect(&button, point) ? index : -1;
     }
@@ -395,6 +387,9 @@ namespace wtl {
             if (layoutChanged || message == WM_THEMECHANGED) {
                 self.StopPaging();
             }
+            else if (message != WM_MOUSELEAVE) {
+                self.slide.Invalidate();
+            }
             LRESULT result = DefSubclassProc(hwnd, message, w, l);
             if (layoutChanged) {
                 self.UpdatePager();
@@ -422,10 +417,10 @@ namespace wtl {
         if (message == WM_PAINT || message == WM_PRINTCLIENT) {
             PAINTSTRUCT ps {};
             HDC output = message == WM_PAINT ? ::BeginPaint(hwnd, &ps) : reinterpret_cast<HDC>(w);
-            RECT bounds {};
-            ::GetClientRect(hwnd, &bounds);
+            RECT client {};
+            ::GetClientRect(hwnd, &client);
 
-            PaintBuffered(output, bounds, [&](HDC dc) {
+            const auto drawRow = [&](HDC dc, const RECT& bounds) {
                 const auto& palette = Theme::Current();
                 const COLORREF page = palette.tabSurface;
                 const COLORREF edge = palette.tabEdge;
@@ -435,19 +430,18 @@ namespace wtl {
                 SelectObject(dc, brush);
                 const RECT seam = self.PaintBackground(dc, bounds);
 
-                const int tabEnd = self.TabEnd();
-                const int shift = self.pageShift;
-                if (shift) {
-                    // Only the tab row moves. Clip entering and leaving tabs
-                    // before the stationary add button and paging arrows.
-                    IntersectClipRect(dc, 0, 0, tabEnd - scale(3), bounds.bottom);
-                }
-
                 SelectObject(dc, GetStockObject(DC_PEN));
                 SetDCPenColor(dc, palette.tabOutline);
-                POINT cursor {};
-                GetCursorPos(&cursor);
-                ::ScreenToClient(hwnd, &cursor);
+
+                // Recompute hover once the slide settles under the pointer.
+                const bool moving = self.slide.Offset() != 0;
+                POINT cursor { -1, -1 };
+                if (!moving) {
+                    GetCursorPos(&cursor);
+                    ::ScreenToClient(hwnd, &cursor);
+                }
+
+                const int tabEnd = self.TabEnd();
                 SetBkMode(dc, TRANSPARENT);
                 SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0)));
                 int selected = TabCtrl_GetCurSel(hwnd);
@@ -461,8 +455,8 @@ namespace wtl {
                         continue;
                     }
 
-                    OffsetRect(&rect, shift, offset);
-                    if ((!shift && (rect.left < 0 || rect.right > tabEnd)) || !RectVisible(dc, &rect)) {
+                    OffsetRect(&rect, 0, offset);
+                    if ((!moving && (rect.left < 0 || rect.right > tabEnd)) || !RectVisible(dc, &rect)) {
                         continue;
                     }
 
@@ -622,7 +616,32 @@ namespace wtl {
                     SetDCBrushColor(dc, palette.accent);
                     FillRect(dc, &marker, brush);
                 }
-            });
+            };
+
+            bool copied = false;
+            if (self.slide.Offset()) {
+                // Only the tab row moves. The add button and arrows sit on a
+                // stationary strip, even when the entire control is repainted.
+                const RECT view = self.SlideBounds();
+                copied = self.slide.Paint(output, view, drawRow);
+                if (copied) {
+                    const RECT tools { view.right, client.top, client.right, client.bottom };
+                    if (RectVisible(output, &tools)) {
+                        const auto previous = GetDCBrushColor(output);
+                        self.PaintBackground(output, tools);
+                        SetDCBrushColor(output, previous);
+                    }
+                }
+                else {
+                    self.StopPaging();
+                }
+            }
+
+            if (!copied) {
+                PaintBuffered(output, client, [&](HDC dc) {
+                    drawRow(dc, client);
+                });
+            }
 
             if (message == WM_PAINT) {
                 ::EndPaint(hwnd, &ps);

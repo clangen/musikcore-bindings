@@ -66,6 +66,7 @@ void MainWindow::ApplyTheme() {
     }
 
     if (libraryChoice.IsWindow()) {
+        tabs.Invalidate();
         transport.toolIcons.Refresh();
     }
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "drawing/bitmap-slide.h"
 #include <windows.h>
 #include <string>
 #include <functional>
@@ -21,6 +22,7 @@ namespace wtl {
         void Attach(HWND tabs, std::function<void(int)> close, std::function<void(int)> select,
             std::function<void(int, int)> move, std::function<void(int)> configure);
         void SetItems(std::vector<Item> items, int selected);
+        void Invalidate();
         void SetMetrics(int zoomPercent, int paneEdge);
         void Arrange(ChildLayout& layout, HWND addButton, int width, int height) const;
         void DrawAddButton(const DRAWITEMSTRUCT& item) const;
@@ -37,6 +39,7 @@ namespace wtl {
         HWND Pager() const;
         int ButtonSize() const;
         int PagerStart() const;
+        RECT SlideBounds() const;
         int TabEnd() const;
         void UpdatePager() const;
         void SlidePage(int distance);
@@ -56,9 +59,7 @@ namespace wtl {
         POINT origin {}, pointer {};
         bool closing = false;
         bool dragging = false;
-        ULONGLONG slideStart = 0;
-        int slideDistance = 0;
-        int pageShift = 0;
+        BitmapSlide slide;
         int zoomPercent = 100;
         int paneEdge = 0;
     };

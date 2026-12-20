@@ -169,6 +169,13 @@ namespace wtl {
         return strip.right - GroupButtons * ButtonSize();
     }
 
+    RECT TabStrip::SlideBounds() const {
+        RECT view {};
+        GetClientRect(window, &view);
+        view.right = PagerStart() - Scale(ButtonGap);
+        return view;
+    }
+
     void TabStrip::Arrange(ChildLayout& layout, HWND addButton, int width, int height) const {
         const int side = ButtonSize();
         const int padding = Scale(TabEndPadding);
