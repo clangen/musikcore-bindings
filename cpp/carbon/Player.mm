@@ -15,121 +15,6 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
     return entry.submenu;
 }
 
-static constexpr CGFloat tabPageInset = 4;
-static constexpr CGFloat closeSize = 18;
-static constexpr CGFloat tabHeight = 27;
-static constexpr CGFloat tabFoot = 4;
-
-@interface LibraryBar : NSStackView
-@end
-@implementation LibraryBar
-- (void)drawRect:(NSRect)dirty {
-    [ThemeColor(@"tabStrip") setFill];
-    NSRectFill(self.bounds);
-    [ThemeColor(@"tabSurface") setFill];
-    NSRectFill(NSMakeRect(0, 0, NSWidth(self.bounds), tabPageInset));
-    [ThemeColor(@"tabOutline") setFill];
-    NSRectFill(NSMakeRect(0, tabPageInset, NSWidth(self.bounds), 1));
-}
-@end
-
-/* keep AppKit's segment tracking, keyboard navigation and accessibility. */
-@interface LibraryTabs : NSSegmentedControl
-- (NSRect)tabRect:(NSInteger)index;
-@end
-@implementation LibraryTabs
-- (NSRect)tabRect:(NSInteger)index {
-    CGFloat width = self.segmentCount == 1 ? 88 : 130;
-    return NSMakeRect(tabFoot + index * width, 0, width, tabHeight);
-}
-- (NSEdgeInsets)alignmentRectInsets {
-    return NSEdgeInsetsZero;
-}
-- (void)setSelectedSegment:(NSInteger)index {
-    [super setSelectedSegment:index];
-    self.needsDisplay = YES;
-}
-- (void)mouseEntered:(NSEvent *)event {
-    self.needsDisplay = YES;
-}
-- (void)mouseExited:(NSEvent *)event {
-    self.needsDisplay = YES;
-}
-- (void)drawTab:(NSInteger)index {
-    BOOL selected = index == self.selectedSegment;
-    NSRect tab = [self tabRect:index];
-    NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
-    if (selected || (NSApp.active && self.enabled && NSPointInRect(mouse, tab))) {
-        constexpr CGFloat radius = 10;
-        CGFloat left = NSMinX(tab) + 1.5;
-        CGFloat right = NSMaxX(tab) - 1.5;
-        CGFloat top = NSMinY(tab) + 0.5;
-        CGFloat base = NSMaxY(tab) - (selected ? 0.5 : 1);
-        NSBezierPath *path = [NSBezierPath bezierPath];
-        [path moveToPoint:NSMakePoint(left - tabFoot, base)];
-        [path appendBezierPathWithArcFromPoint:NSMakePoint(left, base)
-                                       toPoint:NSMakePoint(left, top)
-                                        radius:tabFoot];
-        [path appendBezierPathWithArcFromPoint:NSMakePoint(left, top)
-                                       toPoint:NSMakePoint(right, top)
-                                        radius:radius];
-        [path appendBezierPathWithArcFromPoint:NSMakePoint(right, top)
-                                       toPoint:NSMakePoint(right, base)
-                                        radius:radius];
-        [path appendBezierPathWithArcFromPoint:NSMakePoint(right, base)
-                                       toPoint:NSMakePoint(right + tabFoot, base)
-                                        radius:tabFoot];
-        [ThemeColor(selected ? @"tabSurface" : @"tabHover") setFill];
-        [path fill];
-        if (selected) {
-            /* clear the divider under both flares before stroking the open outline. */
-            NSRectFill(NSMakeRect(left - tabFoot, base - 0.5, right - left + 2 * tabFoot, 1));
-            [ThemeColor(@"tabOutline") setStroke];
-            [path stroke];
-        }
-    }
-
-    NSString *label = [self labelForSegment:index];
-    NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
-    paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSDictionary *style = @{
-        NSFontAttributeName : self.font,
-        NSForegroundColorAttributeName : ThemeColor(@"foreground"),
-        NSParagraphStyleAttributeName : paragraph
-    };
-    NSSize size = [label sizeWithAttributes:style];
-    NSImage *icon = [self imageForSegment:index];
-    CGFloat step = icon.size.width + 4;
-    NSRect content = NSInsetRect(tab, 9, 0);
-    if (index) {
-        content.size.width -= closeSize;
-    }
-    CGFloat width = std::min(size.width, NSWidth(content) - step);
-    CGFloat x = floor(NSMidX(content) - (step + width) / 2);
-    NSRect imageRect =
-        NSMakeRect(x, floor(NSMidY(tab) - icon.size.height / 2), icon.size.width, icon.size.height);
-    [icon drawInRect:imageRect
-              fromRect:NSZeroRect
-             operation:NSCompositingOperationSourceOver
-              fraction:1
-        respectFlipped:YES
-                 hints:nil];
-    [label drawInRect:NSMakeRect(x + step, floor(NSMidY(tab) - size.height / 2), ceil(width), ceil(size.height))
-        withAttributes:style];
-}
-- (void)drawRect:(NSRect)dirty {
-    /* the selected tab's lower corners overlap its neighbor. */
-    for (NSInteger index = 0; index < self.segmentCount; ++index) {
-        if (index != self.selectedSegment) {
-            [self drawTab:index];
-        }
-    }
-    if (self.selectedSegment >= 0) {
-        [self drawTab:self.selectedSegment];
-    }
-}
-@end
-
 /* AppKit advances the cell before sending the action, even for momentary buttons.
 only playback and visualizer updates should change the selected state. */
 @interface TransportButtonCell : NSButtonCell
@@ -281,9 +166,9 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     item(file, @"Music Folders…", self, @selector(folders:), @"o");
     item(file, @"Rescan Library", self, @selector(rescan:));
     [file addItem:NSMenuItem.separatorItem];
-    item(file, @"New Playlist…", self, @selector(editPlaylist:), @"n", 0);
-    item(file, @"Rename Playlist…", self, @selector(editPlaylist:), @"", 1);
-    item(file, @"Delete Playlist…", self, @selector(editPlaylist:), @"", 2);
+    item(file, @"New Playlist…", self, @selector(newPlaylist:), @"n");
+    item(file, @"Rename Playlist…", self, @selector(renamePlaylist:));
+    item(file, @"Delete Playlist…", self, @selector(deletePlaylist:));
     NSMenu *edit = submenu(main, @"Edit");
     item(edit, @"Cut", nil, @selector(cut:), @"x");
     item(edit, @"Copy", nil, @selector(copy:), @"c");
@@ -421,86 +306,19 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     transport.edgeInsets = NSEdgeInsetsMake(6, 12, 6, 12);
     [transport.heightAnchor constraintEqualToConstant:64].active = YES;
 
-    libraryStrip = [NSScrollView new];
-    libraryStrip.drawsBackground = NO;
-    libraryStrip.borderType = NSNoBorder;
-    [libraryStrip.heightAnchor constraintEqualToConstant:tabHeight].active = YES;
-    libraryStripWidth = [libraryStrip.widthAnchor constraintEqualToConstant:0];
-    libraryStripWidth.priority = NSLayoutPriorityDefaultHigh;
-    libraryStripWidth.active = YES;
-    connectionsButton = button(self, @"network-server", @"Connections (⌘K)", @selector(showConnections:));
-    eqButton = button(self, @"equalizer", @"Equalizer", @selector(showEqualizer:));
-    NSView *space = [NSView new];
-    NSStackView *tools = [LibraryBar stackViewWithViews:@[
-        libraryStrip, space, connectionsButton,
-        button(self, @"folder-music", @"Music folders", @selector(folders:)), eqButton,
-        button(self, @"configure", @"Settings", @selector(settingsMenu:))
-    ]];
-    tools.alignment = NSLayoutAttributeTop;
-    tools.detachesHiddenViews = NO;
-    for (NSView *view in tools.arrangedSubviews) {
-        if ([view isKindOfClass:TransportButton.class]) {
-            [view.widthAnchor constraintEqualToConstant:24].active = YES;
-            [view.heightAnchor constraintEqualToConstant:24].active = YES;
-        }
-    }
-    tools.spacing = 3;
-    tools.edgeInsets = NSEdgeInsetsMake(3, 0, tabPageInset, 4);
-    [root addArrangedSubview:tools];
-    [tools.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
-    [tools.heightAnchor constraintEqualToConstant:34].active = YES;
-    [self displayTabs:@[ @"Local" ] selected:0];
     [display setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 }
-- (void)displayTabs:(NSArray<NSString *> *)labels selected:(NSInteger)selected {
-    /* put the close buttons beside the segmented control in the view hierarchy.
-    AppKit can then dispatch a close click without first selecting the tab. */
-    LibraryTabs *tabs = (LibraryTabs *)libraryChoice;
-    BOOL rebuild = tabs.segmentCount != (NSInteger)labels.count;
-    for (NSInteger i = 0; !rebuild && i < tabs.segmentCount; ++i) {
-        rebuild = ![[tabs labelForSegment:i] isEqual:labels[i]];
-    }
-    if (rebuild) {
-        tabs = [LibraryTabs segmentedControlWithLabels:labels
-                                          trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                target:self
-                                                action:@selector(chooseLibrary:)];
-        tabs.segmentStyle = NSSegmentStyleSmallSquare;
-        tabs.segmentDistribution = NSSegmentDistributionFillEqually;
-        CGFloat width = NSMaxX([tabs tabRect:tabs.segmentCount - 1]) + tabFoot;
-        tabs.frame = NSMakeRect(0, 0, width, tabHeight);
-        NSView *document = [[NSView alloc] initWithFrame:tabs.frame];
-        [document addSubview:tabs];
-        for (NSInteger i = 0; i < tabs.segmentCount; ++i) {
-            [tabs setImage:(i ? connectionsButton.image : ThemeIcon(@"computer")) forSegment:i];
-            [tabs setToolTip:labels[i] forSegment:i];
-            NSRect rect = [tabs tabRect:i];
-            [tabs addTrackingArea:[[NSTrackingArea alloc]
-                                      initWithRect:rect
-                                           options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp
-                                             owner:tabs
-                                          userInfo:nil]];
-            if (i) {
-                NSButton *close = [NSButton buttonWithTitle:@"×"
-                                                     target:self
-                                                     action:@selector(closeConnection:)];
-                close.bordered = NO;
-                close.font = [NSFont systemFontOfSize:16];
-                close.contentTintColor = ThemeColor(@"foreground");
-                close.tag = i;
-                close.toolTip = [@"Close " stringByAppendingString:labels[i]];
-                [close setAccessibilityLabel:close.toolTip];
-                close.frame = NSMakeRect(NSMaxX(rect) - closeSize - 6, 5, closeSize, closeSize);
-                [document addSubview:close];
-            }
-        }
-        libraryChoice = tabs;
-        libraryStrip.documentView = document;
-        libraryStripWidth.constant = width;
-    }
-    tabs.selectedSegment = selected;
-    [root layoutSubtreeIfNeeded];
-    [tabs scrollRectToVisible:[tabs tabRect:selected]];
+- (LibraryBar *)buildLibraryBar {
+    NSButton *connections = button(self, @"network-server", @"Connections (⌘K)", @selector(showConnections:));
+    connections.identifier = @"connectionsButton";
+    NSButton *equalizerTool = button(self, @"equalizer", @"Equalizer", @selector(showEqualizer:));
+    equalizerTool.identifier = @"equalizerButton";
+    return [[LibraryBar alloc]
+        initWithTarget:self
+               buttons:@[
+                   connections, button(self, @"folder-music", @"Music folders", @selector(folders:)),
+                   equalizerTool, button(self, @"configure", @"Settings", @selector(settingsMenu:))
+               ]];
 }
 - (void)settingsMenu:(NSButton *)sender {
     NSMenu *menu = [NSMenu new];
@@ -522,7 +340,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     if (!playback) {
         return;
     }
-    if (command == MC_PLAYBACK_TOGGLE_PAUSE && !playback->CurrentTrack() && rows && rows->Result().Size()) {
+    if (command == MC_PLAYBACK_TOGGLE_PAUSE && !playback->CurrentTrack() && rows.count) {
         [self playSelection:nil];
         return;
     }
@@ -788,115 +606,5 @@ static constexpr NSTimeInterval coverTransition = 0.18;
             [NSRunLoop.mainRunLoop addTimer:visualizerTimer forMode:NSRunLoopCommonModes];
         }
     }
-}
-- (void)cancelPlaylistEdit {
-    if (!playlistEditor) {
-        return;
-    }
-    NSTextField *field = playlistEditor;
-    playlistEditor = nil;
-    field.delegate = nil;
-    [NSEvent removeMonitor:playlistClickMonitor];
-    playlistClickMonitor = nil;
-    [field abortEditing];
-    [field removeFromSuperview];
-    if (!closing) {
-        [self reloadSidebar];
-    }
-}
-- (void)controlTextDidEndEditing:(NSNotification *)note {
-    if (note.object == playlistEditor) {
-        [self cancelPlaylistEdit];
-    }
-}
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
-    if (control != playlistEditor) {
-        return NO;
-    }
-    if (command == @selector(cancelOperation:)) {
-        [self cancelPlaylistEdit];
-        return YES;
-    }
-    if (command != @selector(insertNewline:)) {
-        return NO;
-    }
-    NSString *name =
-        [textView.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!name.length) {
-        return YES;
-    }
-    auto idBefore = playlistEditor.tag;
-    auto owner = editorSource;
-    [self cancelPlaylistEdit];
-    editing = YES;
-    if (idBefore) {
-        library->RenamePlaylist(*core, idBefore, name.UTF8String,
-                            [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
-    } else {
-        mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
-        options.name = name.UTF8String;
-        if (owner) {
-            options.ownership = MC_PLAYLIST_SOURCE;
-            options.source_id = *owner;
-        }
-        library->CreatePlaylist(
-            *core, options, {},
-            [](mc_result r, int64_t, const mc_error *, void *data) {
-                [(__bridge Browser *)data writeFinished:r];
-            },
-            (__bridge void *)self);
-    }
-    return YES;
-}
-- (void)editPlaylist:(id)sender {
-    if (!library || editing) {
-        return;
-    }
-    [self cancelPlaylistEdit];
-    NSInteger mode = sender == globalPlaylistAdd || sender == sourcePlaylistAdd ? 0 : [sender tag];
-    NSString *name = @"";
-    if (mode) {
-        auto entry = std::find_if(playlists.begin(), playlists.end(),
-                                  [self](const auto &p) { return p.id == playlist; });
-        if (entry == playlists.end()) {
-            return;
-        }
-        name = Text(entry->name);
-    }
-    if (mode == 2) {
-        auto token = libraryGeneration;
-        auto idBefore = playlist;
-        NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Delete Playlist?";
-        alert.informativeText = name;
-        Confirm(window, alert, @"OK", ^{
-            if (token == libraryGeneration) {
-                editing = YES;
-                library->DeletePlaylist(*core, idBefore,
-                                    [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
-            }
-        });
-        return;
-    }
-    editorSource = sender == globalPlaylistAdd ? std::nullopt : source;
-    playlistEditor = [NSTextField textFieldWithString:name];
-    playlistEditor.placeholderString = @"Playlist name";
-    playlistEditor.tag = mode ? playlist : 0;
-    playlistEditor.delegate = self;
-    playlistEditor.autoresizingMask = NSViewWidthSizable;
-    [sidebar addSubview:playlistEditor];
-    [self reloadSidebar];
-    [playlistEditor selectText:nil];
-    playlistClickMonitor = [NSEvent
-        addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
-                                     handler:^NSEvent *(NSEvent *event) {
-                                         if (event.window != sidebar.window ||
-                                             !NSPointInRect([sidebar convertPoint:event.locationInWindow
-                                                                         fromView:nil],
-                                                            playlistEditor.frame)) {
-                                             [self cancelPlaylistEdit];
-                                         }
-                                         return event;
-                                     }];
 }
 @end

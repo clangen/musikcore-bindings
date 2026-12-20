@@ -291,6 +291,16 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
 }
 @end
 
+@interface Browser (SidebarDrawing)
+- (const SourcePaneRow *)sidebarEntryAtRow:(NSInteger)row;
+@end
+
+@implementation Browser (SidebarDrawing)
+- (const SourcePaneRow *)sidebarEntryAtRow:(NSInteger)row {
+    return row >= 0 && (size_t)row < sourcePaneRows.size() ? &sourcePaneRows[row] : nullptr;
+}
+@end
+
 @interface SourceTable : ListTable {
     NSInteger hoveredRow;
     NSTrackingArea *hoverArea;
@@ -331,10 +341,11 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
 }
 - (void)drawRow:(NSInteger)row clipRect:(NSRect)clip {
     Browser *app = (Browser *)self.dataSource;
-    if (!app || row < 0 || size_t(row) >= app->sourcePaneRows.size()) {
+    const auto *item = [app sidebarEntryAtRow:row];
+    if (!item) {
         return;
     }
-    const auto &entry = app->sourcePaneRows[row];
+    const auto &entry = *item;
     BOOL heading = entry.kind == SourcePaneRow::Heading, selected = [self isRowSelected:row];
     BOOL hover = !heading && entry.kind != SourcePaneRow::Pending && row == hoveredRow;
     NSRect rect = [self rectOfRow:row];
@@ -491,6 +502,9 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     ]];
     content.zoomStep = [NSUserDefaults.standardUserDefaults integerForKey:@"CarbonZoomStep"];
     [self buildTransport];
+    libraryBar = [self buildLibraryBar];
+    [root addArrangedSubview:libraryBar];
+    [libraryBar.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     horizontal = [BrowserSplit new];
     horizontal.vertical = YES;
     horizontal.dividerStyle = NSSplitViewDividerStyleThin;
@@ -512,7 +526,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     for (NSUInteger i = 0; i < 2; ++i) {
         NSButton *add = [NSButton buttonWithImage:ThemeIcon(@"list-add")
                                            target:self
-                                           action:@selector(editPlaylist:)];
+                                           action:@selector(newPlaylist:)];
         add.bordered = NO;
         add.showsBorderOnlyWhileMouseInside = YES;
         add.autoresizingMask = NSViewMinXMargin;
@@ -606,7 +620,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     }
 }
 - (void)viewportChanged:(NSNotification *)note {
-    [self updateViewport];
+    [rows updateViewport];
 }
 @end
 

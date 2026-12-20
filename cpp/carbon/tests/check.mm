@@ -75,6 +75,8 @@ static NSControl *findControl(NSView *view, NSString *identifier) {
     return nil;
 }
 
+/* keep inspection of private application state in the native test target. */
+@implementation Browser (NativeChecks)
 static void checkPluginSettings(Browser *app) {
     auto control = [&](NSString *key) {
         NSControl *view = findControl(app->settingsPanel.contentView, key);
@@ -226,12 +228,21 @@ static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInte
            std::abs(actual.blueComponent - expected.blueComponent) < .02;
 }
 
+static NSSegmentedControl *libraryTabs(Browser *app) {
+    return (NSSegmentedControl *)findControl(app->libraryBar, @"libraryTabs");
+}
+
+static NSButton *toolbarButton(Browser *app, NSString *identifier) {
+    return (NSButton *)findControl(app->libraryBar, identifier);
+}
+
 static void checkLibraryTabs(Browser *app) {
     NSView *bar = app->root.arrangedSubviews.firstObject;
-    NSSegmentedControl *tabs = app->libraryChoice;
+    NSSegmentedControl *tabs = libraryTabs(app);
     [app->window layoutIfNeeded];
-    NSButton *connections = app->connectionsButton;
-    check(!connections.title.length && NSEqualSizes(connections.frame.size, app->eqButton.frame.size) &&
+    NSButton *connections = toolbarButton(app, @"connectionsButton");
+    check(!connections.title.length &&
+              NSEqualSizes(connections.frame.size, toolbarButton(app, @"equalizerButton").frame.size) &&
               connections.toolTip.length && connections.accessibilityLabel.length,
           "the icon-only Connections button matches the other tools and retains its label");
     check(connections.image && [tabs imageForSegment:1] == connections.image &&
@@ -320,7 +331,8 @@ static NSString *sidebarTitle(Browser *app, NSInteger row) {
     return [app tableView:app->sidebar objectValueForTableColumn:app->sidebar.tableColumns.firstObject row:row];
 }
 
-static void checkConnections(TestBrowser *app, bool interactive) {
+static void checkConnections(TestBrowser *test, bool interactive) {
+    Browser *app = test;
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     auto field = [&](NSString *key) {
         NSControl *control = findControl(app->window.attachedSheet.contentView, key);
@@ -329,7 +341,7 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     };
     auto list = [&] { return (NSTableView *)field(@"connections"); };
     auto openEditor = [&] {
-        [app->connectionsButton performClick:nil];
+        [toolbarButton(app, @"connectionsButton") performClick:nil];
         NSWindow *sheet = app->window.attachedSheet;
         [sheet layoutIfNeeded];
         check([sheet.title isEqual:@"Connections"] && centered(sheet, app->window),
@@ -384,7 +396,7 @@ static void checkConnections(TestBrowser *app, bool interactive) {
         [editor insertText:value replacementRange:NSMakeRange(0, editor.string.length)];
         [input.window makeFirstResponder:nil];
     };
-    check(app->libraryChoice.selectedSegment == 0 && app->libraryChoice.segmentCount == 1 &&
+    check(libraryTabs(app).selectedSegment == 0 && libraryTabs(app).segmentCount == 1 &&
               !app->window.attachedSheet,
           "a saved server does not override Local on startup");
     NSArray *saved = [prefs arrayForKey:@"CarbonConnections"];
@@ -409,7 +421,7 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     waitFor(app, "failed connection reopens the editor", ^bool {
         return [app->window.attachedSheet.title isEqual:@"Connections"];
     });
-    check(![prefs objectForKey:@"SelectedConnectionID"] && app->libraryChoice.segmentCount == 1,
+    check(![prefs objectForKey:@"SelectedConnectionID"] && libraryTabs(app).segmentCount == 1,
           "failed connection preserves Local and removes the pending tab");
     check([field(@"password").stringValue isEqual:@"test-only"], "failed profile remains editable");
     toggle(0);
@@ -450,7 +462,7 @@ static void checkConnections(TestBrowser *app, bool interactive) {
           "selecting another row preserves edits and keeps credentials separate");
     finish(@"apply");
     waitFor(app, "connect only the checked server", ^bool {
-        return !app->pendingRemote && [app browsingRemote] && app->rows && !app->sources.empty();
+        return !app->pendingRemote && [app browsingRemote] && app->rows.list && !app->sources.empty();
     });
     check(app->remoteTabs.count == 1 && [prefs arrayForKey:@"CarbonConnections"].count == 2 &&
               app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
@@ -465,7 +477,7 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     check(field(@"host").enabled && [field(@"name").stringValue isEqual:@"Studio"], "edit an open connection");
     type(@"name", @"Office");
     finish(@"apply");
-    check(app->activeRemote == studio && [[app->libraryChoice labelForSegment:1] isEqual:@"Office"],
+    check(app->activeRemote == studio && [[libraryTabs(app) labelForSegment:1] isEqual:@"Office"],
           "renaming an open connection preserves its session and updates the tab");
     openEditor();
     type(@"http", @"7999");
@@ -481,10 +493,10 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     toggle(1);
     finish(@"apply");
     waitFor(app, "connect Home", ^bool {
-        return !app->pendingRemote && app->libraryChoice.selectedSegment == 2 && app->rows;
+        return !app->pendingRemote && libraryTabs(app).selectedSegment == 2 && app->rows.list;
     });
     check(app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL, "Home streams locally");
-    check(app->libraryChoice.segmentCount == 3 && app->remoteTabs.firstObject == updated,
+    check(libraryTabs(app).segmentCount == 3 && app->remoteTabs.firstObject == updated,
           "both server tabs stay open alongside Local");
     openEditor();
     check([(NSButton *)[list() viewAtColumn:0 row:0 makeIfNecessary:YES] state] &&
@@ -493,7 +505,7 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     finish(@"cancel");
     auto closeTab = [&](NSInteger index) {
         NSButton *button = nil;
-        for (NSView *view in app->libraryStrip.documentView.subviews) {
+        for (NSView *view in libraryTabs(app).superview.subviews) {
             if ([view isKindOfClass:NSButton.class] && view.tag == index) {
                 button = (NSButton *)view;
             }
@@ -502,25 +514,25 @@ static void checkConnections(TestBrowser *app, bool interactive) {
         click(button, NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds)));
         check(app->window.attachedSheet != nil, "clicking the close button asks for confirmation");
     };
-    click(app->libraryChoice, NSMakePoint(NSMidX(app->libraryChoice.bounds), 13));
-    check(app->libraryChoice.selectedSegment == 1 &&
+    click(libraryTabs(app), NSMakePoint(NSMidX(libraryTabs(app).bounds), 13));
+    check(libraryTabs(app).selectedSegment == 1 &&
               app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
           "clicking Office restores its playback destination");
-    click(app->libraryChoice, NSMakePoint(NSMaxX(app->libraryChoice.bounds) - 70, 13));
-    check(app->libraryChoice.segmentCount == 3 && app->libraryChoice.selectedSegment == 2,
+    click(libraryTabs(app), NSMakePoint(NSMaxX(libraryTabs(app).bounds) - 70, 13));
+    check(libraryTabs(app).segmentCount == 3 && libraryTabs(app).selectedSegment == 2,
           "choosing an open profile focuses the existing tab");
     closeTab(1);
     respond(app->window, NSAlertSecondButtonReturn);
-    check(app->libraryChoice.segmentCount == 3 && app->libraryChoice.selectedSegment == 2,
+    check(libraryTabs(app).segmentCount == 3 && libraryTabs(app).selectedSegment == 2,
           "cancel keeps both tabs and leaves Home selected");
     closeTab(1);
     respond(app->window, NSAlertFirstButtonReturn);
-    check(app->libraryChoice.segmentCount == 2 && app->libraryChoice.selectedSegment == 1 &&
-              [[app->libraryChoice labelForSegment:1] isEqual:@"Home"] && [app browsingRemote],
+    check(libraryTabs(app).segmentCount == 2 && libraryTabs(app).selectedSegment == 1 &&
+              [[libraryTabs(app) labelForSegment:1] isEqual:@"Home"] && [app browsingRemote],
           "closing a background tab leaves Home connected");
     closeTab(1);
     respond(app->window, NSAlertFirstButtonReturn);
-    check(![app browsingRemote] && app->libraryChoice.segmentCount == 1 &&
+    check(![app browsingRemote] && libraryTabs(app).segmentCount == 1 &&
               [prefs arrayForKey:@"CarbonConnections"].count == 2,
           "closing the active tab returns to Local and preserves saved servers");
     openEditor();
@@ -536,7 +548,7 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     waitFor(app, "unchecking Home leaves Office open", ^bool {
         return app->remoteTabs.count == 1 && !app->pendingRemote;
     });
-    click(app->libraryChoice, NSMakePoint(NSMaxX(app->libraryChoice.bounds) - 70, 13));
+    click(libraryTabs(app), NSMakePoint(NSMaxX(libraryTabs(app).bounds) - 70, 13));
     waitFor(app, "select Office", ^bool {
         return [app browsingRemote] && !app->pendingRemote && !app->sources.empty();
     });
@@ -551,9 +563,9 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     NSInteger sourceRow = firstSource - app->sourcePaneRows.begin();
     NSString *sourceTitle = sidebarTitle(app, sourceRow);
     NSInteger count = app->sidebar.numberOfRows;
-    app.sidebarReloads = 0;
+    test.sidebarReloads = 0;
     [app localLibrary:nil];
-    check(session && app->libraryChoice.selectedSegment == 0 && app->libraryChoice.segmentCount == 2,
+    check(session && libraryTabs(app).selectedSegment == 0 && libraryTabs(app).segmentCount == 2,
           "browsing Local keeps the remote session alive without selecting Remote");
     check(![prefs objectForKey:@"SelectedConnectionID"], "choosing Local saves the library selection");
     for (const auto &entry : app->sourcePaneRows) {
@@ -566,7 +578,7 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     waitFor(app, "source rows become selectable again", ^bool {
         return !app->sources.empty() && [app tableView:app->sidebar shouldSelectRow:sourceRow];
     });
-    check(app.sidebarReloads == 1, "sources and playlists replace the sidebar together");
+    check(test.sidebarReloads == 1, "sources and playlists replace the sidebar together");
     check(app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
           "browsing Local leaves server playback attached");
     closeTab(1);
@@ -574,42 +586,24 @@ static void checkConnections(TestBrowser *app, bool interactive) {
     check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
     check(!app->remoteTabs.count && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
           "closing the controlling server from Local restores the local transport");
-    [app displayTabs:@[
+    [app->libraryBar displayTabs:@[
         @"Local", @"One", @"Two", @"Three", @"Four", @"Five", @"Six", @"Seven", @"Eight",
         @"Long label that should be truncated"
     ]
-            selected:9];
+                        selected:9];
     [app->window layoutIfNeeded];
-    NSRect visibleTabs = app->libraryChoice.visibleRect;
-    check(NSMaxX(visibleTabs) >= NSWidth(app->libraryChoice.bounds) - 4 &&
-              NSMaxX(app->connectionsButton.frame) < NSMinX(app->eqButton.frame),
+    NSRect visibleTabs = libraryTabs(app).visibleRect;
+    check(NSMaxX(visibleTabs) >= NSWidth(libraryTabs(app).bounds) - 4 &&
+              NSMaxX(toolbarButton(app, @"connectionsButton").frame) <
+                  NSMinX(toolbarButton(app, @"equalizerButton").frame),
           "overflow reveals the selected tab and keeps the connection picker accessible");
-    [app displayTabs:@[ @"Local" ] selected:0];
+    [app->libraryBar displayTabs:@[ @"Local" ] selected:0];
 }
 
-int main(int argc, const char **argv) {
++ (int)checkApplication:(const char *)fixture {
     @autoreleasepool {
-        if (argc == 3 && std::string_view(argv[1]) == "--serve") {
-            mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
-            options.plugin_directory = argv[2];
-            options.flags = MC_CONTEXT_START_LOCAL;
-            api::Context context(options);
-            bool done = false;
-            std::thread input([&] {
-                getchar();
-                check(context.PostAsync([&] { done = true; }) == MC_OK, "stop test server");
-            });
-            puts("ready");
-            fflush(stdout);
-            while (!done) {
-                check(context.WaitAndDispatch() == MC_OK, "dispatch test server");
-            }
-            input.join();
-            return 0;
-        }
-        check(argc == 2, "fixture directory required");
-        const bool restoreRemote = std::string_view(argv[1]) == "--restore-remote";
-        const bool restoreLocal = std::string_view(argv[1]) == "--restore-local";
+        const bool restoreRemote = std::string_view(fixture) == "--restore-remote";
+        const bool restoreLocal = std::string_view(fixture) == "--restore-local";
         if (!restoreRemote && !restoreLocal) {
             /* divider drags and column widths from a previous fixture affect this window. */
             [NSUserDefaults.standardUserDefaults
@@ -645,25 +639,26 @@ int main(int argc, const char **argv) {
             [prefs setObject:@"1" forKey:@"WebSocketPort"];
             [prefs setObject:@"test-only" forKey:@"ServerPassword"];
         }
-        TestBrowser *app = [TestBrowser new];
+        TestBrowser *test = [TestBrowser new];
+        Browser *app = test;
         [app applicationDidFinishLaunching:[NSNotification
                                                notificationWithName:NSApplicationDidFinishLaunchingNotification
                                                              object:application]];
         if (restoreRemote || restoreLocal) {
             waitFor(app, "restore all checked connections", ^bool {
-                return app->libraryChoice.segmentCount == 3 &&
-                       [[app->libraryChoice labelForSegment:1] isEqual:@"Office"] &&
-                       [[app->libraryChoice labelForSegment:2] isEqual:@"Home"] && !app->pendingRemote &&
-                       app->rows && !app->sources.empty();
+                return libraryTabs(app).segmentCount == 3 &&
+                       [[libraryTabs(app) labelForSegment:1] isEqual:@"Office"] &&
+                       [[libraryTabs(app) labelForSegment:2] isEqual:@"Home"] && !app->pendingRemote &&
+                       app->rows.list && !app->sources.empty();
             });
-            check(app->libraryChoice.selectedSegment == (restoreRemote ? 1 : 0) &&
+            check(libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 0) &&
                       [app browsingRemote] == restoreRemote,
                   "background connections preserve the last active tab");
             /* switching to the second server after launch must reuse its live session. */
-            app->libraryChoice.selectedSegment = 2;
-            [app chooseLibrary:app->libraryChoice];
+            libraryTabs(app).selectedSegment = 2;
+            [app chooseLibrary:libraryTabs(app)];
             waitFor(app, "select Home", ^bool {
-                return !app->pendingRemote && app->libraryChoice.selectedSegment == 2;
+                return !app->pendingRemote && libraryTabs(app).selectedSegment == 2;
             });
             [app localLibrary:nil];
             [app applicationWillTerminate:[NSNotification
@@ -675,7 +670,7 @@ int main(int argc, const char **argv) {
             [prefs synchronize];
             return 0;
         }
-        checkConnections(app, interactive);
+        checkConnections(test, interactive);
         [app showAppearance:nil];
         check(centered(app->settingsPanel, app->window), "settings open centered over the library");
         check(app->appearanceChoice.window == app->settingsPanel, "theme control in settings dialog");
@@ -699,7 +694,7 @@ int main(int argc, const char **argv) {
         check(top.arrangedSubviews.count == 4 && bottom.arrangedSubviews.count == 4 &&
                   top.arrangedSubviews.lastObject == app->visualizerButton,
               "two rows of four transport buttons");
-        for (NSView *view in app->eqButton.superview.subviews) {
+        for (NSView *view in toolbarButton(app, @"equalizerButton").superview.subviews) {
             if ([view isKindOfClass:NSButton.class]) {
                 check(((NSButton *)view).action != app->visualizerButton.action,
                       "toolbar does not duplicate the transport visualizer");
@@ -707,7 +702,7 @@ int main(int argc, const char **argv) {
         }
         /* exercise AppKit clicks without opening menus or launching the visualizer. a click alone
         must never change a button's state, even when a command fails or is still pending. */
-        for (NSView *group in @[ app->eqButton.superview, top, bottom ]) {
+        for (NSView *group in @[ toolbarButton(app, @"equalizerButton").superview, top, bottom ]) {
             for (NSView *view in group.subviews) {
                 if (![view isKindOfClass:NSButton.class]) {
                     continue;
@@ -768,17 +763,18 @@ int main(int argc, const char **argv) {
         [app showActivity:nil];
         check(centered(app->activityPanel, app->window), "activity log centers over the library");
         [app->activityPanel close];
-        [app->eqButton performClick:nil];
+        [toolbarButton(app, @"equalizerButton") performClick:nil];
         check(app->equalizer.window == app->window && app->eqSliders.count == MC_EQUALIZER_BAND_COUNT,
               "equalizer pane opens");
-        check(!app->eqButton.state, "the Equalizer toolbar button releases while the pane is open");
+        check(!toolbarButton(app, @"equalizerButton").state,
+              "the Equalizer toolbar button releases while the pane is open");
         [app->eqPreset selectItemAtIndex:2];
         [NSApp sendAction:app->eqPreset.action to:app from:app->eqPreset];
         check(api::ReadEqualizer(*app->core)->bands[0].gain > 4, "preset updates DSP");
-        [app->eqButton performClick:nil];
+        [toolbarButton(app, @"equalizerButton") performClick:nil];
         check(!app->equalizer, "equalizer pane closes");
         check(app->core && app->library, "local library opens");
-        check(app->indexer->AddPath(argv[1]) == MC_OK, "folder accepted");
+        check(app->indexer->AddPath(fixture) == MC_OK, "folder accepted");
         check(app->indexer->Schedule(MC_INDEXER_SCAN_LOCAL) == MC_OK, "scan scheduled");
         waitFor(app, "150 indexed tracks", ^{
             return app->tracks.numberOfRows == 150;
@@ -1011,9 +1007,9 @@ int main(int argc, const char **argv) {
             app->tracks.tableColumns[i].width = savedWidths[i];
         }
         [app->tracks scrollRowToVisible:149];
-        [app updateViewport];
+        [app->rows updateViewport];
         waitFor(app, "last visible track has metadata", ^{
-            return (bool)app->rows->CachedTrack(149);
+            return (bool)[app->rows trackAtRow:149];
         });
         check(app->tracks.visibleRect.size.height > 40, "tracks visible");
         for (NSTableView *table in app->panes) {
@@ -1145,7 +1141,7 @@ int main(int argc, const char **argv) {
             return app->spectrumTimer && ![pixels() isEqual:idle];
         });
         auto obscure = [&](BOOL obscured) {
-            app.obscured = obscured;
+            test.obscured = obscured;
             [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification
                                                               object:app->window];
         };
@@ -1297,23 +1293,25 @@ int main(int argc, const char **argv) {
                        app->repeatButton.image == ThemeIcon(icon);
             });
         }
-        auto trackId = app->rows->Result().Id(0);
+        auto trackId = app->rows.list->Id(0);
         app->library->SavePlaylistByIds(*app->core, 0, "Encore", {trackId, trackId},
             [](mc_result r, int64_t, std::string_view) { check(r == MC_OK, "playlist write"); });
         waitFor(app, "sidebar receives playlist", ^{
             return app->playlists.size() == 1;
         });
         auto playlistRow = app->sidebar.numberOfRows - 1;
-        app.sidebarReloads = 0;
+        /* append a different song so a title sort moves it ahead of both Song 123 occurrences. */
+        app->search.stringValue = @"Song 000";
+        test.sidebarReloads = 0;
         [app localLibrary:nil];
         [app localLibrary:nil];
         check(app->sidebar.numberOfRows > playlistRow && [sidebarTitle(app, playlistRow) isEqual:@"Encore"] &&
                   [app playlistIndexAtRow:playlistRow] == -1 && app->playlists.empty(),
               "rapid library switches preserve playlist labels without keeping old drop targets");
         waitFor(app, "latest library supplies the playlist and tracks", ^bool {
-            return [app playlistIndexAtRow:playlistRow] >= 0 && app->rows && !app->resultPending;
+            return [app playlistIndexAtRow:playlistRow] >= 0 && app->rows.list && !app->rows.pending;
         });
-        check(app.sidebarReloads == 1, "a superseded library cannot repaint the sidebar");
+        check(test.sidebarReloads == 1, "a superseded library cannot repaint the sidebar");
         TestDrop *drop = [TestDrop new];
         drop.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
         auto writer = [app tableView:app->tracks pasteboardWriterForRow:0];
@@ -1336,13 +1334,21 @@ int main(int argc, const char **argv) {
         waitFor(app, "duplicate playlist occurrences preserved", ^{
             return app->tracks.numberOfRows == 3;
         });
-        check(app->rows->Result().PlaylistTrackId(0) != app->rows->Result().PlaylistTrackId(1),
+        check(app->rows.list->PlaylistTrackId(0) != app->rows.list->PlaylistTrackId(1),
               "distinct entry identity");
+        const auto secondOccurrence = app->rows.list->PlaylistTrackId(1);
+        app->tracks.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"Title" ascending:YES] ];
+        waitFor(app, "playlist sort displays the appended song first", ^bool {
+            return !app->rows.sorting && [app->rows sourceRow:0] == 2 && [app->rows sourceRow:1] == 0 &&
+                   [app->rows sourceRow:2] == 1;
+        });
         [app->tracks selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
         [app removeRows:nil];
         waitFor(app, "remove only selected occurrence", ^{
-            return app->tracks.numberOfRows == 2 && !app->editing;
+            return app->tracks.numberOfRows == 2 && !app->editing && !app->rows.sorting;
         });
+        check(app->rows.list->PlaylistTrackId(0) == secondOccurrence,
+              "removing a sorted row preserves the other occurrence");
         auto owner = app->sources.front().id;
         mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
         options.name = "Source test";
@@ -1421,6 +1427,14 @@ int main(int argc, const char **argv) {
         waitFor(app, "Return renames existing playlist", ^{
             return visible(@"Renamed inline") && !visible(@"Inline playlist");
         });
+        NSMenuItem *removePlaylist =
+            [[NSApp.mainMenu itemWithTitle:@"Library"].submenu itemWithTitle:@"Delete Playlist…"];
+        [NSApp sendAction:removePlaylist.action to:removePlaylist.target from:removePlaylist];
+        check(app->window.attachedSheet && visible(@"Renamed inline"), "deleting a playlist asks first");
+        [app->window endSheet:app->window.attachedSheet returnCode:NSAlertFirstButtonReturn];
+        waitFor(app, "confirmed deletion removes only the selected playlist", ^bool {
+            return !app->window.attachedSheet && !visible(@"Renamed inline") && visible(@"Encore");
+        });
         selectSource(1);
         [app->sourcePlaylistAdd performClick:nil];
         [inlineEditor() setString:@"  "];
@@ -1428,8 +1442,7 @@ int main(int argc, const char **argv) {
         check(inlineEditor() && !app->editing, "blank name keeps draft open");
         [inlineEditor() setString:@"Clicked away"];
         [app->window makeFirstResponder:app->tracks];
-        check(!app->playlistEditor && !app->editing && !visible(@"Clicked away"),
-              "leaving field discards draft");
+        check(!inlineEditor() && !app->editing && !visible(@"Clicked away"), "leaving field discards draft");
         [app->sourcePlaylistAdd performClick:nil];
         [inlineEditor() setString:@"Inline source playlist"];
         [inlineEditor() doCommandBySelector:@selector(insertNewline:)];
@@ -1476,11 +1489,45 @@ int main(int argc, const char **argv) {
         waitFor(app, "connect before shutdown", ^bool {
             return app->activeRemote && !app->pendingRemote;
         });
-        app->libraryChoice.selectedSegment = 1;
-        [app chooseLibrary:app->libraryChoice];
+        libraryTabs(app).selectedSegment = 1;
+        [app chooseLibrary:libraryTabs(app)];
         waitFor(app, "save Office as the active server", ^bool {
-            return !app->pendingRemote && app->libraryChoice.selectedSegment == 1;
+            return !app->pendingRemote && libraryTabs(app).selectedSegment == 1;
         });
+        [app localLibrary:nil];
+        waitFor(app, "local playlists are ready for playback", ^bool {
+            return visible(@"Encore") && !app->playlists.empty() && !app->rows.pending;
+        });
+        for (NSInteger row = 0; row < app->sidebar.numberOfRows; ++row) {
+            if ([sidebarTitle(app, row) isEqual:@"Encore"]) {
+                [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+                break;
+            }
+        }
+        waitFor(app, "reload the local playlist", ^bool {
+            return app->tracks.numberOfRows == 2 && !app->rows.pending;
+        });
+        check(app->playbackRemote && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+              "browsing a playlist leaves server playback alone");
+        [app playSelection:nil];
+        waitFor(app, "play the local selection locally", ^bool {
+            return app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL;
+        });
+        check(!app->playbackRemote, "explicit local play releases the server playback target");
+
+        /* switch before the dispatcher can deliver the sort page. */
+        app->tracks.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"Title" ascending:NO] ];
+        check(app->rows.sorting, "sorting a playlist submits a page read");
+        libraryTabs(app).selectedSegment = 1;
+        [app chooseLibrary:libraryTabs(app)];
+        check(!app->rows.sorting, "switching libraries retires the old sort immediately");
+        waitFor(app, "the remote library replaces the sorting playlist", ^bool {
+            return
+                [app browsingRemote] && app->rows.list && !app->rows.pending && app->tracks.numberOfRows == 0;
+        });
+        check(app->playbackRemote == app->activeRemote &&
+                  app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+              "returning to Office restores its playback destination");
         [prefs synchronize];
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
@@ -1489,5 +1536,32 @@ int main(int argc, const char **argv) {
               "quit releases remote tabs");
         check(!app->window.visible && !onScreen(), "quit removes the library window from the screen");
         puts("Carbon native library checks passed");
+    }
+    return 0;
+}
+@end
+
+int main(int argc, const char **argv) {
+    @autoreleasepool {
+        if (argc == 3 && std::string_view(argv[1]) == "--serve") {
+            mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
+            options.plugin_directory = argv[2];
+            options.flags = MC_CONTEXT_START_LOCAL;
+            api::Context context(options);
+            bool done = false;
+            std::thread input([&] {
+                getchar();
+                check(context.PostAsync([&] { done = true; }) == MC_OK, "stop test server");
+            });
+            puts("ready");
+            fflush(stdout);
+            while (!done) {
+                check(context.WaitAndDispatch() == MC_OK, "dispatch test server");
+            }
+            input.join();
+            return 0;
+        }
+        check(argc == 2, "fixture directory required");
+        return [Browser checkApplication:argv[1]];
     }
 }

@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
 #include <musikcore/musikcore.hpp>
-#include <musikcore/track-list-window.hpp>
+#import "TrackResults.h"
+#import "LibraryBar.h"
+#import "PlaylistEditor.h"
 #include <array>
 #include <map>
 #include <set>
@@ -61,43 +63,7 @@ struct Category {
 
 @interface Browser : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource,
                                NSSearchFieldDelegate, NSMenuDelegate> {
-  @public
-    NSWindow *window;
-    NSSplitView *horizontal, *vertical, *categories;
-    NSStackView *root, *transport;
-    NSTableView *sidebar, *tracks;
-    NSArray<NSTableView *> *panes;
-    NSSearchField *search;
-    NSTextField *status, *song, *credits, *clockLabel, *durationLabel, *volumePercent;
-    NSSegmentedControl *libraryChoice;
-    NSScrollView *libraryStrip;
-    NSLayoutConstraint *libraryStripWidth;
-    NSButton *connectionsButton;
-    std::string filterText;
-    mc_request_id summaryRequest;
-    uint64_t summaryGeneration;
-    mc_request_id sortRequest;
-    uint64_t sortGeneration;
-    std::vector<size_t> displayOrder;
-    std::string manualColumn;
-    bool manualDescending;
-    NSLayoutConstraint *categoryMinimum, *buttonGridWidth;
-    NSView *summaryPanel, *spectrumView;
-    NSSlider *seek, *volume;
-    NSButton *playButton, *shuffleButton, *repeatButton, *muteButton;
-    CALayer *art;
-    NSLayoutConstraint *artWidth;
-    uint64_t artVersion;
-    NSTextField *playlistEditor;
-    std::optional<int32_t> editorSource;
-    id playlistClickMonitor;
-    NSMenu *trackMenu;
-    NSStackView *equalizer;
-    NSButton *visualizerButton, *eqEnabled, *eqButton, *globalPlaylistAdd, *sourcePlaylistAdd;
-    NSPanel *settingsPanel;
-    NSPopUpButton *eqPreset, *appearanceChoice, *visualizerChoice;
-    NSArray<NSSlider *> *eqSliders;
-    NSArray<NSTextField *> *eqReadouts;
+  @private
     std::unique_ptr<api::Context> core;
     std::unique_ptr<api::Playback> playback;
     std::unique_ptr<api::Indexer> indexer;
@@ -106,47 +72,74 @@ struct Category {
     api::Listener indexerListener;
     api::Listener playlistListener;
     api::Listener equalizerListener;
+    bool closing;
+
+    NSWindow *window;
+    NSSplitView *horizontal, *vertical, *categories;
+    NSStackView *root, *transport;
+    NSView *dockTitle, *sideView;
+    NSMutableDictionary<NSString *, NSPanel *> *floating;
+    NSMutableDictionary<NSString *, NSView *> *homeSlots;
+    NSLayoutConstraint *categoryMinimum, *buttonGridWidth;
+
+    LibraryBar *libraryBar;
+    NSMutableArray<RemoteTab *> *remoteTabs;
+    /* browsing Local can leave a server playing while another connection opens. */
+    RemoteTab *activeRemote, *pendingRemote, *playbackRemote;
 
     std::optional<api::Library> library;
-    NSMutableArray<RemoteTab *> *remoteTabs;
-    RemoteTab *activeRemote, *pendingRemote, *playbackRemote;
-    std::unique_ptr<api::TrackListWindow> rows;
-    std::unique_ptr<api::TrackListWindow> sortedWindow;
-    std::optional<api::PlayQueue> queue;
-    std::optional<api::Track> activeTrack;
-    bool loadingTrack;
+    uint64_t libraryGeneration, listVersion;
+    NSTableView *sidebar, *tracks;
+    NSArray<NSTableView *> *panes;
+    NSSearchField *search;
+    std::string filterText;
+    PlaylistEditor *playlistEditor;
+    NSButton *globalPlaylistAdd, *sourcePlaylistAdd;
     std::array<Category, 3> categoryStates;
     std::vector<SourcePaneRow> sourcePaneRows;
     std::vector<api::PlaylistEntry> playlists;
     std::vector<api::SourceEntry> sources;
     std::optional<int32_t> source;
     int64_t playlist;
-    bool showingQueue, suppress, closing, reverse;
+    bool showingQueue, suppress;
+    BOOL editing;
+
+    TrackResults *rows;
+    std::optional<api::PlayQueue> queue;
+    std::vector<int64_t> selectionIds;
+    NSSortDescriptor *manualSort;
     mc_track_search_order order;
-    uint64_t generation, libraryGeneration;
-    BOOL editing, internalDrag, resultPending;
-    NSView *dockTitle;
-    NSMutableDictionary<NSString *, NSPanel *> *floating;
-    NSMutableDictionary<NSString *, NSView *> *homeSlots;
+    bool reverse;
+    NSMenu *trackMenu;
+    BOOL internalDrag;
+    NSArray<NSNumber *> *dragRows;
+    NSInteger dragCategory;
+
     std::unique_ptr<api::Player> uriPlayer;
+    std::optional<api::Track> activeTrack;
+    bool loadingTrack;
+    NSTextField *status, *song, *credits, *clockLabel, *durationLabel, *volumePercent;
+    NSSlider *seek, *volume;
+    NSButton *playButton, *shuffleButton, *repeatButton, *muteButton, *visualizerButton;
+    CALayer *art;
+    NSLayoutConstraint *artWidth;
+    uint64_t artVersion;
+    NSView *summaryPanel, *spectrumView;
     BOOL spectrumCapturing;
     NSTimer *spectrumTimer, *clockTimer, *visualizerTimer;
+
+    NSPanel *settingsPanel;
+    NSStackView *equalizer;
+    NSButton *eqEnabled;
+    NSPopUpButton *eqPreset, *appearanceChoice, *visualizerChoice;
+    NSArray<NSSlider *> *eqSliders;
+    NSArray<NSTextField *> *eqReadouts;
     NSMutableArray<NSString *> *activity;
     NSTableView *activityTable;
     NSPanel *activityPanel;
-    uint64_t dragGeneration;
-    NSArray<NSNumber *> *dragRows;
-    NSInteger dragCategory;
-    NSView *sideView;
-    uint64_t listVersion;
-    std::vector<int64_t> selectionIds;
-    mc_request_id searchRequest;
 }
-- (void)install:(api::TrackList)found;
-- (void)loadCategory:(NSUInteger)pane offset:(size_t)offset;
 - (api::LibraryFilter)filterExcept:(NSInteger)pane;
 - (BOOL)isPlayingRow:(NSInteger)row inTable:(NSTableView *)table;
-- (NSInteger)sourceRow:(NSInteger)row;
 - (void)presentError:(NSString *)message;
 - (BOOL)browsingRemote;
 - (void)loadLibrary;
@@ -156,32 +149,34 @@ struct Category {
 - (void)refresh;
 - (void)refreshTracks;
 
-- (void)restoreSelection;
-- (void)summaryFrom:(size_t)offset seconds:(double)seconds bytes:(uint64_t)bytes;
+- (void)trackResultsChanged;
+- (void)trackOrderChanged;
 - (void)resetCategory:(NSUInteger)i;
 - (void)refreshQueue;
-- (void)updateViewport;
 - (void)report:(mc_result)result;
 - (void)find:(id)sender;
 @end
 
 @interface Browser (Window)
 - (void)buildWindow;
+- (void)zoomInterface:(NSMenuItem *)sender;
 @end
 
 @interface Browser (Player)
 - (void)updateTransport;
-- (void)zoomInterface:(NSMenuItem *)sender;
 - (void)updateArt;
 - (void)buildTransport;
-
 - (void)buildMenus;
-- (void)editPlaylist:(id)sender;
-- (void)cancelPlaylistEdit;
-
-- (void)displayTabs:(NSArray<NSString *> *)labels selected:(NSInteger)selected;
+- (LibraryBar *)buildLibraryBar;
 - (void)folders:(id)sender;
 - (void)rescan:(id)sender;
+@end
+
+@interface Browser (Playlists)
+- (void)newPlaylist:(id)sender;
+- (void)renamePlaylist:(id)sender;
+- (void)deletePlaylist:(id)sender;
+- (void)cancelPlaylistEdit;
 @end
 
 @interface Browser (Connections)
@@ -189,6 +184,7 @@ struct Category {
 - (void)shutdownConnections;
 - (void)showConnections:(id)sender;
 - (void)localLibrary:(id)sender;
+- (BOOL)useLocalPlayback;
 - (void)chooseLibrary:(NSSegmentedControl *)sender;
 - (void)closeConnection:(NSButton *)sender;
 @end
@@ -222,16 +218,10 @@ struct Category {
 - (void)showEqualizer:(id)sender;
 @end
 
-@interface Browser (Sorting)
-- (void)sortManual;
-@end
-
 @interface Browser (Extras)
-
 - (void)showActivity:(id)sender;
 - (void)record:(NSString *)line;
 - (void)startSpectrum;
 - (void)setSpectrumPlaying:(BOOL)playing;
-
 - (void)openURI:(id)sender;
 @end

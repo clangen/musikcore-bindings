@@ -1,0 +1,309 @@
+#import "Browser.h"
+#include <musikcore/track-list-window.hpp>
+#include <charconv>
+
+namespace {
+constexpr size_t pageSize = 64;
+constexpr size_t batchSize = 256;
+
+/* a playlist can include the same track more than once. keep the occurrence index with the key. */
+struct SortKey {
+    size_t index;
+    NSString *text;
+    double number;
+};
+struct SortRead {
+    uint64_t generation;
+    std::string field;
+    bool descending;
+    std::vector<SortKey> keys;
+};
+
+} // namespace
+
+@implementation TrackResults {
+    __weak Browser *owner;
+    api::Context *core;
+    NSTableView *table;
+    NSTextField *status;
+    std::unique_ptr<api::TrackListWindow> rows, sortedWindow;
+    std::vector<size_t> displayOrder;
+    mc_request_id searchRequest, summaryRequest, sortRequest;
+    uint64_t searchGeneration, summaryGeneration, sortGeneration;
+}
+
+- (instancetype)initWithContext:(api::Context &)context
+                          table:(NSTableView *)tracks
+                         status:(NSTextField *)label
+                          owner:(Browser *)browser {
+    self = [super init];
+    if (self) {
+        owner = browser;
+        core = &context;
+        table = tracks;
+        status = label;
+    }
+    return self;
+}
+
+- (const api::TrackList *)list {
+    return rows ? &rows->Result() : nullptr;
+}
+- (size_t)count {
+    return rows ? rows->Result().Size() : 0;
+}
+- (BOOL)pending {
+    return searchRequest != 0;
+}
+- (BOOL)sorting {
+    return sortRequest != 0;
+}
+
+- (void)cancelSearch {
+    ++searchGeneration;
+    if (searchRequest) {
+        core->Cancel(std::exchange(searchRequest, 0));
+    }
+}
+
+- (void)cancelSort {
+    ++sortGeneration;
+    if (sortRequest) {
+        core->Cancel(std::exchange(sortRequest, 0));
+    }
+}
+
+- (void)clear {
+    /* accepted reads can still complete after cancellation. retire them before dropping either window. */
+    [self cancelSearch];
+    [self cancelSort];
+    ++summaryGeneration;
+    if (summaryRequest) {
+        core->Cancel(std::exchange(summaryRequest, 0));
+    }
+    displayOrder.clear();
+    sortedWindow.reset();
+    rows.reset();
+    _reversed = NO;
+}
+
+- (std::unique_ptr<api::TrackListWindow>)windowFor:(api::TrackList)list {
+    std::vector<std::string> fields = {MC_TRACK_FIELD_TITLE,     MC_TRACK_FIELD_ARTIST,   MC_TRACK_FIELD_ALBUM,
+                                       MC_TRACK_FIELD_GENRE,     MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING,
+                                       MC_TRACK_FIELD_SOURCE_ID, MC_TRACK_FIELD_TRACK};
+    __weak TrackResults *weakSelf = self;
+    return std::make_unique<api::TrackListWindow>(
+        *core, std::move(list), std::move(fields), [weakSelf](size_t offset, size_t count, mc_result result) {
+            TrackResults *current = weakSelf;
+            if (!current) {
+                return;
+            }
+            if (result != MC_OK) {
+                [current->owner report:result];
+                return;
+            }
+            auto &window = current->sortedWindow ? current->sortedWindow : current->rows;
+            if (count && window && window->IntersectsViewport(offset, count)) {
+                [current->table setNeedsDisplay:YES];
+            }
+        });
+}
+
+- (api::TrackSearchCompletion)beginSearchReversed:(BOOL)reversed {
+    /* keep the previous list visible while loading, but prevent its sort from changing the new selection. */
+    [self cancelSearch];
+    [self cancelSort];
+    return
+        [self, ticket = searchGeneration, reversed](mc_result result, api::TrackList found, std::string_view) {
+            if (ticket != searchGeneration) {
+                return;
+            }
+            searchRequest = 0;
+            if (result != MC_OK) {
+                [self clear];
+                [owner trackResultsChanged];
+                [owner report:result];
+                return;
+            }
+            [self replaceWith:std::move(found) reversed:reversed];
+        };
+}
+
+- (void)search:(const api::TrackSearch &)query inLibrary:(const api::Library &)library reversed:(BOOL)reversed {
+    searchRequest = library.OpenTrackSearch(*core, query, [self beginSearchReversed:reversed]);
+}
+
+- (void)openPlaylist:(int64_t)playlist inLibrary:(const api::Library &)library {
+    searchRequest = library.OpenPlaylist(*core, playlist, [self beginSearchReversed:NO]);
+}
+
+- (void)showQueue:(api::TrackList)tracks {
+    [self replaceWith:std::move(tracks) reversed:NO];
+}
+
+- (void)replaceWith:(api::TrackList)found reversed:(BOOL)reversed {
+    [self clear];
+    if (found) {
+        _reversed = reversed;
+        rows = [self windowFor:std::move(found)];
+    }
+    status.stringValue = [NSString stringWithFormat:@"%zu tracks", self.count];
+    [self summaryFrom:0 seconds:0 bytes:0];
+    [owner trackResultsChanged];
+}
+
+- (void)reloadMetadata {
+    if (rows) {
+        rows->Clear();
+        if (sortedWindow) {
+            sortedWindow->Clear();
+        }
+        [self updateViewport];
+    }
+}
+
+- (std::optional<api::Track>)trackAtRow:(NSInteger)row {
+    if (row < 0 || (size_t)row >= self.count) {
+        return std::nullopt;
+    }
+    return sortedWindow ? sortedWindow->CachedTrack(row) : rows->CachedTrack([self sourceRow:row]);
+}
+
+- (BOOL)sourceRow:(size_t)index belongsTo:(int32_t)source {
+    auto track = rows->CachedTrack(index);
+    return track && track->Value(MC_TRACK_FIELD_SOURCE_ID) == std::to_string(source);
+}
+
+- (NSInteger)sourceRow:(NSInteger)row {
+    if (row >= 0 && (size_t)row < displayOrder.size()) {
+        return displayOrder[row];
+    }
+    return _reversed ? (NSInteger)rows->Result().Size() - 1 - row : row;
+}
+- (void)updateViewport {
+    if (!rows) {
+        return;
+    }
+    NSRange visible = [table rowsInRect:table.visibleRect];
+    if (!visible.length || visible.location >= rows->Result().Size()) {
+        return;
+    }
+    if (sortedWindow) {
+        sortedWindow->SetViewport(visible.location, NSMaxRange(visible) - 1, pageSize);
+        [owner report:sortedWindow->Load()];
+        return;
+    }
+    auto first = [self sourceRow:visible.location];
+    auto last = [self sourceRow:std::min(NSMaxRange(visible), rows->Result().Size()) - 1];
+    rows->SetViewport(std::min(first, last), std::max(first, last), std::max(pageSize, (size_t)visible.length));
+    [owner report:rows->Load()];
+}
+- (void)summaryFrom:(size_t)offset seconds:(double)seconds bytes:(uint64_t)bytes {
+    if (!rows || offset >= rows->Result().Size()) {
+        return;
+    }
+    auto token = summaryGeneration;
+    api::TrackRange range{offset, batchSize, {MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_FILESIZE}};
+    summaryRequest = rows->Result().Read(
+        *core, range,
+        [self, token, offset, seconds, bytes](mc_result r, api::TrackPage page, std::string_view) mutable {
+            if (token != summaryGeneration || !rows) {
+                return;
+            }
+            summaryRequest = 0;
+            if (r != MC_OK || !page.Size()) {
+                return;
+            }
+            for (size_t i = 0; i < page.Size(); ++i) {
+                auto track = page.Track(i);
+                seconds += track.Duration().value_or(std::chrono::seconds(0)).count();
+                auto size = track.Value(MC_TRACK_FIELD_FILESIZE);
+                uint64_t n = 0;
+                if (!size.empty() &&
+                    std::from_chars(size.data(), size.data() + size.size(), n).ec == std::errc{}) {
+                    bytes += n;
+                }
+            }
+            if (offset + page.Size() < rows->Result().Size()) {
+                [self summaryFrom:offset + page.Size() seconds:seconds bytes:bytes];
+            } else {
+                status.stringValue =
+                    [NSString stringWithFormat:@"song count: %zu  ·  running time: %@  ·  size: %@",
+                                               rows->Result().Size(), Time(seconds),
+                                               [NSByteCountFormatter
+                                                   stringFromByteCount:bytes
+                                                            countStyle:NSByteCountFormatterCountStyleFile]];
+            }
+        });
+}
+- (void)sortBy:(NSSortDescriptor *)descriptor {
+    if (!self.count || self.pending) {
+        return;
+    }
+    [self cancelSort];
+    NSDictionary *fields = @{
+        @"#" : @MC_TRACK_FIELD_TRACK,
+        @"Title" : @MC_TRACK_FIELD_TITLE,
+        @"Artist" : @MC_TRACK_FIELD_ARTIST,
+        @"Album" : @MC_TRACK_FIELD_ALBUM,
+        @"Genre" : @MC_TRACK_FIELD_GENRE,
+        @"Time" : @MC_TRACK_FIELD_DURATION,
+        @"Rating" : @MC_TRACK_FIELD_RATING
+    };
+    NSString *key = fields[descriptor.key];
+    if (!key) {
+        return;
+    }
+    auto sort = std::make_shared<SortRead>();
+    sort->generation = sortGeneration;
+    sort->descending = !descriptor.ascending;
+    sort->field = key.UTF8String;
+    [self readSort:sort];
+}
+- (void)readSort:(std::shared_ptr<SortRead>)sort {
+    size_t offset = sort->keys.size(), count = rows->Result().Size();
+    if (offset < count) {
+        api::TrackRange range{offset, batchSize, {sort->field}};
+        sortRequest = rows->Result().Read(
+            *core, range, [self, sort, offset](mc_result r, api::TrackPage page, std::string_view) {
+                if (sort->generation != sortGeneration) {
+                    return;
+                }
+                sortRequest = 0;
+                if (r != MC_OK || !page.Size()) {
+                    [owner report:r];
+                    return;
+                }
+                for (size_t i = 0; i < page.Size(); ++i) {
+                    auto track = page.Track(i);
+                    auto value = Text(track.Value(sort->field));
+                    bool numeric = sort->field == MC_TRACK_FIELD_TRACK ||
+                                   sort->field == MC_TRACK_FIELD_DURATION ||
+                                   sort->field == MC_TRACK_FIELD_RATING;
+                    sort->keys.push_back({offset + i, numeric ? nil : value, value.doubleValue});
+                }
+                [self readSort:sort];
+            });
+        return;
+    }
+    std::stable_sort(sort->keys.begin(), sort->keys.end(), [sort](const SortKey &a, const SortKey &b) {
+        if (a.text) {
+            auto result = [a.text localizedStandardCompare:b.text];
+            return result == (sort->descending ? NSOrderedDescending : NSOrderedAscending);
+        }
+        return sort->descending ? a.number > b.number : a.number < b.number;
+    });
+    displayOrder.clear();
+    std::vector<int64_t> ids;
+    for (const auto &key : sort->keys) {
+        displayOrder.push_back(key.index);
+        ids.push_back(rows->Result().Id(key.index));
+    }
+    if (count) {
+        auto origin = rows->Result().Ref(0).Origin();
+        auto ordered = origin.MakeTrackList(ids.data(), ids.size());
+        sortedWindow = [self windowFor:std::move(ordered)];
+    }
+    [owner trackOrderChanged];
+}
+@end

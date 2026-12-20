@@ -5,8 +5,9 @@ set(runtime "${MUSIKCORE_SDK}/share/musikcube")
 if(NOT EXISTS "${runtime}/libmusikcore.dylib" OR NOT IS_DIRECTORY "${runtime}/plugins")
     message(FATAL_ERROR "Stage the macOS SDK first or set MUSIKCORE_SDK.")
 endif()
-set(carbon_sources main.mm Browser.mm Connections.mm Player.mm Drag.mm Sort.mm Extras.mm Theme.mm
-    Equalizer.mm Settings.mm PluginSettings.mm)
+set(carbon_sources
+    main.mm Browser.mm Connections.mm LibraryBar.mm Player.mm PlaylistEditor.mm
+    Drag.mm TrackResults.mm Extras.mm Theme.mm Equalizer.mm Settings.mm PluginSettings.mm)
 add_executable(musikcube-carbon ${carbon_sources})
 set_target_properties(musikcube-carbon PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES
     BUILD_WITH_INSTALL_RPATH YES

@@ -435,7 +435,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         NSString *name = tab->profile[@"name"];
         [labels addObject:tab->connecting ? [name stringByAppendingString:@"…"] : name];
     }
-    [self displayTabs:labels selected:selected];
+    [libraryBar displayTabs:labels selected:selected];
 }
 - (void)showConnections:(id)sender {
     [self editConnections:nil error:nil];
@@ -520,19 +520,33 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [self openConnection:tab->profile select:YES];
     }
 }
+- (BOOL)useLocalPlayback {
+    if (playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
+        auto result = core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
+        if (result != MC_OK) {
+            [self report:result];
+            return NO;
+        }
+    }
+    playbackRemote = nil;
+    return YES;
+}
 - (void)activateTab:(RemoteTab *)tab {
     pendingRemote = nil;
     try {
         auto view = tab->session->OpenLibrary();
-        BOOL control = [tab->profile[@"playback"] boolValue];
-        auto result = control ? core->ConfigurePlaybackDestination(view)
-                              : core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
-        if (result != MC_OK) {
-            [self report:result];
+        if ([tab->profile[@"playback"] boolValue]) {
+            auto result = core->ConfigurePlaybackDestination(view);
+            if (result != MC_OK) {
+                [self report:result];
+                [self syncTabs];
+                return;
+            }
+            playbackRemote = tab;
+        } else if (![self useLocalPlayback]) {
             [self syncTabs];
             return;
         }
-        playbackRemote = control ? tab : nil;
         core->SetLibrary(view);
         activeRemote = tab;
         [NSUserDefaults.standardUserDefaults setObject:tab->profile[@"id"] forKey:selectedKey];
@@ -550,15 +564,8 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             return;
         }
     }
-    if (tab == playbackRemote) {
-        if (playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
-            auto result = core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
-            if (result != MC_OK) {
-                [self report:result];
-                return;
-            }
-        }
-        playbackRemote = nil;
+    if (tab == playbackRemote && ![self useLocalPlayback]) {
+        return;
     }
     if (tab == pendingRemote) {
         pendingRemote = nil;

@@ -8,6 +8,14 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
 - (void)returnPane:(NSString *)part;
 @end
 
+@interface Browser (LayoutTargets)
+- (NSInteger)categoryAtPoint:(NSPoint)point inView:(NSView *)view;
+- (NSString *)headingForCategory:(NSTableView *)table;
+- (void)editFilterForCategory:(NSTableView *)table;
+- (void)showLayoutGuide:(NSView *)guide;
+- (BOOL)containsScreenPoint:(NSPoint)point;
+@end
+
 @interface LayoutGuide : NSView <NSDraggingDestination>
 @property(nonatomic, weak) Browser *app;
 @property(nonatomic, copy) NSString *part;
@@ -36,13 +44,7 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
             return 1;
         }
     } else {
-        for (NSUInteger i = 0; i < _app->panes.count; ++i) {
-            NSTableView *table = _app->panes[i];
-            NSView *view = table.enclosingScrollView;
-            if (NSPointInRect(pt, [self convertRect:view.bounds fromView:view])) {
-                return i;
-            }
-        }
+        return [_app categoryAtPoint:pt inView:self];
     }
     return -1;
 }
@@ -73,12 +75,10 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
     }
     [ThemeColor(@"heading") setFill];
     NSRectFill(dirty);
-    NSUInteger i = [_app->panes indexOfObjectIdenticalTo:self.tableView];
-    if (i == NSNotFound) {
+    NSString *title = [_app headingForCategory:self.tableView];
+    if (!title) {
         return;
     }
-    NSString *title = [NSString stringWithFormat:@"%@ (%zu visible)", @[ @"Genres", @"Artists", @"Albums" ][i],
-                                                 _app->categoryStates[i].count];
     NSDictionary *attrs = @{
         NSForegroundColorAttributeName : ThemeColor(@"headingText"),
         NSFontAttributeName : [NSFont boldSystemFontOfSize:11]
@@ -90,33 +90,16 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
 - (void)mouseDown:(NSEvent *)event {
     NSEvent *next = [self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp];
     if (next.type != NSEventTypeLeftMouseDragged) {
-        NSUInteger i = [_app->panes indexOfObjectIdenticalTo:self.tableView];
-        if (self.tableView && i != NSNotFound) {
-            NSAlert *dialog = [NSAlert new];
-            dialog.messageText =
-                [NSString stringWithFormat:@"Filter %@", self.tableView.tableColumns.firstObject.title];
-            NSTextField *field = [NSTextField textFieldWithString:Text(_app->categoryStates[i].nameFilter)];
-            field.frame = NSMakeRect(0, 0, 240, 24);
-            dialog.accessoryView = field;
-            [dialog addButtonWithTitle:@"Apply"];
-            [dialog addButtonWithTitle:@"Cancel"];
-            [dialog beginSheetModalForWindow:self.window
-                           completionHandler:^(NSModalResponse result) {
-                               if (result == NSAlertFirstButtonReturn) {
-                                   _app->categoryStates[i].nameFilter = field.stringValue.UTF8String;
-                                   [_app resetCategory:i];
-                               }
-                           }];
-        }
+        [_app editFilterForCategory:self.tableView];
         return;
     }
-    LayoutGuide *guide = [[LayoutGuide alloc] initWithFrame:_app->root.bounds];
+    LayoutGuide *guide = [LayoutGuide new];
     guide.app = _app;
     guide.part = _part;
     guide.wantsLayer = YES;
     guide.layer.borderColor = NSColor.controlAccentColor.CGColor;
     [guide registerForDraggedTypes:@[ layoutType ]];
-    [_app->root addSubview:guide positioned:NSWindowAbove relativeTo:nil];
+    [_app showLayoutGuide:guide];
     self.guide = guide;
     NSPasteboardItem *payload = [NSPasteboardItem new];
     [payload setString:_part forType:layoutType];
@@ -134,10 +117,60 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
 - (void)draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)op {
     [_guide removeFromSuperview];
     self.guide = nil;
-    if (op == NSDragOperationNone && !NSPointInRect(p, _app->window.frame) &&
+    if (op == NSDragOperationNone && ![_app containsScreenPoint:p] &&
         !(NSApp.currentEvent.type == NSEventTypeKeyDown && NSApp.currentEvent.keyCode == 53)) {
         [_app floatPane:_part at:p];
     }
+}
+@end
+
+@implementation Browser (LayoutTargets)
+- (NSInteger)categoryAtPoint:(NSPoint)point inView:(NSView *)view {
+    for (NSUInteger i = 0; i < panes.count; ++i) {
+        NSView *pane = panes[i].enclosingScrollView;
+        if (NSPointInRect(point, [view convertRect:pane.bounds fromView:pane])) {
+            return i;
+        }
+    }
+    return -1;
+}
+- (NSString *)headingForCategory:(NSTableView *)table {
+    NSUInteger i = [panes indexOfObjectIdenticalTo:table];
+    if (i == NSNotFound) {
+        return nil;
+    }
+    return [NSString stringWithFormat:@"%@ (%zu visible)", @[ @"Genres", @"Artists", @"Albums" ][i],
+                                      categoryStates[i].count];
+}
+- (void)editFilterForCategory:(NSTableView *)table {
+    if (!table) {
+        return;
+    }
+    NSUInteger i = [panes indexOfObjectIdenticalTo:table];
+    if (i == NSNotFound) {
+        return;
+    }
+    NSAlert *dialog = [NSAlert new];
+    dialog.messageText = [NSString stringWithFormat:@"Filter %@", table.tableColumns.firstObject.title];
+    NSTextField *field = [NSTextField textFieldWithString:Text(categoryStates[i].nameFilter)];
+    field.frame = NSMakeRect(0, 0, 240, 24);
+    dialog.accessoryView = field;
+    [dialog addButtonWithTitle:@"Apply"];
+    [dialog addButtonWithTitle:@"Cancel"];
+    [dialog beginSheetModalForWindow:table.window
+                   completionHandler:^(NSModalResponse result) {
+                       if (!closing && result == NSAlertFirstButtonReturn) {
+                           categoryStates[i].nameFilter = field.stringValue.UTF8String;
+                           [self resetCategory:i];
+                       }
+                   }];
+}
+- (void)showLayoutGuide:(NSView *)guide {
+    guide.frame = root.bounds;
+    [root addSubview:guide positioned:NSWindowAbove relativeTo:nil];
+}
+- (BOOL)containsScreenPoint:(NSPoint)point {
+    return NSPointInRect(point, window.frame);
 }
 @end
 
@@ -238,7 +271,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     std::vector<size_t> positions;
     for (NSUInteger i = tracks.selectedRowIndexes.firstIndex; i != NSNotFound;
          i = [tracks.selectedRowIndexes indexGreaterThanIndex:i]) {
-        positions.push_back([self sourceRow:i]);
+        positions.push_back([rows sourceRow:i]);
     }
     return positions;
 }
@@ -249,10 +282,10 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
         [table selectRowIndexes:[NSIndexSet indexSetWithIndex:table.clickedRow] byExtendingSelection:NO];
     }
     if (menu != trackMenu) {
-        menuEntry(menu, @"New Playlist…", self, @selector(editPlaylist:));
+        menuEntry(menu, @"New Playlist…", self, @selector(newPlaylist:));
         if (playlist) {
-            menuEntry(menu, @"Rename Playlist…", self, @selector(editPlaylist:), 1);
-            menuEntry(menu, @"Delete Playlist…", self, @selector(editPlaylist:), 2);
+            menuEntry(menu, @"Rename Playlist…", self, @selector(renamePlaylist:));
+            menuEntry(menu, @"Delete Playlist…", self, @selector(deletePlaylist:));
         }
         return;
     }
@@ -279,35 +312,31 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
 }
 - (void)playSelection:(id)sender {
-    if (resultPending || !rows || !rows->Result().Size()) {
+    if (rows.pending || !rows.count) {
         return;
     }
-    NSInteger i = [self sourceRow:MAX(0, tracks.selectedRow)];
+    NSInteger i = [rows sourceRow:MAX(0, tracks.selectedRow)];
     if (showingQueue && queue) {
         [self report:playback->PlayQueueEntry(*queue, i)];
         return;
     }
     /* only an explicit local play should take the transport away from a server. */
-    if (![self browsingRemote] && playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
-        auto result = core->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
-        if (result != MC_OK) {
-            [self report:result];
-            return;
-        }
+    if (![self browsingRemote] && ![self useLocalPlayback]) {
+        return;
     }
-    if (reverse && !playlist) {
+    if (rows.reversed) {
         std::vector<int64_t> ids;
-        for (size_t j = rows->Result().Size(); j > 0; --j) {
-            ids.push_back(rows->Result().Id(j - 1));
+        for (size_t j = rows.count; j > 0; --j) {
+            ids.push_back(rows.list->Id(j - 1));
         }
         auto sorted = library->MakeTrackList(ids.data(), ids.size());
         [self report:playback->Play(sorted, MAX(0, tracks.selectedRow))];
     } else {
-        [self report:playback->Play(rows->Result(), i)];
+        [self report:playback->Play(*rows.list, i)];
     }
 }
 - (void)queueSelection:(NSMenuItem *)sender {
-    if (!rows || resultPending) {
+    if (!rows.list || rows.pending) {
         return;
     }
     auto positions = [self selectedPositions];
@@ -315,7 +344,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
         std::reverse(positions.begin(), positions.end());
     }
     for (auto i : positions) {
-        auto r = playback->UseTrack(rows->Result().Ref(i), (mc_playback_track_action)sender.tag);
+        auto r = playback->UseTrack(rows.list->Ref(i), (mc_playback_track_action)sender.tag);
         if (r != MC_OK) {
             [self report:r];
             break;
@@ -323,32 +352,28 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
 }
 - (void)setRating:(NSInteger)value sourceRow:(size_t)index {
-    rows->Result().Ref(index).SetRating(*core, value, [self](mc_result r, std::string_view) {
+    rows.list->Ref(index).SetRating(*core, value, [self](mc_result r, std::string_view) {
         if (closing) {
             return;
         }
-        if (rows && r == MC_OK) {
-            rows->Clear();
-            if (sortedWindow) {
-                sortedWindow->Clear();
-            }
-            [self updateViewport];
+        if (r == MC_OK) {
+            [rows reloadMetadata];
         }
         [self report:r];
     });
 }
 - (void)clickRating:(NSInteger)slot row:(NSInteger)row {
-    if (!rows || resultPending || row < 0 || size_t(row) >= rows->Result().Size()) {
+    if (!rows.list || rows.pending || row < 0 || size_t(row) >= rows.count) {
         return;
     }
-    size_t index = [self sourceRow:row];
-    auto track = sortedWindow ? sortedWindow->CachedTrack(row) : rows->CachedTrack(index);
+    size_t index = [rows sourceRow:row];
+    auto track = [rows trackAtRow:row];
     if (track) {
         [self setRating:track->Rating().value_or(0) == slot ? 0 : slot sourceRow:index];
     }
 }
 - (void)rate:(NSMenuItem *)sender {
-    if (!rows || resultPending) {
+    if (!rows.list || rows.pending) {
         return;
     }
     for (auto i : [self selectedPositions]) {
@@ -370,7 +395,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
 }
 - (void)removeRows:(id)sender {
-    if (!rows || editing || resultPending) {
+    if (!rows.list || editing || rows.pending) {
         return;
     }
     auto positions = [self selectedPositions];
@@ -397,18 +422,15 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
 }
 - (BOOL)accepts:(const api::PlaylistEntry &)target positions:(const std::vector<size_t> &)positions {
-    if (resultPending || positions.empty() || !rows || editing) {
+    if (rows.pending || positions.empty() || !rows.list || editing) {
         return NO;
     }
     for (auto i : positions) {
-        if (i >= rows->Result().Size()) {
+        if (i >= rows.count) {
             return NO;
         }
-        if (target.sourceId) {
-            auto track = rows->CachedTrack(i);
-            if (!track || track->Value(MC_TRACK_FIELD_SOURCE_ID) != std::to_string(*target.sourceId)) {
-                return NO;
-            }
+        if (target.sourceId && ![rows sourceRow:i belongsTo:*target.sourceId]) {
+            return NO;
         }
     }
     return YES;
@@ -419,9 +441,9 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
     std::vector<int64_t> ids;
     for (auto i : positions) {
-        ids.push_back(rows->Result().Id(i));
+        ids.push_back(rows.list->Id(i));
     }
-    auto origin = rows->Result().Ref(positions.front()).Origin();
+    auto origin = rows.list->Ref(positions.front()).Origin();
     auto selected = origin.MakeTrackList(ids.data(), ids.size());
     editing = YES;
     library->AppendTracksToPlaylist(*core, target.id, selected,
@@ -436,7 +458,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
 }
 - (id<NSPasteboardWriting>)tableView:(NSTableView *)table pasteboardWriterForRow:(NSInteger)row {
-    if (resultPending || editing || table == sidebar || (table != tracks && row == 0)) {
+    if (rows.pending || editing || table == sidebar || (table != tracks && row == 0)) {
         return nil;
     }
     NSPasteboardItem *payload = [NSPasteboardItem new];
@@ -453,7 +475,6 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }];
     dragRows = selected;
     internalDrag = YES;
-    dragGeneration = generation;
     dragCategory = table == tracks ? -1 : (NSInteger)[panes indexOfObjectIdenticalTo:table];
 }
 - (void)tableView:(NSTableView *)table
@@ -467,7 +488,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
                 validateDrop:(id<NSDraggingInfo>)info
                  proposedRow:(NSInteger)row
        proposedDropOperation:(NSTableViewDropOperation)operation {
-    if (resultPending || !internalDrag || dragGeneration != generation || editing ||
+    if (rows.pending || !internalDrag || editing ||
         ![info.draggingPasteboard availableTypeFromArray:@[ rowsType ]]) {
         return NSDragOperationNone;
     }
@@ -484,7 +505,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
         } else {
             std::vector<size_t> positions;
             for (NSNumber *n in dragRows) {
-                positions.push_back([self sourceRow:n.integerValue]);
+                positions.push_back([rows sourceRow:n.integerValue]);
             }
             if (![self accepts:target positions:positions]) {
                 return NSDragOperationNone;
@@ -536,22 +557,21 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     } else {
         std::vector<size_t> positions;
         for (NSNumber *n in dragRows) {
-            positions.push_back([self sourceRow:n.integerValue]);
+            positions.push_back([rows sourceRow:n.integerValue]);
         }
         if (table == sidebar) {
             [self append:positions to:playlists[[self playlistIndexAtRow:row]]];
         } else if (playlist) {
             selectionIds.clear();
             for (auto i : positions) {
-                selectionIds.push_back(rows->Result().PlaylistTrackId(i));
+                selectionIds.push_back(rows.list->PlaylistTrackId(i));
             }
             editing = YES;
-            library->MovePlaylistRows(*core, playlist, positions,
-                                  (size_t)row < rows->Result().Size() ? [self sourceRow:row] : row,
-                                  [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
+            library->MovePlaylistRows(
+                *core, playlist, positions, (size_t)row < rows.count ? [rows sourceRow:row] : row,
+                [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
         } else if (queue) {
-            size_t from = positions.front(),
-                   to = (size_t)row < rows->Result().Size() ? [self sourceRow:row] : row;
+            size_t from = positions.front(), to = (size_t)row < rows.count ? [rows sourceRow:row] : row;
             if (to > from) {
                 --to;
             }

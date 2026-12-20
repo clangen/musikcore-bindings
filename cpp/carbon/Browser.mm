@@ -2,19 +2,10 @@
 #import <QuartzCore/CATransaction.h>
 #include <mach-o/dyld.h>
 #include <filesystem>
-#include <charconv>
 
 namespace {
 constexpr size_t pageSize = 64;
 Browser *host(void *data) { return (__bridge Browser *)data; }
-void wake(void *data) {
-    Browser *app = host(data);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (app->core && !app->closing) {
-            [app report:app->core->Dispatch()];
-        }
-    });
-}
 
 std::filesystem::path runtimePath() {
     uint32_t size = 0;
@@ -75,9 +66,17 @@ std::filesystem::path runtimePath() {
                 }
             });
         };
-        options.wakeup = wake;
+        options.wakeup = [](void *data) {
+            Browser *app = host(data);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (app->core && !app->closing) {
+                    [app report:app->core->Dispatch()];
+                }
+            });
+        };
         options.wakeup_user_data = (__bridge void *)self;
         core = std::make_unique<api::Context>(options);
+        rows = [[TrackResults alloc] initWithContext:*core table:tracks status:status owner:self];
         playback = std::make_unique<api::Playback>(core->GetPlayback());
         indexer = std::make_unique<api::Indexer>(*core);
         void *owner = (__bridge void *)self;
@@ -149,7 +148,6 @@ std::filesystem::path runtimePath() {
     if (core) {
         mc_visualizer_set_spectrum_enabled(core->Get(), false);
     }
-    ++generation;
     ++libraryGeneration;
     ++artVersion;
     for (auto &category : categoryStates) {
@@ -157,9 +155,8 @@ std::filesystem::path runtimePath() {
     }
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    sortedWindow.reset();
-    rows.reset();
-    queue.reset();
+    [self clearTracks];
+    rows = nil;
     activeTrack.reset();
     uriPlayer.reset();
     playback.reset();
@@ -208,9 +205,7 @@ std::filesystem::path runtimePath() {
     if (sourcePaneRows.empty() || !library) {
         [self reloadSidebar];
     }
-    sortedWindow.reset();
-    rows.reset();
-    queue.reset();
+    [self clearTracks];
     for (auto &c : categoryStates) {
         c.selection.clear();
     }
@@ -334,19 +329,9 @@ std::filesystem::path runtimePath() {
                     addPlaylist(j);
                 }
             }
-        }
-    }
-    if (playlistEditor && !playlistEditor.tag && editorSource) {
-        auto owner = std::find_if(sourcePaneRows.begin(), sourcePaneRows.end(), [&](const Row &r) {
-            return r.kind == Row::Source && sources[r.index].id == editorSource;
-        });
-        if (owner != sourcePaneRows.end()) {
-            auto end = std::find_if(std::next(owner), sourcePaneRows.end(),
-                                    [](const Row &r) { return r.kind != Row::Playlist; });
-            if (static_cast<size_t>(end - sourcePaneRows.begin()) <= selected) {
-                ++selected;
+            if (playlistEditor && !playlistEditor.playlistID && playlistEditor.source == source) {
+                sourcePaneRows.push_back({Row::Draft});
             }
-            sourcePaneRows.insert(end, {Row::Draft});
         }
     }
     sourcePaneRows.push_back({Row::Heading, 2, @"Playlists"});
@@ -355,7 +340,7 @@ std::filesystem::path runtimePath() {
             addPlaylist(j);
         }
     }
-    if (playlistEditor && !playlistEditor.tag && !editorSource) {
+    if (playlistEditor && !playlistEditor.playlistID && !playlistEditor.source) {
         sourcePaneRows.push_back({Row::Draft});
     }
     suppress = true;
@@ -365,10 +350,10 @@ std::filesystem::path runtimePath() {
     sourcePlaylistAdd.hidden = YES;
     for (size_t row = 0; row < sourcePaneRows.size(); ++row) {
         const auto &entry = sourcePaneRows[row];
-        if (playlistEditor && (entry.kind == Row::Draft || (entry.kind == Row::Playlist &&
-                                                            playlists[entry.index].id == playlistEditor.tag))) {
-            playlistEditor.frame = NSInsetRect([sidebar rectOfRow:row], 4, 2);
-            [sidebar scrollRowToVisible:row];
+        if (playlistEditor &&
+            (entry.kind == Row::Draft ||
+             (entry.kind == Row::Playlist && playlists[entry.index].id == playlistEditor.playlistID))) {
+            [playlistEditor positionIn:sidebar row:row];
         }
         NSButton *button = nil;
         if (entry.kind == Row::Heading && entry.index == 2) {
@@ -497,37 +482,26 @@ std::filesystem::path runtimePath() {
     }
     [self refreshTracks];
 }
+- (void)clearTracks {
+    [rows clear];
+    queue.reset();
+    manualSort = nil;
+    selectionIds.clear();
+    internalDrag = NO;
+}
 - (void)refreshTracks {
     if (!library || closing) {
         return;
     }
-    if (searchRequest) {
-        core->Cancel(std::exchange(searchRequest, 0));
-    }
     if (showingQueue) {
         [self refreshQueue];
-        return;
-    }
-    resultPending = YES;
-    auto ticket = ++generation;
-    auto ready = [self, ticket](mc_result r, api::TrackList found, std::string_view) {
-        if (closing || ticket != generation) {
-            return;
-        }
-        searchRequest = 0;
-        if (r == MC_OK) {
-            [self install:std::move(found)];
-        } else {
-            [self report:r];
-        }
-    };
-    if (playlist) {
-        searchRequest = library->OpenPlaylist(*core, playlist, std::move(ready));
+    } else if (playlist) {
+        [rows openPlaylist:playlist inLibrary:*library];
     } else {
-        api::TrackSearch q;
-        q.filter = [self filterExcept:-1];
-        q.order = order;
-        searchRequest = library->OpenTrackSearch(*core, q, std::move(ready));
+        api::TrackSearch query;
+        query.filter = [self filterExcept:-1];
+        query.order = order;
+        [rows search:query inLibrary:*library reversed:reverse];
     }
 }
 - (void)refreshQueue {
@@ -535,71 +509,44 @@ std::filesystem::path runtimePath() {
         return;
     }
     auto next = playback->Queue();
-    if (queue && next && rows && next->SameEntries(*queue)) {
+    if (queue && next && rows.list && next->SameEntries(*queue)) {
         queue = std::move(next);
         [tracks setNeedsDisplay:YES];
         return;
     }
-    ++generation;
     queue = std::move(next);
-    [self install:queue ? queue->Tracks() : api::TrackList{}];
+    [rows showQueue:queue ? queue->Tracks() : api::TrackList{}];
 }
-- (void)install:(api::TrackList)found {
-    resultPending = NO;
-    ++summaryGeneration;
-    ++sortGeneration;
+- (void)trackResultsChanged {
     internalDrag = NO;
-    if (summaryRequest) {
-        core->Cancel(std::exchange(summaryRequest, 0));
-    }
-    if (sortRequest) {
-        core->Cancel(std::exchange(sortRequest, 0));
-    }
-    displayOrder.clear();
-    sortedWindow.reset();
-    rows.reset();
-    std::vector<std::string> fields = {MC_TRACK_FIELD_TITLE,     MC_TRACK_FIELD_ARTIST,   MC_TRACK_FIELD_ALBUM,
-                                       MC_TRACK_FIELD_GENRE,     MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING,
-                                       MC_TRACK_FIELD_SOURCE_ID, MC_TRACK_FIELD_TRACK};
-    if (found) {
-        rows = std::make_unique<api::TrackListWindow>(
-            *core, std::move(found), fields, [self](size_t offset, size_t count, mc_result r) {
-                if (closing) {
-                    return;
-                }
-                if (r != MC_OK) {
-                    [self report:r];
-                    return;
-                }
-                if (count && rows && rows->IntersectsViewport(offset, count)) {
-                    [tracks setNeedsDisplay:YES];
-                }
-            });
-    }
     [tracks deselectAll:nil];
     [tracks reloadData];
-    [self updateViewport];
-    status.stringValue = [NSString stringWithFormat:@"%zu tracks", rows ? rows->Result().Size() : 0];
-    [self summaryFrom:0 seconds:0 bytes:0];
-    if (!manualColumn.empty() && (playlist || showingQueue)) {
-        [self sortManual];
+    [rows updateViewport];
+    if (manualSort && rows.count && (playlist || showingQueue)) {
+        [rows sortBy:manualSort];
     } else {
         [self restoreSelection];
     }
+}
+- (void)trackOrderChanged {
+    internalDrag = NO;
+    [tracks reloadData];
+    [rows updateViewport];
+    [self restoreSelection];
 }
 - (BOOL)isPlayingRow:(NSInteger)row inTable:(NSTableView *)table {
     if (!activeTrack || row < 0) {
         return NO;
     }
     if (table == tracks) {
-        if (!rows || size_t(row) >= rows->Result().Size()) {
+        if (size_t(row) >= rows.count) {
             return NO;
         }
-        size_t index = [self sourceRow:row];
+        size_t index = [rows sourceRow:row];
         if (showingQueue) {
             return queue && index == queue->CurrentIndex();
         }
-        return activeTrack->Id() && rows->Result().Id(index) == activeTrack->Id();
+        return activeTrack->Id() && rows.list->Id(index) == activeTrack->Id();
     }
 
     NSUInteger pane = [panes indexOfObjectIdenticalTo:table];
@@ -614,32 +561,6 @@ std::filesystem::path runtimePath() {
            page->second.entries[index % pageSize].value == name;
 }
 
-- (NSInteger)sourceRow:(NSInteger)row {
-    if (row >= 0 && (size_t)row < displayOrder.size()) {
-        return displayOrder[row];
-    }
-    return reverse && !showingQueue && !playlist ? (NSInteger)rows->Result().Size() - 1 - row : row;
-}
-- (void)updateViewport {
-    if (!rows || closing) {
-        return;
-    }
-    NSRange visible = [tracks rowsInRect:tracks.visibleRect];
-    if (!visible.length || visible.location >= rows->Result().Size()) {
-        return;
-    }
-    if (!displayOrder.empty()) {
-        if (sortedWindow) {
-            sortedWindow->SetViewport(visible.location, NSMaxRange(visible) - 1, pageSize);
-            [self report:sortedWindow->Load()];
-        }
-        return;
-    }
-    auto first = [self sourceRow:visible.location];
-    auto last = [self sourceRow:std::min(NSMaxRange(visible), rows->Result().Size()) - 1];
-    rows->SetViewport(std::min(first, last), std::max(first, last), std::max(pageSize, (size_t)visible.length));
-    [self report:rows->Load()];
-}
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
     if (table == activityTable) {
         return activity.count;
@@ -648,7 +569,7 @@ std::filesystem::path runtimePath() {
         return sourcePaneRows.size();
     }
     if (table == tracks) {
-        return rows ? rows->Result().Size() : 0;
+        return rows.count;
     }
     auto pane = [panes indexOfObjectIdenticalTo:table];
     return pane < 3 ? categoryStates[pane].count + 1 : 0;
@@ -685,10 +606,10 @@ std::filesystem::path runtimePath() {
         }
         return value;
     }
-    if (!rows || row < 0 || (size_t)row >= rows->Result().Size()) {
+    if (!rows) {
         return @"";
     }
-    auto item = sortedWindow ? sortedWindow->CachedTrack(row) : rows->CachedTrack([self sourceRow:row]);
+    auto item = [rows trackAtRow:row];
     if (!item) {
         return @"";
     }
@@ -725,7 +646,7 @@ std::filesystem::path runtimePath() {
             return;
         }
         auto previousSource = source;
-        manualColumn.clear();
+        manualSort = nil;
         selectionIds.clear();
         showingQueue = row == 2;
         playlist = 0;
@@ -800,9 +721,8 @@ std::filesystem::path runtimePath() {
         return;
     }
     if (showingQueue || playlist) {
-        manualColumn = sort.key.UTF8String;
-        manualDescending = !sort.ascending;
-        [self sortManual];
+        manualSort = sort;
+        [rows sortBy:sort];
         return;
     }
     NSDictionary *orders = @{
@@ -821,11 +741,11 @@ std::filesystem::path runtimePath() {
 - (void)restoreSelection {
     NSMutableIndexSet *select = [NSMutableIndexSet indexSet];
     std::set<int64_t> wanted(selectionIds.begin(), selectionIds.end());
-    if (rows && (queue || !wanted.empty())) {
-        for (size_t i = 0; i < rows->Result().Size(); ++i) {
-            auto sourceIndex = [self sourceRow:i];
+    if (queue || !wanted.empty()) {
+        for (size_t i = 0; i < rows.count; ++i) {
+            auto sourceIndex = [rows sourceRow:i];
             if ((showingQueue && queue && sourceIndex == queue->CurrentIndex()) ||
-                (playlist && wanted.count(rows->Result().PlaylistTrackId(sourceIndex)))) {
+                (playlist && wanted.count(rows.list->PlaylistTrackId(sourceIndex)))) {
                 [select addIndex:i];
             }
         }
@@ -835,43 +755,6 @@ std::filesystem::path runtimePath() {
         }
     }
     selectionIds.clear();
-}
-- (void)summaryFrom:(size_t)offset seconds:(double)seconds bytes:(uint64_t)bytes {
-    if (!rows || closing || offset >= rows->Result().Size()) {
-        return;
-    }
-    auto token = summaryGeneration;
-    api::TrackRange range{offset, 256, {MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_FILESIZE}};
-    summaryRequest = rows->Result().Read(*core, range,
-        [self, token, offset, seconds, bytes](mc_result r, api::TrackPage page, std::string_view) mutable {
-            if (closing || token != summaryGeneration || !rows) {
-                return;
-            }
-            summaryRequest = 0;
-            if (r != MC_OK || !page.Size()) {
-                return;
-            }
-            for (size_t i = 0; i < page.Size(); ++i) {
-                auto track = page.Track(i);
-                seconds += track.Duration().value_or(std::chrono::seconds(0)).count();
-                auto size = track.Value(MC_TRACK_FIELD_FILESIZE);
-                uint64_t n = 0;
-                if (!size.empty() &&
-                    std::from_chars(size.data(), size.data() + size.size(), n).ec == std::errc{}) {
-                    bytes += n;
-                }
-            }
-            if (offset + page.Size() < rows->Result().Size()) {
-                [self summaryFrom:offset + page.Size() seconds:seconds bytes:bytes];
-            } else {
-                status.stringValue =
-                    [NSString stringWithFormat:@"song count: %zu  ·  running time: %@  ·  size: %@",
-                                               rows->Result().Size(), Time(seconds),
-                                               [NSByteCountFormatter
-                                                   stringFromByteCount:bytes
-                                                            countStyle:NSByteCountFormatterCountStyleFile]];
-            }
-        });
 }
 - (void)controlTextDidChange:(NSNotification *)note {
     if (note.object != search) {
