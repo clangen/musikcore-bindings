@@ -313,15 +313,13 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     [display setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 }
 - (LibraryBar *)buildLibraryBar {
-    NSButton *connections = button(self, @"network-server", @"Connections (⌘K)", @selector(showConnections:));
-    connections.identifier = @"connectionsButton";
     NSButton *equalizerTool = button(self, @"equalizer", @"Equalizer", @selector(showEqualizer:));
     equalizerTool.identifier = @"equalizerButton";
     return [[LibraryBar alloc]
         initWithTarget:self
                buttons:@[
-                   connections, button(self, @"folder-music", @"Music folders", @selector(folders:)),
-                   equalizerTool, button(self, @"configure", @"Settings", @selector(settingsMenu:))
+                   button(self, @"folder-music", @"Music folders", @selector(folders:)), equalizerTool,
+                   button(self, @"configure", @"Settings", @selector(settingsMenu:))
                ]];
 }
 - (void)settingsMenu:(NSButton *)sender {

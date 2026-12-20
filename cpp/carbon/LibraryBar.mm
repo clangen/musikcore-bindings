@@ -1,4 +1,5 @@
 #import "Browser.h"
+#import <QuartzCore/QuartzCore.h>
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -6,7 +7,7 @@
 static NSString *const tabOrderKey = @"CarbonLibraryTabOrder";
 
 static constexpr CGFloat tabPageInset = 4;
-static constexpr CGFloat closeSize = 18;
+static constexpr CGFloat buttonSize = 18;
 static constexpr CGFloat tabHeight = 27;
 static constexpr CGFloat tabFoot = 4;
 
@@ -37,9 +38,74 @@ static NSImage *offlineIcon() {
     return icon;
 }
 
+enum class TabSymbol { Add, Previous, Next, Close };
+
+@interface TabButton : NSButton
+@property(nonatomic) TabSymbol symbol;
+@end
+@implementation TabButton
+- (instancetype)initWithSymbol:(TabSymbol)symbol label:(NSString *)label target:(id)owner action:(SEL)action {
+    self = [super initWithFrame:NSMakeRect(0, 0, buttonSize, buttonSize)];
+    if (self) {
+        self.symbol = symbol;
+        self.target = owner;
+        self.action = action;
+        self.title = @"";
+        self.bordered = NO;
+        self.toolTip = label;
+        [self setAccessibilityLabel:label];
+        [self addTrackingArea:[[NSTrackingArea alloc]
+                                  initWithRect:self.bounds
+                                       options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp
+                                         owner:self
+                                      userInfo:nil]];
+    }
+    return self;
+}
+- (void)mouseEntered:(NSEvent *)event {
+    self.needsDisplay = YES;
+}
+- (void)mouseExited:(NSEvent *)event {
+    self.needsDisplay = YES;
+}
+- (void)drawRect:(NSRect)dirty {
+    NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    if (self.enabled && (self.highlighted || (NSApp.active && NSPointInRect(mouse, self.bounds)))) {
+        [ThemeColor(self.highlighted ? @"controlPressed" : @"controlHover") setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:self.bounds] fill];
+    }
+    [ThemeColor(self.enabled ? @"foreground" : @"mutedForeground") set];
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    if (self.symbol == TabSymbol::Add) {
+        NSRectFill(NSMakeRect(4, 8, 10, 2));
+        NSRectFill(NSMakeRect(8, 4, 2, 10));
+    } else if (self.symbol == TabSymbol::Close) {
+        path.lineWidth = 1.75;
+        path.lineCapStyle = NSLineCapStyleRound;
+        [path moveToPoint:NSMakePoint(6, 6)];
+        [path lineToPoint:NSMakePoint(12, 12)];
+        [path moveToPoint:NSMakePoint(6, 12)];
+        [path lineToPoint:NSMakePoint(12, 6)];
+        [path stroke];
+    } else {
+        BOOL right = self.symbol == TabSymbol::Next;
+        [path moveToPoint:NSMakePoint(right ? 7 : 11, 4)];
+        [path lineToPoint:NSMakePoint(right ? 12 : 6, 9)];
+        [path lineToPoint:NSMakePoint(right ? 7 : 11, 14)];
+        [path fill];
+    }
+}
+@end
+
+@interface LibraryBar ()
+- (void)pageDuringDrag:(NSPoint)location;
+@end
+
 /* retain AppKit's keyboard navigation and accessibility. */
 @interface LibraryTabs : NSSegmentedControl
+@property(nonatomic, weak) LibraryBar *bar;
 @property(nonatomic, copy) NSArray<NSString *> *identifiers;
+- (NSInteger)tabAtPoint:(NSPoint)point;
 - (NSRect)tabRect:(NSInteger)index;
 @end
 @implementation LibraryTabs {
@@ -74,27 +140,34 @@ static NSImage *offlineIcon() {
     /* wait for release before selecting. dragging an offline tab must not retry it. */
     BOOL dragging = NO;
     NSInteger destination = -1;
+    NSPoint location = event.locationInWindow;
     while (self.window) {
         NSEvent *next =
-            [self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp];
+            [self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
+                                               (dragging ? NSEventMaskPeriodic : 0)];
         if (!next || !self.window) {
             destination = -1;
             break;
         }
-        NSPoint point = [self convertPoint:next.locationInWindow fromView:nil];
+        if (next.type == NSEventTypePeriodic) {
+            [self.bar pageDuringDrag:location];
+        } else {
+            location = next.locationInWindow;
+        }
+        NSPoint point = [self convertPoint:location fromView:nil];
         if (!dragging && std::hypot(point.x - start.x, point.y - start.y) >= 4) {
             dragging = YES;
             [NSCursor.closedHandCursor push];
+            [NSEvent startPeriodicEventsAfterDelay:0.24 withPeriod:0.24];
         }
         if (dragging) {
-            if (next.type == NSEventTypeLeftMouseDragged) {
-                [self autoscroll:next];
-                point = [self convertPoint:next.locationInWindow fromView:nil];
-            }
-            /* allow a little overshoot at the ends of the strip. */
-            if (NSPointInRect(point, NSInsetRect(self.bounds, -12, -8))) {
-                point.x = std::clamp(point.x, tabFoot, NSWidth(self.bounds) - tabFoot - 1);
-                point.y = NSMidY(self.bounds);
+            /* a held drag at either edge scrolls by one tab without selecting it. */
+            NSRect visible = self.visibleRect;
+            if (NSPointInRect(point, NSInsetRect(visible, -12, -8))) {
+                point.x = std::clamp(point.x, NSMinX(visible) + tabFoot, NSMaxX(visible) - tabFoot - 1);
+                point.y = NSMidY(visible);
+            } else {
+                point.y = -1;
             }
         }
         destination = [self tabAtPoint:point];
@@ -111,6 +184,7 @@ static NSImage *offlineIcon() {
     }
 
     if (dragging) {
+        [NSEvent stopPeriodicEvents];
         [NSCursor pop];
         dropX = 0;
         self.needsDisplay = YES;
@@ -136,34 +210,37 @@ static NSImage *offlineIcon() {
     BOOL selected = index == self.selectedSegment;
     NSRect tab = [self tabRect:index];
     NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
-    if (selected || (NSApp.active && self.enabled && NSPointInRect(mouse, tab))) {
-        constexpr CGFloat radius = 10;
-        CGFloat left = NSMinX(tab) + 1.5;
-        CGFloat right = NSMaxX(tab) - 1.5;
-        CGFloat top = NSMinY(tab) + 0.5;
-        CGFloat base = NSMaxY(tab) - (selected ? 0.5 : 1);
-        NSBezierPath *path = [NSBezierPath bezierPath];
-        [path moveToPoint:NSMakePoint(left - tabFoot, base)];
-        [path appendBezierPathWithArcFromPoint:NSMakePoint(left, base)
-                                       toPoint:NSMakePoint(left, top)
-                                        radius:tabFoot];
-        [path appendBezierPathWithArcFromPoint:NSMakePoint(left, top)
-                                       toPoint:NSMakePoint(right, top)
-                                        radius:radius];
-        [path appendBezierPathWithArcFromPoint:NSMakePoint(right, top)
-                                       toPoint:NSMakePoint(right, base)
-                                        radius:radius];
-        [path appendBezierPathWithArcFromPoint:NSMakePoint(right, base)
-                                       toPoint:NSMakePoint(right + tabFoot, base)
-                                        radius:tabFoot];
-        [ThemeColor(selected ? @"tabSurface" : @"tabHover") setFill];
-        [path fill];
-        if (selected) {
-            /* clear the divider under both flares before stroking the open outline. */
-            NSRectFill(NSMakeRect(left - tabFoot, base - 0.5, right - left + 2 * tabFoot, 1));
-            [ThemeColor(@"tabOutline") setStroke];
-            [path stroke];
-        }
+    BOOL hot = NSApp.active && self.enabled && NSPointInRect(mouse, tab);
+    constexpr CGFloat radius = 10;
+    CGFloat left = NSMinX(tab) + 1.5;
+    CGFloat right = NSMaxX(tab) - 1.5;
+    CGFloat top = NSMinY(tab) + 0.5;
+    CGFloat base = NSMaxY(tab) - (selected ? 0.5 : 1);
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint:NSMakePoint(left - tabFoot, base)];
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(left, base)
+                                   toPoint:NSMakePoint(left, top)
+                                    radius:tabFoot];
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(left, top)
+                                   toPoint:NSMakePoint(right, top)
+                                    radius:radius];
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(right, top)
+                                   toPoint:NSMakePoint(right, base)
+                                    radius:radius];
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(right, base)
+                                   toPoint:NSMakePoint(right + tabFoot, base)
+                                    radius:tabFoot];
+    NSColor *fill = ThemeColor(selected ? @"tabSurface" : @"tabHover");
+    if (!selected && !hot) {
+        fill = [ThemeColor(@"tabStrip") blendedColorWithFraction:1.0 / 3 ofColor:ThemeColor(@"tabSurface")];
+    }
+    [fill setFill];
+    [path fill];
+    if (selected) {
+        /* clear the divider under both flares before stroking the open outline. */
+        NSRectFill(NSMakeRect(left - tabFoot, base - 0.5, right - left + 2 * tabFoot, 1));
+        [ThemeColor(@"tabOutline") setStroke];
+        [path stroke];
     }
 
     NSString *label = [self labelForSegment:index];
@@ -183,7 +260,7 @@ static NSImage *offlineIcon() {
     CGFloat step = icon.size.width + 4;
     NSRect content = NSInsetRect(tab, 9, 0);
     if ([self tagForSegment:index]) {
-        content.size.width -= closeSize;
+        content.size.width -= buttonSize;
     }
     CGFloat width = std::min(size.width, NSWidth(content) - step);
     CGFloat x = floor(NSMidX(content) - (step + width) / 2);
@@ -217,8 +294,12 @@ static NSImage *offlineIcon() {
 
 @implementation LibraryBar {
     __weak Browser *target;
-    NSScrollView *strip;
-    NSLayoutConstraint *stripWidth;
+    NSView *strip, *viewport;
+    NSButton *add, *previous, *next;
+    __weak NSButton *middlePressed;
+    NSInteger first, capacity;
+    CGFloat scrollDistance;
+    NSString *selection;
     LibraryTabs *tabs;
 }
 
@@ -228,13 +309,36 @@ static NSImage *offlineIcon() {
         return nil;
     }
     target = browser;
-    strip = [NSScrollView new];
-    strip.drawsBackground = NO;
-    strip.borderType = NSNoBorder;
+    strip = [NSView new];
     [strip.heightAnchor constraintEqualToConstant:tabHeight].active = YES;
-    stripWidth = [strip.widthAnchor constraintEqualToConstant:0];
-    stripWidth.priority = NSLayoutPriorityDefaultHigh;
-    stripWidth.active = YES;
+    viewport = [NSView new];
+    viewport.wantsLayer = YES;
+    viewport.layer.masksToBounds = YES;
+    viewport.clipsToBounds = YES;
+    [strip addSubview:viewport];
+
+    add = [[TabButton alloc] initWithSymbol:TabSymbol::Add
+                                      label:@"Connections (⌘K)"
+                                     target:browser
+                                     action:@selector(showConnections:)];
+    previous = [[TabButton alloc] initWithSymbol:TabSymbol::Previous
+                                           label:@"Scroll tabs left"
+                                          target:self
+                                          action:@selector(page:)];
+    next = [[TabButton alloc] initWithSymbol:TabSymbol::Next
+                                       label:@"Scroll tabs right"
+                                      target:self
+                                      action:@selector(page:)];
+    for (NSButton *arrow in @[ previous, next ]) {
+        arrow.continuous = YES;
+        [arrow setPeriodicDelay:0.4 interval:0.2];
+    }
+    add.identifier = @"addTab";
+    previous.identifier = @"previousTabPage";
+    next.identifier = @"nextTabPage";
+    [strip addSubview:add];
+    [strip addSubview:previous];
+    [strip addSubview:next];
     self.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     self.alignment = NSLayoutAttributeTop;
     self.detachesHiddenViews = NO;
@@ -242,7 +346,6 @@ static NSImage *offlineIcon() {
     self.edgeInsets = NSEdgeInsetsMake(3, 0, tabPageInset, 4);
     [self.heightAnchor constraintEqualToConstant:34].active = YES;
     [self addArrangedSubview:strip];
-    [self addArrangedSubview:[NSView new]];
     for (NSButton *button in buttons) {
         [self addArrangedSubview:button];
         [button.widthAnchor constraintEqualToConstant:24].active = YES;
@@ -253,6 +356,100 @@ static NSImage *offlineIcon() {
     return self;
 }
 
+- (void)positionTabs:(BOOL)animated {
+    first = std::clamp<NSInteger>(first, 0, tabs.segmentCount - capacity);
+    previous.enabled = first > 0;
+    next.enabled = first + capacity < tabs.segmentCount;
+    NSPoint origin = NSMakePoint(-first * NSWidth([tabs tabRect:0]), 0);
+    NSView *document = tabs.superview;
+    if (NSEqualPoints(document.frame.origin, origin)) {
+        return;
+    }
+    if (animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = 0.17;
+            context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:1.f / 3:0:2.f / 3:1];
+            [[document animator] setFrameOrigin:origin];
+        }];
+    } else {
+        [document setFrameOrigin:origin];
+    }
+}
+- (void)layout {
+    [super layout];
+    /* reserve space for the controls before counting whole tabs. */
+    constexpr CGFloat gap = 3;
+    CGFloat width = NSWidth([tabs tabRect:0]);
+    CGFloat available = NSWidth(strip.bounds) - 2 * tabFoot - gap - buttonSize;
+    BOOL overflow = tabs.segmentCount * width > available;
+    BOOL selectedVisible = tabs.selectedSegment >= first && tabs.selectedSegment < first + capacity;
+    capacity =
+        overflow ? std::max<NSInteger>(1, floor((available - 2 * buttonSize) / width)) : tabs.segmentCount;
+    viewport.frame = NSMakeRect(0, 0, capacity * width + 2 * tabFoot, tabHeight);
+    CGFloat x = NSMaxX(viewport.frame) + gap;
+    CGFloat y = floor((tabHeight - buttonSize) / 2);
+    [add setFrameOrigin:NSMakePoint(x, y)];
+    [previous setFrameOrigin:NSMakePoint(x + buttonSize, y)];
+    [next setFrameOrigin:NSMakePoint(x + 2 * buttonSize, y)];
+    previous.hidden = next.hidden = !overflow;
+    if (selectedVisible) {
+        first = std::max(first, tabs.selectedSegment - capacity + 1);
+    }
+    [self positionTabs:NO];
+}
+- (void)page:(NSButton *)sender {
+    first += sender == next ? 1 : -1;
+    [self positionTabs:YES];
+}
+- (void)scrollWheel:(NSEvent *)event {
+    if (previous.hidden || !event.scrollingDeltaX) {
+        [super scrollWheel:event];
+        return;
+    }
+    if (event.phase == NSEventPhaseBegan) {
+        scrollDistance = 0;
+    }
+    /* keep horizontal trackpad scrolling aligned to the same steps as the arrows. */
+    scrollDistance += event.scrollingDeltaX;
+    if (!event.hasPreciseScrollingDeltas || std::abs(scrollDistance) >= NSWidth([tabs tabRect:0]) / 2) {
+        [self page:scrollDistance > 0 ? previous : next];
+        scrollDistance = 0;
+    }
+}
+- (void)pageDuringDrag:(NSPoint)location {
+    NSPoint point = [viewport convertPoint:location fromView:nil];
+    if (NSPointInRect(point, NSInsetRect(viewport.bounds, -12, -8))) {
+        first += point.x < 12 ? -1 : point.x > NSWidth(viewport.bounds) - 12 ? 1 : 0;
+        [self positionTabs:NO];
+    }
+}
+- (NSButton *)closeButtonAtEvent:(NSEvent *)event {
+    NSPoint point = [tabs convertPoint:event.locationInWindow fromView:nil];
+    NSInteger index = [tabs tabAtPoint:point];
+    if (index < 0 || !NSPointInRect(point, tabs.visibleRect)) {
+        return nil;
+    }
+    NSInteger tag = [tabs tagForSegment:index];
+    return tag ? (NSButton *)[tabs.superview viewWithTag:tag] : nil;
+}
+- (void)otherMouseDown:(NSEvent *)event {
+    if (event.buttonNumber == 2) {
+        middlePressed = [self closeButtonAtEvent:event];
+    } else {
+        [super otherMouseDown:event];
+    }
+}
+- (void)otherMouseUp:(NSEvent *)event {
+    if (event.buttonNumber == 2) {
+        NSButton *close = middlePressed;
+        middlePressed = nil;
+        if (close && close == [self closeButtonAtEvent:event]) {
+            [close performClick:nil];
+        }
+    } else {
+        [super otherMouseUp:event];
+    }
+}
 - (void)displayTabs:(const std::vector<LibraryTab> &)items selected:(NSInteger)selected {
     /* tags refer to the browser's original positions. new tabs follow the saved order. */
     NSArray *order = [NSUserDefaults.standardUserDefaults stringArrayForKey:tabOrderKey];
@@ -270,15 +467,20 @@ static NSImage *offlineIcon() {
 
     /* put the close buttons beside the segmented control in the view hierarchy.
     AppKit can then dispatch a close click without first selecting the tab. */
+    /* a background tab may disappear while the user is paging away from the active library. */
     BOOL rebuild = ![tabs.identifiers isEqualToArray:identifiers];
+    BOOL reveal = ![selection isEqual:items[selected].identifier] ||
+                  (rebuild && tabs.selectedSegment >= first && tabs.selectedSegment < first + capacity);
     for (NSInteger i = 0; !rebuild && i < tabs.segmentCount; ++i) {
-        rebuild = [tabs tagForSegment:i] != indices[i] || ![[tabs labelForSegment:i] isEqual:labels[i]];
+        rebuild = [tabs tagForSegment:i] != indices[i];
     }
     if (rebuild) {
+        [tabs.superview removeFromSuperview];
         tabs = [LibraryTabs segmentedControlWithLabels:labels
                                           trackingMode:NSSegmentSwitchTrackingSelectOne
                                                 target:target
                                                 action:@selector(chooseLibrary:)];
+        tabs.bar = self;
         tabs.identifier = @"libraryTabs";
         tabs.identifiers = identifiers;
         tabs.segmentStyle = NSSegmentStyleSmallSquare;
@@ -296,23 +498,26 @@ static NSImage *offlineIcon() {
                                           userInfo:nil]];
             [tabs setTag:indices[i] forSegment:i];
             if (indices[i]) {
-                NSButton *close = [NSButton buttonWithTitle:@"×"
-                                                     target:target
-                                                     action:@selector(closeConnection:)];
-                close.bordered = NO;
-                close.font = [NSFont systemFontOfSize:16];
-                close.contentTintColor = ThemeColor(@"foreground");
+                NSButton *close =
+                    [[TabButton alloc] initWithSymbol:TabSymbol::Close
+                                                label:[@"Close " stringByAppendingString:labels[i]]
+                                               target:target
+                                               action:@selector(closeConnection:)];
                 close.tag = indices[i];
-                close.toolTip = [@"Close " stringByAppendingString:labels[i]];
-                [close setAccessibilityLabel:close.toolTip];
-                close.frame = NSMakeRect(NSMaxX(rect) - closeSize - 6, 5, closeSize, closeSize);
+                close.frame = NSMakeRect(NSMaxX(rect) - buttonSize - 6, 5, buttonSize, buttonSize);
                 [document addSubview:close];
             }
         }
-        strip.documentView = document;
-        stripWidth.constant = width;
+        [viewport addSubview:document];
+        self.needsLayout = YES;
     }
     for (NSInteger i = 0; i < tabs.segmentCount; ++i) {
+        if (![[tabs labelForSegment:i] isEqual:labels[i]]) {
+            [tabs setLabel:labels[i] forSegment:i];
+            NSButton *close = indices[i] ? (NSButton *)[tabs.superview viewWithTag:indices[i]] : nil;
+            close.toolTip = [@"Close " stringByAppendingString:labels[i]];
+            [close setAccessibilityLabel:close.toolTip];
+        }
         NSString *reason = items[indices[i]].offlineReason;
         NSImage *icon = reason ? offlineIcon() : ThemeIcon(indices[i] ? @"network-server" : @"computer");
         NSString *hint =
@@ -323,8 +528,12 @@ static NSImage *offlineIcon() {
     }
     [tabs selectSegmentWithTag:selected];
     tabs.needsDisplay = YES;
-    [self.superview layoutSubtreeIfNeeded];
-    [tabs scrollRectToVisible:[tabs tabRect:tabs.selectedSegment]];
+    [self layoutSubtreeIfNeeded];
+    if (reveal) {
+        selection = items[selected].identifier;
+        first = std::clamp(first, tabs.selectedSegment - capacity + 1, tabs.selectedSegment);
+        [self positionTabs:NO];
+    }
 }
 - (void)drawRect:(NSRect)dirty {
     [ThemeColor(@"tabStrip") setFill];

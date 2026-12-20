@@ -242,12 +242,17 @@ static void checkLibraryTabs(Browser *app) {
     NSView *bar = app->root.arrangedSubviews.firstObject;
     NSSegmentedControl *tabs = libraryTabs(app);
     [app->window layoutIfNeeded];
-    NSButton *connections = toolbarButton(app, @"connectionsButton");
-    check(!connections.title.length && connections.toolTip.length && connections.accessibilityLabel.length,
-          "the icon-only Connections button retains its label");
-    check(connections.image && [tabs imageForSegment:1] == connections.image &&
-              [tabs imageForSegment:0] != connections.image,
-          "remote tabs share the Connections icon and Local stays distinct");
+    NSButton *add = toolbarButton(app, @"addTab");
+    check(!toolbarButton(app, @"connectionsButton") && add.action == @selector(showConnections:) &&
+              add.toolTip.length && add.accessibilityLabel.length,
+          "the tab strip opens Connections and replaces the toolbar shortcut");
+    check([tabs imageForSegment:1] == ThemeIcon(@"network-server") &&
+              [tabs imageForSegment:0] == ThemeIcon(@"computer"),
+          "remote tabs and Local retain their distinct icons");
+    check(toolbarButton(app, @"previousTabPage").hidden && toolbarButton(app, @"nextTabPage").hidden &&
+              NSMinX([add convertRect:add.bounds
+                               toView:bar]) == NSMaxX([tabs convertRect:tabs.bounds toView:bar]) + 3,
+          "only the add button follows the tabs when they fit");
     NSRect frame = [tabs convertRect:tabs.bounds toView:bar];
     constexpr CGFloat halfTab = 65;
     CGFloat local = NSMidX(frame) - halfTab;
@@ -504,6 +509,65 @@ static void checkLibraryScrolling(Browser *app) {
     title.width = width;
 }
 
+static void checkTabPaging(Browser *app) {
+    std::vector<LibraryTab> overflow;
+    for (NSString *title in @[
+             @"Local", @"One", @"Two", @"Three", @"Four", @"Five", @"Six", @"Seven", @"Eight",
+             @"Long label that should be truncated"
+         ]) {
+        overflow.push_back({title, title});
+    }
+    [app->libraryBar displayTabs:overflow selected:9];
+    [app->window layoutIfNeeded];
+    NSButton *back = toolbarButton(app, @"previousTabPage");
+    NSButton *next = toolbarButton(app, @"nextTabPage");
+    NSButton *add = toolbarButton(app, @"addTab");
+    auto visible = [&] { return libraryTabs(app).visibleRect; };
+    NSRect lastPage = visible();
+    check(NSMaxX(lastPage) == NSWidth(libraryTabs(app).bounds) && NSMinX(lastPage) > 0 &&
+              fmod(NSWidth(lastPage) - 8, 130) == 0 && !back.hidden && !next.hidden && back.enabled &&
+              !next.enabled && NSMaxX(add.frame) == NSMinX(back.frame) &&
+              NSMaxX(back.frame) == NSMinX(next.frame),
+          "overflow reveals the last tab and groups the pager after the add button");
+    NSRect group = add.frame;
+    [back performClick:nil];
+    waitFor(app, "paging moves one whole tab", ^bool {
+        return NSMinX(libraryTabs(app).visibleRect) == NSMinX(lastPage) - 130;
+    });
+    overflow[9].title = @"Renamed";
+    [app->libraryBar displayTabs:overflow selected:9];
+    check(NSMinX(visible()) == NSMinX(lastPage) - 130 && libraryTabs(app).selectedSegment == 9 &&
+              NSEqualRects(group, add.frame) && next.enabled,
+          "paging and a background refresh preserve selection and the visible page");
+    [next performClick:nil];
+    waitFor(app, "paging forward stops at the last tab", ^bool {
+        return NSEqualRects(libraryTabs(app).visibleRect, lastPage) && !next.enabled;
+    });
+    [app->libraryBar displayTabs:overflow selected:0];
+    check(NSMinX(visible()) == 0 && !back.enabled && next.enabled, "selection reveals the first page");
+    NSRect original = app->window.frame;
+    NSRect narrow = original;
+    narrow.size.width = app->window.minSize.width;
+    [app->libraryBar displayTabs:overflow selected:9];
+    [app->window setFrame:narrow display:YES];
+    [app->window layoutIfNeeded];
+    check(NSWidth(visible()) < NSWidth(lastPage) && NSMaxX(visible()) == NSMaxX(lastPage) && !next.enabled,
+          "resizing keeps the selected last tab fully visible");
+    [app->window setFrame:original display:YES];
+    [app->window layoutIfNeeded];
+    check(NSEqualRects(visible(), lastPage), "growing the window fills empty tab slots");
+    [app->libraryBar displayTabs:overflow selected:0];
+    [next performClick:nil];
+    waitFor(app, "scroll one tab away from Local", ^bool {
+        return NSMinX(libraryTabs(app).visibleRect) == 130;
+    });
+    overflow.erase(overflow.begin() + 2);
+    [app->libraryBar displayTabs:overflow selected:0];
+    check(NSMinX(visible()) == 130, "closing a background tab keeps the page being browsed");
+    [app syncTabs];
+    check(back.hidden && next.hidden && NSMinX(visible()) == 0, "the pager retires when all tabs fit");
+}
+
 static void checkConnections(TestBrowser *test, bool interactive) {
     Browser *app = test;
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
@@ -514,7 +578,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     };
     auto list = [&] { return (NSTableView *)field(@"connections"); };
     auto openEditor = [&] {
-        [toolbarButton(app, @"connectionsButton") performClick:nil];
+        [toolbarButton(app, @"addTab") performClick:nil];
         NSWindow *sheet = app->window.attachedSheet;
         [sheet layoutIfNeeded];
         check([sheet.title isEqual:@"Connections"] && centered(sheet, app->window),
@@ -781,7 +845,22 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     click(libraryTabs(app), NSMakePoint(NSMaxX(libraryTabs(app).bounds) - 70, 13));
     check(libraryTabs(app).segmentCount == 3 && libraryTabs(app).selectedSegment == 2,
           "choosing an open profile focuses the existing tab");
+    auto middleClick = [&](CGFloat x) {
+        auto *tabs = libraryTabs(app);
+        for (auto type : {NSEventTypeOtherMouseDown, NSEventTypeOtherMouseUp}) {
+            NSEvent *mouse = mouseEvent(tabs, type, NSMakePoint(x, 13));
+            CGEventRef event = mouse.CGEvent;
+            CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, kCGMouseButtonCenter);
+            [app->window sendEvent:[NSEvent eventWithCGEvent:event]];
+        }
+    };
+    middleClick(65);
+    check(!app->window.attachedSheet, "middle click never closes Local");
     dragLibraryTab(app, 1, 0);
+    middleClick(65);
+    check(app->window.attachedSheet && libraryTabs(app).selectedSegment == 2,
+          "middle click asks before closing a reordered background tab without selecting it");
+    respond(app->window, NSAlertSecondButtonReturn);
     closeTab(0);
     check(libraryTabs(app).selectedSegment == 2,
           "clicking the moved close button leaves Home selected");
@@ -850,21 +929,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
     check(!app->remoteTabs.count && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
           "closing the controlling server from Local restores the local transport");
-    std::vector<LibraryTab> overflow;
-    for (NSString *title in @[
-             @"Local", @"One", @"Two", @"Three", @"Four", @"Five", @"Six", @"Seven", @"Eight",
-             @"Long label that should be truncated"
-         ]) {
-        overflow.push_back({title, title});
-    }
-    [app->libraryBar displayTabs:overflow selected:9];
-    [app->window layoutIfNeeded];
-    NSRect visibleTabs = libraryTabs(app).visibleRect;
-    check(NSMaxX(visibleTabs) >= NSWidth(libraryTabs(app).bounds) - 4 &&
-              NSMaxX(toolbarButton(app, @"connectionsButton").frame) <
-                  NSMinX(toolbarButton(app, @"equalizerButton").frame),
-          "overflow reveals the selected tab and keeps the connection picker accessible");
-    [app syncTabs];
+    checkTabPaging(app);
 }
 
 + (int)checkApplication:(const char *)fixture {
