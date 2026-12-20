@@ -39,9 +39,12 @@ NSColor *ThemeColor(NSString *key);
 NSImage *ThemeIcon(NSString *name);
 
 struct SourcePaneRow {
-    enum Kind { Heading, AllTracks, Queue, Search, Source, Playlist, Draft };
+    enum Kind { Heading, AllTracks, Queue, Search, Source, Playlist, Draft, Pending };
     Kind kind;
     size_t index = 0;
+    NSString *title = @"";
+    NSString *icon = nil;
+    bool indented = false;
 };
 struct Category {
     std::string field;

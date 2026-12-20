@@ -199,10 +199,19 @@ std::filesystem::path runtimePath() {
     showingQueue = false;
     playlist = 0;
     source.reset();
+
+    /* keep the labels visible without letting old IDs act on the new library. */
+    for (auto &row : sourcePaneRows) {
+        if (row.kind == SourcePaneRow::Source || row.kind == SourcePaneRow::Playlist) {
+            row.kind = SourcePaneRow::Pending;
+        }
+    }
     playlists.clear();
     sources.clear();
-    /* AppKit can draw the old rows before the new library answers. */
-    [self reloadSidebar];
+    sourcePlaylistAdd.hidden = YES;
+    if (sourcePaneRows.empty() || !library) {
+        [self reloadSidebar];
+    }
     sortedWindow.reset();
     rows.reset();
     queue.reset();
@@ -210,6 +219,7 @@ std::filesystem::path runtimePath() {
         c.selection.clear();
     }
     if (!library) {
+        ++listVersion;
         [self presentError:@"Library unavailable"];
         return;
     }
@@ -221,32 +231,56 @@ std::filesystem::path runtimePath() {
     if (!library || closing) {
         return;
     }
-    auto ticket = ++listVersion;
-    library->ListSources(*core, [self, ticket](mc_result r, std::vector<api::SourceEntry> values, std::string_view) {
-                         if (closing || ticket != listVersion) {
-                             return;
-                         }
-                         if (r == MC_OK) {
-                             sources = std::move(values);
-                         }
-                         [self report:r];
-                         [self reloadSidebar];
-                     });
-    library->ListPlaylists(*core, [self, ticket](mc_result r, std::vector<api::PlaylistEntry> values, std::string_view) {
-                           if (closing || ticket != listVersion) {
-                               return;
-                           }
-                           if (r == MC_OK) {
-                               playlists = std::move(values);
-                           }
-                           [self report:r];
-                           if (playlist && std::none_of(playlists.begin(), playlists.end(),
-                                                        [self](const auto &e) { return e.id == playlist; })) {
-                               playlist = 0;
-                               [self refresh];
-                           }
-                           [self reloadSidebar];
-                       });
+    /* the Playlists heading moves when sources arrive. update both lists in one draw. */
+    struct SidebarLists {
+        std::optional<std::vector<api::SourceEntry>> sources;
+        std::optional<std::vector<api::PlaylistEntry>> playlists;
+        int remaining = 2;
+    };
+    auto lists = std::make_shared<SidebarLists>();
+    auto finish = [self, lists, ticket = ++listVersion](mc_result result) {
+        if (closing || ticket != listVersion) {
+            return;
+        }
+        [self report:result];
+        if (--lists->remaining != 0) {
+            return;
+        }
+        if (lists->sources) {
+            sources = std::move(*lists->sources);
+        }
+        if (lists->playlists) {
+            playlists = std::move(*lists->playlists);
+            if (playlist && std::none_of(playlists.begin(), playlists.end(),
+                                         [self](const auto &e) { return e.id == playlist; })) {
+                playlist = 0;
+                [self refresh];
+            }
+        }
+        [self reloadSidebar];
+    };
+    try {
+        library->ListSources(
+            *core, [lists, finish](mc_result r, std::vector<api::SourceEntry> values, std::string_view) {
+                if (r == MC_OK) {
+                    lists->sources = std::move(values);
+                }
+                finish(r);
+            });
+    } catch (const api::Error &error) {
+        finish(error.Result());
+    }
+    try {
+        library->ListPlaylists(
+            *core, [lists, finish](mc_result r, std::vector<api::PlaylistEntry> values, std::string_view) {
+                if (r == MC_OK) {
+                    lists->playlists = std::move(values);
+                }
+                finish(r);
+            });
+    } catch (const api::Error &error) {
+        finish(error.Result());
+    }
 }
 - (NSInteger)playlistIndexAtRow:(NSInteger)row {
     if (row < 0 || (size_t)row >= sourcePaneRows.size() ||
@@ -260,7 +294,8 @@ std::filesystem::path runtimePath() {
         return YES;
     }
     auto kind = sourcePaneRows.at(row).kind;
-    return kind != SourcePaneRow::Heading && kind != SourcePaneRow::Search && kind != SourcePaneRow::Draft;
+    return kind == SourcePaneRow::AllTracks || kind == SourcePaneRow::Queue || kind == SourcePaneRow::Source ||
+           kind == SourcePaneRow::Playlist;
 }
 - (void)tableView:(NSTableView *)table
     willDisplayCell:(id)cell
@@ -275,19 +310,28 @@ std::filesystem::path runtimePath() {
 - (void)reloadSidebar {
     NSInteger selected = showingQueue ? 2 : 1;
     using Row = SourcePaneRow;
-    sourcePaneRows = {{Row::Heading, 0}, {Row::AllTracks}, {Row::Queue}, {Row::Search}, {Row::Heading, 1}};
+    sourcePaneRows = {
+        {Row::Heading, 0, @"Library"},
+        {Row::AllTracks, 0, @"All tracks", @"view-media-track"},
+        {Row::Queue, 0, @"Now Playing", @"view-media-queue"},
+        {Row::Search},
+        {Row::Heading, 1, @"Browse by source"},
+    };
     auto addPlaylist = [&](size_t i) {
         if (playlist == playlists[i].id) {
             selected = sourcePaneRows.size();
         }
-        sourcePaneRows.push_back({Row::Playlist, i});
+        sourcePaneRows.push_back({Row::Playlist, i, Text(playlists[i].name), @"view-media-playlist",
+                                  playlists[i].sourceId.has_value()});
     };
     for (size_t i = 0; i < sources.size(); ++i) {
         bool active = source == sources[i].id;
         if (active && !playlist && !showingQueue) {
             selected = sourcePaneRows.size();
         }
-        sourcePaneRows.push_back({Row::Source, i});
+        NSString *title = Text(sources[i].label);
+        sourcePaneRows.push_back(
+            {Row::Source, i, title, [title containsString:@"CD"] ? @"media-optical-audio" : @"folder"});
         if (active) {
             for (size_t j = 0; j < playlists.size(); ++j) {
                 if (playlists[j].sourceId == source) {
@@ -309,7 +353,7 @@ std::filesystem::path runtimePath() {
             sourcePaneRows.insert(end, {Row::Draft});
         }
     }
-    sourcePaneRows.push_back({Row::Heading, 2});
+    sourcePaneRows.push_back({Row::Heading, 2, @"Playlists"});
     for (size_t j = 0; j < playlists.size(); ++j) {
         if (!playlists[j].sourceId) {
             addPlaylist(j);
@@ -619,24 +663,7 @@ std::filesystem::path runtimePath() {
         return activity[row];
     }
     if (table == sidebar) {
-        const auto entry = sourcePaneRows.at(row);
-        switch (entry.kind) {
-        case SourcePaneRow::Heading:
-            return @[ @"Library", @"Browse by source", @"Playlists" ][entry.index];
-        case SourcePaneRow::AllTracks:
-            return @"All tracks";
-        case SourcePaneRow::Queue:
-            return @"Now Playing";
-        case SourcePaneRow::Draft:
-        case SourcePaneRow::Search:
-            return @"";
-        case SourcePaneRow::Source:
-            return Text(sources.at(entry.index).label);
-        case SourcePaneRow::Playlist: {
-            auto &p = playlists.at(entry.index);
-            return Text(p.name);
-        }
-        }
+        return sourcePaneRows.at(row).title;
     }
     if (table != tracks) {
         NSUInteger pane = [panes indexOfObjectIdenticalTo:table];
@@ -699,7 +726,7 @@ std::filesystem::path runtimePath() {
     NSTableView *table = note.object;
     if (table == sidebar) {
         NSInteger row = sidebar.selectedRow;
-        if (row < 0) {
+        if (row < 0 || ![self tableView:table shouldSelectRow:row]) {
             return;
         }
         auto previousSource = source;

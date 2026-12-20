@@ -5,8 +5,13 @@
 /* the background window is always transparent. simulate exposure without taking focus. */
 @interface TestBrowser : Browser
 @property(nonatomic) BOOL obscured;
+@property(nonatomic) NSUInteger sidebarReloads;
 @end
 @implementation TestBrowser
+- (void)reloadSidebar {
+    ++_sidebarReloads;
+    [super reloadSidebar];
+}
 - (BOOL)spectrumVisible {
     return !self.obscured;
 }
@@ -447,14 +452,33 @@ int main(int argc, const char **argv) {
         app->remote = std::make_shared<api::RemoteSession>(remoteOptions);
         std::weak_ptr<api::RemoteSession> session = app->remote;
         [prefs setBool:YES forKey:@"RemoteLibrarySelected"];
+        auto firstSource = std::find_if(app->sourcePaneRows.begin(), app->sourcePaneRows.end(),
+                                        [](const auto &row) { return row.kind == SourcePaneRow::Source; });
+        check(firstSource != app->sourcePaneRows.end(), "the local sidebar shows a source");
+        NSInteger sourceRow = firstSource - app->sourcePaneRows.begin();
+        auto sidebarTitle = [&](NSInteger row) {
+            return [app tableView:app->sidebar
+                objectValueForTableColumn:app->sidebar.tableColumns.firstObject
+                                      row:row];
+        };
+        NSString *sourceTitle = sidebarTitle(sourceRow);
+        NSInteger count = app->sidebar.numberOfRows;
+        app.sidebarReloads = 0;
         [app localLibrary:nil];
         check(!session.expired() && app->libraryChoice.selectedSegment == 0,
               "browsing Local keeps the remote session alive without selecting Remote");
         check(![prefs boolForKey:@"RemoteLibrarySelected"], "choosing Local saves the library selection");
         for (const auto &entry : app->sourcePaneRows) {
             check(entry.kind != SourcePaneRow::Source && entry.kind != SourcePaneRow::Playlist,
-                  "switching libraries retires old sidebar rows before the next draw");
+                  "switching libraries retires old source and playlist actions immediately");
         }
+        check(app->sidebar.numberOfRows == count && [sidebarTitle(sourceRow) isEqual:sourceTitle] &&
+                  ![app tableView:app->sidebar shouldSelectRow:sourceRow],
+              "the previous source stays visible and inert while the library loads");
+        waitFor(app, "source rows become selectable again", ^bool {
+            return !app->sources.empty() && [app tableView:app->sidebar shouldSelectRow:sourceRow];
+        });
+        check(app.sidebarReloads == 1, "sources and playlists replace the sidebar together");
         [app showAppearance:nil];
         check(centered(app->settingsPanel, app->window), "settings open centered over the library");
         check(app->appearanceChoice.window == app->settingsPanel, "theme control in settings dialog");
@@ -1086,6 +1110,16 @@ int main(int argc, const char **argv) {
             return app->playlists.size() == 1;
         });
         auto playlistRow = app->sidebar.numberOfRows - 1;
+        app.sidebarReloads = 0;
+        [app localLibrary:nil];
+        [app localLibrary:nil];
+        check(app->sidebar.numberOfRows > playlistRow && [sidebarTitle(playlistRow) isEqual:@"Encore"] &&
+                  [app playlistIndexAtRow:playlistRow] == -1 && app->playlists.empty(),
+              "rapid library switches preserve playlist labels without keeping old drop targets");
+        waitFor(app, "latest library supplies the playlist and tracks", ^bool {
+            return [app playlistIndexAtRow:playlistRow] >= 0 && app->rows && !app->resultPending;
+        });
+        check(app.sidebarReloads == 1, "a superseded library cannot repaint the sidebar");
         TestDrop *drop = [TestDrop new];
         drop.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
         auto writer = [app tableView:app->tracks pasteboardWriterForRow:0];

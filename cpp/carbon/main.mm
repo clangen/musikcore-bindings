@@ -334,9 +334,9 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
     if (!app || row < 0 || size_t(row) >= app->sourcePaneRows.size()) {
         return;
     }
-    auto entry = app->sourcePaneRows[row];
+    const auto &entry = app->sourcePaneRows[row];
     BOOL heading = entry.kind == SourcePaneRow::Heading, selected = [self isRowSelected:row];
-    BOOL hover = !heading && row == hoveredRow;
+    BOOL hover = !heading && entry.kind != SourcePaneRow::Pending && row == hoveredRow;
     NSRect rect = [self rectOfRow:row];
     [ThemeColor(heading ? @"panel" : selected ? @"surface" : hover ? @"hover" : @"background") setFill];
     NSRectFill(rect);
@@ -351,28 +351,15 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
     if (entry.kind == SourcePaneRow::Search) {
         return;
     }
-    NSString *title = [app tableView:self objectValueForTableColumn:self.tableColumns.firstObject row:row];
-    CGFloat left = 8;
-    if (!heading) {
-        NSString *icon = @"view-media-playlist";
-        if (entry.kind == SourcePaneRow::Source) {
-            icon = [title containsString:@"CD"] ? @"media-optical-audio" : @"folder";
-        }
-        if (entry.kind == SourcePaneRow::AllTracks) {
-            icon = @"view-media-track";
-        }
-        if (entry.kind == SourcePaneRow::Queue) {
-            icon = @"view-media-queue";
-        }
-        if (entry.kind == SourcePaneRow::Playlist && app->playlists[entry.index].sourceId) {
-            left += 12;
-        }
-        [ThemeIcon(icon) drawInRect:NSMakeRect(left, floor(NSMidY(rect)) - 8, 16, 16)
-                           fromRect:NSZeroRect
-                          operation:NSCompositingOperationSourceOver
-                           fraction:1
-                     respectFlipped:YES
-                              hints:nil];
+    NSString *title = entry.title;
+    CGFloat left = entry.indented ? 20 : 8;
+    if (entry.icon) {
+        [ThemeIcon(entry.icon) drawInRect:NSMakeRect(left, floor(NSMidY(rect)) - 8, 16, 16)
+                                 fromRect:NSZeroRect
+                                operation:NSCompositingOperationSourceOver
+                                 fraction:1
+                           respectFlipped:YES
+                                    hints:nil];
         left += 20;
     }
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
