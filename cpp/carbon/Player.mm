@@ -34,6 +34,10 @@ only playback and visualizer updates should change the selected state. */
 + (Class)cellClass {
     return TransportButtonCell.class;
 }
+/* the custom border fills the frame. AppKit's bezel insets would extend it into the row gap. */
+- (NSEdgeInsets)alignmentRectInsets {
+    return NSEdgeInsetsZero;
+}
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (hoverArea) {
@@ -280,16 +284,17 @@ static constexpr NSTimeInterval coverTransition = 0.18;
             button(self, @"media-skip-forward", @"Next", @selector(command:), MC_PLAYBACK_NEXT)
         ],
         NO);
+    constexpr CGFloat buttonGap = 2;
     for (NSStackView *group in @[ modes, actions ]) {
         group.distribution = NSStackViewDistributionFillEqually;
-        group.spacing = 2;
-        [group.heightAnchor constraintEqualToConstant:23].active = YES;
+        group.spacing = buttonGap;
+        [group.heightAnchor constraintEqualToConstant:24].active = YES;
         for (NSView *view in group.arrangedSubviews) {
             [view.heightAnchor constraintEqualToAnchor:group.heightAnchor].active = YES;
         }
     }
     NSStackView *buttons = stack(@[ modes, actions ], YES);
-    buttons.spacing = 2;
+    buttons.spacing = buttonGap;
     buttonGridWidth = [buttons.widthAnchor constraintEqualToConstant:160];
     buttonGridWidth.active = YES;
     for (NSStackView *group in @[ modes, actions ]) {

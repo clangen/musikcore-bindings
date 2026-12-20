@@ -241,10 +241,8 @@ static void checkLibraryTabs(Browser *app) {
     NSSegmentedControl *tabs = libraryTabs(app);
     [app->window layoutIfNeeded];
     NSButton *connections = toolbarButton(app, @"connectionsButton");
-    check(!connections.title.length &&
-              NSEqualSizes(connections.frame.size, toolbarButton(app, @"equalizerButton").frame.size) &&
-              connections.toolTip.length && connections.accessibilityLabel.length,
-          "the icon-only Connections button matches the other tools and retains its label");
+    check(!connections.title.length && connections.toolTip.length && connections.accessibilityLabel.length,
+          "the icon-only Connections button retains its label");
     check(connections.image && [tabs imageForSegment:1] == connections.image &&
               [tabs imageForSegment:0] != connections.image,
           "remote tabs share the Connections icon and Local stays distinct");
@@ -765,10 +763,32 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(top.arrangedSubviews.count == 4 && bottom.arrangedSubviews.count == 4 &&
                   top.arrangedSubviews.lastObject == app->visualizerButton,
               "two rows of four transport buttons");
-        for (NSView *view in toolbarButton(app, @"equalizerButton").superview.subviews) {
-            if ([view isKindOfClass:NSButton.class]) {
-                check(((NSButton *)view).action != app->visualizerButton.action,
+        [app->window layoutIfNeeded];
+        NSRect previousTool = NSZeroRect;
+        for (NSView *tool in app->libraryBar.arrangedSubviews) {
+            if ([tool isKindOfClass:NSButton.class]) {
+                check(((NSButton *)tool).action != app->visualizerButton.action,
                       "toolbar does not duplicate the transport visualizer");
+                NSRect frame = tool.frame;
+                check(NSEqualSizes(frame.size, NSMakeSize(24, 24)),
+                      "toolbar buttons draw in equal 24-point squares");
+                if (!NSIsEmptyRect(previousTool)) {
+                    check(NSMinY(frame) == NSMinY(previousTool) && NSMinX(frame) - NSMaxX(previousTool) == 3,
+                          "toolbar buttons align with uniform three-point gaps");
+                }
+                previousTool = frame;
+            }
+        }
+        /* compare the drawn frames. AppKit can inset the alignment rectangles used by the stacks. */
+        CGFloat rowGap = NSMinY([app->shuffleButton convertRect:app->shuffleButton.bounds toView:nil]) -
+                         NSMaxY([app->playButton convertRect:app->playButton.bounds toView:nil]);
+        for (NSStackView *row in @[ top, bottom ]) {
+            CGFloat right = NSMaxX(row.arrangedSubviews.firstObject.frame);
+            for (NSUInteger i = 1; i < row.arrangedSubviews.count; ++i) {
+                NSRect frame = row.arrangedSubviews[i].frame;
+                check(rowGap > 0 && NSMinX(frame) - right == rowGap,
+                      "transport buttons have equal horizontal and vertical gaps");
+                right = NSMaxX(frame);
             }
         }
         /* exercise AppKit clicks without opening menus or launching the visualizer. a click alone
