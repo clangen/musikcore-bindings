@@ -198,6 +198,17 @@ struct SortRead {
     rows->SetViewport(std::min(first, last), std::max(first, last), std::max(pageSize, (size_t)visible.length));
     [owner report:rows->Load()];
 }
++ (NSString *)summaryForCount:(size_t)count seconds:(double)seconds bytes:(uint64_t)bytes {
+    NSString *summary =
+        [NSString stringWithFormat:@"song count: %zu  ·  running time: %@", count, Time(seconds)];
+    if (!bytes) {
+        return summary;
+    }
+    NSString *size = [NSByteCountFormatter stringFromByteCount:bytes
+                                                    countStyle:NSByteCountFormatterCountStyleFile];
+    return [summary stringByAppendingFormat:@"  ·  size: %@", size];
+}
+
 - (void)summaryFrom:(size_t)offset seconds:(double)seconds bytes:(uint64_t)bytes {
     if (!rows || offset >= rows->Result().Size()) {
         return;
@@ -227,12 +238,7 @@ struct SortRead {
             if (offset + page.Size() < rows->Result().Size()) {
                 [self summaryFrom:offset + page.Size() seconds:seconds bytes:bytes];
             } else {
-                status.stringValue =
-                    [NSString stringWithFormat:@"song count: %zu  ·  running time: %@  ·  size: %@",
-                                               rows->Result().Size(), Time(seconds),
-                                               [NSByteCountFormatter
-                                                   stringFromByteCount:bytes
-                                                            countStyle:NSByteCountFormatterCountStyleFile]];
+                status.stringValue = [TrackResults summaryForCount:self.count seconds:seconds bytes:bytes];
             }
         });
 }

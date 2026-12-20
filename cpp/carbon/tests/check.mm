@@ -25,6 +25,10 @@ constexpr int scrollPlaylistCount = 24;
 @end
 @implementation TestDrop
 @end
+@interface TrackResults (SummaryTests)
++ (NSString *)summaryForCount:(size_t)count seconds:(double)seconds bytes:(uint64_t)bytes;
+@end
+
 @interface Browser (TransportTests)
 - (NSMenu *)settingsMenu;
 - (void)displayArtwork:(NSImage *)image;
@@ -1332,6 +1336,12 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                                                         }];
         }
         [application finishLaunching];
+        NSString *summary = @"song count: 2  ·  running time: 1:05";
+        check([[TrackResults summaryForCount:2 seconds:65 bytes:0] isEqual:summary],
+              "a zero byte total leaves only the song count and running time");
+        check([[TrackResults summaryForCount:2 seconds:65
+                                       bytes:1] hasPrefix:[summary stringByAppendingString:@"  ·  size: "]],
+              "a nonzero total includes the size");
         /* an unused loopback endpoint lets the real session fail without a server. */
         NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
         if (!restoreRemote && !restoreLocal) {
