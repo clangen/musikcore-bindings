@@ -13,7 +13,7 @@ namespace wtl {
         int stripe, iconLeft, textLeft;
 
     private:
-        static constexpr int StripeWidth = 12;
+        static constexpr int StripeWidth = 8;
         static constexpr int IconWidth = 16;
     };
 
