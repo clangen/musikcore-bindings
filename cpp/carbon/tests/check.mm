@@ -235,6 +235,34 @@ static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInte
            std::abs(actual.blueComponent - expected.blueComponent) < .02;
 }
 
+static void checkLibraryTabs(Browser *app) {
+    NSView *bar = app->root.arrangedSubviews.firstObject;
+    NSSegmentedControl *tabs = app->libraryChoice;
+    [app->window layoutIfNeeded];
+    NSRect frame = [tabs convertRect:tabs.bounds toView:bar];
+    constexpr CGFloat halfTab = 44;
+    CGFloat local = NSMidX(frame) - halfTab;
+    CGFloat remote = NSMidX(frame) + halfTab;
+    for (NSInteger selected : {1, 0}) {
+        tabs.selectedSegment = selected;
+        NSBitmapImageRep *bitmap = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
+        [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:bitmap];
+        auto pixel = [&](CGFloat x, CGFloat fromBottom) {
+            NSInteger y = bitmap.pixelsHigh - 1 - fromBottom * bitmap.pixelsHigh / NSHeight(bar.bounds);
+            return [bitmap colorAtX:x * bitmap.pixelsWide / NSWidth(bar.bounds) y:y];
+        };
+        NSColor *page = pixel(NSMidX(bar.bounds), 2);
+        NSColor *edge = pixel(NSMidX(bar.bounds), 4);
+        check(![page isEqual:edge] && [pixel(selected ? remote : local, 4) isEqual:page] &&
+                  [pixel(selected ? local : remote, 4) isEqual:edge],
+              "only the selected library tab opens into the page across the toolbar divider");
+        CGFloat center = selected ? remote : local;
+        check([pixel(center, NSMaxY(frame) - 1) isEqual:edge] &&
+                  [pixel(center - halfTab + 1, NSMidY(frame)) isEqual:edge],
+              "the active tab uses a continuous outline across the top, sides and divider");
+    }
+}
+
 static bool hasWhiteIcon(NSButton *button) {
     NSBitmapImageRep *bitmap = [button bitmapImageRepForCachingDisplayInRect:button.bounds];
     [button cacheDisplayInRect:button.bounds toBitmapImageRep:bitmap];
@@ -250,6 +278,18 @@ static bool hasWhiteIcon(NSButton *button) {
     return white >= 5;
 }
 
+static NSEvent *mouseEvent(NSView *view, NSEventType type, NSPoint point) {
+    return [NSEvent mouseEventWithType:type
+                              location:[view convertPoint:point toView:nil]
+                         modifierFlags:0
+                             timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:view.window.windowNumber
+                               context:nil
+                           eventNumber:1
+                            clickCount:1
+                              pressure:1];
+}
+
 static void dragDivider(Browser *app, NSSplitView *split) {
     NSView *first = split.arrangedSubviews.firstObject;
     auto edge = [&] { return split.vertical ? NSMaxX(first.frame) : NSMaxY(first.frame); };
@@ -263,20 +303,9 @@ static void dragDivider(Browser *app, NSSplitView *split) {
     } else {
         finish.y += 28;
     }
-    auto event = [&](NSEventType type, NSPoint point) {
-        return [NSEvent mouseEventWithType:type
-                                  location:[split convertPoint:point toView:nil]
-                             modifierFlags:0
-                                 timestamp:NSProcessInfo.processInfo.systemUptime
-                              windowNumber:app->window.windowNumber
-                                   context:nil
-                               eventNumber:1
-                                clickCount:1
-                                  pressure:1];
-    };
-    [NSApp postEvent:event(NSEventTypeLeftMouseUp, finish) atStart:YES];
-    [NSApp postEvent:event(NSEventTypeLeftMouseDragged, finish) atStart:YES];
-    NSEvent *down = event(NSEventTypeLeftMouseDown, start);
+    [NSApp postEvent:mouseEvent(split, NSEventTypeLeftMouseUp, finish) atStart:YES];
+    [NSApp postEvent:mouseEvent(split, NSEventTypeLeftMouseDragged, finish) atStart:YES];
+    NSEvent *down = mouseEvent(split, NSEventTypeLeftMouseDown, start);
     NSView *hit = [app->root hitTest:[app->root.superview convertPoint:down.locationInWindow fromView:nil]];
     check(hit == split, "splitter owns divider hits");
     [hit mouseDown:down];
@@ -341,8 +370,21 @@ int main(int argc, const char **argv) {
         check(app->libraryChoice.selectedSegment == 0 && !app->connectionGeneration &&
                   !app->window.attachedSheet,
               "a saved server does not override the last local selection on startup");
-        app->libraryChoice.selectedSegment = 1;
-        [NSApp sendAction:app->libraryChoice.action to:app->libraryChoice.target from:app->libraryChoice];
+        NSSegmentedControl *tabs = app->libraryChoice;
+        [app->window layoutIfNeeded];
+        [app->window displayIfNeeded];
+        NSPoint remoteTab = NSMakePoint(NSWidth(tabs.bounds) * 0.75, NSMidY(tabs.bounds));
+        [NSApp postEvent:mouseEvent(tabs, NSEventTypeLeftMouseUp, remoteTab) atStart:YES];
+        [app->window sendEvent:mouseEvent(tabs, NSEventTypeLeftMouseDown, remoteTab)];
+        /* some AppKit versions track mouse-up inside mouse-down. others let the window dispatch it. */
+        if (NSEvent *up = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                                             untilDate:nil
+                                                inMode:NSDefaultRunLoopMode
+                                               dequeue:YES]) {
+            [app->window sendEvent:up];
+        }
+        check(app->connectionGeneration && tabs.selectedSegment == 0,
+              "clicking Remote starts a connection and keeps Local selected until it succeeds");
         check(!app->window.attachedSheet, "Remote tries the saved server without prompting for a password");
         NSStackView *remoteForm = waitForServer("failed passwordless connection opens server settings");
         check(centered(app->window.attachedSheet, app->window), "server dialog centers over the library");
@@ -425,6 +467,9 @@ int main(int argc, const char **argv) {
                          : [NSApp.appearance.name
                                isEqual:i == 2 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua],
                   "toolbar switches appearance");
+            if (i) {
+                checkLibraryTabs(app);
+            }
         }
         check(app->visualizerChoice.numberOfItems == api::ListVisualizers(*app->core).size(),
               "visualizer selector lists installed providers");

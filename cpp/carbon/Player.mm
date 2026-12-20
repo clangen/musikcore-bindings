@@ -14,6 +14,125 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
     entry.submenu = [[NSMenu alloc] initWithTitle:title];
     return entry.submenu;
 }
+
+static constexpr CGFloat tabPageInset = 4;
+static constexpr CGFloat tabWidth = 88;
+static constexpr CGFloat tabHeight = 27;
+static constexpr CGFloat tabFoot = 4;
+
+@interface LibraryBar : NSStackView
+@end
+@implementation LibraryBar
+- (void)drawRect:(NSRect)dirty {
+    [ThemeColor(@"tabStrip") setFill];
+    NSRectFill(self.bounds);
+    [ThemeColor(@"tabSurface") setFill];
+    NSRectFill(NSMakeRect(0, 0, NSWidth(self.bounds), tabPageInset));
+    [ThemeColor(@"tabOutline") setFill];
+    NSRectFill(NSMakeRect(0, tabPageInset, NSWidth(self.bounds), 1));
+}
+@end
+
+static NSRect libraryTabRect(NSInteger index) {
+    return NSMakeRect(tabFoot + index * tabWidth, 0, tabWidth, tabHeight);
+}
+
+/* keep AppKit's segment tracking, keyboard navigation and accessibility. */
+@interface LibraryTabs : NSSegmentedControl
+@end
+@implementation LibraryTabs
++ (instancetype)tabsWithTarget:(id)target action:(SEL)action {
+    LibraryTabs *tabs = [self segmentedControlWithLabels:@[ @"Local", @"Remote" ]
+                                            trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                  target:target
+                                                  action:action];
+    [tabs setImage:ThemeIcon(@"computer") forSegment:0];
+    [tabs setImage:ThemeIcon(@"network-server") forSegment:1];
+    tabs.segmentStyle = NSSegmentStyleSmallSquare;
+    tabs.segmentDistribution = NSSegmentDistributionFillEqually;
+    [tabs.widthAnchor constraintEqualToConstant:2 * (tabWidth + tabFoot)].active = YES;
+    [tabs.heightAnchor constraintEqualToConstant:tabHeight].active = YES;
+    for (NSInteger i = 0; i < tabs.segmentCount; ++i) {
+        [tabs addTrackingArea:[[NSTrackingArea alloc]
+                                  initWithRect:libraryTabRect(i)
+                                       options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp
+                                         owner:tabs
+                                      userInfo:nil]];
+    }
+    return tabs;
+}
+- (NSEdgeInsets)alignmentRectInsets {
+    return NSEdgeInsetsZero;
+}
+- (void)setSelectedSegment:(NSInteger)index {
+    [super setSelectedSegment:index];
+    self.needsDisplay = YES;
+}
+- (void)mouseEntered:(NSEvent *)event {
+    self.needsDisplay = YES;
+}
+- (void)mouseExited:(NSEvent *)event {
+    self.needsDisplay = YES;
+}
+- (void)drawTab:(NSInteger)index {
+    BOOL selected = index == self.selectedSegment;
+    NSRect tab = libraryTabRect(index);
+    NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    if (selected || (NSApp.active && self.enabled && NSPointInRect(mouse, tab))) {
+        constexpr CGFloat radius = 10;
+        CGFloat left = NSMinX(tab) + 1.5;
+        CGFloat right = NSMaxX(tab) - 1.5;
+        CGFloat top = NSMinY(tab) + 0.5;
+        CGFloat base = NSMaxY(tab) - (selected ? 0.5 : 1);
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        [path moveToPoint:NSMakePoint(left - tabFoot, base)];
+        [path appendBezierPathWithArcFromPoint:NSMakePoint(left, base)
+                                       toPoint:NSMakePoint(left, top)
+                                        radius:tabFoot];
+        [path appendBezierPathWithArcFromPoint:NSMakePoint(left, top)
+                                       toPoint:NSMakePoint(right, top)
+                                        radius:radius];
+        [path appendBezierPathWithArcFromPoint:NSMakePoint(right, top)
+                                       toPoint:NSMakePoint(right, base)
+                                        radius:radius];
+        [path appendBezierPathWithArcFromPoint:NSMakePoint(right, base)
+                                       toPoint:NSMakePoint(right + tabFoot, base)
+                                        radius:tabFoot];
+        [ThemeColor(selected ? @"tabSurface" : @"tabHover") setFill];
+        [path fill];
+        if (selected) {
+            /* clear the divider under both flares before stroking the open outline. */
+            NSRectFill(NSMakeRect(left - tabFoot, base - 0.5, right - left + 2 * tabFoot, 1));
+            [ThemeColor(@"tabOutline") setStroke];
+            [path stroke];
+        }
+    }
+
+    NSString *label = [self labelForSegment:index];
+    NSDictionary *style =
+        @{NSFontAttributeName : self.font, NSForegroundColorAttributeName : ThemeColor(@"foreground")};
+    NSSize size = [label sizeWithAttributes:style];
+    NSImage *icon = [self imageForSegment:index];
+    CGFloat step = icon.size.width + 4;
+    CGFloat x = floor(NSMidX(tab) - (step + size.width) / 2);
+    NSRect imageRect =
+        NSMakeRect(x, floor(NSMidY(tab) - icon.size.height / 2), icon.size.width, icon.size.height);
+    [icon drawInRect:imageRect
+              fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver
+              fraction:1
+        respectFlipped:YES
+                 hints:nil];
+    [label drawAtPoint:NSMakePoint(x + step, floor(NSMidY(tab) - size.height / 2)) withAttributes:style];
+}
+- (void)drawRect:(NSRect)dirty {
+    /* the selected tab's lower corners overlap its neighbor. */
+    NSInteger front = self.selectedSegment == 1 ? 1 : 0;
+    [self drawTab:1 - front];
+    [self drawTab:front];
+}
+@end
+
 /* AppKit advances the cell before sending the action, even for momentary buttons.
 only playback and visualizer updates should change the selected state. */
 @interface TransportButtonCell : NSButtonCell
@@ -314,23 +433,15 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     [transport setCustomSpacing:0 afterView:artSlot];
     transport.edgeInsets = NSEdgeInsetsMake(6, 12, 6, 12);
     [transport.heightAnchor constraintEqualToConstant:64].active = YES;
-    libraryChoice = [NSSegmentedControl segmentedControlWithLabels:@[ @"Local", @"Remote" ]
-                                                      trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                            target:self
-                                                            action:@selector(chooseLibrary:)];
-    [libraryChoice setImage:ThemeIcon(@"computer") forSegment:0];
-    [libraryChoice setImage:ThemeIcon(@"network-server") forSegment:1];
-    for (NSInteger i = 0; i < 2; ++i) {
-        [libraryChoice setWidth:84 forSegment:i];
-    }
+
+    libraryChoice = [LibraryTabs tabsWithTarget:self action:@selector(chooseLibrary:)];
     eqButton = button(self, @"equalizer", @"Equalizer", @selector(showEqualizer:));
     NSView *space = [NSView new];
-    NSStackView *tools = stack(
-        @[
-            libraryChoice, space, button(self, @"folder-music", @"Music folders", @selector(folders:)),
-            eqButton, button(self, @"configure", @"Settings", @selector(settingsMenu:))
-        ],
-        NO);
+    NSStackView *tools = [LibraryBar stackViewWithViews:@[
+        libraryChoice, space, button(self, @"folder-music", @"Music folders", @selector(folders:)), eqButton,
+        button(self, @"configure", @"Settings", @selector(settingsMenu:))
+    ]];
+    tools.alignment = NSLayoutAttributeTop;
     for (NSView *view in tools.arrangedSubviews) {
         if ([view isKindOfClass:TransportButton.class]) {
             [view.widthAnchor constraintEqualToConstant:24].active = YES;
@@ -338,7 +449,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
         }
     }
     tools.spacing = 3;
-    tools.edgeInsets = NSEdgeInsetsMake(2, 4, 2, 4);
+    tools.edgeInsets = NSEdgeInsetsMake(3, 0, tabPageInset, 4);
     [root addArrangedSubview:tools];
     [tools.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     [tools.heightAnchor constraintEqualToConstant:34].active = YES;
