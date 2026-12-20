@@ -123,6 +123,7 @@ impl RemoteSession {
                 options.allow_untrusted_http_certificate,
             ),
             max_pending_queries: options.max_pending_queries,
+            ..Default::default()
         };
         let mut raw = ptr::null_mut();
         check("create remote", unsafe { ffi::mc_remote_session_create(&options, &mut raw) })?;
