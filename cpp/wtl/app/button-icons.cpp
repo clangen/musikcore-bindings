@@ -18,10 +18,10 @@ void ButtonIcons::Attach(HWND parent, std::array<HWND, Count> handles) {
     }
 }
 
-void ButtonIcons::Resize(int size, int toolbarSize, int paddedSize) {
+void ButtonIcons::Resize(int size, int toolbarSize) {
     std::array<int, Count> next;
     next.fill(size);
-    next[Settings] = next[Equalizer] = paddedSize;
+    next[Settings] = next[Equalizer] = toolbarSize;
     next[Folders] = next[Connections] = toolbarSize;
 
     if (pixels != next) {

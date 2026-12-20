@@ -20,7 +20,7 @@ public:
         Count
     };
     void Attach(HWND parent, std::array<HWND, Count> buttons);
-    void Resize(int size, int toolbarSize, int paddedSize);
+    void Resize(int size, int toolbarSize);
     int Size(HWND button) const;
     void Refresh();
     void PlaybackState(bool playing, bool muted, bool repeatOne);

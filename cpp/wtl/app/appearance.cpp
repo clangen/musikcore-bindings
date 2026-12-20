@@ -150,19 +150,10 @@ void MainWindow::SetFonts() {
     SizeLibraryTabs();
     connectionMessage.SetFonts(regularFont, Scale(16), Scale(13), Scale(5));
 
-    // Both sides of the toolbar icon need an equal integer inset. The buttons
-    // have the same parity as the strip because both outer gaps are equal.
-    auto centered = [&](int size) {
-        const int pixels = Scale(size);
-        return pixels + ((TabPaneEdge() - pixels) & 1);
-    };
-
-    // The gear and sliders have an extra pixel of transparent padding on
-    // each side in the bundled themes. Match the other two symbols' extent.
+    // The themes include native 16, 20, 24, 28 and 32 px icons. Round the
+    // inset when centering so we don't resample the icon to fit the button.
     constexpr int IconSize = 16;
-    constexpr int PaddedIconSize = IconSize + 2;
-    transport.toolIcons.Resize(
-        frameLayout.Pixels(transport.playPause, IconSize), centered(IconSize), centered(PaddedIconSize));
+    transport.toolIcons.Resize(frameLayout.Pixels(transport.playPause, IconSize), Scale(IconSize));
     navigation.sidebar.SetItemHeight(0, frameLayout.Pixels(navigation.sidebar, 26));
 
     if (navigation.playlistEditor) {
