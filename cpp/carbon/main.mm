@@ -348,6 +348,7 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
     const auto &entry = *item;
     BOOL heading = entry.kind == SourcePaneRow::Heading, selected = [self isRowSelected:row];
     BOOL hover = !heading && entry.kind != SourcePaneRow::Pending && row == hoveredRow;
+    CGFloat bandWidth = [self convertSizeFromBacking:NSMakeSize(16, 0)].width;
     NSRect rect = [self rectOfRow:row];
     [ThemeColor(heading ? @"panel" : selected ? @"surface" : hover ? @"hover" : @"background") setFill];
     NSRectFill(rect);
@@ -356,14 +357,18 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
         NSFrameRectWithWidth(rect, 1);
         if (selected) {
             [ThemeColor(@"accent") setFill];
-            NSRectFill(NSMakeRect(0, NSMinY(rect), 1.33, NSHeight(rect)));
+            NSRectFill(NSMakeRect(NSMinX(rect), NSMinY(rect), bandWidth, NSHeight(rect)));
         }
     }
     if (entry.kind == SourcePaneRow::Search) {
         return;
     }
     NSString *title = entry.title;
-    CGFloat left = entry.indented ? 20 : 8;
+    /* reserve the band on every selectable row so icons stay aligned when selection moves. */
+    CGFloat left = heading ? 8 : bandWidth + 4;
+    if (entry.indented) {
+        left += 12;
+    }
     if (entry.icon) {
         [ThemeIcon(entry.icon) drawInRect:NSMakeRect(left, floor(NSMidY(rect)) - 8, 16, 16)
                                  fromRect:NSZeroRect

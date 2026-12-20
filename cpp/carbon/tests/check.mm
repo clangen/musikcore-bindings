@@ -1081,6 +1081,13 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                   0.02,
               "default sidebar uses seventeen percent of the window");
         check(app->sidebar.headerView == nil, "Library opens the sidebar");
+        NSRect selectedRow = [app->sidebar rectOfRow:app->sidebar.selectedRow];
+        NSBitmapImageRep *stripe = [app->sidebar bitmapImageRepForCachingDisplayInRect:selectedRow];
+        [app->sidebar cacheDisplayInRect:selectedRow toBitmapImageRep:stripe];
+        NSInteger middle = stripe.pixelsHigh / 2;
+        NSColor *accent = [stripe colorAtX:0 y:middle];
+        check([accent isEqual:[stripe colorAtX:15 y:middle]] && ![accent isEqual:[stripe colorAtX:16 y:middle]],
+              "the source selection band spans exactly 16 display pixels");
         const char *path = getenv("CARBON_WINDOW_PNG");
         if (path && !interactive) {
             NSView *view = app->window.contentView;
