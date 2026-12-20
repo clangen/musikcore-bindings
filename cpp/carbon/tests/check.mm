@@ -3,6 +3,8 @@
 #include <cstdlib>
 #include <thread>
 
+constexpr int scrollPlaylistCount = 24;
+
 /* the background window is always transparent. simulate exposure without taking focus. */
 @interface TestBrowser : Browser
 @property(nonatomic) BOOL obscured;
@@ -297,6 +299,19 @@ static NSEvent *mouseEvent(NSView *view, NSEventType type, NSPoint point) {
                               pressure:1];
 }
 
+static void click(NSView *view, NSPoint point) {
+    [view.window layoutIfNeeded];
+    [view.window displayIfNeeded];
+    [NSApp postEvent:mouseEvent(view, NSEventTypeLeftMouseUp, point) atStart:YES];
+    [view.window sendEvent:mouseEvent(view, NSEventTypeLeftMouseDown, point)];
+    if (NSEvent *up = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
+                                         untilDate:nil
+                                            inMode:NSDefaultRunLoopMode
+                                           dequeue:YES]) {
+        [view.window sendEvent:up];
+    }
+}
+
 static void dragLibraryTab(Browser *app, NSInteger from, NSInteger to) {
     [app->window layoutIfNeeded];
     NSSegmentedControl *tabs = libraryTabs(app);
@@ -350,6 +365,145 @@ static NSString *sidebarTitle(Browser *app, NSInteger row) {
     return [app tableView:app->sidebar objectValueForTableColumn:app->sidebar.tableColumns.firstObject row:row];
 }
 
+static void checkLibraryScrolling(Browser *app) {
+    auto choose = [&](NSInteger index) {
+        NSSegmentedControl *tabs = libraryTabs(app);
+        tabs.selectedSegment = index;
+        [app chooseLibrary:tabs];
+    };
+    auto waitForHome = [&] {
+        waitFor(app, "Home has scrollable sources, categories and tracks", ^bool {
+            return app->playlists.size() == scrollPlaylistCount && app->rows.count == 150 &&
+                   app->categoryStates[0].count >= 20 && app->categoryStates[1].count >= 149 &&
+                   app->categoryStates[2].count >= 15;
+        });
+        [app->window layoutIfNeeded];
+    };
+    auto atTop = [](NSTableView *table) {
+        NSRect header = [table.headerView convertRect:table.headerView.bounds toView:table];
+        return NSMaxY(header) == NSMinY([table rectOfRow:0]);
+    };
+    waitForHome();
+    for (NSTableView *table in [app->panes arrayByAddingObject:app->tracks]) {
+        check(atTop(table), "the first row of a new library is visible below the header");
+    }
+    NSTableColumn *title = [app->tracks tableColumnWithIdentifier:@"Title"];
+    CGFloat width = title.width;
+    title.width = NSWidth(app->tracks.enclosingScrollView.bounds) + 100;
+    [app->tracks.enclosingScrollView tile];
+    NSArray<NSTableView *> *tables =
+        @[ app->sidebar, app->panes[0], app->panes[1], app->panes[2], app->tracks ];
+    [app->sidebar scrollPoint:NSMakePoint(0, 79)];
+    [app->panes[0] scrollPoint:NSMakePoint(0, 42)];
+    [app->panes[1] scrollPoint:NSMakePoint(0, 1705)];
+    [app->panes[2] scrollPoint:NSMakePoint(0, 73)];
+    [app->tracks scrollPoint:NSMakePoint(87, 1667)];
+    std::vector<NSPoint> saved;
+    for (NSTableView *table in tables) {
+        saved.push_back(table.visibleRect.origin);
+        check(saved.back().y > 0, "each library table has been scrolled");
+    }
+    check(saved.back().x > 0, "tracks also scroll horizontally");
+
+    choose(1);
+    waitFor(app, "Office replaces the longer Home lists", ^bool {
+        return app->rows.list && !app->rows.count && !app->sources.empty() &&
+               app->categoryStates[1].pages.count(0);
+    });
+    [app->window layoutIfNeeded];
+    check(NSMinX(app->tracks.visibleRect) == 0, "Office does not inherit Home's horizontal scroll");
+    [app->tracks scrollPoint:NSMakePoint(27, 0)];
+    choose(0);
+    waitFor(app, "Local loads its track list", ^bool {
+        return app->rows.list && !app->rows.pending;
+    });
+    check(NSMinX(app->tracks.visibleRect) == 0, "Local has a separate track position");
+    [app->tracks scrollPoint:NSMakePoint(51, 0)];
+    choose(1);
+    waitFor(app, "Office reloads its tracks", ^bool {
+        return app->rows.list && !app->rows.pending;
+    });
+    check(NSMinX(app->tracks.visibleRect) == 27, "Office remembers its own horizontal position");
+
+    /* leave before any of Home's asynchronous requests can complete. */
+    choose(2);
+    choose(1);
+    choose(2);
+    waitForHome();
+    [app->window displayIfNeeded];
+    NSTableView *artists = app->panes[1];
+    NSInteger artist = [artists rowsInRect:artists.visibleRect].location;
+    NSInteger track = [app->tracks rowsInRect:app->tracks.visibleRect].location;
+    waitFor(app, "restored pages have artist and track metadata", ^bool {
+        return [app->rows trackAtRow:track].has_value() &&
+               [[app tableView:artists objectValueForTableColumn:artists.tableColumns.firstObject
+                                         row:artist] length];
+    });
+    for (NSUInteger i = 0; i < tables.count; ++i) {
+        check(NSEqualPoints(tables[i].visibleRect.origin, saved[i]),
+              "switching back restores each library table's scroll position");
+    }
+
+    NSTableView *genres = app->panes[0], *albums = app->panes[2];
+    [genres scrollRowToVisible:0];
+    [genres selectRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, 16)]
+        byExtendingSelection:NO];
+    waitFor(app, "filtered genres leave scrollable results", ^bool {
+        return app->rows.count > 100 && app->rows.count < 150 && app->categoryStates[1].count > 100 &&
+               app->categoryStates[2].count >= 15;
+    });
+    auto scrollResults = [&] {
+        [artists scrollPoint:NSMakePoint(0, 210)];
+        [albums scrollPoint:NSMakePoint(0, 73)];
+        [app->tracks scrollPoint:saved.back()];
+        check(NSMinY(artists.visibleRect) > 0 && NSMinY(albums.visibleRect) > 0 &&
+                  NSMinY(app->tracks.visibleRect) > 0,
+              "all related lists are scrolled");
+    };
+    auto checkTop = [&](const char *why) {
+        check(atTop(genres) && atTop(artists) && atTop(albums) && atTop(app->tracks), why);
+        check(NSEqualPoints(app->sidebar.visibleRect.origin, saved.front()) &&
+                  NSMinX(app->tracks.visibleRect) == saved.back().x,
+              "All Genres preserves sources and horizontal scrolling");
+    };
+    scrollResults();
+    [genres selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    waitForHome();
+    checkTop("All Genres scrolls other categories and tracks to the top");
+
+    scrollResults();
+    NSRect allGenres = [genres rectOfRow:0];
+    click(genres, NSMakePoint(NSMidX(allGenres), NSMidY(allGenres)));
+    checkTop("clicking the selected All Genres row returns the related lists to the top");
+
+    app->search.stringValue = @"Song 123";
+    app->categoryStates[1].nameFilter = "Artist 123";
+    [app refresh];
+    waitFor(app, "search and category filters narrow Home to one song", ^bool {
+        return app->rows.count == 1 && app->categoryStates[1].count == 1 && app->categoryStates[2].count == 1;
+    });
+    [artists selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    waitFor(app, "the selected artist has one album", ^bool {
+        return app->categoryStates[2].count == 1 && [artists isRowSelected:1];
+    });
+    [albums selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    waitFor(app, "All Genres remains selected with artist and album filters", ^bool {
+        return !app->rows.pending && app->categoryStates[0].count == 1 && [genres isRowSelected:0] &&
+               [artists isRowSelected:1] && [albums isRowSelected:1];
+    });
+    [app->tracks selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    click(genres, NSMakePoint(NSMidX(allGenres), NSMidY(allGenres)));
+    check(!app->search.stringValue.length, "clicking All clears the track search");
+    waitForHome();
+    for (NSTableView *table in app->panes) {
+        check(table.numberOfSelectedRows == 1 && [table isRowSelected:0],
+              "All resets every category selection");
+    }
+    check(!app->tracks.numberOfSelectedRows, "All clears the previous track selection");
+    checkTop("All returns all three categories and the full track list to the top");
+    title.width = width;
+}
+
 static void checkConnections(TestBrowser *test, bool interactive) {
     Browser *app = test;
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
@@ -387,18 +541,6 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     };
     auto select = [&](NSInteger row) {
         [list() selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
-    };
-    auto click = [&](NSView *view, NSPoint point) {
-        [view.window layoutIfNeeded];
-        [view.window displayIfNeeded];
-        [NSApp postEvent:mouseEvent(view, NSEventTypeLeftMouseUp, point) atStart:YES];
-        [view.window sendEvent:mouseEvent(view, NSEventTypeLeftMouseDown, point)];
-        if (NSEvent *up = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
-                                             untilDate:nil
-                                                inMode:NSDefaultRunLoopMode
-                                               dequeue:YES]) {
-            [view.window sendEvent:up];
-        }
     };
     auto toggle = [&](NSInteger row) {
         NSButton *box = [list() viewAtColumn:0 row:row makeIfNecessary:YES];
@@ -618,6 +760,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
               [(NSButton *)[list() viewAtColumn:0 row:1 makeIfNecessary:YES] state],
           "the editor shows both connected servers checked");
     finish(@"cancel");
+    checkLibraryScrolling(app);
     auto closeTab = [&](NSInteger index) {
         NSSegmentedControl *tabs = libraryTabs(app);
         NSButton *button = nil;
@@ -1226,6 +1369,17 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         [app->floating[@"category1"] close];
         check(app->panes[1].window == app->window, "closing floating category redocks it");
 
+        for (NSTableView *table in app->panes) {
+            NSTableColumn *column = table.tableColumns.firstObject;
+            NSTextFieldCell *cell = [NSTextFieldCell new];
+            [app tableView:table willDisplayCell:cell forTableColumn:column row:0];
+            check([NSFontManager.sharedFontManager traitsOfFont:cell.font] & NSBoldFontMask,
+                  "each category's All row is bold");
+            [app tableView:table willDisplayCell:cell forTableColumn:column row:1];
+            check(!([NSFontManager.sharedFontManager traitsOfFont:cell.font] & NSBoldFontMask),
+                  "a reused category cell returns to regular weight");
+        }
+
         NSTableView *artists = app->panes[1];
         waitFor(app, "All Artists is selected with individual artists available", ^bool {
             return artists.numberOfRows > 2 && [artists isRowSelected:0];
@@ -1742,11 +1896,40 @@ static void checkConnections(TestBrowser *test, bool interactive) {
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc == 3 && std::string_view(argv[1]) == "--serve") {
+        if ((argc == 3 || argc == 4) && std::string_view(argv[1]) == "--serve") {
             mc_context_options options = MC_CONTEXT_OPTIONS_DEFAULT;
             options.plugin_directory = argv[2];
             options.flags = MC_CONTEXT_START_LOCAL;
             api::Context context(options);
+            if (argc == 4) {
+                api::Indexer indexer(context);
+                bool scanned = false;
+                auto listener = indexer.RegisterListener([&](const mc_indexer_event &event) {
+                    if (event.type == MC_INDEXER_FINISHED) {
+                        scanned = true;
+                    }
+                });
+                check(indexer.AddPath(argv[3]) == MC_OK && indexer.Schedule(MC_INDEXER_SCAN_LOCAL) == MC_OK,
+                      "scan the remote fixture");
+                auto library = context.GetLibrary();
+                check(library.has_value(), "remote test library available");
+                int pending = scrollPlaylistCount;
+                for (int i = 0; i < scrollPlaylistCount; ++i) {
+                    std::string name = "Playlist " + std::to_string(i);
+                    mc_playlist_create_options playlist = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
+                    playlist.name = name.c_str();
+                    library->CreatePlaylist(
+                        context, playlist, {},
+                        [](mc_result result, int64_t, const mc_error *, void *data) {
+                            check(result == MC_OK, "create remote playlist");
+                            --*static_cast<int *>(data);
+                        },
+                        &pending);
+                }
+                while (!scanned || pending) {
+                    check(context.WaitAndDispatch() == MC_OK, "prepare the remote library");
+                }
+            }
             bool done = false;
             std::thread input([&] {
                 getchar();

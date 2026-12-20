@@ -59,6 +59,22 @@ struct Category {
     std::string nameFilter;
 };
 
+class TableScrollPosition {
+public:
+    void Save(NSTableView *table);
+    void Restore(NSTableView *table);
+    void ScrollToTop(NSTableView *table);
+
+private:
+    std::optional<NSPoint> pending { NSZeroPoint };
+};
+
+struct LibraryScrollPositions {
+    TableScrollPosition sources;
+    std::array<TableScrollPosition, 3> categories;
+    TableScrollPosition tracks;
+};
+
 @class RemoteTab;
 
 @interface Browser : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource,
@@ -85,6 +101,7 @@ struct Category {
     LibraryBar *libraryBar;
     NSTextField *connectionMessage;
     NSButton *reconnectButton;
+    LibraryScrollPositions localScroll;
     NSMutableArray<RemoteTab *> *remoteTabs;
     /* browsing Local can leave a server playing while another connection opens. */
     RemoteTab *activeRemote, *pendingRemote, *playbackRemote;
@@ -154,6 +171,7 @@ struct Category {
 - (void)trackResultsChanged;
 - (void)trackOrderChanged;
 - (void)resetCategory:(NSUInteger)i;
+- (void)resetFiltersFromCategory:(NSTableView *)table;
 - (void)refreshQueue;
 - (void)report:(mc_result)result;
 - (void)find:(id)sender;
@@ -187,6 +205,7 @@ struct Category {
 - (void)showConnections:(id)sender;
 - (void)localLibrary:(id)sender;
 - (BOOL)useLocalPlayback;
+- (LibraryScrollPositions &)scrollPositions;
 - (void)syncTabs;
 - (void)chooseLibrary:(NSSegmentedControl *)sender;
 - (void)closeConnection:(NSButton *)sender;

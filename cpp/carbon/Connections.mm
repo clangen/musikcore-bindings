@@ -9,6 +9,7 @@ enum class TabSelection { Background, WhenConnected, Immediate };
 @interface RemoteTab : NSObject {
   @public
     NSDictionary *profile;
+    LibraryScrollPositions scroll;
     std::unique_ptr<api::RemoteSession> session;
     api::Listener listener;
     BOOL connecting;
@@ -573,6 +574,25 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         }
     }
 }
+- (LibraryScrollPositions &)scrollPositions {
+    return activeRemote ? activeRemote->scroll : localScroll;
+}
+- (void)selectTab:(RemoteTab *)tab {
+    if (library) {
+        auto &positions = [self scrollPositions];
+        positions.sources.Save(sidebar);
+        for (NSUInteger i = 0; i < panes.count; ++i) {
+            positions.categories[i].Save(panes[i]);
+        }
+        positions.tracks.Save(tracks);
+    }
+    activeRemote = tab;
+    if (tab) {
+        [NSUserDefaults.standardUserDefaults setObject:tab->profile[@"id"] forKey:selectedKey];
+    } else {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:selectedKey];
+    }
+}
 - (void)localLibrary:(id)sender {
     if (!core || closing) {
         return;
@@ -584,8 +604,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [self report:result];
         return;
     }
-    activeRemote = nil;
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:selectedKey];
+    [self selectTab:nil];
     [self syncTabs];
     /* browsing Local leaves the remote playback destination and queue alone. */
     [self displayLibrary:core->GetLibrary()];
@@ -635,8 +654,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             return;
         }
         core->SetLibrary(view);
-        activeRemote = tab;
-        [NSUserDefaults.standardUserDefaults setObject:tab->profile[@"id"] forKey:selectedKey];
+        [self selectTab:tab];
         [self syncTabs];
         [self displayLibrary:core->GetLibrary()];
     } catch (const api::Error &error) {
@@ -718,8 +736,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     /* a click selects the tab even if the retry fails. opening a new server from
     the editor leaves the current library available until it connects. */
     if (selection == TabSelection::Immediate && activeRemote != tab) {
-        activeRemote = tab;
-        [NSUserDefaults.standardUserDefaults setObject:profile[@"id"] forKey:selectedKey];
+        [self selectTab:tab];
         [self displayLibrary:std::nullopt];
     }
     if (selection != TabSelection::Background) {

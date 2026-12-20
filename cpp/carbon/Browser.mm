@@ -18,6 +18,33 @@ std::filesystem::path runtimePath() {
 }
 } // namespace
 
+void TableScrollPosition::Save(NSTableView *table) {
+    /* a quick tab switch can leave the previous library's rows on screen until this table loads. */
+    if (!this->pending) {
+        /* AppKit places the header over row zero at a document offset of zero.
+        store the distance from the top of the header instead. */
+        this->pending = table.visibleRect.origin;
+        this->pending->y += NSHeight(table.headerView.frame);
+    }
+}
+
+void TableScrollPosition::Restore(NSTableView *table) {
+    if (this->pending) {
+        NSPoint point = *this->pending;
+        point.y -= NSHeight(table.headerView.frame);
+        [table scrollPoint:point];
+        this->pending.reset();
+    }
+}
+
+void TableScrollPosition::ScrollToTop(NSTableView *table) {
+    if (this->pending) {
+        this->pending->y = 0;
+    } else if (table.numberOfRows) {
+        [table scrollRowToVisible:0];
+    }
+}
+
 @implementation Browser
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     activity = [NSMutableArray array];
@@ -266,6 +293,7 @@ std::filesystem::path runtimePath() {
             }
         }
         [self reloadSidebar];
+        [self scrollPositions].sources.Restore(sidebar);
     };
     try {
         library->ListSources(
@@ -313,6 +341,9 @@ std::filesystem::path runtimePath() {
         BOOL heading = sourcePaneRows.at(row).kind == SourcePaneRow::Heading;
         [cell setFont:heading ? [NSFont boldSystemFontOfSize:11] : [NSFont systemFontOfSize:12]];
         [cell setTextColor:heading ? NSColor.secondaryLabelColor : NSColor.labelColor];
+    } else if (table != tracks && [panes containsObject:table]) {
+        CGFloat size = [cell font].pointSize;
+        [cell setFont:row == 0 ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size]];
     }
 }
 - (void)reloadSidebar {
@@ -452,6 +483,9 @@ std::filesystem::path runtimePath() {
             state.pages[offset] = std::move(page);
             auto *table = panes[i];
             table.headerView.needsDisplay = YES;
+            suppress = true;
+            [table noteNumberOfRowsChanged];
+            [self scrollPositions].categories[i].Restore(table);
             NSRange visible = [table rowsInRect:table.visibleRect];
             for (auto it = state.pages.begin(); it != state.pages.end();) {
                 if (it->first + 2 * pageSize < visible.location || it->first > NSMaxRange(visible) + pageSize) {
@@ -460,8 +494,6 @@ std::filesystem::path runtimePath() {
                     ++it;
                 }
             }
-            suppress = true;
-            [table noteNumberOfRowsChanged];
             NSRange redraw =
                 NSIntersectionRange(NSMakeRange(offset + 1, pageSize), NSMakeRange(0, state.count + 1));
             if (redraw.length) {
@@ -538,6 +570,7 @@ std::filesystem::path runtimePath() {
     internalDrag = NO;
     [tracks deselectAll:nil];
     [tracks reloadData];
+    [self scrollPositions].tracks.Restore(tracks);
     [rows updateViewport];
     if (manualSort && rows.count && (playlist || showingQueue)) {
         [rows sortBy:manualSort];
@@ -652,6 +685,32 @@ std::filesystem::path runtimePath() {
     }
     return Text(item->Title());
 }
+- (void)resetFiltersFromCategory:(NSTableView *)table {
+    if (closing || !library || ![panes containsObject:table]) {
+        return;
+    }
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
+    search.stringValue = @"";
+    bool filtered = !filterText.empty();
+    auto &positions = [self scrollPositions];
+    suppress = true;
+    for (NSUInteger i = 0; i < panes.count; ++i) {
+        auto &category = categoryStates[i];
+        filtered = filtered || !category.selection.empty() || !category.nameFilter.empty();
+        category.selection.clear();
+        category.nameFilter.clear();
+        [panes[i] selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        positions.categories[i].ScrollToTop(panes[i]);
+    }
+    [tracks deselectAll:nil];
+    positions.tracks.ScrollToTop(tracks);
+    suppress = false;
+
+    /* clicking All again can reset the view without fetching the same rows. */
+    if (filtered) {
+        [self refresh];
+    }
+}
 - (void)tableViewSelectionDidChange:(NSNotification *)note {
     if (suppress || closing || !library) {
         return;
@@ -695,16 +754,19 @@ std::filesystem::path runtimePath() {
             return;
         }
         auto &c = categoryStates[i];
-        const auto count = table.numberOfSelectedRows;
-        if (!count || (count > 1 && [table isRowSelected:0])) {
-            /* if All was already selected, the user just added specific values.
-            otherwise choosing All or clearing the selection removes the filter. */
-            suppress = true;
-            if (count && c.selection.empty()) {
-                [table deselectRow:0];
-            } else {
-                [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        if ([table isRowSelected:0]) {
+            if (table.numberOfSelectedRows == 1 || !c.selection.empty()) {
+                [self resetFiltersFromCategory:table];
+                return;
             }
+            /* extending All with specific rows selects only those rows. */
+            suppress = true;
+            [table deselectRow:0];
+            suppress = false;
+        } else if (!table.numberOfSelectedRows) {
+            /* deselecting the last value removes just this category's filter. */
+            suppress = true;
+            [table selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
             suppress = false;
         }
 

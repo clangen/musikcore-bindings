@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 @contextmanager
-def server(executable, plugins, directory):
+def server(executable, plugins, directory, music=None):
     settings = directory / 'musikcube'
     settings.mkdir(parents=True)
     with socket.socket() as listener:
@@ -23,7 +23,10 @@ def server(executable, plugins, directory):
         'websocket_server_enabled': True, 'websocket_server_port': port,
         'http_server_enabled': False, 'use_ipv6': False, 'password': password
     }))
-    child = subprocess.Popen([str(executable), '--serve', str(plugins)],
+    args = [str(executable), '--serve', str(plugins)]
+    if music:
+        args.append(str(music))
+    child = subprocess.Popen(args,
                              env={**os.environ, 'XDG_CONFIG_HOME': str(directory)},
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
@@ -49,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
     tone = b''.join(struct.pack('<h', int(24000 * math.sin(2 * math.pi * 440 * n / 8000))) for n in range(8 * 8000))
     for i in range(150):
         tags = [(b'INAM', f'Song {i:03}'), (b'IART', f'Artist {i:03}'),
-                (b'IPRD', f'Album {i // 10}'), (b'IGNR', 'Jazz' if i % 2 else 'Rock')]
+                (b'IPRD', f'Album {i // 10}'), (b'IGNR', f'Genre {i % 20:02}')]
         if i == 0:
             tags = tags[:1]  # title only, with no genre, artist or album
         info = b'INFO' + b''.join(chunk(key, value.encode() + b'\0') for key, value in tags)
@@ -74,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
     for name in ('musikcube-projectm', 'projectM'):
         (plugins / name).symlink_to(built.parent / 'musikcore' / 'plugins' / name)
     with server(executable, plugins, Path(root) / 'studio') as studio, \
-            server(executable, plugins, Path(root) / 'home') as home:
+            server(executable, plugins, Path(root) / 'home', music) as home:
         env = {
             **os.environ, 'XDG_CONFIG_HOME': root,
             'CARBON_TEST_STUDIO_PORT': studio[0], 'CARBON_TEST_STUDIO_PASSWORD': studio[1],

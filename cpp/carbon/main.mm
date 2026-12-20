@@ -215,7 +215,12 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
         }
         return;
     }
+    /* clicking All again doesn't send a selection change. */
+    BOOL reselect = row == 0 && [self isRowSelected:0] && !(event.modifierFlags & NSEventModifierFlagControl);
     [super mouseDown:event];
+    if (reselect && [self isRowSelected:0]) {
+        [(Browser *)self.dataSource resetFiltersFromCategory:self];
+    }
 }
 - (void)keyDown:(NSEvent *)event {
     if ([self.enclosingScrollView isKindOfClass:TrackScrollView.class]) {
