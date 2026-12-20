@@ -8,10 +8,21 @@ static NSString *const selectedKey = @"SelectedConnectionID";
   @public
     NSDictionary *profile;
     std::unique_ptr<api::RemoteSession> session;
+    api::Listener listener;
     BOOL connecting;
+    NSString *failure;
 }
+- (BOOL)connected;
+- (void)close;
 @end
 @implementation RemoteTab
+- (BOOL)connected {
+    return session && session->State() == MC_REMOTE_CONNECTED;
+}
+- (void)close {
+    listener.UnregisterListener();
+    session.reset();
+}
 @end
 
 static NSArray<NSDictionary *> *connections() {
@@ -413,7 +424,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
 - (void)shutdownConnections {
     pendingRemote = activeRemote = playbackRemote = nil;
     for (RemoteTab *tab in remoteTabs) {
-        tab->session.reset();
+        [tab close];
     }
     [remoteTabs removeAllObjects];
 }
@@ -427,25 +438,36 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
 }
 - (void)syncTabs {
     NSMutableArray *labels = [NSMutableArray arrayWithObject:@"Local"];
+    NSMutableDictionary *reasons = [NSMutableDictionary dictionary];
     NSInteger selected = 0;
     for (RemoteTab *tab in remoteTabs) {
         if (tab == activeRemote) {
             selected = labels.count;
         }
+        if (!tab->connecting && ![tab connected]) {
+            reasons[@(labels.count)] = tab->failure ?: @"The server disconnected.";
+        }
         NSString *name = tab->profile[@"name"];
         [labels addObject:tab->connecting ? [name stringByAppendingString:@"…"] : name];
     }
-    [libraryBar displayTabs:labels selected:selected];
+    [libraryBar displayTabs:labels offlineReasons:reasons selected:selected];
 }
 - (void)showConnections:(id)sender {
-    [self editConnections:nil error:nil];
-}
-- (void)editConnections:(NSDictionary *)failed error:(NSString *)error {
     if (!core || closing || window.attachedSheet) {
         return;
     }
-    NSString *key = failed ? failed[@"id"] : (activeRemote ? activeRemote->profile[@"id"] : nil);
-    ConnectionEditor *editor = [[ConnectionEditor alloc] initWithSelection:key error:error];
+    RemoteTab *selection = activeRemote;
+    if (!selection) {
+        for (RemoteTab *tab in remoteTabs) {
+            if (tab->failure) {
+                selection = tab;
+                break;
+            }
+        }
+    }
+    ConnectionEditor *editor =
+        [[ConnectionEditor alloc] initWithSelection:selection ? selection->profile[@"id"] : nil
+                                              error:selection ? selection->failure : nil];
 #ifdef CARBON_TEST
     PrepareBackgroundWindow(editor);
 #endif
@@ -488,7 +510,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     for (NSDictionary *profile in profiles) {
         if ([checked containsObject:profile[@"id"]]) {
             RemoteTab *tab = [self tabForProfile:profile];
-            if (!tab || (!tab->connecting && tab->session->State() != MC_REMOTE_CONNECTED)) {
+            if (!tab || (!tab->connecting && ![tab connected])) {
                 [self openConnection:profile select:YES];
             }
         }
@@ -572,7 +594,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         status.stringValue = @"";
     }
     [remoteTabs removeObjectIdenticalTo:tab];
-    tab->session.reset();
+    [tab close];
     [self syncTabs];
 }
 - (void)closeConnection:(NSButton *)sender {
@@ -600,14 +622,13 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     });
 }
 - (void)connectionFailed:(RemoteTab *)tab message:(NSString *)message {
-    BOOL selected = pendingRemote == tab;
-    [self removeTab:tab];
-    NSString *failure = [NSString stringWithFormat:@"%@ · %@", tab->profile[@"name"], message];
-    if (selected && !window.attachedSheet && ![remoteTabs containsObject:tab]) {
-        [self editConnections:tab->profile error:failure];
-    } else {
-        [self presentError:failure];
+    tab->connecting = NO;
+    tab->failure = message;
+    if (pendingRemote == tab) {
+        pendingRemote = nil;
+        [self presentError:[NSString stringWithFormat:@"%@ · %@", tab->profile[@"name"], message]];
     }
+    [self syncTabs];
 }
 - (void)openConnection:(NSDictionary *)profile select:(BOOL)select {
     if (!core || closing) {
@@ -619,7 +640,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [self syncTabs];
         return;
     }
-    if (tab && tab->session->State() == MC_REMOTE_CONNECTED) {
+    if ([tab connected]) {
         if (tab == activeRemote) {
             pendingRemote = nil;
             [self syncTabs];
@@ -628,10 +649,21 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [self activateTab:tab];
         return;
     }
+    /* the checked profile owns the tab even when creating or connecting its session fails. */
+    if (!tab) {
+        tab = [RemoteTab new];
+        tab->profile = profile;
+        [remoteTabs addObject:tab];
+    }
+    if (select) {
+        pendingRemote = tab;
+        status.stringValue = [NSString stringWithFormat:@"Connecting to %@…", profile[@"name"]];
+    }
+    tab->failure = nil;
     try {
-        if (!tab) {
+        if (!tab->session) {
             if (!validPort(profile[@"ws"]) || !validPort(profile[@"http"])) {
-                [self editConnections:profile error:@"Enter valid ports (1–65535)."];
+                [self connectionFailed:tab message:@"Enter valid ports (1–65535)."];
                 return;
             }
             mc_remote_options options = MC_REMOTE_OPTIONS_DEFAULT;
@@ -640,14 +672,15 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             options.websocket_port = [profile[@"ws"] integerValue];
             options.http_port = [profile[@"http"] integerValue];
             options.websocket_tls = options.http_tls = [profile[@"tls"] boolValue];
-            tab = [RemoteTab new];
-            tab->profile = profile;
-            tab->session = std::make_unique<api::RemoteSession>(options);
-            [remoteTabs addObject:tab];
-        }
-        if (select) {
-            pendingRemote = tab;
-            status.stringValue = [NSString stringWithFormat:@"Connecting to %@…", profile[@"name"]];
+            auto session = std::make_unique<api::RemoteSession>(options);
+            __weak Browser *weakSelf = self;
+            tab->listener = session->RegisterListener(*core, [weakSelf](const mc_remote_session_event &event) {
+                if (event.type == MC_REMOTE_SESSION_STATE_CHANGED &&
+                    event.payload.state == MC_REMOTE_DISCONNECTED) {
+                    [weakSelf syncTabs];
+                }
+            });
+            tab->session = std::move(session);
         }
         tab->connecting = YES;
         [self syncTabs];
@@ -656,22 +689,20 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             if (closing || ![remoteTabs containsObject:tab]) {
                 return;
             }
-            tab->connecting = NO;
             if (result != MC_OK) {
                 [self connectionFailed:tab
                                message:detail.empty() ? @"Could not connect to the server." : Text(detail)];
-            } else if (pendingRemote == tab) {
+                return;
+            }
+            tab->connecting = NO;
+            if (pendingRemote == tab) {
                 [self activateTab:tab];
             } else {
                 [self syncTabs];
             }
         });
     } catch (const api::Error &error) {
-        if (tab && [remoteTabs containsObject:tab]) {
-            [self connectionFailed:tab message:Text(error.what())];
-        } else {
-            [self editConnections:profile error:Text(error.what())];
-        }
+        [self connectionFailed:tab message:Text(error.what())];
     }
 }
 @end

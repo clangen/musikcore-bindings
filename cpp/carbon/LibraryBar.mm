@@ -5,6 +5,33 @@ static constexpr CGFloat closeSize = 18;
 static constexpr CGFloat tabHeight = 27;
 static constexpr CGFloat tabFoot = 4;
 
+static NSImage *offlineIcon() {
+    static NSImage *icon = [] {
+        NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16)
+                                        flipped:NO
+                                 drawingHandler:^BOOL(NSRect rect) {
+                                     [ThemeIcon(@"network-server") drawInRect:rect
+                                                                     fromRect:NSZeroRect
+                                                                    operation:NSCompositingOperationSourceOver
+                                                                     fraction:0.65];
+                                     NSBezierPath *slash = [NSBezierPath bezierPath];
+                                     [slash moveToPoint:NSMakePoint(2, 14)];
+                                     [slash lineToPoint:NSMakePoint(14, 2)];
+                                     slash.lineCapStyle = NSLineCapStyleRound;
+                                     slash.lineWidth = 3.5;
+                                     [ThemeColor(@"tabStrip") setStroke];
+                                     [slash stroke];
+                                     slash.lineWidth = 1.75;
+                                     [NSColor.systemRedColor setStroke];
+                                     [slash stroke];
+                                     return YES;
+                                 }];
+        image.accessibilityDescription = @"Offline";
+        return image;
+    }();
+    return icon;
+}
+
 /* keep AppKit's segment tracking, keyboard navigation and accessibility. */
 @interface LibraryTabs : NSSegmentedControl
 - (NSRect)tabRect:(NSInteger)index;
@@ -64,13 +91,17 @@ static constexpr CGFloat tabFoot = 4;
     NSString *label = [self labelForSegment:index];
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
     paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSImage *icon = [self imageForSegment:index];
+    NSColor *text = ThemeColor(@"foreground");
+    if (icon == offlineIcon()) {
+        text = [text colorWithAlphaComponent:0.7];
+    }
     NSDictionary *style = @{
         NSFontAttributeName : self.font,
-        NSForegroundColorAttributeName : ThemeColor(@"foreground"),
+        NSForegroundColorAttributeName : text,
         NSParagraphStyleAttributeName : paragraph
     };
     NSSize size = [label sizeWithAttributes:style];
-    NSImage *icon = [self imageForSegment:index];
     CGFloat step = icon.size.width + 4;
     NSRect content = NSInsetRect(tab, 9, 0);
     if (index) {
@@ -135,11 +166,13 @@ static constexpr CGFloat tabFoot = 4;
         [button.widthAnchor constraintEqualToConstant:24].active = YES;
         [button.heightAnchor constraintEqualToConstant:24].active = YES;
     }
-    [self displayTabs:@[ @"Local" ] selected:0];
+    [self displayTabs:@[ @"Local" ] offlineReasons:@{} selected:0];
     return self;
 }
 
-- (void)displayTabs:(NSArray<NSString *> *)labels selected:(NSInteger)selected {
+- (void)displayTabs:(NSArray<NSString *> *)labels
+     offlineReasons:(NSDictionary<NSNumber *, NSString *> *)reasons
+           selected:(NSInteger)selected {
     /* put the close buttons beside the segmented control in the view hierarchy.
     AppKit can then dispatch a close click without first selecting the tab. */
     BOOL rebuild = tabs.segmentCount != (NSInteger)labels.count;
@@ -159,8 +192,6 @@ static constexpr CGFloat tabFoot = 4;
         NSView *document = [[NSView alloc] initWithFrame:tabs.frame];
         [document addSubview:tabs];
         for (NSInteger i = 0; i < tabs.segmentCount; ++i) {
-            [tabs setImage:ThemeIcon(i ? @"network-server" : @"computer") forSegment:i];
-            [tabs setToolTip:labels[i] forSegment:i];
             NSRect rect = [tabs tabRect:i];
             [tabs addTrackingArea:[[NSTrackingArea alloc]
                                       initWithRect:rect
@@ -183,6 +214,15 @@ static constexpr CGFloat tabFoot = 4;
         }
         strip.documentView = document;
         stripWidth.constant = width;
+    }
+    for (NSInteger i = 0; i < tabs.segmentCount; ++i) {
+        NSString *reason = reasons[@(i)];
+        NSImage *icon = reason ? offlineIcon() : ThemeIcon(i ? @"network-server" : @"computer");
+        NSString *hint =
+            reason ? [NSString stringWithFormat:@"%@ — Offline. Click to retry.\n%@", labels[i], reason]
+                   : labels[i];
+        [tabs setImage:icon forSegment:i];
+        [tabs setToolTip:hint forSegment:i];
     }
     tabs.selectedSegment = selected;
     [self.superview layoutSubtreeIfNeeded];

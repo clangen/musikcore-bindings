@@ -418,11 +418,30 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     openEditor();
     toggle(0);
     finish(@"apply");
-    waitFor(app, "failed connection reopens the editor", ^bool {
-        return [app->window.attachedSheet.title isEqual:@"Connections"];
+    waitFor(app, "failed attempt completes", ^bool {
+        return !app->pendingRemote;
     });
-    check(![prefs objectForKey:@"SelectedConnectionID"] && libraryTabs(app).segmentCount == 1,
-          "failed connection preserves Local and removes the pending tab");
+    check(!app->window.attachedSheet && ![prefs objectForKey:@"SelectedConnectionID"] &&
+              libraryTabs(app).segmentCount == 2 && libraryTabs(app).selectedSegment == 0,
+          "a failed connection keeps its tab and leaves Local usable");
+    auto offline = [&](NSInteger index) {
+        NSImage *icon = [libraryTabs(app) imageForSegment:index];
+        NSString *hint = [libraryTabs(app) toolTipForSegment:index];
+        return icon && icon != ThemeIcon(@"network-server") && [hint containsString:@"Offline"] &&
+               [hint containsString:@"retry"];
+    };
+    check(offline(1) && [[libraryTabs(app) labelForSegment:1] isEqual:@"127.0.0.1"],
+          "an offline tab keeps its name and shows a distinct icon and retry hint");
+    RemoteTab *failed = app->remoteTabs.firstObject;
+    click(libraryTabs(app), NSMakePoint(NSMaxX(libraryTabs(app).bounds) - 70, 13));
+    check(app->pendingRemote == failed && !offline(1), "click retries the same offline tab");
+    waitFor(app, "retry completes", ^bool {
+        return !app->pendingRemote;
+    });
+    check(offline(1) && app->remoteTabs.count == 1 && app->remoteTabs.firstObject == failed &&
+              !app->window.attachedSheet,
+          "a repeated failure keeps one editable tab");
+    openEditor();
     check([field(@"password").stringValue isEqual:@"test-only"], "failed profile remains editable");
     toggle(0);
     type(@"password", @"");
@@ -491,10 +510,25 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(app->remoteTabs.count == 1, "an edited endpoint replaces its old tab");
     openEditor();
     toggle(1);
+    type(@"ws", @"1");
+    finish(@"apply");
+    waitFor(app, "Home fails alongside Office", ^bool {
+        return !app->pendingRemote;
+    });
+    check(libraryTabs(app).segmentCount == 3 && offline(2) && app->activeRemote == updated &&
+              libraryTabs(app).selectedSegment == 1 && app->playbackRemote == updated,
+          "a failed tab leaves the active server and playback alone");
+    openEditor();
+    select(1);
+    type(@"ws", Text(getenv("CARBON_TEST_HOME_PORT")));
+    type(@"password", Text(getenv("CARBON_TEST_HOME_PASSWORD")));
     finish(@"apply");
     waitFor(app, "connect Home", ^bool {
         return !app->pendingRemote && libraryTabs(app).selectedSegment == 2 && app->rows.list;
     });
+    check([libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-server") &&
+              [[libraryTabs(app) toolTipForSegment:2] isEqual:@"Home"],
+          "correcting the offline server restores its regular icon and tooltip");
     check(app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL, "Home streams locally");
     check(libraryTabs(app).segmentCount == 3 && app->remoteTabs.firstObject == updated,
           "both server tabs stay open alongside Local");
@@ -590,6 +624,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         @"Local", @"One", @"Two", @"Three", @"Four", @"Five", @"Six", @"Seven", @"Eight",
         @"Long label that should be truncated"
     ]
+                  offlineReasons:@{}
                         selected:9];
     [app->window layoutIfNeeded];
     NSRect visibleTabs = libraryTabs(app).visibleRect;
@@ -597,7 +632,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
               NSMaxX(toolbarButton(app, @"connectionsButton").frame) <
                   NSMinX(toolbarButton(app, @"equalizerButton").frame),
           "overflow reveals the selected tab and keeps the connection picker accessible");
-    [app->libraryBar displayTabs:@[ @"Local" ] selected:0];
+    [app->libraryBar displayTabs:@[ @"Local" ] offlineReasons:@{} selected:0];
 }
 
 + (int)checkApplication:(const char *)fixture {
@@ -648,8 +683,10 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             waitFor(app, "restore all checked connections", ^bool {
                 return libraryTabs(app).segmentCount == 3 &&
                        [[libraryTabs(app) labelForSegment:1] isEqual:@"Office"] &&
-                       [[libraryTabs(app) labelForSegment:2] isEqual:@"Home"] && !app->pendingRemote &&
-                       app->rows.list && !app->sources.empty();
+                       [[libraryTabs(app) labelForSegment:2] isEqual:@"Home"] &&
+                       [libraryTabs(app) imageForSegment:1] == ThemeIcon(@"network-server") &&
+                       [libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-server") &&
+                       !app->pendingRemote && app->rows.list && !app->sources.empty();
             });
             check(libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 0) &&
                       [app browsingRemote] == restoreRemote,
