@@ -44,6 +44,7 @@ BEGIN
 END
 
 #include "server.rcinc"
+#include "server-settings.rcinc"
 
 #include "configuration.rcinc"
 IDI_MUSIKCUBE ICON "icons/musikCube.ico"

@@ -31,6 +31,8 @@ namespace wtl {
         RECT PaintBackground(HDC dc, const RECT& bounds) const;
 
     private:
+        enum class Press { Tab, CloseButton, MiddleButton };
+
         static LRESULT CALLBACK Input(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
         int Scale(int logical) const;
         RECT CloseBounds(RECT tab) const;
@@ -46,7 +48,7 @@ namespace wtl {
         void TickPaging();
         void StopPaging();
         void ScrollDuringDrag();
-        int CloseAt(POINT point, int offset) const;
+        int CloseAt(POINT point, int offset, Press gesture) const;
 
         HWND window = nullptr;
         std::vector<Item> items;
@@ -57,7 +59,7 @@ namespace wtl {
         int pressed = -1;
         int target = -1;
         POINT origin {}, pointer {};
-        bool closing = false;
+        Press gesture = Press::Tab;
         bool dragging = false;
         BitmapSlide slide;
         int zoomPercent = 100;

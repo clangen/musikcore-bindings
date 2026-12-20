@@ -152,9 +152,7 @@ void MainWindow::ShowConnections(ServerId selected) {
     }
 
     editingConnections = true;
-    const auto found = connectionErrors.find(selected);
-    const auto error = found == connectionErrors.end() ? std::wstring {} : found->second;
-    auto draft = EditConnections(m_hWnd, connections->Profiles(), selected, error);
+    auto draft = EditConnections(m_hWnd, connections->Profiles(), selected);
     editingConnections = false;
     if (!draft) {
         return;

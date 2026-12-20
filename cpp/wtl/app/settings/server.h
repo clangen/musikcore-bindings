@@ -43,5 +43,4 @@ void SaveSelectedConnection(ServerId selected);
 std::vector<ServerId> LoadTabOrder();
 void SaveTabOrder(const std::vector<ServerId>& order);
 
-std::optional<Servers> EditConnections(
-    HWND parent, const Servers& profiles, ServerId selected, const std::wstring& error);
+std::optional<Servers> EditConnections(HWND parent, const Servers& profiles, ServerId selected);

@@ -22,6 +22,10 @@ if(MUSIKCUBE_WTL_TESTS)
     target_link_libraries(wtl-display-scale-test PRIVATE wtl-shared)
     add_test(NAME wtl-display-scale COMMAND wtl-display-scale-test)
 
+    add_executable(wtl-tab-strip-test tests/shared/tab-strip.cpp)
+    target_link_libraries(wtl-tab-strip-test PRIVATE wtl-shared)
+    add_test(NAME wtl-tab-strip COMMAND wtl-tab-strip-test)
+
     add_executable(wtl-list-position-test tests/shared/list-position.cpp)
     target_link_libraries(wtl-list-position-test PRIVATE wtl-shared)
     add_test(NAME wtl-list-position COMMAND wtl-list-position-test)
@@ -67,6 +71,7 @@ add_executable(musikcube-wtl WIN32
     app/dialogs/configuration.cpp
     app/dialogs/dialogs.cpp
     app/dialogs/folders.cpp
+    app/dialogs/server-settings.cpp
     app/layout/dock-controller.cpp
     app/layout/dock-tree.cpp
     app/layout/docking.cpp

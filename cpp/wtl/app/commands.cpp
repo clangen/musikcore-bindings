@@ -68,6 +68,7 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
     try {
         if (id == IDC_SETTINGS) {
             AppendMenuW(menu, MF_STRING, IDM_AUDIO_SETTINGS, Localize(L"audio_settings_action").c_str());
+            AppendMenuW(menu, MF_STRING, IDM_SERVER_SETTINGS, Localize(L"server_settings_action").c_str());
             AppendMenuW(menu, MF_STRING, IDM_PLUGINS, Localize(L"plugins_action").c_str());
             AppendMenuW(menu, MF_STRING, IDM_REMOTE_LIBRARY, (Localize(L"connections") + L"...\tCtrl+Shift+K").c_str());
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -186,6 +187,9 @@ LRESULT MainWindow::OnLanguage(WORD, WORD id, HWND, BOOL&) {
 LRESULT MainWindow::OnSettings(WORD, WORD id, HWND, BOOL&) {
     if (id == IDM_PLUGINS) {
         ConfigurePlugins(*session.musikcore, m_hWnd);
+    }
+    else if (id == IDM_SERVER_SETTINGS) {
+        ServerSettings(*session.musikcore, m_hWnd);
     }
     else {
         AudioSettings(*session.musikcore, m_hWnd);

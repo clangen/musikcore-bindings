@@ -190,12 +190,18 @@ namespace wtl {
         }
     }
 
-    int TabStrip::CloseAt(POINT point, int offset) const {
+    int TabStrip::CloseAt(POINT point, int offset, Press gesture) const {
         const int index = Hit(point, offset);
+        if (index < 0 || static_cast<size_t>(index) >= items.size() || !items[index].closable) {
+            return -1;
+        }
+
+        if (gesture == Press::MiddleButton) {
+            return index;
+        }
+
         RECT tab {};
-        if (index < 0 || static_cast<size_t>(index) >= items.size() || !items[index].closable ||
-            !TabCtrl_GetItemRect(window, index, &tab))
-        {
+        if (!TabCtrl_GetItemRect(window, index, &tab)) {
             return -1;
         }
 
@@ -286,11 +292,17 @@ namespace wtl {
 
         // Wait until release to select. A drag or a close on a background
         // tab must never activate it or start a connection attempt.
-        if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
+        const bool middleDown = message == WM_MBUTTONDOWN || message == WM_MBUTTONDBLCLK;
+        if (middleDown || message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
+            if (self.pressed >= 0) {
+                return 0;
+            }
+
             self.origin = point;
-            self.pressed = self.CloseAt(point, offset);
-            self.closing = self.pressed >= 0;
-            if (!self.closing) {
+            self.gesture = middleDown ? Press::MiddleButton : Press::CloseButton;
+            self.pressed = self.CloseAt(point, offset, self.gesture);
+            if (!middleDown && self.pressed < 0) {
+                self.gesture = Press::Tab;
                 self.pressed = self.Hit(point, offset);
             }
 
@@ -324,7 +336,7 @@ namespace wtl {
                 return 0;
             }
 
-            if (message == WM_MOUSEMOVE && !self.closing) {
+            if (message == WM_MOUSEMOVE && self.gesture == Press::Tab) {
                 const UINT dpi = GetDpiForWindow(hwnd);
                 if (self.dragging || std::abs(point.x - self.origin.x) >= GetSystemMetricsForDpi(SM_CXDRAG, dpi) ||
                     std::abs(point.y - self.origin.y) >= GetSystemMetricsForDpi(SM_CYDRAG, dpi))
@@ -343,10 +355,10 @@ namespace wtl {
                 }
             }
 
-            if (message == WM_LBUTTONUP) {
+            const Press gesture = self.gesture;
+            if (message == (gesture == Press::MiddleButton ? WM_MBUTTONUP : WM_LBUTTONUP)) {
                 const int pressed = self.pressed;
                 const bool dragged = self.dragging;
-                const bool closing = self.closing;
                 ReleaseCapture();
 
                 if (dragged) {
@@ -355,8 +367,8 @@ namespace wtl {
                         self.move(pressed, target);
                     }
                 }
-                else if (closing) {
-                    if (self.close && pressed == self.CloseAt(point, offset)) {
+                else if (gesture != Press::Tab) {
+                    if (self.close && pressed == self.CloseAt(point, offset, gesture)) {
                         self.close(pressed);
                     }
                 }
@@ -367,7 +379,7 @@ namespace wtl {
             }
         }
 
-        if (message == WM_LBUTTONUP) {
+        if (message == WM_LBUTTONUP || message == WM_MBUTTONUP) {
             return 0;
         }
 

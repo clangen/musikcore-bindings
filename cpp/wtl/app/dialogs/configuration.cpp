@@ -1,4 +1,5 @@
 #include "resources/resources.h"
+#include "shared/controls/dialog-input.h"
 #include "shared/theme/caption-theme.h"
 #include "shared/layout/window-placement.h"
 #include "app/settings/localization.h"
@@ -16,6 +17,21 @@
 namespace api = musik::core::api;
 namespace {
     constexpr int Editor = 3000, Viewport = IDC_PLUGIN_VIEWPORT, Scrollbar = IDC_PLUGIN_SCROLLBAR;
+
+    // Dialog units match the picker and footer in configuration.rcinc. Each extra
+    // setting adds one row between them, up to the available monitor height.
+    constexpr int DialogWidth = 278;
+    constexpr int Margin = 7;
+    constexpr int RowHeight = 18;
+    constexpr int ViewportTop = 22;
+    constexpr int RowInset = 2;
+    constexpr int FooterHeight = 22;
+    constexpr int FixedHeight = ViewportTop + RowInset + FooterHeight;
+    constexpr int EditorLeft = 138;
+    constexpr int SetWidth = 36;
+    constexpr int ButtonGap = 4;
+    constexpr int CloseWidth = 48;
+    constexpr int ScrollbarWidth = 12;
 
     struct Configuration {
         api::Context& context;
@@ -205,35 +221,39 @@ namespace {
         const int ownerHeight = ownerBounds.bottom - ownerBounds.top;
         const int maxHeight = std::min(workHeight, (ownerHeight > 0 ? ownerHeight : workHeight) * 3 / 4);
         const int chrome = outer.bottom - outer.top - client.bottom;
-        c.rowHeight = Units(h, 0, 0, 0, 17).bottom;
-        const int fixedHeight = Units(h, 0, 0, 0, 53).bottom + chrome;
+        c.rowHeight = Units(h, 0, 0, 0, RowHeight).bottom;
+        const int fixedHeight = Units(h, 0, 0, 0, FixedHeight).bottom + chrome;
         int visible = std::clamp((maxHeight - fixedHeight) / std::max(1, c.rowHeight), 1, std::max(1, count));
 
-        while (visible > 1 && Units(h, 0, 0, 0, 53 + visible * 17).bottom + chrome > maxHeight) {
+        while (visible > 1 && Units(h, 0, 0, 0, FixedHeight + visible * RowHeight).bottom + chrome > maxHeight) {
             --visible;
         }
 
         const bool scrolling = count > visible;
-        const int editorInset = scrolling ? 12 : 0;
+        const int editorInset = scrolling ? ScrollbarWidth : 0;
+        const int viewportWidth = DialogWidth - editorInset;
+        const int right = viewportWidth - Margin;
+        const int setLeft = right - SetWidth;
 
         for (int i = 0; i < count; ++i) {
             auto& f = c.fields[i];
-            int y = 3 + i * 17;
+            const int y = RowInset + i * RowHeight;
             auto name = wtl::Wide(f.key);
 
             if (std::holds_alternative<bool>(f.value)) {
                 HWND box = Add(
-                    h, c, L"BUTTON", name, WS_TABSTOP | BS_AUTOCHECKBOX, Editor + i * 2, 7, y, 316 - editorInset, 15);
+                    h, c, L"BUTTON", name, WS_TABSTOP | BS_AUTOCHECKBOX, Editor + i * 2, Margin, y, right - Margin, 14);
                 SendMessageW(box, BM_SETCHECK, std::get<bool>(f.value), 0);
                 continue;
             }
 
-            Add(h, c, L"STATIC", name, SS_NOPREFIX | SS_ENDELLIPSIS, -1, 7, y + 2, 139, 12);
+            Add(h, c, L"STATIC", name, SS_NOPREFIX | SS_ENDELLIPSIS, -1, Margin, y + 3, EditorLeft - Margin - ButtonGap,
+                11);
             auto value = Display(f);
 
             if (!f.choices.empty()) {
                 HWND combo = Add(h, c, L"COMBOBOX", L"", WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWNLIST, Editor + i * 2,
-                    148, y, 177 - editorInset, 120);
+                    EditorLeft, y, right - EditorLeft, 120);
                 for (auto& choice : f.choices) {
                     SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM) wtl::Wide(choice).c_str());
                 }
@@ -242,31 +262,32 @@ namespace {
                     combo, CB_SETCURSEL, SendMessageW(combo, CB_FINDSTRINGEXACT, -1, (LPARAM) value.c_str()), 0);
             }
             else {
-                Add(h, c, L"EDIT", value, WS_TABSTOP | ES_AUTOHSCROLL, Editor + i * 2, 148, y, 137 - editorInset, 14,
+                const DWORD style = WS_TABSTOP | ES_AUTOHSCROLL | (f.key == "password" ? ES_PASSWORD : 0);
+                Add(h, c, L"EDIT", value, style, Editor + i * 2, EditorLeft, y, setLeft - ButtonGap - EditorLeft, 14,
                     WS_EX_CLIENTEDGE);
-                Add(h, c, L"BUTTON", L"Set", WS_TABSTOP, Editor + i * 2 + 1, 288 - editorInset, y - 1, 37, 16);
+                Add(h, c, L"BUTTON", Localize(L"set"), WS_TABSTOP, Editor + i * 2 + 1, setLeft, y - 1, SetWidth, 16);
             }
         }
 
         if (!count) {
-            Add(h, c, L"STATIC", Localize(L"no_settings_available"), 0, -1, 7, 6, 318, 13);
+            Add(h, c, L"STATIC", Localize(L"no_settings_available"), 0, -1, Margin, RowInset + 3, right - Margin, 11);
         }
 
-        const int visibleHeight = 5 + visible * 17;
-        Place(h, c.viewport, 0, 23, 332 - editorInset, visibleHeight);
-        Place(h, c.scrollbar, 332 - editorInset, 23, editorInset, visibleHeight);
+        const int visibleHeight = RowInset + visible * RowHeight;
+        Place(h, c.viewport, 0, ViewportTop, viewportWidth, visibleHeight);
+        Place(h, c.scrollbar, viewportWidth, ViewportTop, editorInset, visibleHeight);
         SCROLLINFO info { sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS };
         RECT viewportClient {};
         GetClientRect(c.viewport, &viewportClient);
         info.nPage = viewportClient.bottom;
-        const int contentHeight = Units(h, 0, 0, 0, 5 + std::max(1, count) * 17).bottom;
+        const int contentHeight = Units(h, 0, 0, 0, RowInset + std::max(1, count) * RowHeight).bottom;
         SetWindowPos(c.content, nullptr, 0, 0, viewportClient.right, contentHeight, SWP_NOZORDER | SWP_NOACTIVATE);
         c.scrollLimit = std::max(0, contentHeight - static_cast<int>(viewportClient.bottom));
         info.nMax = c.scrollLimit ? contentHeight - 1 : std::max(0L, viewportClient.bottom - 1);
         SetScrollInfo(c.scrollbar, SB_CTL, &info, TRUE);
-        const int footer = 25 + visibleHeight;
-        Place(h, GetDlgItem(h, IDOK), 275, footer, 50, 16);
-        RECT desired = Units(h, 0, 0, 332, footer + 23);
+        const int footer = ViewportTop + visibleHeight;
+        Place(h, GetDlgItem(h, IDOK), DialogWidth - Margin - CloseWidth, footer, CloseWidth, 16);
+        RECT desired = Units(h, 0, 0, DialogWidth, footer + FooterHeight);
         SetWindowPos(h, nullptr, 0, 0, outer.right - outer.left, desired.bottom + chrome,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         wtl::ApplyCaptionTheme(h);
@@ -315,9 +336,7 @@ namespace {
         }
         else {
             HWND editor = GetDlgItem(c.content, id);
-            std::wstring buffer(GetWindowTextLengthW(editor) + 1, 0);
-            buffer.resize(GetWindowTextW(editor, buffer.data(), int(buffer.size())));
-            auto text = wtl::Utf8(buffer);
+            auto text = wtl::Utf8(wtl::DialogText(c.content, id));
 
             if (!field.choices.empty()) {
                 int choice = int(SendMessageW(editor, CB_GETCURSEL, 0, 0));

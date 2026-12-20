@@ -1,4 +1,5 @@
 #include "resources/resources.h"
+#include "shared/controls/dialog-input.h"
 #include "shared/theme/caption-theme.h"
 #include "shared/layout/window-placement.h"
 #include "localization.h"
@@ -7,21 +8,6 @@
 #include <algorithm>
 
 namespace {
-    std::wstring ReadText(HWND dialog, int id) {
-        std::wstring text(GetWindowTextLengthW(GetDlgItem(dialog, id)) + 1, 0);
-        text.resize(GetDlgItemTextW(dialog, id, text.data(), static_cast<int>(text.size())));
-        return text;
-    }
-
-    UINT ReadPort(HWND dialog, int id) {
-        const auto text = ReadText(dialog, id);
-        if (text.empty() || text.find_first_not_of(L"0123456789") != std::wstring::npos) {
-            return 0;
-        }
-
-        return GetDlgItemInt(dialog, id, nullptr, FALSE);
-    }
-
     std::wstring Trim(const std::wstring& text) {
         constexpr auto whitespace = L" \t\r\n";
         const auto first = text.find_first_not_of(whitespace);
@@ -36,11 +22,10 @@ namespace {
     // in this copy until Apply, including changes made before switching rows.
     class Editor {
     public:
-        Editor(const Servers& profiles, ServerId selected, const std::wstring& error)
+        Editor(const Servers& profiles, ServerId selected)
         : draft(profiles)
         , original(profiles)
         , selected(selected)
-        , error(error)
         , nextId(NextServerId(profiles)) {}
 
         static INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -101,10 +86,6 @@ namespace {
             else {
                 const auto* initial = FindServer(draft, selected);
                 Populate(initial ? static_cast<int>(initial - draft.data()) : 0);
-            }
-
-            if (!error.empty()) {
-                SetDlgItemTextW(dialog, IDC_SERVER_MESSAGE, error.c_str());
             }
         }
 
@@ -201,11 +182,11 @@ namespace {
         void ReadFields() {
             auto& s = draft[current];
             const Server previous = s;
-            s.name = Trim(ReadText(dialog, IDC_SERVER_NAME));
-            s.host = Trim(ReadText(dialog, IDC_SERVER_HOST));
-            s.password = ReadText(dialog, IDC_SERVER_PASSWORD);
-            s.metadata = ReadPort(dialog, IDC_METADATA_PORT);
-            s.audio = ReadPort(dialog, IDC_AUDIO_PORT);
+            s.name = Trim(wtl::DialogText(dialog, IDC_SERVER_NAME));
+            s.host = Trim(wtl::DialogText(dialog, IDC_SERVER_HOST));
+            s.password = wtl::DialogText(dialog, IDC_SERVER_PASSWORD);
+            s.metadata = wtl::DialogUnsigned(dialog, IDC_METADATA_PORT).value_or(0);
+            s.audio = wtl::DialogUnsigned(dialog, IDC_AUDIO_PORT).value_or(0);
             s.tls = IsDlgButtonChecked(dialog, IDC_SERVER_TLS) == BST_CHECKED;
             s.allowUntrusted = s.tls && IsDlgButtonChecked(dialog, IDC_ALLOW_UNTRUSTED) == BST_CHECKED;
             s.controlPlaybackOnServer = IsDlgButtonChecked(dialog, IDC_SERVER_PLAYBACK) == BST_CHECKED;
@@ -273,7 +254,6 @@ namespace {
 
         const Servers& original;
         ServerId selected;
-        std::wstring error;
         ServerId nextId;
         HWND dialog = nullptr;
         HWND list = nullptr;
@@ -282,9 +262,8 @@ namespace {
     };
 }
 
-std::optional<Servers> EditConnections(
-    HWND parent, const Servers& profiles, ServerId selected, const std::wstring& error) {
-    Editor editor(profiles, selected, error);
+std::optional<Servers> EditConnections(HWND parent, const Servers& profiles, ServerId selected) {
+    Editor editor(profiles, selected);
     const auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SERVER), parent,
         Editor::DialogProc, reinterpret_cast<LPARAM>(&editor));
     if (result == IDOK) {
