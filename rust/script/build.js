@@ -44,6 +44,7 @@ try {
   } else {
     copyRuntime(join(stage, 'musikcore'), join(output, 'musikcore'));
   }
+  fs.copyFileSync(join(stage, 'Fluent-Icons-LICENSE.txt'), join(output, 'Fluent-Icons-LICENSE.txt'));
   console.log(`SDK: ${sdk}`);
   const apps = ['musikcube-egui', 'musikcube-ratatui'];
   if (windows) apps.push('musikcube-ratatui-desktop');

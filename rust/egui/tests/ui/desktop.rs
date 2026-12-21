@@ -73,6 +73,21 @@ impl Driver {
         }
         self.output.shapes.iter().find_map(|shape| find(&shape.shape, name))
     }
+    fn click_icon(&mut self, icon: crate::icons::Icon) -> Result<()> {
+        let name = format!("fluent-{icon:?}");
+        let textures = self.ctx.tex_manager();
+        let point = self.output.shapes.iter().find_map(|shape| {
+            if let Shape::Mesh(mesh) = &shape.shape
+                && textures.read().meta(mesh.texture_id)?.name == name
+            {
+                return Some(mesh.calc_bounds().center());
+            }
+            None
+        });
+        self.click_at(point.ok_or_else(|| format!("Missing {name}"))?, PointerButton::Primary);
+        Ok(())
+    }
+
     /* target the center of a visible label, failing clearly if it disappeared. */
     fn point(&self, name: &str) -> Result<Pos2> {
         self.text(name)
@@ -273,6 +288,7 @@ pub fn run(plugins: &Path) -> Result<()> {
             && d.app.library.row(0).is_some()
     })?;
     println!("ok: source selector sits below Local/Remote and filters through real UI clicks");
+    smart_playlist_checks(&mut d)?;
     playlist_drop_checks(&mut d)?;
     library_action_checks(&mut d)?;
     let title = d.app.library.row(0).unwrap().title.clone();
@@ -524,7 +540,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("no matches for fixture".into())]);
     d.until("typed search", |d| !d.app.library.browse.searching && d.app.library.count() == 0)?;
-    assert!(d.app.library.browse.categories[0].selected.len() > 0);
+    assert!(!d.app.library.browse.categories[0].selected.is_empty());
     let search = d
         .output
         .shapes
@@ -890,7 +906,7 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
     assert_eq!(d.app.selected.rows.iter().copied().collect::<Vec<_>>(), vec![2, 3, 4]);
     d.command(egui::Key::A);
     assert_eq!(d.app.selected.rows.len(), 72);
-    d.click("+")?;
+    d.click_icon(crate::icons::Icon::Add)?;
     d.frame(vec![Event::Text("Inline actions".into())]);
     d.key(egui::Key::Enter);
     d.until("inline playlist creation", |d| {
@@ -937,7 +953,7 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
     );
     d.key(egui::Key::Enter);
     d.until("inline rename", |d| d.app.library.playlist_name(playlist) == "Renamed inline")?;
-    d.click("+")?;
+    d.click_icon(crate::icons::Icon::Add)?;
     d.frame(vec![Event::Text("Cancelled draft".into())]);
     d.key(egui::Key::Escape);
     assert!(d.app.playlist_draft.is_none());
@@ -1079,5 +1095,83 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
     println!(
         "ok: multi-selection, batch drops/removal, inline creation/rename/cancel, category typing/playback/drag"
     );
+    Ok(())
+}
+
+fn smart_playlist_checks(d: &mut Driver) -> Result<()> {
+    d.click_icon(crate::icons::Icon::SmartPlaylist)?;
+    d.until("smart editor", |d| d.text("Match all rules").is_some())?;
+    d.frame(vec![]);
+    d.frame(vec![Event::Text("Smart actions".into())]);
+    d.frame(vec![]);
+
+    // The initial test is Title / is. Edit the adjacent value field, then
+    // invert the root group and ensure a schema refresh keeps the draft.
+    let title = d.app.library.row(0).unwrap().title.clone();
+    let comparison = d.point("is")?;
+    d.click_at(comparison + egui::vec2(180.0, 0.0), PointerButton::Primary);
+    d.frame(vec![Event::Text(title)]);
+    d.until("title condition", |d| d.text("1 track matches").is_some())?;
+    d.click("Not")?;
+    d.until("negated title", |d| d.text("71 tracks match").is_some())?;
+    d.click("Refresh")?;
+    d.until("preserve draft", |d| d.text("71 tracks match").is_some())?;
+    d.frame(vec![]);
+    d.click("+ Group")?;
+    d.until("nested rules", |d| d.text("Match all rules").is_some() && d.text("Remove").is_some())?;
+    // Remove all three rows. Removing the last top-level rule clears the filter.
+    for _ in 0..2 {
+        // Let the modal settle at its new height before targeting the next row.
+        for _ in 0..4 {
+            d.frame(vec![]);
+        }
+        d.click("Remove")?;
+    }
+    d.until("unrestricted query", |d| d.text("72 tracks match").is_some())?;
+    d.click("Save")?;
+    d.until("smart playlist selection", |d| {
+        d.app.dialogs.smart.is_none()
+            && d.app.library.browse.playlists.iter().any(|p| p.name == "Smart actions")
+            && !d.app.library.browse.searching
+    })?;
+    assert!(!d.app.library.mutable_rows());
+    assert_eq!(d.app.library.count(), 72);
+    d.click_at(d.point("Smart actions")?, PointerButton::Secondary);
+    d.until("edit smart menu", |d| d.text("Edit rules…").is_some())?;
+    d.click("Edit rules…")?;
+    d.until("read smart playlist", |d| d.text("72 tracks match").is_some())?;
+    d.click("Limit to")?;
+    d.until("limited query", |d| d.text("50 tracks match").is_some())?;
+    d.click("Save")?;
+    d.until("saved limited playlist", |d| {
+        d.app.dialogs.smart.is_none()
+            && d.app.library.count() == 50
+            && !d.app.library.browse.searching
+    })?;
+    d.click_at(d.point("Smart actions")?, PointerButton::Secondary);
+    d.until("fixed copy menu", |d| d.text("Save a fixed copy…").is_some())?;
+    d.click("Save a fixed copy…")?;
+    d.until("copy prompt", |d| d.text("Smart actions copy").is_some())?;
+    d.click("Save")?;
+    d.until("saved copy", |d| {
+        d.app.dialogs.smart.is_none()
+            && d.app.library.mutable_rows()
+            && !d.app.library.browse.searching
+            && d.app.library.count() == 50
+    })?;
+    d.click("Browse")?;
+    for name in ["Smart actions", "Smart actions copy"] {
+        let id =
+            d.app.library.browse.playlists.iter().find(|p| p.name == name).unwrap().id.as_raw();
+        d.app.library.delete(id)?;
+        d.until("remove test playlist", |d| {
+            !d.app.library.writing()
+                && !d.app.library.browse.playlists.iter().any(|p| p.id.as_raw() == id)
+        })?;
+    }
+    d.until("return to full library", |d| {
+        d.app.library.row(0).is_some() && d.app.library.count() == 72
+    })?;
+    println!("ok: smart playlist editing, match counts, membership protection and fixed copies");
     Ok(())
 }

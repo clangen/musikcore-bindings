@@ -1,0 +1,2 @@
+# Match rustfmt.toml on Windows checkouts, including the workspace format check.
+*.rs text eol=lf

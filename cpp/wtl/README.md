@@ -8,7 +8,7 @@ Use **New playlist...** at the bottom of the sidebar, or right-click the sidebar
 
 Click **+** beside **Playlists** or right-click the sidebar and choose **New smart playlist...**. Name it and choose **All sources** or a single source. You can change the name and source later under **Edit rules...**. Saving updates the same playlist. A global playlist can match tracks outside the current browsing scope.
 
-Edit each rule in place. Use **+ Rule** or **+ Group** on the group where you want to add a condition. Each group can match all or any of its rules. **Exclude** reverses the rule or group on that row. Dates use local time. The top group stays visible as you scroll.
+Edit each rule in place. Use **+ Rule** or **+ Group** on the group where you want to add a condition. Each group can match all or any of its rules. **Not** reverses the rule or group on that row. Dates use local time. The top group stays visible as you scroll.
 
 The match count updates as you edit and includes the track limit. Remove the last rule to include all tracks from the chosen source. For example, choose **Recently added** under **Order by** and set the limit to 25 for a playlist of your newest additions. Use **Refresh** after a scan to update the available tags and count while keeping your edits.
 

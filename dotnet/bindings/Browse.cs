@@ -14,6 +14,9 @@ public enum PlaylistKind : uint { Manual = 0, Smart = 1 }
 public sealed record LibraryEntry(long Id, string Name, PlaylistOwnership Ownership = PlaylistOwnership.Global,
     int? SourceId = null, PlaylistKind Kind = PlaylistKind.Manual);
 
+/// <summary>A source in a library. ID zero identifies ordinary files.</summary>
+public sealed record LibrarySource(int Id, string Label);
+
 /// <summary>An album with its artist and optional library-scoped artwork ID.</summary>
 public sealed record Album(long Id, string Title, string Artist, long ThumbnailId);
 
@@ -71,6 +74,17 @@ public sealed unsafe partial class Context
 {
     private static nint RowsCallback =>
         (nint)(delegate* unmanaged[Cdecl]<Status, nint, nuint, nint, nint, void>)&CompleteRows;
+
+    /// <summary>Lists all library sources, including empty ones, regardless of the browsing filter.</summary>
+    public Task<IReadOnlyList<LibrarySource>> GetLibrarySourcesAsync(Library? library = null,
+        CancellationToken cancellationToken = default)
+    {
+        var context = DangerousGetHandle();
+        using var borrowed = new LibraryBorrow(library);
+        return SubmitRows<NativeSource, LibrarySource>(cancellationToken, (nint callback, nint data, out ulong id) =>
+            mc_library_list_sources_async(context, borrowed.Handle, callback, data, out id),
+            source => new LibrarySource(source.Id, source.Label.Decode() ?? ""));
+    }
 
     /// <summary>Lists metadata fields available for category browsing.</summary>
     public Task<IReadOnlyList<TrackField>> GetCategoryFieldsAsync(Library? library = null, CancellationToken cancellationToken = default)
@@ -259,6 +273,13 @@ internal static unsafe partial class Interop
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeSource
+    {
+        internal int Id;
+        internal StringView Label;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct NativePlaylistEntry
     {
         internal long Id;
@@ -276,6 +297,10 @@ internal static unsafe partial class Interop
         internal StringView Artist;
         internal long ThumbnailId;
     }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_library_list_sources_async(
+        nint context, nint library, nint callback, nint data, out ulong request);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern Status mc_library_list_category_fields_async(

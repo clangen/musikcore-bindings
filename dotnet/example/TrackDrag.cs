@@ -9,7 +9,7 @@ namespace Musikcube.WinUI;
 
 public sealed partial class MainWindow
 {
-    private sealed record DraggedTrack(UIElement Source, Track Track, Page Page, TrackList Result, string LibraryKey, Choice? Playlist);
+    private sealed record DraggedTrack(UIElement Source, Track Track, Page Page, TrackList Result, string LibraryKey, LibraryEntry? Playlist);
     private BitmapImage? trackDragIcon;
     private DraggedTrack? draggedTrack;
     private Grid? highlightedPlaylist;
@@ -69,8 +69,9 @@ public sealed partial class MainWindow
         {
             args.DragUI.SetContentFromBitmapImage(icon, new Windows.Foundation.Point(8, 8));
         }
-        args.AllowedOperations = DataPackageOperation.Copy | DataPackageOperation.Move;
-        args.Data.RequestedOperation = page == Page.Library ? DataPackageOperation.Copy : DataPackageOperation.Move;
+        var movable = CanMove(draggedTrack);
+        args.AllowedOperations = movable ? DataPackageOperation.Copy | DataPackageOperation.Move : DataPackageOperation.Copy;
+        args.Data.RequestedOperation = movable ? DataPackageOperation.Move : DataPackageOperation.Copy;
     }
 
     private void TrackDragCompleted(UIElement sender, DropCompletedEventArgs args)
@@ -93,17 +94,17 @@ public sealed partial class MainWindow
         var options = new ComboBox { Header = "Playlist", ItemsSource = await core!.Playlists(track), DisplayMemberPath = "Name" };
         if (options.Items.Count == 0)
         {
-            await Dialog("Add to playlist", "Create a playlist first.");
+            await Dialog("Add to playlist", "Create a manual playlist first.");
             return;
         }
         options.SelectedIndex = 0;
-        if (await Dialog("Add to playlist", options, "Add") == ContentDialogResult.Primary && options.SelectedItem is Choice target)
+        if (await Dialog("Add to playlist", options, "Add") == ContentDialogResult.Primary && options.SelectedItem is LibraryEntry target)
         {
             await AppendToPlaylist(target, track);
         }
     }
 
-    private async Task AppendToPlaylist(Choice target, TrackReference track, bool reportSuccess = true)
+    private async Task AppendToPlaylist(LibraryEntry target, TrackReference track, bool reportSuccess = true)
     {
         await core!.AppendPlaylist(target.Id, track);
         if (reportSuccess)
@@ -129,7 +130,7 @@ public sealed partial class MainWindow
     private void PlaylistDragOver(object sender, DragEventArgs args)
     {
         if (draggedTrack is { } drag && drag.LibraryKey == core?.LibraryKey &&
-            sender is Grid { DataContext: Choice } row)
+            sender is Grid { DataContext: LibraryEntry { Kind: PlaylistKind.Manual } } row)
         {
             if (highlightedPlaylist != row)
             {
@@ -158,7 +159,7 @@ public sealed partial class MainWindow
     {
         ClearPlaylistHighlight();
         if (draggedTrack is { } drag && drag.LibraryKey == core?.LibraryKey &&
-            (sender as FrameworkElement)?.DataContext is Choice target)
+            (sender as FrameworkElement)?.DataContext is LibraryEntry { Kind: PlaylistKind.Manual } target)
         {
             if (playlistNoticeTimer.IsRunning)
             {
@@ -183,7 +184,8 @@ public sealed partial class MainWindow
 
     private bool CanMove(DraggedTrack drag) =>
         drag.LibraryKey == core?.LibraryKey && drag.Page == page && page != Page.Library &&
-        drag.Result == shown && (page != Page.Playlist || drag.Playlist?.Id == playlist?.Id);
+        drag.Result == shown && (page != Page.Playlist ||
+            (drag.Playlist is { Kind: PlaylistKind.Manual } source && source.Id == playlist?.Id));
 
     private (int Position, double LineY)? ReorderTarget(DraggedTrack drag, object sender, DragEventArgs args)
     {

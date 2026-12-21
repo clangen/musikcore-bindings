@@ -151,7 +151,7 @@ public sealed unsafe partial class Context
         }
     }
 
-    /// <summary>Opens a saved playlist in its stored order, preserving duplicate IDs.</summary>
+    /// <summary>Evaluates a smart playlist or opens manual entries in stored order, preserving duplicate IDs.</summary>
     public Task<TrackList> OpenPlaylistAsync(long playlistId, Library? library = null, CancellationToken cancellationToken = default)
     {
         var context = DangerousGetHandle();

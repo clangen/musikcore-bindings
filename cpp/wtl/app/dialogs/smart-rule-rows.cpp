@@ -16,14 +16,14 @@ namespace smart {
 
         // Horizontal dialog units, measured from the left of IDC_RULES.
         constexpr int RuleWidth = 430;
-        constexpr int FieldEnd = 115;
-        constexpr int OperatorStart = 119;
-        constexpr int OperatorEnd = 211;
-        constexpr int ValueStart = 215;
-        constexpr int NumberEnd = 296;
-        constexpr int ValueEnd = 337;
-        constexpr int ExcludeStart = 343;
-        constexpr int ExcludeEnd = 388;
+        constexpr int NotWidth = 32;
+        constexpr int FieldStart = NotWidth + 4;
+        constexpr int FieldEnd = 155;
+        constexpr int OperatorStart = 159;
+        constexpr int OperatorEnd = 251;
+        constexpr int ValueStart = 255;
+        constexpr int NumberEnd = 345;
+        constexpr int ValueEnd = 388;
         constexpr int RemoveStart = 392;
         constexpr int GroupButtonWidth = 44;
 
@@ -77,7 +77,7 @@ namespace smart {
 
         if (focus) {
             for (int i = 0; i < static_cast<int>(cells.size()); ++i) {
-                if (rows[cells[i].row].rule == focus && cells[i].id != IDC_NO_RULES) {
+                if (rows[cells[i].row].rule == focus && cells[i].id != IDC_NO_RULES && cells[i].id != IDC_NEGATE) {
                     Select(i);
                     break;
                 }
@@ -165,9 +165,15 @@ namespace smart {
                 cells.push_back({ i, id, box, std::move(label), std::move(unit) });
             };
 
-            if (!rule || rule->Group() || (i == 0 && draft->Unfiltered())) {
+            // Insert in reading order so keyboard traversal follows the row.
+            const bool header = !rule || (i == 0 && draft->Unfiltered());
+            if (!header) {
+                add(IDC_NEGATE, inset, inset + Pixels(dialog, NotWidth), Localize(L"smart_not"));
+            }
+            const int fieldLeft = inset + Pixels(dialog, FieldStart);
+            if (header || rule->Group()) {
                 if (rule && rule->Group()) {
-                    add(IDC_GROUP, inset, inset + Pixels(dialog, FieldEnd), OperatorName(rule->op));
+                    add(IDC_GROUP, fieldLeft, inset + Pixels(dialog, FieldEnd), OperatorName(rule->op));
                 }
                 else {
                     add(IDC_NO_RULES, inset, inset + Pixels(dialog, FieldEnd),
@@ -182,10 +188,10 @@ namespace smart {
                 }
             }
             else if (rule->op == MC_PRED_MATCH_ALL) {
-                add(IDC_NO_RULES, inset, x(FieldEnd), Localize(L"all_tracks"));
+                add(IDC_NO_RULES, fieldLeft, x(FieldEnd), Localize(L"all_tracks"));
             }
             else {
-                add(IDC_FIELD, inset, x(FieldEnd), FieldName(rule->field));
+                add(IDC_FIELD, fieldLeft, x(FieldEnd), FieldName(rule->field));
                 add(IDC_OPERATOR, x(OperatorStart), x(OperatorEnd), OperatorName(rule->op));
 
                 const auto* test = schema->FindTest(rule->field, rule->op);
@@ -203,7 +209,6 @@ namespace smart {
                 }
             }
 
-            add(IDC_NEGATE, x(ExcludeStart), x(ExcludeEnd), Localize(L"smart_exclude"));
             if (i > 0) {
                 add(IDC_REMOVE_RULE, x(RemoveStart), x(RuleWidth), Localize(L"remove"));
             }

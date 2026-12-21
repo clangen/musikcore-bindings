@@ -219,17 +219,23 @@ internal sealed class Core : IDisposable
         return await musikcore.ReadArtworkAsync(playing.ThumbnailId, origin);
     }
 
-    internal async Task<Choice[]> Playlists(TrackReference? track = null)
+    internal Context PlaylistContext => musikcore;
+
+    internal bool CanEditSmartPlaylists => musikcore.GetLibraryStatus().Capabilities
+        .HasFlag(LibraryCapabilities.SmartPlaylists | LibraryCapabilities.Write);
+
+    internal async Task<LibraryEntry[]> Playlists(TrackReference? track = null)
     {
         using var origin = track?.OpenLibrary();
         if (origin is not null && !IsSelected(origin))
         {
             throw new MusikcoreException(Status.LibraryMismatch, "Choose a playlist in the track's own library.");
         }
-        return (await musikcore.GetPlaylistsAsync(origin)).Select(entry => new Choice(entry.Id, entry.Name)).ToArray();
+        var entries = await musikcore.GetPlaylistsAsync(origin);
+        return entries.Where(entry => track is null || entry.Kind == PlaylistKind.Manual).ToArray();
     }
 
-    private bool IsSelected(Library origin)
+    internal bool IsSelected(Library origin)
     {
         try
         {

@@ -237,7 +237,7 @@ public sealed partial class MainWindow
         {
             row = PlaylistList.ContainerFromItem(PlaylistList.SelectedItem) as ListViewItem;
         }
-        if (row?.Content is not Choice target)
+        if (row?.Content is not LibraryEntry target)
         {
             return;
         }
@@ -246,6 +246,20 @@ public sealed partial class MainWindow
         var delete = new MenuFlyoutItem { Text = "Delete playlist" };
         delete.Click += async (_, _) => await Run(() => DeletePlaylist(target));
         var menu = new MenuFlyout();
+        if (target.Kind == PlaylistKind.Smart && NewSmartPlaylist.IsEnabled)
+        {
+            var edit = new MenuFlyoutItem { Text = "Edit smart playlist…" };
+            edit.Click += async (_, _) => await Run(() => EditSmartPlaylist(target));
+            menu.Items.Add(edit);
+
+            if (playlist?.Id == target.Id && shown is { } snapshot)
+            {
+                var copy = new MenuFlyoutItem { Text = "Save a fixed copy…" };
+                copy.Click += async (_, _) => await Run(() => SaveFixedCopy(target, snapshot));
+                menu.Items.Add(copy);
+            }
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
         menu.Items.Add(rename);
         menu.Items.Add(delete);
         if (args.TryGetPosition(row, out var position))
@@ -259,7 +273,7 @@ public sealed partial class MainWindow
         args.Handled = true;
     }
 
-    private async Task DeletePlaylist(Choice target)
+    private async Task DeletePlaylist(LibraryEntry target)
     {
         if (await Dialog("Delete playlist?", $"Remove ?{target.Name}? from your library?", "Delete") == ContentDialogResult.Primary)
         {
@@ -268,7 +282,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task RenamePlaylist(Choice target)
+    private async Task RenamePlaylist(LibraryEntry target)
     {
         var name = new TextBox { Header = "Name", Text = target.Name };
         if (await Dialog("Rename playlist", name, "Save name") == ContentDialogResult.Primary &&
@@ -302,7 +316,7 @@ public sealed partial class MainWindow
         Add("Play", () => { PlaySelected(); return Task.CompletedTask; });
         Add("Play next", () => { core.PlayNext(row.Result, row.Track.Row); return Task.CompletedTask; });
         Add("Add to playlist", () => ChoosePlaylist(row.Result, row.Track.Row));
-        if (page == Page.Playlist && playlist is not null)
+        if (page == Page.Playlist && playlist is { Kind: PlaylistKind.Manual })
         {
             var id = playlist.Id;
             var ids = shown.GetIds();

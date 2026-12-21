@@ -62,6 +62,10 @@ impl LibraryCapabilities {
     pub const INDEX: Self = Self(ffi::MC_LIBRARY_CAPABILITY_INDEX);
     /// Observe changes to this library’s playlists.
     pub const PLAYLIST_EVENTS: Self = Self(ffi::MC_LIBRARY_CAPABILITY_PLAYLIST_EVENTS);
+    /// Discover and evaluate predicates in the current browsing scope.
+    pub const TRACK_PREDICATES: Self = Self(ffi::MC_LIBRARY_CAPABILITY_TRACK_PREDICATES);
+    /// Can evaluate saved predicates. Editing also requires WRITE.
+    pub const SMART_PLAYLISTS: Self = Self(ffi::MC_LIBRARY_CAPABILITY_SMART_PLAYLISTS);
 
     /// Whether the library supports all of the requested operations.
     pub fn contains(self, other: Self) -> bool {

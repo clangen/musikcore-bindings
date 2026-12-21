@@ -50,6 +50,7 @@ enum Background {
 }
 pub struct Dialogs {
     pub open: Option<Editor>,
+    pub smart: Option<crate::smart::Editor>,
     first_frame: bool,
     pub server: Server,
     pub saved: bool,
@@ -71,6 +72,7 @@ impl Dialogs {
         });
         Self {
             open: None,
+            smart: None,
             first_frame: false,
             server: Server::default(),
             saved: false,
@@ -83,6 +85,7 @@ impl Dialogs {
         }
     }
     pub fn open(&mut self, editor: Editor) {
+        self.smart = None;
         self.open = Some(editor);
         self.first_frame = true;
         self.status = None;
@@ -204,6 +207,12 @@ impl Dialogs {
             {
                 self.open = None;
             }
+        }
+        if let Some(smart) = self.smart.as_mut() {
+            if smart.show(ctx, library) {
+                self.smart = None;
+            }
+            return;
         }
         let Some(mut editor) = self.open.take() else {
             return;
@@ -337,19 +346,28 @@ impl Dialogs {
                                 ..
                             } => {
                                 ui.label("Playlist");
-                                if library.browse.playlists.is_empty() {
-                                    ui.label("Create a playlist first.");
+                                let compatible = |playlist: &::musikcore::Playlist| {
+                                    playlist.kind == ::musikcore::PlaylistKind::Manual
+                                        && playlist
+                                            .source
+                                            .as_ref()
+                                            .is_none_or(|owner| *source == Some(owner.as_raw()))
+                                };
+                                if !library.browse.playlists.iter().any(compatible) {
+                                    *selected = None;
+                                    ui.label("Create a compatible manual playlist first.");
                                 } else {
-                                    if selected.is_none() {
+                                    if !library
+                                        .browse
+                                        .playlists
+                                        .iter()
+                                        .any(|p| compatible(p) && Some(p.id.as_raw()) == *selected)
+                                    {
                                         *selected = library
                                             .browse
                                             .playlists
                                             .iter()
-                                            .find(|playlist| {
-                                                playlist.source.as_ref().is_none_or(|owner| {
-                                                    *source == Some(owner.as_raw())
-                                                })
-                                            })
+                                            .find(|p| compatible(p))
                                             .map(|playlist| playlist.id.as_raw());
                                     }
                                     egui::ComboBox::from_id_salt("playlist-target")
@@ -357,18 +375,16 @@ impl Dialogs {
                                             library.playlist_name(id)
                                         }))
                                         .show_ui(ui, |ui| {
-                                            for playlist in &library.browse.playlists {
-                                                ui.add_enabled_ui(
-                                                    playlist.source.as_ref().is_none_or(|owner| {
-                                                        *source == Some(owner.as_raw())
-                                                    }),
-                                                    |ui| {
-                                                        ui.selectable_value(
-                                                            selected,
-                                                            Some(playlist.id.as_raw()),
-                                                            &playlist.name,
-                                                        );
-                                                    },
+                                            for playlist in library
+                                                .browse
+                                                .playlists
+                                                .iter()
+                                                .filter(|p| compatible(p))
+                                            {
+                                                ui.selectable_value(
+                                                    selected,
+                                                    Some(playlist.id.as_raw()),
+                                                    &playlist.name,
                                                 );
                                             }
                                         });
@@ -964,7 +980,13 @@ fn apply_eq(musikcore: &::musikcore::Context, state: &::musikcore::EqualizerStat
 }
 
 /* equal action budgets avoid a content-sized Cancel shifting the footer. */
-fn action(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool, width: f32) -> bool {
+pub(crate) fn action(
+    ui: &mut egui::Ui,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    width: f32,
+) -> bool {
     ui.add_enabled_ui(enabled, |ui| {
         let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));

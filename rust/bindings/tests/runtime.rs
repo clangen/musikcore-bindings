@@ -493,6 +493,7 @@ fn exercise(profile: &Path) {
     assert!(!receive(&context, |done| library.albums(&context, "", done)).unwrap().is_empty());
 
     /* two views receive the same changes independently. */
+    smart_playlists(&context, &library, &files.id);
     let events = context.events().unwrap();
     let other_events = context.events().unwrap();
 
@@ -692,6 +693,7 @@ fn exercise(profile: &Path) {
         .len(),
         1
     );
+    smart_playlists(&context, &remote_library, &remote_files.id);
     let old_track = remote_tracks.track(0).unwrap().track_id().unwrap();
     let playlist = receive(&context, |done| {
         remote_library.create_playlist(
@@ -821,6 +823,22 @@ fn source_scopes(context: &Context, library: &Library) {
     library.set_scope(&selected).unwrap();
     let captured = library.scope().unwrap();
     assert_eq!(captured, selected);
+    // The browser is filtered to an empty source. A global smart playlist
+    // must still be able to count the tracks in the Files source.
+    use musikcore::predicates::{Predicate, PredicateScope, TrackPredicateQuery};
+    let all = TrackPredicateQuery {
+        predicate: Predicate::MatchAll,
+        order: Sort::Album,
+        max_tracks: None,
+    };
+    let count = |scope| {
+        receive(context, |done| library.open_track_predicate_query(context, scope, &all, done))
+            .unwrap()
+            .len()
+    };
+    assert_eq!(count(PredicateScope::Browsing), 0);
+    assert!(count(PredicateScope::Global) > 0);
+    assert!(count(PredicateScope::Source(&files.id)) > 0);
     /* refresh immediately, even if the previous search is still leaving the worker. */
     assert!(
         receive(context, |done| library.search(context, Search::default(), done))
@@ -914,4 +932,85 @@ fn source_scopes(context: &Context, library: &Library) {
     receive(context, |done| library.delete_playlist(context, &global, done)).unwrap();
     receive(context, |done| library.delete_playlist(context, &owned, done)).unwrap();
     sql("DELETE FROM playlists WHERE name='Rust scope fixture' AND source_id=7;");
+}
+
+// Real SDK round trip exercises callback lifetimes, scoped IDs and versioned
+// writes. A fixed copy must survive changes to its originating smart playlist.
+fn smart_playlists(context: &Context, library: &Library, files: &SourceId) {
+    use musikcore::predicates::*;
+    let schema = receive(context, |done| {
+        library.track_predicate_query_schema(context, PredicateScope::Source(files), done)
+    })
+    .unwrap();
+    assert!(schema.tests_for("tag:absent").any(|t| t.operand == Operand::Text));
+    assert!(schema.tests_for("rating").any(|t| t.comparison == Comparison::AtLeast));
+    let query = TrackPredicateQuery {
+        predicate: Predicate::All(vec![
+            Predicate::Any(vec![
+                Predicate::Test {
+                    field: "rating".into(),
+                    comparison: Comparison::AtLeast,
+                    value: Value::Number(0),
+                },
+                Predicate::Test {
+                    field: "title".into(),
+                    comparison: Comparison::Contains,
+                    value: Value::Text("Été".into()),
+                },
+            ]),
+            Predicate::Not(Box::new(Predicate::Test {
+                field: "tag:absent".into(),
+                comparison: Comparison::Equal,
+                value: Value::Text("mood".into()),
+            })),
+        ]),
+        order: Sort::Title,
+        max_tracks: Some(1),
+    };
+    let snapshot = receive(context, |done| {
+        library.open_track_predicate_query(context, PredicateScope::Global, &query, done)
+    })
+    .unwrap();
+    assert_eq!(snapshot.len(), 1);
+    let draft = SmartPlaylist {
+        name: "Smart É".into(),
+        source: None,
+        query,
+    };
+    let id = receive(context, |done| library.create_smart_playlist(context, &draft, done)).unwrap();
+    let mut saved =
+        receive(context, |done| library.smart_playlist_definition(context, &id, done)).unwrap();
+    assert_eq!(saved.playlist, draft);
+    assert_eq!(saved.id(), &id);
+    assert_eq!(saved.revision(), 1);
+    let opened = receive(context, |done| library.playlist(context, &id, done)).unwrap();
+    let copy = receive(context, |done| {
+        library.create_playlist_from_tracks(context, "Fixed", &opened, done)
+    })
+    .unwrap();
+    saved.playlist.name = "Changed".into();
+    saved.playlist.source = Some(files.clone());
+    saved.playlist.query.predicate = Predicate::Not(Box::new(Predicate::MatchAll));
+    assert_eq!(
+        receive(context, |done| library.update_smart_playlist(context, &saved, done)).unwrap(),
+        id
+    );
+    assert_eq!(
+        receive(context, |done| library.update_smart_playlist(context, &saved, done))
+            .unwrap_err()
+            .kind,
+        ErrorKind::StaleSnapshot
+    );
+    let entries = receive(context, |done| library.playlists(context, done)).unwrap();
+    assert!(
+        entries.iter().any(|p| p.id == id
+            && p.kind == PlaylistKind::Smart
+            && p.source.as_ref() == Some(files))
+    );
+    assert!(entries.iter().any(|p| p.id == copy && p.kind == PlaylistKind::Manual));
+    assert!(receive(context, |done| library.playlist(context, &id, done)).unwrap().is_empty());
+    assert_eq!(receive(context, |done| library.playlist(context, &copy, done)).unwrap().len(), 1);
+    for target in [id, copy] {
+        receive(context, |done| library.delete_playlist(context, &target, done)).unwrap();
+    }
 }

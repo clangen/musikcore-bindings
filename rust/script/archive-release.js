@@ -204,6 +204,7 @@ async function main(args) {
     });
     fs.rmSync(stage, { recursive: true, force: true });
     fs.mkdirSync(stage, { recursive: true });
+    fs.copyFileSync(path.join(workspace, '../cpp/wtl/themes/LICENSE'), path.join(stage, 'Fluent-Icons-LICENSE.txt'));
     const executables = sources.map(source => {
         const destination = path.join(stage, path.basename(source));
         fs.copyFileSync(source, destination);

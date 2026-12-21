@@ -138,19 +138,19 @@
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
                 <Button x:Name="FoldersButton" Style="{StaticResource TopBarButton}" Click="IndexerDialog"
                         AutomationProperties.Name="Music folders" ToolTipService.ToolTip="Music folders">
-                    <FontIcon Glyph="&#xE8B7;" FontSize="15"/>
+                    <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/folder-music.ico" Width="16" Height="16"/>
                 </Button>
                 <Button x:Name="VisualizerButton" Style="{StaticResource TopBarButton}" Click="VisualizerDialog"
                         AutomationProperties.Name="Visualizers" ToolTipService.ToolTip="Visualizers">
-                    <FontIcon Glyph="&#xE7F4;" FontSize="15"/>
+                    <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/view-media-visualization.ico" Width="16" Height="16"/>
                 </Button>
                 <Button x:Name="EqualizerButton" Style="{StaticResource TopBarButton}" Click="EqualizerDialog"
                         AutomationProperties.Name="Equalizer" ToolTipService.ToolTip="Equalizer">
-                    <FontIcon Glyph="&#xE9E9;" FontSize="15"/>
+                    <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/equalizer.ico" Width="16" Height="16"/>
                 </Button>
                 <Button Style="{StaticResource TopBarButton}" Click="SettingsDialog"
                         AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings">
-                    <FontIcon Glyph="&#xE713;" FontSize="15"/>
+                    <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/configure.ico" Width="16" Height="16"/>
                 </Button>
             </StackPanel>
         </Grid>
@@ -165,7 +165,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="9" Visibility="Collapsed">
                         <Border x:Name="AppLogo" Padding="8" Background="#454521" CornerRadius="7" AutomationProperties.Name="musikcube logo">
                             <Grid Width="18" Height="18">
-                                <FontIcon x:Name="LogoNote" Glyph="&#xE8D6;" FontSize="18" Foreground="{StaticResource Accent}"/>
+                                <BitmapIcon x:Name="LogoNote" UriSource="ms-appx:///Assets/Fluent/view-media-track.ico" Width="16" Height="16" Foreground="{StaticResource Accent}"/>
                                 <TextBlock x:Name="LogoSpinner" Text="&#x280B;" FontFamily="Segoe UI Symbol" FontSize="18"
                                            Foreground="{StaticResource Accent}" Opacity="0"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -177,23 +177,28 @@
                     <StackPanel Grid.Row="1" Spacing="4">
                         <TextBlock Text="Sources" Foreground="{StaticResource Muted}" Margin="4,0"/>
                         <Button x:Name="LibraryButton" Click="ShowLibrary" AutomationProperties.Name="Library" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
-                            <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE8A9;" FontSize="15"/><TextBlock Text="Library"/></StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="10"><BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/view-media-track.ico" Width="16" Height="16"/><TextBlock Text="Library"/></StackPanel>
                         </Button>
                         <Button Click="ShowQueue" AutomationProperties.Name="Play queue" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
-                            <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE8FD;" FontSize="15"/><TextBlock Text="Play queue"/></StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="10"><BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/view-media-queue.ico" Width="16" Height="16"/><TextBlock Text="Play queue"/></StackPanel>
                         </Button>
                         <Button Click="RemoteDialog" AutomationProperties.Name="Configure remote server" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
-                            <StackPanel Orientation="Horizontal" Spacing="10"><FontIcon Glyph="&#xE968;" FontSize="15"/><TextBlock Text="Server settings"/></StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="10"><BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/network-server.ico" Width="16" Height="16"/><TextBlock Text="Server settings"/></StackPanel>
                         </Button>
                     </StackPanel>
                     <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="8">
-                        <Grid ColumnDefinitions="*,Auto">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                             <TextBlock Text="Playlists" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="4,0"/>
-                            <Button Grid.Column="1" Click="CreatePlaylist" ToolTipService.ToolTip="New playlist" AutomationProperties.Name="New playlist">
-                                <FontIcon Glyph="&#xE710;" FontSize="13"/>
+                            <Button Grid.Column="1" x:Name="NewSmartPlaylist" Click="CreateSmartPlaylist" IsEnabled="False"
+                                    ToolTipService.ToolTip="New smart playlist" AutomationProperties.Name="New smart playlist">
+                                <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/view-media-smart-playlist.ico" Width="16" Height="16"/>
+                            </Button>
+                            <Button Grid.Column="2" Click="CreatePlaylist" ToolTipService.ToolTip="New playlist" AutomationProperties.Name="New playlist">
+                                <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/list-add.ico" Width="16" Height="16"/>
                             </Button>
                         </Grid>
                         <ListView Grid.Row="1" x:Name="PlaylistList" SelectionChanged="PlaylistSelected"
+                                  ContainerContentChanging="PlaylistContainerChanging"
                                   AutomationProperties.Name="Playlists" ContextRequested="PlaylistContextMenu">
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="ListViewItem">
@@ -204,7 +209,13 @@
                                 <DataTemplate>
                                     <Grid Background="Transparent" AllowDrop="True" MinHeight="27"
                                           DragOver="PlaylistDragOver" DragLeave="PlaylistDragLeave" Drop="PlaylistDrop">
-                                        <TextBlock Text="{Binding Name}" Margin="10,0" VerticalAlignment="Center"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <BitmapIcon ShowAsMonochrome="False" Width="16" Height="16" DataContextChanged="PlaylistIconChanged"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="10,0" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"/>
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -406,14 +417,14 @@
                 </Grid>
                 <StackPanel Grid.Column="1" Spacing="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" MaxWidth="600">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
-                        <Button Click="ToggleShuffle" ToolTipService.ToolTip="Shuffle" AutomationProperties.Name="Shuffle"><FontIcon Glyph="&#xE8B1;" FontSize="15"/></Button>
-                        <Button Click="Previous" ToolTipService.ToolTip="Previous track" AutomationProperties.Name="Previous track"><FontIcon Glyph="&#xE892;" FontSize="15"/></Button>
+                        <Button Click="ToggleShuffle" ToolTipService.ToolTip="Shuffle" AutomationProperties.Name="Shuffle"><BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/media-playlist-shuffle.ico" Width="16" Height="16"/></Button>
+                        <Button Click="Previous" ToolTipService.ToolTip="Previous track" AutomationProperties.Name="Previous track"><BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/media-skip-backward.ico" Width="16" Height="16"/></Button>
                         <Button x:Name="PlayButton" Click="PlayPause" Background="#B8BB26" Foreground="#282828"
                                 Width="54" ToolTipService.ToolTip="Play or pause" AutomationProperties.Name="Play or pause">
-                            <FontIcon x:Name="PlayGlyph" Glyph="&#xE768;" FontSize="16"/>
+                            <BitmapIcon x:Name="PlayGlyph" UriSource="ms-appx:///Assets/Fluent/media-playback-start.ico" Width="16" Height="16"/>
                         </Button>
-                        <Button Click="Next" ToolTipService.ToolTip="Next track" AutomationProperties.Name="Next track"><FontIcon Glyph="&#xE893;" FontSize="15"/></Button>
-                        <Button Click="ToggleRepeat" ToolTipService.ToolTip="Repeat" AutomationProperties.Name="Repeat"><FontIcon Glyph="&#xE8EE;" FontSize="15"/></Button>
+                        <Button Click="Next" ToolTipService.ToolTip="Next track" AutomationProperties.Name="Next track"><BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/media-skip-forward.ico" Width="16" Height="16"/></Button>
+                        <Button Click="ToggleRepeat" ToolTipService.ToolTip="Repeat" AutomationProperties.Name="Repeat"><BitmapIcon ShowAsMonochrome="False" x:Name="RepeatIcon" UriSource="ms-appx:///Assets/Fluent/media-playlist-repeat.ico" Width="16" Height="16"/></Button>
                     </StackPanel>
                     <Grid ColumnDefinitions="50,*,50" ColumnSpacing="6">
                         <TextBlock x:Name="Elapsed" Text="0:00" Foreground="{StaticResource Muted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
@@ -424,7 +435,7 @@
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="9" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button x:Name="MuteButton" Click="Mute" ToolTipService.ToolTip="Mute" AutomationProperties.Name="Mute">
-                        <FontIcon x:Name="MuteIcon" Glyph="&#xE767;" FontSize="16"/>
+                        <BitmapIcon ShowAsMonochrome="False" x:Name="MuteIcon" UriSource="ms-appx:///Assets/Fluent/audio-volume-high.ico" Width="16" Height="16"/>
                     </Button>
                     <Slider x:Name="Volume" Width="100" Minimum="0" Maximum="100" ValueChanged="VolumeChanged" AutomationProperties.Name="Volume"/>
                 </StackPanel>

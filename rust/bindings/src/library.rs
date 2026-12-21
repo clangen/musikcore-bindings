@@ -505,9 +505,20 @@ pub struct LibraryScope {
     pub sources: Option<Vec<SourceId>>,
 }
 
+/// How a playlist determines its contents.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaylistKind {
+    /// Explicit, ordered track occurrences.
+    Manual,
+    /// A query evaluated on each open.
+    Smart,
+}
+
 /// A saved playlist in the queried library.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Playlist {
+    /// Only manual playlists support membership edits.
+    pub kind: PlaylistKind,
     /// Identifier scoped to the originating library.
     pub id: PlaylistId,
     /// Human-readable display name.
@@ -684,7 +695,48 @@ unsafe extern "C" fn fields_done(
     }
 }
 
-type PlaylistEntries = Vec<(i64, String, Option<i32>)>;
+/// Schema, query tree and saved smart playlist operations.
+pub mod predicates;
+
+struct PlaylistRow {
+    id: i64,
+    name: String,
+    source: Option<i32>,
+    kind: PlaylistKind,
+}
+
+impl PlaylistRow {
+    // Copy all borrowed data before dispatch returns to the SDK.
+    unsafe fn read(entry: &ffi::mc_playlist_entry) -> Result<Self> {
+        let invalid =
+            |message| Error::binding(ErrorKind::InvalidResponse, "read playlist", message);
+        Ok(Self {
+            id: entry.id,
+            name: unsafe { owned(entry.name)? },
+            source: match entry.ownership {
+                ffi::MC_PLAYLIST_GLOBAL => None,
+                ffi::MC_PLAYLIST_SOURCE => Some(entry.source_id),
+                _ => return Err(invalid("invalid playlist ownership")),
+            },
+            kind: match entry.kind {
+                ffi::MC_PLAYLIST_MANUAL => PlaylistKind::Manual,
+                ffi::MC_PLAYLIST_SMART => PlaylistKind::Smart,
+                _ => return Err(invalid("unknown playlist kind")),
+            },
+        })
+    }
+
+    fn bind(self, scope: &Rc<LibraryHandle>) -> Result<Playlist> {
+        Ok(Playlist {
+            id: PlaylistId::new(self.id, scope)?,
+            name: self.name,
+            source: self.source.map(|id| SourceId::new(id, scope)).transpose()?,
+            kind: self.kind,
+        })
+    }
+}
+
+type PlaylistEntries = Vec<PlaylistRow>;
 
 unsafe extern "C" fn playlists_done(
     code: i32,
@@ -696,23 +748,7 @@ unsafe extern "C" fn playlists_done(
     unsafe {
         Pending::<PlaylistEntries>::finish(data, || {
             status(code, error, "list playlists", || {
-                slice(entries, count)?
-                    .iter()
-                    .map(|entry| {
-                        let source = match entry.ownership {
-                            ffi::MC_PLAYLIST_GLOBAL => None,
-                            ffi::MC_PLAYLIST_SOURCE => Some(entry.source_id),
-                            _ => {
-                                return Err(Error::binding(
-                                    ErrorKind::InvalidResponse,
-                                    "list playlists",
-                                    "invalid playlist ownership",
-                                ));
-                            }
-                        };
-                        Ok((entry.id, owned(entry.name)?, source))
-                    })
-                    .collect()
+                slice(entries, count)?.iter().map(|entry| PlaylistRow::read(entry)).collect()
             })
         });
     }
@@ -1032,7 +1068,7 @@ impl Library {
             )
         })
     }
-    /// Open a saved playlist, preserving order and repeated tracks.
+    /// Evaluate a smart playlist or open a manual playlist preserving duplicate occurrences.
     /// Accepted callbacks run once during context dispatch or shutdown.
     pub fn playlist(
         &self,
@@ -1223,16 +1259,7 @@ impl Library {
             "playlists",
             move |result: Result<PlaylistEntries>| {
                 done(result.and_then(|entries| {
-                    entries
-                        .into_iter()
-                        .map(|(id, name, source)| {
-                            Ok(Playlist {
-                                id: PlaylistId::new(id, &scope)?,
-                                name,
-                                source: source.map(|id| SourceId::new(id, &scope)).transpose()?,
-                            })
-                        })
-                        .collect()
+                    entries.into_iter().map(|entry| entry.bind(&scope)).collect()
                 }));
             },
             |data, id| unsafe {

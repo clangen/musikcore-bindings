@@ -94,7 +94,7 @@
     "smart_match_one": "track matches",
     "smart_match_many": "tracks match",
     "smart_choose_date": "Choose a date",
-    "smart_exclude": "Exclude",
+    "smart_not": "Not",
     "smart_no_rules": "No rules. All tracks match.",
     "smart_not": "Not",
     "smart_group_all": "Match all rules",

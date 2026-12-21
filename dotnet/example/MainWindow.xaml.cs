@@ -33,7 +33,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<ListView, CategoryPages> categoryPages = [];
     private readonly List<ListView> categorySelectionOrder = [];
     private static readonly string[] CategoryRankBrushes = ["Accent", "SecondCategory", "ThirdCategory"];
-    private Choice? playlist;
+    private LibraryEntry? playlist;
     private Page page;
     private bool applying, updatingPlayer;
     private int libraryRevision, requestRevision, artworkRevision;
@@ -560,10 +560,36 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SetPlaylists(Choice[] values)
+    private void PlaylistContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        var selectedId = playlist?.Id;
-        if (PlaylistList.ItemsSource is Choice[] current && current.SequenceEqual(values))
+        if (!args.InRecycleQueue && args.Item is LibraryEntry entry)
+        {
+            var description = entry.Kind == PlaylistKind.Smart ? $"{entry.Name}, smart playlist" : entry.Name;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(args.ItemContainer, description);
+        }
+    }
+
+    private void PlaylistIconChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        var smart = args.NewValue is LibraryEntry { Kind: PlaylistKind.Smart };
+        SetIcon((BitmapIcon)sender, smart ? "view-media-smart-playlist" : "view-media-playlist");
+        ToolTipService.SetToolTip(sender, smart ? "Smart playlist" : "Playlist");
+    }
+
+    private static void SetIcon(BitmapIcon icon, string name)
+    {
+        var path = $"ms-appx:///Assets/Fluent/{name}.ico";
+        if (icon.UriSource?.AbsoluteUri != path)
+        {
+            icon.UriSource = new Uri(path);
+        }
+    }
+
+    private void SetPlaylists(LibraryEntry[] values, long? openId = null)
+    {
+        NewSmartPlaylist.IsEnabled = core?.CanEditSmartPlaylists == true;
+        var selectedId = openId ?? playlist?.Id;
+        if (PlaylistList.ItemsSource is LibraryEntry[] current && current.SequenceEqual(values))
         {
             values = current;
         }
@@ -573,7 +599,12 @@ public sealed partial class MainWindow : Window
         }
         playlist = values.FirstOrDefault(item => item.Id == selectedId);
         PlaylistList.SelectedItem = playlist;
-        if (page == Page.Playlist)
+        if (openId.HasValue && playlist is not null)
+        {
+            SetPage(Page.Playlist);
+            PlaylistList.ScrollIntoView(playlist);
+        }
+        else if (page == Page.Playlist)
         {
             if (playlist is null)
             {
@@ -586,13 +617,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ReloadPlaylists(bool refreshTracks = true)
+    private async Task ReloadPlaylists(bool refreshTracks = true, long? openId = null)
     {
-        var values = await Optional(core!.Playlists());
+        var key = core!.LibraryKey;
+        var values = await core.Playlists();
+        if (core?.LibraryKey != key)
+        {
+            return;
+        }
+
         applying = true;
         try
         {
-            SetPlaylists(values);
+            SetPlaylists(values, openId);
         }
         finally
         {
@@ -782,7 +819,7 @@ public sealed partial class MainWindow : Window
 
     private async void PlaylistSelected(object sender, SelectionChangedEventArgs args)
     {
-        if (!applying && core is not null && PlaylistList.SelectedItem is Choice choice)
+        if (!applying && core is not null && PlaylistList.SelectedItem is LibraryEntry choice)
         {
             playlist = choice;
             SetPage(Page.Playlist);
@@ -955,18 +992,19 @@ public sealed partial class MainWindow : Window
                 }
                 PlayerStatus.Text = state.Stream == StreamState.OpenFailed ? "Playback failed"
                     : state.Stream == StreamState.Buffering ? "Buffering…" : state.TransportState switch
-                {
-                    PlaybackTransportState.Paused => "Paused",
-                    PlaybackTransportState.Playing => "Playing",
-                    _ => "Ready to play"
-                };
-                PlayGlyph.Glyph = state.TransportState == PlaybackTransportState.Playing ? "\uE769" : "\uE768";
+                    {
+                        PlaybackTransportState.Paused => "Paused",
+                        PlaybackTransportState.Playing => "Playing",
+                        _ => "Ready to play"
+                    };
+                SetIcon(PlayGlyph, state.TransportState == PlaybackTransportState.Playing ? "media-playback-pause" : "media-playback-start");
+                SetIcon(RepeatIcon, state.Repeat == RepeatMode.Track ? "media-playlist-repeat-song" : "media-playlist-repeat");
                 Progress.IsEnabled = state.Duration > 0;
                 Progress.Maximum = Math.Max(1, state.Duration);
                 Progress.Value = Math.Clamp(state.Position, 0, Progress.Maximum);
                 Volume.Value = state.Volume * 100;
                 var muteLabel = state.Muted ? "Unmute" : "Mute";
-                MuteIcon.Glyph = state.Muted ? "\uE74F" : "\uE767";
+                SetIcon(MuteIcon, state.Muted ? "audio-volume-muted" : "audio-volume-high");
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(MuteButton, muteLabel);
                 ToolTipService.SetToolTip(MuteButton, muteLabel);
                 Elapsed.Text = Time(state.Position);

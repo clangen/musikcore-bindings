@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Musikcore;
+using Musikcube.WinUI;
 
 try
 {
@@ -83,7 +84,7 @@ static void Run(string runtime, string profile)
                 Require(view.GetStatus().Uuid is Guid uuid && uuid == left.GetStatus().Uuid && uuid != right.GetStatus().Uuid,
                     "Expected distinct database UUIDs and a shared UUID for aliases.");
                 Require(view.GetStatus().Capabilities == (LibraryCapabilities.Read | LibraryCapabilities.Write |
-                    LibraryCapabilities.PlaylistEvents), "Incorrect writable library capabilities.");
+                    LibraryCapabilities.PlaylistEvents | LibraryCapabilities.TrackPredicates | LibraryCapabilities.SmartPlaylists), "Incorrect writable library capabilities.");
                 int changes = 0;
                 using var listener = a.RegisterPlaylistListener((_, _) => changes++, view);
                 _ = Pump(a, a.CreatePlaylistAsync("Shared", library: left), wake);
@@ -295,6 +296,7 @@ static void Run(string runtime, string profile)
                 "An accepted range read must retain the original result until completion.");
         }
 
+        CheckSmartPlaylists(musikcore, wake);
         var notices = new List<PlaylistEvent>();
         using var playlistSubscription = musikcore.RegisterPlaylistListener((change, _) => notices.Add(change));
         var otherNotices = new List<PlaylistEvent>();
@@ -697,6 +699,82 @@ static void CheckRemote(Context musikcore, AutoResetEvent wake, long localTrack)
         musikcore.SelectLocalLibrary();
         musikcore.ConfigureServer(previous);
     }
+}
+
+static void CheckRuleEditor(TrackPredicateQuerySchema schema)
+{
+    // A saved instant can fall in an ambiguous local hour. Preserve seconds,
+    // raw tag keys and nested negations without editing the user's expression.
+    var date = new TrackPredicate.Number("last_played", PredicateComparison.Before, 1730626201);
+    var tag = new TrackPredicate.Text("tag:absent", PredicateComparison.Contains, "Blue");
+    var group = SmartRule.Load(new TrackPredicate.Any(date, new TrackPredicate.Not(tag)), schema);
+    Require(group.BuildRoot(schema, out _) is TrackPredicate.Any
+    {
+        Children: [TrackPredicate.Number savedDate, TrackPredicate.Not { Child: TrackPredicate.Text savedTag }]
+    } && date == savedDate && tag == savedTag, "Loading rules must preserve the exact date, tag and grouping.");
+
+    var single = SmartRule.Load(tag, schema);
+    Require(single.BuildRoot(schema, out _) == tag, "An unchanged single rule must remain a single predicate.");
+    var empty = new SmartRule.Group();
+    single.Children.Add(empty);
+    Require(single.BuildRoot(schema, out var problem) is null && problem?.Rule == empty,
+        "An incomplete nested group must identify its own row and prevent saving.");
+    single.Children.Clear();
+    Require(single.BuildRoot(schema, out _) is TrackPredicate.MatchAll,
+        "Removing the last rule must clear the filter.");
+}
+
+static void CheckSmartPlaylists(Context context, AutoResetEvent wake)
+{
+    var sources = Pump(context, context.GetLibrarySourcesAsync(), wake);
+    Require(sources.Any(source => source.Id == 0 && source.Label.Length > 0),
+        "Source discovery must distinguish Files from global ownership.");
+
+    var schema = Pump(context, context.GetTrackPredicateQuerySchemaAsync(PlaylistOwner.Global), wake);
+    CheckRuleEditor(schema);
+    Require(schema.TestsFor("tag:absent").Any(test => test.Operand == PredicateOperand.Text) &&
+        schema.TestsFor("rating").Any(test => test.Comparison == PredicateComparison.AtLeast),
+        "The schema must include custom text tags and numeric ratings.");
+
+    var query = new TrackPredicateQuery(new TrackPredicate.All(
+        new TrackPredicate.Any(new TrackPredicate.Number("rating", PredicateComparison.AtLeast, 0),
+            new TrackPredicate.Text("title", PredicateComparison.Contains, "Été")),
+        new TrackPredicate.Not(new TrackPredicate.Text("tag:absent", PredicateComparison.Equal, "Mood"))), TrackSort.Title, 1);
+    using var matches = Pump(context, context.OpenTrackPredicateQueryAsync(query, PlaylistOwner.Global), wake);
+    Require(matches.Count == 1, "A limited query must return one match.");
+    var id = Pump(context, context.CreateSmartPlaylistAsync(new SmartPlaylist("Été", query)), wake);
+    var saved = Pump(context, context.ReadSmartPlaylistDefinitionAsync(id), wake);
+    Require(saved.Id == id && saved.Revision == 1 && saved.Playlist.Name == "Été" &&
+        saved.Playlist.Query is
+        {
+            Order: TrackSort.Title, MaxTracks: 1, Predicate: TrackPredicate.All
+            {
+                Children: [TrackPredicate.Any { Children: [TrackPredicate.Number, TrackPredicate.Text { Value: "Été" }] },
+                TrackPredicate.Not { Child: TrackPredicate.Text { Field: "tag:absent" } }]
+            }
+        },
+        "The definition must own strings and preserve nested sibling order.");
+
+    using var original = Pump(context, context.OpenPlaylistAsync(id), wake);
+    var copy = Pump(context, context.CreatePlaylistFromTracksAsync("Fixed", original), wake);
+    var changed = saved with
+    {
+        Playlist = new SmartPlaylist("Changed",
+        new TrackPredicateQuery(new TrackPredicate.Not(new TrackPredicate.MatchAll())), new PlaylistOwner(0))
+    };
+    Require(Pump(context, context.UpdateSmartPlaylistAsync(changed), wake) == id, "Update must preserve the ID.");
+    RequireStatus(Status.StaleSnapshot, () => Pump(context, context.UpdateSmartPlaylistAsync(changed), wake));
+    var entries = Pump(context, context.GetPlaylistsAsync(), wake);
+    Require(entries.Any(p => p.Id == id && p.Kind == PlaylistKind.Smart && p.SourceId == 0) &&
+        entries.Any(p => p.Id == copy && p.Kind == PlaylistKind.Manual), "Kinds and owners must survive listing.");
+    using var current = Pump(context, context.OpenPlaylistAsync(id), wake);
+    using var frozen = Pump(context, context.OpenPlaylistAsync(copy), wake);
+    Require(current.Count == 0 && frozen.Count == 1, "Fixed copies must retain the evaluated snapshot.");
+    RequireStatus(Status.Unsupported, () => Pump(context, context.ReadSmartPlaylistDefinitionAsync(copy), wake));
+    RequireThrows<OperationCanceledException>(() => context.GetTrackPredicateQuerySchemaAsync(
+        cancellationToken: new CancellationToken(true)).GetAwaiter().GetResult());
+    Pump(context, context.DeletePlaylistAsync(id), wake);
+    Pump(context, context.DeletePlaylistAsync(copy), wake);
 }
 
 static T Pump<T>(Context musikcore, Task<T> task, AutoResetEvent wake)

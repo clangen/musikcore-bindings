@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
-    emath::GuiRounding, pos2, vec2,
+    self, Color32, FontId, Painter, Rect, Response, Sense, Stroke, Ui, emath::GuiRounding, pos2,
+    vec2,
 };
 
 pub const BASE: Color32 = Color32::from_rgb(40, 40, 40);
@@ -15,175 +15,7 @@ pub const MUTED: Color32 = Color32::from_rgb(189, 174, 147);
 pub const DROP_TARGET: Color32 = Color32::from_rgb(254, 128, 25);
 pub const RED: Color32 = Color32::from_rgb(251, 73, 52);
 
-#[derive(Clone, Copy)]
-pub enum Icon {
-    Note,
-    Folder,
-    Settings,
-    Equalizer,
-    Monitor,
-    Shuffle,
-    Repeat,
-    Muted,
-    Albums,
-    List,
-    Indexer,
-    Play,
-    Pause,
-    Previous,
-    Next,
-    Volume,
-}
-
-pub fn glyph(painter: &Painter, center: Pos2, icon: Icon, color: Color32, scale: f32) {
-    let p = |x, y| center + vec2(x, y) * scale;
-    let stroke = Stroke::new(1.55 * scale.max(0.8), color);
-    let line = |ax, ay, bx, by| {
-        painter.line_segment([p(ax, ay), p(bx, by)], stroke);
-    };
-    let outline = |ax, ay, bx, by| {
-        painter.rect_stroke(
-            Rect::from_two_pos(p(ax, ay), p(bx, by)),
-            2,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-    };
-    let triangle = |left: bool, offset: f32| {
-        let sign = if left {
-            -1.0
-        } else {
-            1.0
-        };
-        painter.add(Shape::convex_polygon(
-            vec![
-                p(-4.0 * sign + offset, -6.0),
-                p(6.0 * sign + offset, 0.0),
-                p(-4.0 * sign + offset, 6.0),
-            ],
-            color,
-            Stroke::NONE,
-        ));
-    };
-    match icon {
-        Icon::Note => {
-            line(-2.0, -6.0, -2.0, 5.0);
-            line(6.0, -8.0, 6.0, 3.0);
-            line(-2.0, -6.0, 6.0, -8.0);
-            line(-2.0, -3.0, 6.0, -5.0);
-            painter.circle_stroke(p(-4.0, 5.0), 2.0 * scale, stroke);
-            painter.circle_stroke(p(4.0, 3.0), 2.0 * scale, stroke);
-        }
-        Icon::Folder => {
-            painter.add(Shape::closed_line(
-                vec![
-                    p(-7.0, -5.0),
-                    p(-2.0, -5.0),
-                    p(0.0, -3.0),
-                    p(7.0, -3.0),
-                    p(7.0, 6.0),
-                    p(-7.0, 6.0),
-                ],
-                stroke,
-            ));
-        }
-        Icon::Monitor => {
-            outline(-7.0, -6.0, 7.0, 3.0);
-            line(0.0, 3.0, 0.0, 7.0);
-            line(-4.0, 7.0, 4.0, 7.0);
-        }
-        Icon::Equalizer => {
-            for (x, y) in [(-6.0, -2.0), (0.0, 3.0), (6.0, -4.0)] {
-                line(x, -7.0, x, 7.0);
-                painter.circle_filled(p(x, y), 2.3 * scale, color);
-            }
-        }
-        Icon::Settings => {
-            painter.circle_stroke(center, 4.0 * scale, stroke);
-            painter.circle_stroke(center, 1.5 * scale, stroke);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::TAU / 8.0;
-                line(a.cos() * 4.0, a.sin() * 4.0, a.cos() * 7.0, a.sin() * 7.0);
-            }
-        }
-        Icon::Shuffle => {
-            painter.add(Shape::line(
-                vec![p(-7.0, -4.0), p(-4.0, -4.0), p(3.0, 4.0), p(7.0, 4.0)],
-                stroke,
-            ));
-            painter.add(Shape::line(
-                vec![p(-7.0, 4.0), p(-4.0, 4.0), p(3.0, -4.0), p(7.0, -4.0)],
-                stroke,
-            ));
-            line(4.0, -7.0, 7.0, -4.0);
-            line(4.0, -1.0, 7.0, -4.0);
-        }
-        Icon::Repeat => {
-            painter.add(Shape::line(
-                vec![p(-6.0, -1.0), p(-6.0, -5.0), p(6.0, -5.0), p(6.0, 1.0)],
-                stroke,
-            ));
-            painter.add(Shape::line(
-                vec![p(6.0, 1.0), p(6.0, 5.0), p(-6.0, 5.0), p(-6.0, -1.0)],
-                stroke,
-            ));
-            line(3.0, -8.0, 6.0, -5.0);
-            line(-3.0, 8.0, -6.0, 5.0);
-        }
-        Icon::Muted => {
-            glyph(painter, center, Icon::Volume, color, scale);
-            line(-7.0, -7.0, 7.0, 7.0);
-        }
-
-        Icon::Albums => {
-            outline(-7.0, -7.0, 7.0, 7.0);
-            painter.circle_stroke(center, 3.4 * scale, stroke);
-        }
-
-        Icon::List => {
-            for y in [-5.0, 0.0, 5.0] {
-                line(-6.0, y, 6.0, y);
-            }
-        }
-        Icon::Indexer => {
-            outline(-7.0, -6.0, 7.0, 6.0);
-            line(-7.0, -1.0, 7.0, -1.0);
-            painter.circle_filled(p(4.0, 2.0), scale, color);
-        }
-        Icon::Play => triangle(false, 0.0),
-        Icon::Pause => {
-            for x in [-4.0, 2.0] {
-                painter.rect_filled(Rect::from_two_pos(p(x, -6.0), p(x + 2.5, 6.0)), 1, color);
-            }
-        }
-
-        Icon::Previous => {
-            triangle(true, 1.0);
-            line(-6.0, -6.0, -6.0, 6.0);
-        }
-        Icon::Next => {
-            triangle(false, -1.0);
-            line(6.0, -6.0, 6.0, 6.0);
-        }
-        Icon::Volume => {
-            painter.add(Shape::line(
-                vec![
-                    p(-6.0, -2.0),
-                    p(-3.0, -2.0),
-                    p(1.0, -6.0),
-                    p(1.0, 6.0),
-                    p(-3.0, 2.0),
-                    p(-6.0, 2.0),
-                    p(-6.0, -2.0),
-                ],
-                stroke,
-            ));
-            line(4.0, -3.0, 6.0, -1.0);
-            line(6.0, -1.0, 6.0, 1.0);
-            line(6.0, 1.0, 4.0, 3.0);
-        }
-    }
-}
+pub use crate::icons::{Icon, glyph};
 
 /* custom-painted controls still publish widget metadata for keyboard focus and
 accessibility. geometry is shared with rows to avoid mismatched hit targets. */
@@ -269,7 +101,7 @@ pub fn icon_button_size(
         } else {
             TEXT
         },
-        0.85,
+        16.0,
     );
     response.on_hover_text(name)
 }
@@ -338,6 +170,15 @@ pub fn source_switcher(ui: &mut Ui, using_remote: bool, reduced_motion: bool) ->
     change
 }
 
+// Source buttons and playlists share the same icon and text columns.
+pub fn sidebar_label(painter: &Painter, rect: Rect, icon: Icon, label: &str, color: Color32) {
+    const ICON_CENTER: f32 = 17.0;
+    const TEXT_LEFT: f32 = 37.0;
+    glyph(painter, rect.left_center() + vec2(ICON_CENTER, 0.0), icon, color, 16.0);
+    let text = rect.with_min_x(rect.left() + TEXT_LEFT).with_max_x(rect.right() - 4.0);
+    clipped_text(painter, text, label, color, 13.0, false);
+}
+
 pub fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     response.widget_info(|| {
@@ -352,15 +193,7 @@ pub fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
             TILE
         },
     );
-    glyph(ui.painter(), pos2(rect.left() + 17.0, rect.center().y), icon, TEXT, 0.8);
-    clipped_text(
-        ui.painter(),
-        rect.shrink2(vec2(37.0, 0.0)).with_max_x(rect.right() - 4.0),
-        label,
-        TEXT,
-        13.0,
-        false,
-    );
+    sidebar_label(ui.painter(), rect, icon, label, TEXT);
     if selected || response.has_focus() {
         ui.painter().rect_stroke(
             rect.shrink(0.5),

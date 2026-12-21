@@ -351,6 +351,7 @@ impl Browser {
             return;
         };
         if self.dialogs.open.is_some()
+            || self.dialogs.smart.is_some()
             || self.playlist_draft.is_some()
             || self.library.browse.page != Page::Library
         {
@@ -396,13 +397,12 @@ impl Browser {
                     key: egui::Key::Enter,
                     pressed: true,
                     ..
-                } => {
-                    if !self.library.browse.searching {
-                        let result = self.library.category_query().and_then(|query| {
-                            self.library.run_category(query, CategoryAction::Play)
-                        });
-                        self.library.action(result);
-                    }
+                } if !self.library.browse.searching => {
+                    let result = self
+                        .library
+                        .category_query()
+                        .and_then(|query| self.library.run_category(query, CategoryAction::Play));
+                    self.library.action(result);
                 }
                 _ => {}
             }
@@ -533,7 +533,7 @@ impl Browser {
         ui.add_space(4.0);
         if widgets::nav(
             ui,
-            Icon::Albums,
+            Icon::Note,
             "Browse",
             loading || self.library.browse.page == Page::Library,
         )
@@ -547,7 +547,7 @@ impl Browser {
         }
         let queue = widgets::nav(
             ui,
-            Icon::List,
+            Icon::Queue,
             "Play queue",
             !loading && self.library.browse.page == Page::Queue,
         );
@@ -588,26 +588,34 @@ impl Browser {
         if queue.clicked() && !loading {
             self.navigate(Page::Queue);
         }
-        if widgets::nav(ui, Icon::Indexer, "Server settings", false).clicked() && !loading {
+        if widgets::nav(ui, Icon::Server, "Server settings", false).clicked() && !loading {
             self.dialogs.remote();
         }
         ui.add_space(8.0);
+        let smart_enabled =
+            !loading && !self.library.writing() && self.library.supports_smart_playlists();
         ui.horizontal(|ui| {
             ui.label(RichText::new("Playlists").color(MUTED));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_sized(
-                        vec2(36.0, 26.0),
-                        egui::Button::new("+").sense(if loading {
-                            Sense::hover()
-                        } else {
-                            Sense::click()
-                        }),
-                    )
-                    .on_hover_text("New playlist")
+                if icon_button_size(ui, Icon::Add, "New playlist", false, false, vec2(36.0, 26.0))
                     .clicked()
+                    && !loading
                 {
                     self.begin_playlist_edit(None, String::new());
+                }
+                if smart_enabled
+                    && icon_button_size(
+                        ui,
+                        Icon::SmartPlaylist,
+                        "New smart playlist",
+                        false,
+                        false,
+                        vec2(36.0, 26.0),
+                    )
+                    .clicked()
+                {
+                    self.playlist_draft = None;
+                    self.dialogs.smart = Some(crate::smart::Editor::new(&self.library, None));
                 }
             });
         });
@@ -646,7 +654,8 @@ impl Browser {
                     let library_revision = self.library.source_revision();
                     let revision = self.library.browse.revision;
                     let page = self.library.browse.page;
-                    let writable = !self.library.writing();
+                    let smart = playlist.kind == ::musikcore::PlaylistKind::Smart;
+                    let writable = !smart && !self.library.writing();
                     let owner = playlist.source.as_ref().map(|source| source.as_raw());
                     let allowed = |drag: &DraggedTrack| {
                         drag.source == library_revision
@@ -679,23 +688,48 @@ impl Browser {
                             egui::StrokeKind::Inside,
                         );
                     }
-                    clipped_text(
+                    widgets::sidebar_label(
                         ui.painter(),
-                        rect.shrink2(vec2(16.0, 0.0)),
+                        rect,
+                        if smart {
+                            Icon::SmartPlaylist
+                        } else {
+                            Icon::Playlist
+                        },
                         &playlist.name,
                         if drag.is_some() {
                             BASE
                         } else {
                             TEXT
                         },
-                        13.0,
-                        false,
                     );
                     if response.clicked() {
                         self.navigate(Page::Playlist(playlist.id.as_raw()));
                     }
                     response.context_menu(|ui| {
                         ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
+                        if smart_enabled && smart {
+                            if ui.button("Edit rules…").clicked() {
+                                self.playlist_draft = None;
+                                self.dialogs.smart = Some(crate::smart::Editor::new(
+                                    &self.library,
+                                    Some(playlist.id.clone()),
+                                ));
+                                ui.close();
+                            }
+                            if selected
+                                && self
+                                    .library
+                                    .open_snapshot(playlist.id.as_raw(), revision)
+                                    .is_some()
+                                && ui.button("Save a fixed copy…").clicked()
+                            {
+                                self.dialogs.smart =
+                                    Some(crate::smart::Editor::copy(&self.library, &playlist));
+                                ui.close();
+                            }
+                            ui.separator();
+                        }
                         if ui.button("Rename playlist").clicked() {
                             self.begin_playlist_edit(
                                 Some(playlist.id.as_raw()),
@@ -776,8 +810,9 @@ impl Browser {
             clipped_text(ui.painter(), label, status, MUTED, 13.0, false);
             return;
         }
-        let id = egui::Id::new("library-search");
+        let id = egui::Id::unique("library-search");
         let escape = self.dialogs.open.is_none()
+            && self.dialogs.smart.is_none()
             && ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id))
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         let response = ui.put(
@@ -1649,7 +1684,7 @@ impl Browser {
                                 });
                                 ui.close();
                             }
-                            if self.library.browse.page != Page::Library {
+                            if self.library.mutable_rows() {
                                 if ui
                                     .button(if self.library.browse.page == Page::Queue {
                                         "Remove from queue"
@@ -1686,7 +1721,7 @@ impl Browser {
                         drag.source == self.library.source_revision()
                             && drag.revision == self.library.browse.revision
                             && drag.page == self.library.browse.page
-                            && drag.page != Page::Library
+                            && self.library.mutable_rows()
                             && drag.category.is_none()
                             && !self.library.writing()
                     };
@@ -1739,7 +1774,11 @@ impl Browser {
                 } else if self.library.browse.page == Page::Queue {
                     "The play queue is empty."
                 } else if matches!(self.library.browse.page, Page::Playlist(_)) {
-                    "Drag a track onto this playlist to add it."
+                    if self.library.mutable_rows() {
+                        "Drag a track onto this playlist to add it."
+                    } else {
+                        "No tracks match this smart playlist."
+                    }
                 } else if self.library.browse.filter.is_empty() {
                     "No tracks. Add a music folder to get started."
                 } else {
@@ -1795,7 +1834,7 @@ impl Browser {
                 && ui.input(|input| {
                     input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace)
                 })
-                && self.library.browse.page != Page::Library
+                && self.library.mutable_rows()
                 && !self.selected.rows.is_empty()
         {
             let rows = self.selected.rows.iter().copied().collect::<Vec<_>>();
@@ -1817,7 +1856,7 @@ impl Browser {
                 .layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("track-drag")));
             let rect = Rect::from_min_size(pointer + vec2(12.0, 12.0), vec2(190.0, 30.0));
             painter.rect_filled(rect, 4, PANEL);
-            widgets::glyph(&painter, rect.min + vec2(15.0, 15.0), Icon::Note, ACCENT, 0.8);
+            widgets::glyph(&painter, rect.min + vec2(15.0, 15.0), Icon::Note, ACCENT, 16.0);
             clipped_text(&painter, rect.shrink2(vec2(32.0, 0.0)), &drag.title, TEXT, 12.0, false);
         }
     }
@@ -1837,7 +1876,7 @@ impl Browser {
                 geometry.artwork.center(),
                 Icon::Note,
                 MUTED.gamma_multiply(0.5),
-                1.3,
+                24.0,
             );
             if let Some(artwork) = &self.library.artwork.texture {
                 let fade = if self.reduced_motion {
@@ -1969,7 +2008,11 @@ impl Browser {
                     ),
                     (
                         ::musikcore::PlaybackCommand::ToggleRepeat,
-                        Icon::Repeat,
+                        if playback_state.repeat == ::musikcore::RepeatMode::Track {
+                            Icon::RepeatOne
+                        } else {
+                            Icon::Repeat
+                        },
                         match playback_state.repeat {
                             ::musikcore::RepeatMode::Track => "Repeat track",
                             ::musikcore::RepeatMode::List => "Repeat queue",

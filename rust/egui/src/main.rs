@@ -8,6 +8,7 @@ mod artwork;
 mod browser;
 mod dialogs;
 mod geometry;
+mod icons;
 mod library;
 mod model;
 mod musikcore;
@@ -16,6 +17,7 @@ mod musikcore;
 mod runtime_layout;
 mod runtime_paths;
 mod settings;
+mod smart;
 mod widgets;
 
 use eframe::egui::{self, Color32, RichText};

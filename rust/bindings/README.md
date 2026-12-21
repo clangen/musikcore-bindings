@@ -175,6 +175,43 @@ driver from the configuration snapshot. The call requests a playback reload
 after selection succeeds. `OutputConfiguration::selected_device` is `None`
 when the driver follows the system default.
 
+## Smart playlists
+
+Use `Playlist.kind` to distinguish manual and smart playlists. Both open via
+`Library::playlist`. Only manual playlists accept membership edits. Build a
+`predicates::TrackPredicateQuery` using the fields, tests, units and sort orders
+returned by `Library::track_predicate_query_schema`. Pass the same
+`PredicateScope` for discovery and evaluation. `Browsing` follows the library
+filter, `Global` includes every source and `Source(&id)` selects one owner.
+
+```rust,no_run
+use musikcore::{Context, Library, Sort, predicates::*};
+fn count(context: &Context, library: &Library) -> musikcore::Result<()> {
+    let query = TrackPredicateQuery {
+        predicate: Predicate::Test {
+            field: "rating".into(),
+            comparison: Comparison::AtLeast,
+            value: Value::Number(4),
+        },
+        order: Sort::DateAddedDescending,
+        max_tracks: Some(25),
+    };
+    let request = library.open_track_predicate_query(
+        context, PredicateScope::Global, &query, |result| {
+            if let Ok(tracks) = result { println!("{} matches", tracks.len()); }
+        },
+    )?;
+    context.wait(&request)
+}
+```
+
+Save a `SmartPlaylist` with `create_smart_playlist`. For edits, read
+`smart_playlist_definition`, modify its `playlist` field and pass the definition
+to `update_smart_playlist`. A stale revision requires a fresh read. Check the
+library before retrying a write with an unknown outcome. Use
+`create_playlist_from_tracks` to freeze a snapshot as a new manual playlist.
+The staged SDK and runtime must agree on the enlarged native playlist entry.
+
 ## Available surfaces
 
 The safe layer covers contexts and service selection; requests and cancellation;

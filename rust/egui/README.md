@@ -118,8 +118,8 @@ default.
   Track drags keep the selected order; category drags use the active search and
   category filters. Playback continues without switching the displayed page.
 - Track menus provide Play, Play next, Add to queue, and Add to playlist.
-  Drag selected queue or playlist rows to move them together. Delete removes
-  selected entries from a queue or playlist.
+  Drag selected queue or manual playlist rows to move them together. Delete removes
+  selected entries from a queue or manual playlist.
 - Use the sidebar + button to name a new playlist inline. Rename from its
   context menu. Enter saves, Escape or clicking away cancels. Changing the
   source or library cancels an inline draft. Playlist menus also provide Delete.
@@ -150,6 +150,22 @@ The segmented spectrum is separate from EQ. It has fast attack and gradual
 decay, and its repaint timer stops after playback and the remaining tail end.
 Set `MUSIKCUBE_REDUCED_MOTION=1` to disable UI transitions; macOS's Reduce
 Motion setting is also read at startup.
+
+### Smart playlists
+
+Click the star beside **Playlists** to create a smart playlist. Choose its name,
+source, sort order and optional limit. A global playlist evaluates all sources
+even if you are browsing just one. **+ Rule** adds a comparison. **+ Group** nests
+conditions with their own **Match all rules** or **Match any rule** choice.
+**Not** reverses the matching rule or group. Enter dates in local time as
+`YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`. Removing the last top-level rule includes
+all tracks from the chosen source. Empty nested groups need a rule or removal.
+
+The match count includes the limit. **Refresh** discovers new indexed tags and
+recounts without discarding edits. Right-click a starred playlist to **Edit rules**
+or choose **Save a fixed copy** on the open result to create a manual playlist.
+You can drag tracks from a smart playlist into a compatible manual playlist.
+Smart playlist actions require a writable library with smart playlist support.
 
 ## Entry points
 

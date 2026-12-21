@@ -218,10 +218,11 @@ impl Category {
         {
             return false;
         }
-        let mut selection = RowSelection::default();
-        selection.rows =
-            self.selected.iter().filter_map(|choice| self.position(choice.id)).collect();
-        selection.anchor = anchor;
+        let mut selection = RowSelection {
+            rows: self.selected.iter().filter_map(|choice| self.position(choice.id)).collect(),
+            anchor,
+            ..Default::default()
+        };
         selection.select(row, extend, toggle);
         self.selected =
             selection.rows.iter().filter_map(|row| self.choice_at(*row).cloned()).collect();

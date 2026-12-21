@@ -61,6 +61,16 @@ impl Browser {
             "visualizers" => self.dialogs.visualizers(self.library.core())?,
             "settings" => self.dialogs.settings(self.library.core())?,
             "server" => self.dialogs.remote(),
+            "smart-playlist" => {
+                let target = self
+                    .library
+                    .browse
+                    .playlists
+                    .iter()
+                    .find(|p| p.kind == ::musikcore::PlaylistKind::Smart)
+                    .map(|p| p.id.clone());
+                self.dialogs.smart = Some(crate::smart::Editor::new(&self.library, target));
+            }
             "new-playlist" => self.begin_playlist_edit(None, String::new()),
             _ => {}
         }

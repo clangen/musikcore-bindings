@@ -19,7 +19,37 @@ The managed API covers the same subsystems as the Rust bindings:
 
 `GetPlaylistsAsync()` now returns `Task<IReadOnlyList<LibraryEntry>>`.
 Use `LibraryEntry` wherever you name the playlist entry type and rebuild callers.
-The native ABI and playlist fields are unchanged.
+Rebuild against the matching SDK and runtime. The native playlist entry now
+includes its kind. Check `LibraryEntry.Kind` before offering membership edits.
+
+### Smart playlists
+
+Use `GetLibrarySourcesAsync` for the source picker and
+`GetTrackPredicateQuerySchemaAsync` to discover fields, tests, numeric units
+and ordering. Pass the same owner to query evaluation. A null owner uses the
+browsing scope, `PlaylistOwner.Global` selects every source and
+`new PlaylistOwner(0)` selects music files. The context must continue dispatching
+while the tasks are pending.
+
+```csharp
+var query = new TrackPredicateQuery(
+    new TrackPredicate.Number("rating", PredicateComparison.AtLeast, 4),
+    TrackSort.DateAddedDescending, 25);
+using var matches = await context.OpenTrackPredicateQueryAsync(query, PlaylistOwner.Global);
+var id = await context.CreateSmartPlaylistAsync(new SmartPlaylist("Recent favorites", query));
+var saved = await context.ReadSmartPlaylistDefinitionAsync(id);
+await context.UpdateSmartPlaylistAsync(saved with
+{
+    Playlist = saved.Playlist with { Name = "My favorites" }
+});
+```
+
+On `Status.StaleSnapshot`, reread before merging changes. On
+`Status.OutcomeUnknown`, check the library before retrying a write.
+`OpenPlaylistAsync` evaluates either kind. `CreatePlaylistFromTracksAsync`
+saves an exact snapshot as a new manual playlist.
+
+### Requests and ownership
 
 The .NET API uses tasks with cancellation tokens, disposable handles, and managed
 snapshots. Calls that accept a library use the current selection by default.

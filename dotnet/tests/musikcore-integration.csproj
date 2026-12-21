@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Exercise the editor's rule conversion without a WinUI dependency. -->
+    <Compile Include="../example/SmartRule.cs" Link="SmartRule.cs" />
     <ProjectReference Include="../bindings/Musikcore.csproj" />
   </ItemGroup>
 </Project>

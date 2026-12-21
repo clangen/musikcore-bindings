@@ -10,12 +10,13 @@ if (!profile) {
 }
 const output = path.join(build, process.env.MUSIKCUBE_CAPTURE_SIZE === 'minimum' ? 'captures-minimum' : 'captures');
 fs.mkdirSync(output, { recursive: true });
-for (const view of ['library', 'search', 'selected-playing', 'queue', 'new-playlist', 'folders', 'equalizer', 'visualizers', 'settings', 'server', 'long-metadata']) {
+for (const view of ['library', 'search', 'selected-playing', 'queue', 'new-playlist', 'smart-playlist', 'folders', 'equalizer', 'visualizers', 'settings', 'server', 'long-metadata']) {
     fs.rmSync(path.join(output, `${view}.png`), { force: true });
     const result = spawnSync(binary, ['--library'], {
         cwd: root,
         env: {
             ...process.env,
+            APPDATA: path.resolve(profile),
             XDG_CONFIG_HOME: path.resolve(profile),
             MUSIKCUBE_GUI_CONFIG: path.resolve(profile),
             MUSIKCUBE_CAPTURE_TO: path.join(output, `${view}.png`),

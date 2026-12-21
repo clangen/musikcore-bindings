@@ -87,29 +87,31 @@ namespace {
 
         // The header remains interactive after scrolling. An added rule
         // should be revealed in the last slot and the text editor reused.
-        click(135, 10);
+        click(12, 10);
+        Check(draft.root->negations == 1, "Not precedes the outer group");
+        click(175, 10);
         Check(draft.root->children.size() == 12, "outer group remains pinned");
-        click(235, 150);
+        click(275, 150);
         auto input = GetDlgItem(viewport, IDC_VALUE);
         Check(input != nullptr, "activate value in scrolled row");
         SetWindowTextW(input, L"last");
         Check(draft.root->children.back()->value == "last", "update the visible rule");
         SendMessageW(viewport, WM_VSCROLL, SB_TOP, 0);
-        click(235, 30);
+        click(275, 30);
         Check(GetDlgItem(viewport, IDC_VALUE) == input, "reuse value input");
         SetWindowTextW(input, L"first");
         Check(draft.root->children.front()->value == "first" && draft.root->children.back()->value == "last",
             "scrolling keeps values in their own rows");
 
-        // Tab from the native editor back into the same drawn row. Keyboard
-        // actions must affect the current row even when controls are reused.
+        // Tab past Remove to the next row's leading Not checkbox.
         SendMessageW(input, WM_KEYDOWN, VK_TAB, 0);
+        SendMessageW(viewport, WM_KEYDOWN, VK_TAB, 0);
         SendMessageW(viewport, WM_KEYDOWN, VK_SPACE, 0);
-        Check(draft.root->children.front()->negations == 1, "tab to Exclude");
-        SendMessageW(viewport, WM_KEYDOWN, VK_DOWN, 0);
+        Check(draft.root->children[1]->negations == 1, "tab to Not");
+        SendMessageW(viewport, WM_KEYDOWN, VK_UP, 0);
         SendMessageW(viewport, WM_KEYDOWN, VK_SPACE, 0);
-        Check(draft.root->children[1]->negations == 1, "move down in the same column");
-        SendMessageW(viewport, WM_KEYDOWN, VK_LEFT, 0);
+        Check(draft.root->children.front()->negations == 1, "move up in the same column");
+        click(275, 50);
         SetWindowTextW(input, L"second");
         SendMessageW(input, WM_KEYDOWN, VK_ESCAPE, 0);
         Check(draft.root->children[1]->value == "second" && !(GetWindowLongPtrW(input, GWL_STYLE) & WS_VISIBLE),

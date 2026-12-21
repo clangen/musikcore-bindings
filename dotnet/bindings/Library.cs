@@ -40,7 +40,11 @@ public enum LibraryCapabilities : uint
     Read = 1 << 0,
     Write = 1 << 1,
     Index = 1 << 2,
-    PlaylistEvents = 1 << 3
+    PlaylistEvents = 1 << 3,
+    /// <summary>Evaluate predicates in the current browsing scope.</summary>
+    TrackPredicates = 1 << 4,
+    /// <summary>Read smart definitions and evaluate predicates. Saving also requires Write.</summary>
+    SmartPlaylists = 1 << 5
 }
 
 /// <summary>A copied snapshot of a library and its connectivity.</summary>
