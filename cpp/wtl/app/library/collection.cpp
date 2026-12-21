@@ -86,6 +86,7 @@ void MainWindow::LoadCollection() {
     navigation.showQueue = false;
     navigation.sourceEntries.clear();
     navigation.playlists.clear();
+    navigation.writable = navigation.smartPlaylists = false;
     sourcePlaylistCache.clear();
     navigation.Browse(connections->Active());
     SyncLibraryTabs();
@@ -105,6 +106,9 @@ void MainWindow::LoadCollection() {
         throw std::runtime_error("Library unavailable");
     }
 
+    const auto capabilities = library->GetStatus().capabilities;
+    navigation.writable = (capabilities & MC_LIBRARY_CAPABILITY_WRITE) != 0;
+    navigation.smartPlaylists = (capabilities & MC_LIBRARY_CAPABILITY_SMART_PLAYLISTS) != 0;
     EnableLibraryControls(true);
     if (const auto desired = navigation.SelectedSource()) {
         library->SelectSources({ *desired });

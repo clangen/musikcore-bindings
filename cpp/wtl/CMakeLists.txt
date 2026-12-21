@@ -72,6 +72,11 @@ add_executable(musikcube-wtl WIN32
     app/dialogs/dialogs.cpp
     app/dialogs/folders.cpp
     app/dialogs/server-settings.cpp
+    app/dialogs/smart-playlist.cpp
+    app/dialogs/smart-rule-rows.cpp
+    app/dialogs/smart-rule-input.cpp
+    app/dialogs/smart-rule-paint.cpp
+    app/dialogs/smart-rules.cpp
     app/layout/dock-controller.cpp
     app/layout/dock-tree.cpp
     app/layout/docking.cpp
@@ -128,6 +133,14 @@ if(MUSIKCUBE_WTL_TESTS)
     add_test(NAME wtl-connections COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/app/connections.js"
         "$<TARGET_FILE:musikcube-wtl-connections-test>" "$<TARGET_FILE_DIR:musikcube-wtl>/plugins")
     set_tests_properties(wtl-connections PROPERTIES TIMEOUT 60)
+
+    add_executable(musikcube-wtl-smart-rules-test tests/app/smart-rules.cpp app/dialogs/smart-rules.cpp
+        app/dialogs/smart-rule-rows.cpp app/dialogs/smart-rule-input.cpp app/dialogs/smart-rule-paint.cpp
+        app/settings/localization.cpp resources/app.rc)
+    target_include_directories(musikcube-wtl-smart-rules-test PRIVATE . resources "${MUSIKCORE_SDK}/include")
+    target_link_libraries(musikcube-wtl-smart-rules-test PRIVATE wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib")
+    target_link_options(musikcube-wtl-smart-rules-test PRIVATE /MANIFEST:NO)
+    add_test(NAME wtl-smart-rules COMMAND musikcube-wtl-smart-rules-test)
 
     add_executable(musikcube-wtl-theme-test tests/app/theme.cpp app/settings/theme-settings.cpp)
     target_include_directories(musikcube-wtl-theme-test PRIVATE . "${MUSIKCORE_SDK}/include")

@@ -10,7 +10,7 @@ MainWindow::DropTarget MainWindow::FindDropTarget(POINT point) {
     ClientToScreen(&point);
     auto child = WindowFromPoint(point);
 
-    if (child == navigation.sidebar && !navigation.showQueue) {
+    if (child == navigation.sidebar && !navigation.showQueue && navigation.writable) {
         navigation.sidebar.ScreenToClient(&point);
         int row = SidebarRowAt(point);
         int index = navigation.PlaylistIndex(row);
@@ -23,7 +23,7 @@ MainWindow::DropTarget MainWindow::FindDropTarget(POINT point) {
         }
     }
     else if (child == trackList.control && !categoryTrackDrag &&
-        (navigation.selectedPlaylist || (navigation.showQueue && dragSelection.ids.size() == 1)))
+        (navigation.CanEditPlaylistRows() || (navigation.showQueue && dragSelection.ids.size() == 1)))
     {
         trackList.control.ScreenToClient(&point);
         LVHITTESTINFO hit {};
@@ -68,7 +68,8 @@ PlaylistSelection MainWindow::CollectSelection(int anchor) const {
 bool MainWindow::CategoryDropCompatible(const api::PlaylistEntry& target) const {
     auto source = navigation.SelectedSource();
 
-    return !target.sourceId || (source && *target.sourceId == *source);
+    return navigation.writable && target.kind == MC_PLAYLIST_MANUAL &&
+        (!target.sourceId || (source && *target.sourceId == *source));
 }
 
 bool MainWindow::PrepareCategoryAction(LPNMHDR header, int row) {
@@ -191,7 +192,7 @@ LRESULT MainWindow::OnTrackDrag(int, LPNMHDR header, BOOL&) {
     dragSelection = CollectSelection(row);
     draggedPlaylistRows.clear();
 
-    if (navigation.selectedPlaylist) {
+    if (navigation.CanEditPlaylistRows()) {
         for (int selected : trackList.SelectedRows(row)) {
             draggedPlaylistRows.push_back(trackList.SourceRow(selected));
         }
@@ -207,7 +208,7 @@ LRESULT MainWindow::OnTrackDrag(int, LPNMHDR header, BOOL&) {
 }
 
 void MainWindow::RemovePlaylistRows(int anchor) {
-    if (!navigation.selectedPlaylist || writePending) {
+    if (!navigation.CanEditPlaylistRows() || writePending) {
         return;
     }
 
@@ -238,7 +239,7 @@ void MainWindow::RemovePlaylistRows(int anchor) {
 }
 
 void MainWindow::MovePlaylistRows(const std::vector<size_t>& rows, size_t destination) {
-    if (!navigation.selectedPlaylist || writePending || rows.empty()) {
+    if (!navigation.CanEditPlaylistRows() || writePending || rows.empty()) {
         return;
     }
 
@@ -278,13 +279,13 @@ void MainWindow::MoveRow(int from, int to) {
     if (navigation.showQueue && visibleQueue) {
         Report(session.playback->Move(*visibleQueue, source, target));
     }
-    else if (navigation.selectedPlaylist) {
+    else if (navigation.CanEditPlaylistRows()) {
         MovePlaylistRows({ source }, target + (target > source ? 1 : 0));
     }
 }
 
 void MainWindow::AppendSelection(const PlaylistSelection& selection, const api::PlaylistEntry& playlist) {
-    if (writePending || !trackList.window || !selection.Accepts(playlist)) {
+    if (!navigation.writable || writePending || !trackList.window || !selection.Accepts(playlist)) {
         return;
     }
 

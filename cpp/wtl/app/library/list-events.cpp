@@ -379,7 +379,7 @@ LRESULT MainWindow::OnActivate(int, LPNMHDR header, BOOL&) {
 LRESULT MainWindow::OnKeyDown(int, LPNMHDR header, BOOL&) {
     const auto key = reinterpret_cast<NMLVKEYDOWN*>(header)->wVKey;
 
-    if (header->idFrom == Tracks && key == VK_DELETE && navigation.selectedPlaylist) {
+    if (header->idFrom == Tracks && key == VK_DELETE && navigation.CanEditPlaylistRows()) {
         try {
             RemovePlaylistRows(trackList.control.GetNextItem(-1, LVNI_SELECTED));
         }

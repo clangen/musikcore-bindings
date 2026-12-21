@@ -1,6 +1,80 @@
 #include "app/main-window.h"
 #include "shared/controls/inline-editor.h"
 #include "app/dialogs/dialogs.h"
+#include "app/dialogs/smart-playlist.h"
+
+void MainWindow::AddPlaylistMenu(HMENU menu) const {
+    AppendMenuW(menu, MF_STRING, IDM_CREATE_PLAYLIST, Localize(L"new_playlist_action").c_str());
+    if (navigation.CanEditSmartPlaylists()) {
+        AppendMenuW(menu, MF_STRING, IDM_CREATE_SMART_PLAYLIST, Localize(L"new_smart_playlist_action").c_str());
+    }
+}
+
+void MainWindow::OpenSavedPlaylist(int64_t id, std::optional<int32_t> source) {
+    if (source && navigation.SelectedSource() && navigation.SelectedSource() != source) {
+        library->SelectSources({ *source });
+        navigation.SelectSource(source);
+        categories.constraints.clear();
+        categories.ClearFilters();
+        ++categories.categoryGeneration;
+    }
+
+    ClearDisplayedResult();
+    visibleQueue.reset();
+    navigation.showQueue = false;
+    navigation.selectedPlaylist = id;
+    trackList.manualColumn = -1;
+    RefreshPlaylists();
+    OpenSelectedPlaylist();
+    LayoutBrowse();
+}
+
+void MainWindow::EditSmartPlaylist(int64_t id, std::optional<int32_t> source) {
+    if (!library || !navigation.CanEditSmartPlaylists()) {
+        return;
+    }
+
+    const auto current = [this, ticket = collectionTicket] {
+        return !closing && ticket == collectionTicket;
+    };
+
+    try {
+        auto result = SmartPlaylistDialog(m_hWnd, *session.musikcore, navigation.sourceEntries, id, source, current);
+        if (result.id && current()) {
+            OpenSavedPlaylist(result.id, result.sourceId);
+        }
+    }
+    catch (const api::Error& error) {
+        Report(error.Result());
+    }
+}
+
+void MainWindow::CopyPlaylist(int64_t id) {
+    auto entry = navigation.FindPlaylist(id);
+    if (!entry || navigation.selectedPlaylist != id || !trackList.window) {
+        return;
+    }
+
+    const auto ticket = collectionTicket;
+    const auto generation = trackList.generation;
+    auto name = PlaylistName(m_hWnd, wtl::Wide(entry->name) + L" " + Localize(L"playlist_copy"));
+    if (!name || closing || ticket != collectionTicket || generation != trackList.generation || !trackList.window) {
+        return;
+    }
+
+    // Freeze the open result, including the exact membership from when it was evaluated.
+    library->SavePlaylist(*session.musikcore, 0, wtl::Utf8(*name), trackList.window->Result(),
+        [this, ticket](mc_result result, int64_t saved, std::string_view) {
+            if (!closing && ticket == collectionTicket) {
+                if (result == MC_OK) {
+                    OpenSavedPlaylist(saved, {});
+                }
+                else {
+                    Report(result);
+                }
+            }
+        });
+}
 
 void MainWindow::PlaylistWritten(mc_result result) {
     if (closing) {
@@ -24,17 +98,23 @@ LRESULT MainWindow::OnPlaylistCommand(WORD, WORD command, HWND, BOOL&) {
 }
 
 LRESULT MainWindow::PlaylistCommand(WORD command, int64_t target) {
-    if (!library) {
+    if (!library || !navigation.writable) {
         return 0;
     }
 
     try {
-        auto complete = [this](mc_result r, int64_t, std::string_view) {
-            PlaylistWritten(r);
+        const auto ticket = collectionTicket;
+        auto complete = [this, ticket](mc_result r, int64_t, std::string_view) {
+            if (ticket == collectionTicket) {
+                PlaylistWritten(r);
+            }
         };
 
         if (command == IDM_CREATE_PLAYLIST) {
             BeginPlaylistEdit(-1, 0, navigation.SelectedSource());
+        }
+        else if (command == IDM_CREATE_SMART_PLAYLIST) {
+            EditSmartPlaylist(0, navigation.SelectedSource());
         }
         else if (target) {
             if (command == IDM_RENAME_PLAYLIST) {
@@ -55,7 +135,17 @@ LRESULT MainWindow::PlaylistCommand(WORD command, int64_t target) {
                     }
                 }
             }
-            else if (MessageBox(L"Delete this playlist?", L"musikcube", MB_YESNO | MB_DEFBUTTON2) == IDYES) {
+            else if (command == IDM_EDIT_SMART_PLAYLIST) {
+                EditSmartPlaylist(target, {});
+            }
+            else if (command == IDM_COPY_PLAYLIST) {
+                CopyPlaylist(target);
+            }
+            else if (command == IDM_DELETE_PLAYLIST &&
+                MessageBox(Localize(L"delete_this_playlist").c_str(), L"musikcube", MB_YESNO | MB_DEFBUTTON2) ==
+                    IDYES &&
+                ticket == collectionTicket && library)
+            {
                 library->DeletePlaylist(*session.musikcore, target, complete);
             }
         }

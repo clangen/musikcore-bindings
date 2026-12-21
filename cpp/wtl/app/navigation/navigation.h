@@ -20,6 +20,9 @@ public:
     bool IsSidebarHeading(int row) const;
     int PlaylistIndex(int row) const;
     bool CanAddPlaylist(int row) const;
+    bool CanEditSmartPlaylists() const;
+    bool CanEditPlaylistRows() const;
+    const musik::core::api::PlaylistEntry* FindPlaylist(int64_t id) const;
     int ActiveRow() const;
     bool BrowseVisible() const;
     std::wstring SearchText() const;
@@ -33,6 +36,8 @@ public:
     bool BrowsingRemote() const { return sourceOwner != LocalLibrary; }
     void ForgetSource(ServerId id) { selectedSources.erase(id); }
 
+    bool writable = false;
+    bool smartPlaylists = false;
     bool showQueue = false;
     int64_t selectedPlaylist = 0;
     std::vector<musik::core::api::PlaylistEntry> playlists;

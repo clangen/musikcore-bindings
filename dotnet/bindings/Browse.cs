@@ -4,12 +4,15 @@ using static Musikcore.Interop;
 
 namespace Musikcore;
 
-/// <summary>A named item whose ID is scoped to its library and collection.</summary>
 /// <summary>Indicates whether a playlist belongs to the whole library or one source.</summary>
 public enum PlaylistOwnership : uint { Global = 0, Source = 1 }
 
-/// <summary>A playlist and its library or source ownership.</summary>
-public sealed record LibraryEntry(long Id, string Name, PlaylistOwnership Ownership = PlaylistOwnership.Global, int? SourceId = null);
+/// <summary>Smart playlists evaluate their saved rules each time they open.</summary>
+public enum PlaylistKind : uint { Manual = 0, Smart = 1 }
+
+/// <summary>A playlist, its library or source ownership, and how it selects tracks.</summary>
+public sealed record LibraryEntry(long Id, string Name, PlaylistOwnership Ownership = PlaylistOwnership.Global,
+    int? SourceId = null, PlaylistKind Kind = PlaylistKind.Manual);
 
 /// <summary>An album with its artist and optional library-scoped artwork ID.</summary>
 public sealed record Album(long Id, string Title, string Artist, long ThumbnailId);
@@ -209,7 +212,7 @@ public sealed unsafe partial class Context
     private Task<IReadOnlyList<LibraryEntry>> SubmitEntries(CancellationToken token, Submission submit) =>
         SubmitRows<NativePlaylistEntry, LibraryEntry>(token, submit,
             entry => new LibraryEntry(entry.Id, entry.Name.Decode() ?? "", entry.Ownership,
-                entry.Ownership == PlaylistOwnership.Source ? entry.SourceId : null));
+                entry.Ownership == PlaylistOwnership.Source ? entry.SourceId : null, entry.Kind));
 
     private Task<IReadOnlyList<T>> SubmitRows<TNative, T>(CancellationToken token, Submission submit,
         Func<TNative, T> project) where TNative : unmanaged =>
@@ -262,6 +265,7 @@ internal static unsafe partial class Interop
         internal StringView Name;
         internal PlaylistOwnership Ownership;
         internal int SourceId;
+        internal PlaylistKind Kind;
     }
 
     [StructLayout(LayoutKind.Sequential)]

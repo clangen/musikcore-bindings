@@ -9,6 +9,7 @@ struct PlaylistSelection {
     static PlaylistSelection Collect(const TrackList& trackList, int anchor, std::optional<int32_t> source);
 
     bool Accepts(const musik::core::api::PlaylistEntry& target) const {
-        return !ids.empty() && (!target.sourceId || commonSource == std::to_string(*target.sourceId));
+        return target.kind == MC_PLAYLIST_MANUAL && !ids.empty() &&
+            (!target.sourceId || commonSource == std::to_string(*target.sourceId));
     }
 };

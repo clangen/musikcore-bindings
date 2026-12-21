@@ -28,6 +28,7 @@ network-server.ico  assets/Server/SVG/ic_fluent_server_16_regular.svg
 gruvbox/icons/network-server-active.ico  Purple recolor of network-server-gruvbox.ico for the selected Remote tab.
 pan-down.ico  assets/Chevron Down/SVG/ic_fluent_chevron_down_16_regular.svg
 view-media-playlist.ico  assets/Text Bullet List Square/SVG/ic_fluent_text_bullet_list_square_16_regular.svg
+view-media-smart-playlist.ico  assets/Star/SVG/ic_fluent_star_16_regular.svg
 view-media-queue.ico  assets/Apps List/SVG/ic_fluent_apps_list_20_filled.svg
 view-media-track.ico  assets/Music Note 2/SVG/ic_fluent_music_note_2_16_filled.svg
 view-media-visualization.ico  assets/Data Bar Vertical/SVG/ic_fluent_data_bar_vertical_16_regular.svg

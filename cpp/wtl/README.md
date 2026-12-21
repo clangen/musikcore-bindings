@@ -4,6 +4,16 @@ The Windows example uses the public musikcore C++ SDK, WTL, and native Windows c
 
 Use **New playlist...** at the bottom of the sidebar, or right-click the sidebar. Drag a track onto a playlist to append it. In a playlist or Now Playing, drag between rows to reorder or right-click a row for playback and editing commands. The gear opens settings, the sliders open the equalizer, and the spectrum icon opens visualizers. Drag the divider beside the sidebar or below the category panes to resize them.
 
+### Smart playlists
+
+Click **+** beside **Playlists** or right-click the sidebar and choose **New smart playlist...**. Name it and choose **All sources** or a single source. You can change the name and source later under **Edit rules...**. Saving updates the same playlist. A global playlist can match tracks outside the current browsing scope.
+
+Edit each rule in place. Use **+ Rule** or **+ Group** on the group where you want to add a condition. Each group can match all or any of its rules. **Exclude** reverses the rule or group on that row. Dates use local time. The top group stays visible as you scroll.
+
+The match count updates as you edit and includes the track limit. Remove the last rule to include all tracks from the chosen source. For example, choose **Recently added** under **Order by** and set the limit to 25 for a playlist of your newest additions. Use **Refresh** after a scan to update the available tags and count while keeping your edits.
+
+A star marks smart playlists in the sidebar. Open one to evaluate it again, then play tracks as usual. Right-click it to **Edit rules...**, rename or delete it. **Save a fixed copy...** on an open smart playlist creates an ordinary editable playlist from that result. Changes to the rules leave the current playback queue alone. Rule editing appears on libraries that support smart playlists and writes.
+
 ### Remote connections
 
 Open **Connections** with the **+** after the last visible tab, the settings menu, or Ctrl+Shift+K. When the tabs fill the row, use the arrows beside **+** to see more tabs without changing the selected library. Choose **New** for each server. A blank name uses the host. Give servers sharing a host distinct names. Check the profiles you want to connect and choose **Apply**. Cancel discards changes to the whole list.

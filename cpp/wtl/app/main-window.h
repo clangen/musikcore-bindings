@@ -125,7 +125,7 @@ public:
         COMMAND_RANGE_HANDLER(IDM_THEME_SYSTEM, IDM_THEME_GRUVBOX, OnAppearance)
         COMMAND_ID_HANDLER(IDM_AUDIO_SETTINGS, OnSettings)
         COMMAND_ID_HANDLER(IDM_SERVER_SETTINGS, OnSettings)
-        COMMAND_RANGE_HANDLER(IDM_CREATE_PLAYLIST, IDM_DELETE_PLAYLIST, OnPlaylistCommand)
+        COMMAND_RANGE_HANDLER(IDM_CREATE_PLAYLIST, IDM_COPY_PLAYLIST, OnPlaylistCommand)
         COMMAND_ID_HANDLER(Previous, OnPrevious)
         COMMAND_ID_HANDLER(PlayPause, OnPlayPause)
         COMMAND_ID_HANDLER(Stop, OnStop)
@@ -319,6 +319,10 @@ private:
 
     // Playlist editing
     void PlaylistWritten(mc_result result);
+    void OpenSavedPlaylist(int64_t id, std::optional<int32_t> source);
+    void EditSmartPlaylist(int64_t id, std::optional<int32_t> source);
+    void CopyPlaylist(int64_t id);
+    void AddPlaylistMenu(HMENU menu) const;
     LRESULT OnPlaylistCommand(WORD, WORD command, HWND, BOOL&);
     LRESULT PlaylistCommand(WORD command, int64_t target);
     void PositionPlaylistEditor();

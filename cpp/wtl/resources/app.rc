@@ -50,6 +50,7 @@ END
 IDI_MUSIKCUBE ICON "icons/musikCube.ico"
 
 #include "folders.rcinc"
+#include "smart-playlist.rcinc"
 
 #include "uri.rcinc"
 IDD_EQUALIZER DIALOGEX 0,0,374,125

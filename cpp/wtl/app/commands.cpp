@@ -240,10 +240,23 @@ LRESULT MainWindow::OnContextMenu(UINT, WPARAM control, LPARAM coordinates, BOOL
         int index = navigation.PlaylistIndex(row);
         int64_t target =
             index >= 0 && (size_t) index < navigation.playlists.size() ? navigation.playlists[index].id : 0;
+        if (!navigation.writable) {
+            return 0;
+        }
+
         HMENU popup = CreatePopupMenu();
-        AppendMenuW(popup, MF_STRING, IDM_CREATE_PLAYLIST, Localize(L"new_playlist_action").c_str());
+        AddPlaylistMenu(popup);
 
         if (target) {
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            if (navigation.playlists[index].kind == MC_PLAYLIST_SMART) {
+                if (navigation.CanEditSmartPlaylists()) {
+                    AppendMenuW(popup, MF_STRING, IDM_EDIT_SMART_PLAYLIST, Localize(L"edit_rules_action").c_str());
+                }
+                if (target == navigation.selectedPlaylist && trackList.window) {
+                    AppendMenuW(popup, MF_STRING, IDM_COPY_PLAYLIST, Localize(L"copy_playlist_action").c_str());
+                }
+            }
             AppendMenuW(popup, MF_STRING, IDM_RENAME_PLAYLIST, Localize(L"rename_playlist_action").c_str());
             AppendMenuW(popup, MF_STRING, IDM_DELETE_PLAYLIST, Localize(L"delete_playlist_action").c_str());
         }
@@ -294,7 +307,7 @@ LRESULT MainWindow::OnContextMenu(UINT, WPARAM control, LPARAM coordinates, BOOL
         AppendMenuW(menu, MF_STRING, Enqueue, Localize(L"add_to_queue").c_str());
     }
 
-    if (navigation.showQueue || navigation.selectedPlaylist) {
+    if (navigation.showQueue || navigation.CanEditPlaylistRows()) {
         AppendMenuW(
             menu, MF_STRING, RemoveTrack, navigation.showQueue ? L"Remove from queue" : L"Remove from playlist");
 
@@ -310,7 +323,13 @@ LRESULT MainWindow::OnContextMenu(UINT, WPARAM control, LPARAM coordinates, BOOL
     auto targets = navigation.playlists;
     PlaylistSelection selection;
 
-    if (!navigation.showQueue && !targets.empty()) {
+    targets.erase(std::remove_if(targets.begin(), targets.end(),
+                      [](const auto& entry) {
+                          return entry.kind != MC_PLAYLIST_MANUAL;
+                      }),
+        targets.end());
+
+    if (navigation.writable && !navigation.showQueue && !targets.empty()) {
         selection = CollectSelection(row);
         auto submenu = CreatePopupMenu();
 

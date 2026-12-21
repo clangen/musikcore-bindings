@@ -315,6 +315,11 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         const auto& label = navigation.sourceEntries[navigation.sidebarRows[row].source].second;
         kind = label == L"Audio CDs" || label == L"Audio CD" ? L"media-optical-audio" : L"folder";
     }
+    else if (int index = navigation.PlaylistIndex(row);
+        index >= 0 && navigation.playlists[index].kind == MC_PLAYLIST_SMART)
+    {
+        kind = L"view-media-smart-playlist";
+    }
 
     const int size = frameLayout.Pixels(item->hwndItem, 16);
 

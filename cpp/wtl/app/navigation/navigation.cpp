@@ -20,6 +20,10 @@ int Navigation::PlaylistIndex(int row) const {
 }
 
 bool Navigation::CanAddPlaylist(int row) const {
+    if (!writable) {
+        return false;
+    }
+
     if (row == globalPlaylistRow) {
         return true;
     }
@@ -31,6 +35,23 @@ bool Navigation::CanAddPlaylist(int row) const {
     auto selected = SelectedSource();
 
     return selected && sourceEntries[sidebarRows[row].source].first == *selected;
+}
+
+bool Navigation::CanEditSmartPlaylists() const {
+    return writable && smartPlaylists;
+}
+
+const musik::core::api::PlaylistEntry* Navigation::FindPlaylist(int64_t id) const {
+    auto entry = std::find_if(playlists.begin(), playlists.end(), [id](const auto& item) {
+        return item.id == id;
+    });
+
+    return entry == playlists.end() ? nullptr : &*entry;
+}
+
+bool Navigation::CanEditPlaylistRows() const {
+    auto entry = FindPlaylist(selectedPlaylist);
+    return writable && entry && entry->kind == MC_PLAYLIST_MANUAL;
 }
 
 int Navigation::ActiveRow() const {

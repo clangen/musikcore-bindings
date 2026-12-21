@@ -21,7 +21,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         return 1;
     }
 
-    INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES };
+    INITCOMMONCONTROLSEX controls { sizeof(controls),
+        ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES | ICC_TREEVIEW_CLASSES | ICC_DATE_CLASSES };
     InitCommonControlsEx(&controls);
     _Module.Init(nullptr, instance);
     InitializeTheme();

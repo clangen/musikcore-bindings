@@ -1,6 +1,7 @@
 #include "app/main-window.h"
 #include "shared/controls/inline-editor.h"
 #include "shared/controls/sidebar.h"
+#include "shared/theme/menu.h"
 #include "shared/drawing/buffered-paint.h"
 
 bool MainWindow::ResetTrackSearch() {
@@ -172,6 +173,26 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         if (activate) {
             auto source =
                 row == self.navigation.globalPlaylistRow ? std::optional<int32_t> {} : self.navigation.SelectedSource();
+            if (self.navigation.CanEditSmartPlaylists()) {
+                POINT anchor { bounds.right, bounds.bottom };
+                ::ClientToScreen(hwnd, &anchor);
+                const auto ticket = self.collectionTicket;
+                HMENU menu = CreatePopupMenu();
+                self.AddPlaylistMenu(menu);
+                int command =
+                    wtl::Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN, anchor.x, anchor.y, self.m_hWnd);
+                DestroyMenu(menu);
+                if (ticket != self.collectionTicket) {
+                    return 0;
+                }
+                if (command == IDM_CREATE_SMART_PLAYLIST) {
+                    self.EditSmartPlaylist(0, source);
+                    return 0;
+                }
+                if (command != IDM_CREATE_PLAYLIST) {
+                    return 0;
+                }
+            }
             self.BeginPlaylistEdit(-1, 0, source);
         }
 
