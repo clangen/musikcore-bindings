@@ -1,4 +1,6 @@
+#import <QuartzCore/QuartzCore.h>
 #import "Browser.h"
+#include "tests/fixture.h"
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -24,6 +26,9 @@ constexpr int scrollPlaylistCount = 24;
 @property(nonatomic, strong) NSPasteboard *draggingPasteboard;
 @end
 @implementation TestDrop
+@end
+@interface SmartPlaylistEditor (RequestTests)
+- (void)countMatches;
 @end
 @interface TrackResults (SummaryTests)
 + (NSString *)summaryForCount:(size_t)count seconds:(double)seconds bytes:(uint64_t)bytes;
@@ -296,6 +301,375 @@ static void waitFor(Browser *app, const char *what, bool (^ready)(void)) {
         check(false, what);
     }
 }
+static void captureWindow(NSWindow *window, const char *path, bool interactive) {
+    if (path && !interactive) {
+        NSView *view = window.contentView;
+        NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+        [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+        NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        check([png writeToFile:Text(path) atomically:YES], "capture background window content");
+    } else if (path) {
+        [window display];
+        [CATransaction flush];
+        NSTask *capture = [NSTask new];
+        capture.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+        capture.arguments = @[ @"-x", @"-o", @"-l", [@(window.windowNumber) stringValue], Text(path) ];
+        check([capture launchAndReturnError:nil], "launch window capture");
+        [capture waitUntilExit];
+        check(capture.terminationStatus == 0, "capture window");
+    }
+}
+
+static void checkSmartPlaylists(Browser *app, bool interactive) {
+    using P = api::Predicate;
+    auto queueBefore = app->playback->Queue();
+    auto sheet = ^{
+        return app->window.attachedSheet;
+    };
+    auto control = ^NSControl *(NSString *key) {
+        auto field = findControl(sheet().contentView, key);
+        check(field != nil, key.UTF8String);
+        return field;
+    };
+    auto click = ^(NSString *key) {
+        [(NSButton *)control(key) performClick:nil];
+        [sheet() layoutIfNeeded];
+    };
+    auto type = ^(NSString *key, NSString *value) {
+        NSTextField *input = (NSTextField *)control(key);
+        input.stringValue = value;
+        [input.delegate
+            controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification
+                                                               object:input]];
+    };
+    auto choose = ^(NSString *key, NSInteger tag) {
+        NSPopUpButton *popup = (NSPopUpButton *)control(key);
+        check([popup selectItemWithTag:tag], "available schema choice");
+        [NSApp sendAction:popup.action to:popup.target from:popup];
+    };
+    auto matches = ^(NSString *prefix) {
+        waitFor(app, prefix.UTF8String, ^bool {
+            return sheet() && [control(@"smartMessage").stringValue hasPrefix:prefix];
+        });
+    };
+    auto closed = ^{
+        waitFor(app, "smart editor dismissed", ^bool {
+            return !sheet() && !app->smartEditor;
+        });
+    };
+    auto created = ^(NSString *title, size_t count) {
+        waitFor(app, title.UTF8String, ^bool {
+            auto selected = [app selectedPlaylist];
+            return !sheet() && !app->editing && selected && selected->name == title.UTF8String &&
+                   !app->rows.pending && app->rows.list && app->rows.count == count;
+        });
+    };
+    auto menu = [app creationMenu:app->globalPlaylistAdd];
+    check(menu.numberOfItems == 2 && menu.itemArray.lastObject.action == @selector(newSmartPlaylist:),
+          "plus offers inline creation and smart playlist builder");
+    [app newSmartPlaylist:menu.itemArray.lastObject];
+    matches(@"150 tracks match");
+    type(@"smartName", @"Draft");
+    click(@"addGroup");
+    NSTableView *table = (NSTableView *)control(@"rules");
+    auto row = ^NSView *(NSInteger index) {
+        auto view = [table viewAtColumn:0 row:index makeIfNecessary:YES];
+        check(view != nil, "native rule view");
+        return view;
+    };
+    check(table.numberOfRows == 2 && !control(@"smartSave").enabled, "new nested test requires text");
+    [(NSButton *)findControl(row(1), @"removeRule") performClick:nil];
+    check(table.numberOfRows == 1 && !control(@"smartSave").enabled &&
+              [control(@"smartMessage").stringValue containsString:@"empty group"],
+          "empty subgroup is incomplete");
+    [(NSButton *)findControl(row(0), @"removeRule") performClick:nil];
+    check(table.numberOfRows == 0 && control(@"smartSave").enabled,
+          "removing the last rule restores all tracks");
+    click(@"smartLimited");
+    for (NSString *invalid in @[ @"", @"0", @"3.2", @"999999999999999999999" ]) {
+        type(@"smartLimit", invalid);
+        check(!control(@"smartSave").enabled, "invalid limit blocks Save");
+    }
+    type(@"smartLimit", @"2");
+    type(@"smartLimit", @"4");
+    matches(@"4 tracks match");
+    click(@"addRule");
+    NSTextField *value = (NSTextField *)findControl(row(0), @"value");
+    check([sheet() makeFirstResponder:value] && value.currentEditor, "keyboard focus enters value");
+    [value.currentEditor insertText:@"sample"];
+    NSResponder *responder = sheet().firstResponder;
+    click(@"addRule");
+    check(sheet().firstResponder == responder && value.currentEditor == responder,
+          "adding a sibling preserves input focus");
+    NSPopUpButton *field = (NSPopUpButton *)findControl(row(1), @"field");
+    [field.menu.delegate menuNeedsUpdate:field.menu];
+    [field selectItemWithTitle:@"Play Count"];
+    [NSApp sendAction:field.action to:field.target from:field];
+    auto number = (NSTextField *)findControl(row(1), @"value");
+    check(!number.stringValue.length && !control(@"smartSave").enabled, "empty play count is not zero");
+    number.stringValue = @"0";
+    [number.delegate
+        controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification
+                                                           object:number]];
+    check(control(@"smartSave").enabled, "explicit zero is a valid play count");
+    click(@"smartCancel");
+    closed();
+
+    auto query = smart::test::NestedQuery();
+    mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
+    options.name = "Smart fixture";
+    int64_t identity = 0;
+    app->library->CreateSmartPlaylist(*app->core, options, query,
+                                      [&identity](mc_result result, int64_t id, std::string_view) {
+                                          check(result == MC_OK, "create shared definition");
+                                          identity = id;
+                                      });
+    auto readyID = &identity;
+    waitFor(app, "smart fixture created", ^bool {
+        return *readyID != 0;
+    });
+    [app openSavedPlaylist:identity owner:std::nullopt];
+    created(@"Smart fixture", 5);
+    check([app selectedPlaylist]->kind == MC_PLAYLIST_SMART && app->rows.list->PlaylistTrackId(0) == 0,
+          "computed result has no occurrences");
+    check([app->sourcePaneRows[app->sidebar.selectedRow].icon isEqual:@"view-media-smart-playlist"],
+          "smart sidebar icon");
+    [app->tracks selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+    auto smartRow = app->sidebar.selectedRow;
+    TestDrop *drop = [TestDrop new];
+    drop.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+    auto writer = [app tableView:app->tracks pasteboardWriterForRow:1];
+    check(writer && [drop.draggingPasteboard writeObjects:@[ writer ]], "smart results can be dragged");
+    app->internalDrag = YES;
+    app->dragRows = @[ @1 ];
+    auto rejects = [&](NSTableView *view, NSInteger index) {
+        check([app tableView:view
+                           validateDrop:(id<NSDraggingInfo>)drop
+                            proposedRow:index
+                  proposedDropOperation:NSTableViewDropOn] == NSDragOperationNone &&
+                  ![app tableView:view
+                         acceptDrop:(id<NSDraggingInfo>)drop
+                                row:index
+                      dropOperation:NSTableViewDropOn],
+              "cannot mutate smart membership");
+    };
+    app->dragCategory = -1;
+    rejects(app->tracks, 0);
+    rejects(app->sidebar, smartRow);
+    app->dragCategory = 0;
+    rejects(app->sidebar, smartRow);
+    app->internalDrag = NO;
+    app->dragCategory = -1;
+    [drop.draggingPasteboard releaseGlobally];
+    [app removeRows:nil];
+    check(!app->editing && app->rows.count == 5, "keyboard removal is blocked");
+    [app refreshTracks];
+    waitFor(app, "restore selected smart track without selecting every zero occurrence", ^bool {
+        return !app->rows.pending && app->tracks.selectedRowIndexes.count == 1 && app->tracks.selectedRow == 1;
+    });
+    [app editRules:nil];
+    matches(@"5 tracks match");
+    NSTableView *loaded = (NSTableView *)control(@"rules");
+    check(loaded.numberOfRows == 5, "all, any, excluded custom tag, rating and date restored");
+    check(loaded.rowHeight <= 31 && NSHeight(loaded.visibleRect) >= loaded.rowHeight * 8,
+          "compact editor fits eight full rules");
+    auto loadedRow = ^NSView *(NSInteger index) {
+        return [loaded viewAtColumn:0 row:index makeIfNecessary:YES];
+    };
+    check(NSWidth(loadedRow(0).frame) >= NSWidth(loaded.visibleRect) - 1 &&
+              NSContainsRect(loadedRow(4).bounds, findControl(loadedRow(4), @"date").frame),
+          "first paint fills the rule viewport and keeps the date picker inside it");
+    NSPopUpButton *tag = (NSPopUpButton *)findControl(loadedRow(0), @"field");
+    check([tag.title isEqual:@"tag:MissingKey"] && tag.numberOfItems == 1,
+          "lazy field menu keeps undiscovered key");
+    [tag.menu.delegate menuNeedsUpdate:tag.menu];
+    check(tag.numberOfItems > 1 && [tag.title isEqual:@"tag:MissingKey"], "field discovery keeps absent tag");
+    NSButton *leafNot = (NSButton *)findControl(loadedRow(0), @"negate");
+    NSButton *groupNot = (NSButton *)findControl(loadedRow(1), @"negate");
+    check([leafNot.title isEqual:@"Not"] && [groupNot.title isEqual:@"Not"] &&
+              [groupNot.accessibilityLabel isEqual:@"Not"],
+          "rules and groups use the same Not checkbox");
+    NSControl *nestedNot = findControl(loadedRow(2), @"negate");
+    check(NSMaxX(leafNot.frame) < NSMinX(tag.frame) &&
+              NSMaxX(groupNot.frame) < NSMinX(findControl(loadedRow(1), @"groupMode").frame) &&
+              NSMinX(leafNot.frame) == NSMinX(groupNot.frame) &&
+              NSMinX(nestedNot.frame) == NSMinX(leafNot.frame) &&
+              NSMinX(findControl(loadedRow(2), @"field").frame) > NSMinX(tag.frame),
+          "Not stays in the first column while nested fields indent");
+    check(leafNot.state == NSControlStateValueOn &&
+              ((NSPopUpButton *)findControl(loadedRow(1), @"groupMode")).selectedTag == MC_PRED_ANY &&
+              ((NSPopUpButton *)findControl(loadedRow(2), @"rating")).selectedTag == 0 &&
+              ((NSDatePicker *)findControl(loadedRow(4), @"date")).dateValue.timeIntervalSince1970 ==
+                  2000000001,
+          "controls preserve exclusions, unrated and second precision");
+    type(@"smartName", @"Smart source");
+    type(@"smartLimit", @"3");
+    choose(@"smartOwner", 0);
+    matches(@"3 tracks match");
+    click(@"smartRefresh");
+    matches(@"3 tracks match");
+    check([control(@"smartName").stringValue isEqual:@"Smart source"] && control(@"smartSave").enabled,
+          "refresh preserves edits");
+    [sheet() layoutIfNeeded];
+    /* macOS composites attached sheets into their parent for window captures. */
+    captureWindow(interactive ? app->window : sheet(), getenv("CARBON_SMART_PNG"), interactive);
+    click(@"smartSave");
+    created(@"Smart source", 3);
+    check(app->source == 0 && app->playlist == identity && [app selectedPlaylist]->sourceId == 0,
+          "saving selects the new owner and original playlist ID");
+    auto read = [&] {
+        std::optional<api::SmartPlaylistDefinition> result;
+        app->library->ReadSmartPlaylistDefinition(
+            *app->core, identity, [&](mc_result r, api::SmartPlaylistDefinition value, std::string_view) {
+                check(r == MC_OK, "read saved definition");
+                result = std::move(value);
+            });
+        auto ready = &result;
+        waitFor(app, "read definition", ^bool {
+            return ready->has_value();
+        });
+        return std::move(*result);
+    };
+    auto saved = read();
+    check(saved.query.order == query.order && saved.query.maxTracks == 3 &&
+              saved.query.predicate.children[0].children[0].field == "tag:MissingKey" &&
+              saved.query.predicate.children[2].number == 2000000001,
+          "stored query round trip");
+    auto snapshots = std::vector<int64_t>{app->rows.list->Id(0), app->rows.list->Id(1), app->rows.list->Id(2)};
+    [app saveFixedCopy:nil];
+    check(sheet() != nil, "copy asks for a name");
+    [app refreshTracks];
+    [app->window endSheet:sheet() returnCode:NSAlertFirstButtonReturn];
+    waitFor(app, "discard copy after result replacement", ^bool {
+        return !sheet() && !app->rows.pending;
+    });
+    check(!app->editing && app->playlist == identity, "a replacement result is never copied");
+    [app saveFixedCopy:nil];
+    [app->window endSheet:sheet() returnCode:NSAlertFirstButtonReturn];
+    created(@"Smart source Copy", 3);
+    auto fixed = app->playlist;
+    check([app manualPlaylist], "copy is manual");
+    [app openSavedPlaylist:identity owner:0];
+    created(@"Smart source", 3);
+    [app editRules:nil];
+    matches(@"3 tracks match");
+    type(@"smartName", @"Keep my unsaved title");
+    options.name = "Concurrent update";
+    query.maxTracks = 1;
+    bool updated = false;
+    app->library->UpdateSmartPlaylist(*app->core, identity, saved.revision, options, query,
+                                      [&](mc_result r, int64_t, std::string_view) {
+                                          check(r == MC_OK, "second writer");
+                                          updated = true;
+                                      });
+    auto done = &updated;
+    waitFor(app, "concurrent update completes", ^bool {
+        return *done;
+    });
+    click(@"smartSave");
+    matches(@"This playlist changed");
+    check([control(@"smartName").stringValue isEqual:@"Keep my unsaved title"] &&
+              !control(@"smartSave").enabled,
+          "stale write keeps draft and requires reload");
+    click(@"smartRefresh");
+    matches(@"1 track matches");
+    check([control(@"smartName").stringValue isEqual:@"Concurrent update"], "reload reads new revision");
+    click(@"smartCancel");
+    closed();
+    [app openSavedPlaylist:fixed owner:std::nullopt];
+    created(@"Smart source Copy", 3);
+    for (size_t i = 0; i < snapshots.size(); ++i) {
+        check(app->rows.list->Id(i) == snapshots[i], "fixed copy retains the original order and membership");
+    }
+    [app openSavedPlaylist:identity owner:std::nullopt];
+    created(@"Concurrent update", 1);
+    auto track = app->rows.list->Id(0);
+    NSInteger destination = -1;
+    for (NSInteger i = 0; i < app->sidebar.numberOfRows; ++i) {
+        NSInteger index = [app playlistIndexAtRow:i];
+        if (index >= 0 && app->playlists.at(index).id == fixed) {
+            destination = i;
+            break;
+        }
+    }
+    drop.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+    check([drop.draggingPasteboard writeObjects:@[ [app tableView:app->tracks pasteboardWriterForRow:0] ]],
+          "drag the computed track");
+    app->internalDrag = YES;
+    app->dragRows = @[ @0 ];
+    check(destination >= 0 && [app tableView:app->sidebar
+                                     acceptDrop:(id<NSDraggingInfo>)drop
+                                            row:destination
+                                  dropOperation:NSTableViewDropOn],
+          "drop smart result onto a manual playlist");
+    app->internalDrag = NO;
+    [drop.draggingPasteboard releaseGlobally];
+    waitFor(app, "append computed row", ^bool {
+        return !app->editing;
+    });
+    [app openSavedPlaylist:fixed owner:std::nullopt];
+    created(@"Smart source Copy", 4);
+    check(app->rows.list->Id(3) == track, "manual playlist gains the dragged track");
+    auto queueAfter = app->playback->Queue();
+    check(queueBefore.has_value() == queueAfter.has_value() &&
+              (!queueBefore || queueBefore->SameEntries(*queueAfter)),
+          "editing does not replace playback");
+    [app newSmartPlaylist:nil];
+    [app->smartEditor cancelOperation:nil];
+    closed();
+    [app newSmartPlaylist:nil];
+    matches(@"150 tracks match");
+    type(@"smartName", @"Long rules");
+    [control(@"smartLimited") performClick:nil];
+    type(@"smartLimit", @"1");
+    click(@"smartSave");
+    created(@"Long rules", 1);
+    int64_t longId = app->playlist;
+    auto longQuery = api::TrackPredicateQuery{P::AllOf(std::vector<P>(100, P::AtLeast("rating", 0)))};
+    options.name = "Long rules";
+    bool stored = false;
+    auto submitted = &stored;
+    app->library->ReadSmartPlaylistDefinition(
+        *app->core, longId, [&](mc_result r, api::SmartPlaylistDefinition value, std::string_view) {
+            check(r == MC_OK && value.query.predicate.op == MC_PRED_MATCH_ALL, "create an unfiltered playlist");
+            app->library->UpdateSmartPlaylist(*app->core, longId, value.revision, options, longQuery,
+                                              [&](mc_result status, int64_t, std::string_view) {
+                                                  check(status == MC_OK, "write long rule list");
+                                                  stored = true;
+                                              });
+        });
+    waitFor(app, "long query saved", ^bool {
+        return *submitted;
+    });
+    [app editRules:nil];
+    matches(@"150 tracks match");
+    auto list = (NSTableView *)control(@"rules");
+    check(list.numberOfRows == 100 && ![list viewAtColumn:0 row:99 makeIfNecessary:NO],
+          "first paint creates only visible rows");
+    NSControl *root = control(@"addRule");
+    auto top = [root convertRect:root.bounds toView:nil];
+    [list scrollRowToVisible:99];
+    [list layoutSubtreeIfNeeded];
+    auto last = [list viewAtColumn:0 row:99 makeIfNecessary:YES];
+    check(findControl(last, @"rating").accessibilityLabel.length &&
+              NSEqualRects(top, [root convertRect:root.bounds toView:nil]) && ![root isDescendantOf:list],
+          "pinned root, reusable native controls and accessible labels after scrolling");
+    click(@"smartCancel");
+    closed();
+
+    auto directory = api::ReadPath(MC_PATH_DATA) + "/read-only-test";
+    api::Library::OpenLocal(directory, api::LibraryAccess::ReadWrite);
+    [app displayLibrary:api::Library::OpenLocal(directory, api::LibraryAccess::ReadOnly)];
+    check(![app canWritePlaylists] && ![app canEditSmartPlaylists] && !app->globalPlaylistAdd.enabled,
+          "read-only view suppresses playlist mutations");
+    [app newSmartPlaylist:nil];
+    check(!sheet(), "read-only creation blocked even by a direct command");
+    [app displayLibrary:app->core->GetLibrary()];
+    waitFor(app, "local library restored", ^bool {
+        return !app->rows.pending && !app->playlists.empty();
+    });
+}
+
 static bool matchesColor(NSColor *actual, NSColor *expected) {
     actual = [actual colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     expected = [expected colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -1106,6 +1480,26 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         checkLibraryTabs(app);
     }
     app->window.appearance = nil;
+    /* the test service is writable. exercise the same remote view without write permission. */
+    auto writable = app->libraryCapabilities;
+    app->libraryCapabilities &= ~MC_LIBRARY_CAPABILITY_WRITE;
+    [app newSmartPlaylist:nil];
+    check(!app->smartEditor && ![app creationMenu:app->globalPlaylistAdd].numberOfItems,
+          "remote without WRITE cannot edit either playlist kind");
+    app->libraryCapabilities = writable;
+    [app newSmartPlaylist:nil];
+    waitFor(app, "remote predicate count", ^bool {
+        return [findControl(app->window.attachedSheet.contentView, @"smartMessage").stringValue
+            hasPrefix:@"0 tracks match"];
+    });
+    /* retire the same view as a disconnect before the new count can be delivered. */
+    [app->smartEditor countMatches];
+    [app displayLibrary:std::nullopt];
+    check(!app->smartEditor, "disconnect invalidates the counting sheet");
+    [app displayLibrary:app->core->GetLibrary()];
+    waitFor(app, "remote view reloaded after cancellation", ^bool {
+        return !app->window.attachedSheet && !app->rows.pending && !app->sources.empty();
+    });
     RemoteTab *studio = app->activeRemote;
     openEditor();
     check(field(@"host").enabled && [field(@"name").stringValue isEqual:@"Studio"], "edit an open connection");
@@ -1448,6 +1842,10 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(app->visualizerChoice.numberOfItems == api::ListVisualizers(*app->core).size(),
               "visualizer selector lists installed providers");
         check(app->sidebar.rowHeight == 26, "source rows match WTL height");
+        NSRect searchSlot = [app->sidebar rectOfRow:carbon::searchRow];
+        check(app->search.controlSize == NSControlSizeRegular && NSHeight(app->search.frame) >= 24 &&
+                  NSContainsRect(NSInsetRect(searchSlot, 0, 4), app->search.frame),
+              "regular search field has padding without enlarging other source rows");
         check(NSHeight(app->summaryPanel.frame) == 26, "spectrum strip matches WTL height");
         check(NSHeight(app->transport.frame) == 64, "transport height includes vertical padding");
         auto top = (NSStackView *)app->shuffleButton.superview;
@@ -1766,22 +2164,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         NSColor *accent = [stripe colorAtX:0 y:middle];
         check([accent isEqual:[stripe colorAtX:11 y:middle]] && ![accent isEqual:[stripe colorAtX:12 y:middle]],
               "the source selection band spans exactly 12 display pixels");
-        const char *path = getenv("CARBON_WINDOW_PNG");
-        if (path && !interactive) {
-            NSView *view = app->window.contentView;
-            NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
-            [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
-            NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            check([png writeToFile:Text(path) atomically:YES], "capture background window content");
-        } else if (path) {
-            [app->window display];
-            NSTask *capture = [NSTask new];
-            capture.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
-            capture.arguments = @[ @"-x", @"-o", @"-l", [@(app->window.windowNumber) stringValue], Text(path) ];
-            check([capture launchAndReturnError:nil], "launch window capture");
-            [capture waitUntilExit];
-            check(capture.terminationStatus == 0, "capture window");
-        }
+        captureWindow(app->window, getenv("CARBON_WINDOW_PNG"), interactive);
         [app->horizontal setPosition:175 ofDividerAtIndex:0];
         [app->vertical setPosition:120 ofDividerAtIndex:0];
         [app->window layoutIfNeeded];
@@ -1801,6 +2184,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             dragDivider(app, app->horizontal);
             check(dock ? NSWidth(app->sideView.frame) < width : NSWidth(app->sideView.frame) > width,
                   "dragging the divider resizes Sources on either side");
+            NSRect field = [app->search convertRect:app->search.bounds toView:app->horizontal];
+            CGFloat leftEdge = dock ? NSMaxX(app->vertical.frame) : NSMinX(app->horizontal.bounds);
+            CGFloat rightEdge = dock ? NSMaxX(app->horizontal.bounds) : NSMinX(app->vertical.frame);
+            check(std::abs((NSMinX(field) - leftEdge) - (rightEdge - NSMaxX(field))) <= 1,
+                  "search margins include the blank splitter on either dock");
             check(NSEqualSizes(app->playButton.frame.size, playSize) &&
                       NSEqualSizes(app->shuffleButton.frame.size, shuffleSize),
                   "resizing Sources leaves both transport rows unchanged");
@@ -2216,6 +2604,23 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         });
         check(app->rows.list->PlaylistTrackId(0) == secondOccurrence,
               "removing a sorted row preserves the other occurrence");
+        [app->sidebar scrollRowToVisible:carbon::searchRow];
+        [app->window makeFirstResponder:app->tracks];
+        click(app->search, NSMakePoint(NSMidX(app->search.bounds), NSMidY(app->search.bounds)));
+        check(!app->playlist && app->sidebar.selectedRow == carbon::allTracksRow && !app->categories.hidden &&
+                  app->search.currentEditor,
+              "clicking search leaves a playlist and focuses the library search");
+        waitFor(app, "library search reapplies the entered query", ^bool {
+            return !app->rows.pending && app->rows.count == 1 && [app->search.stringValue isEqual:@"Song 000"];
+        });
+        [app->window makeFirstResponder:app->sidebar];
+        [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow] byExtendingSelection:NO];
+        check(app->showingQueue && app->categories.hidden, "queue selected before Find");
+        [app find:nil];
+        check(!app->showingQueue && app->sidebar.selectedRow == carbon::allTracksRow &&
+                  !app->categories.hidden && app->search.currentEditor,
+              "Find leaves Now Playing and focuses the library search");
+        [app->window makeFirstResponder:app->sidebar];
         auto owner = app->sources.front().id;
         mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
         options.name = "Source test";
@@ -2250,6 +2655,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         waitFor(app, "owner shows its playlist and global playlist", ^{
             return app->source == owner && visible(@"Source test") && visible(@"Encore");
         });
+        [app find:nil];
+        check(app->source == owner && app->search.currentEditor, "Find respects a searchable source");
+        [app->window makeFirstResponder:app->sidebar];
         selectSource(2);
         waitFor(app, "other source hides playlist", ^{
             return app->source != owner && !visible(@"Source test") && visible(@"Encore");
@@ -2257,7 +2665,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         selectSource(0);
         check(!app->source && visible(@"Encore") && !visible(@"Source test"),
               "all sources shows global playlists");
-        [app->globalPlaylistAdd performClick:nil];
+        [app newPlaylist:[app creationMenu:app->globalPlaylistAdd].itemArray.firstObject];
         auto inlineEditor = [&]() -> NSTextView * {
             id responder = app->sidebar.window.firstResponder;
             return [responder isKindOfClass:NSTextView.class] && [responder isFieldEditor] &&
@@ -2271,7 +2679,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         waitFor(app, "Return creates playlist", ^{
             return visible(@"Inline playlist");
         });
-        [app->globalPlaylistAdd performClick:nil];
+        [app newPlaylist:[app creationMenu:app->globalPlaylistAdd].itemArray.firstObject];
         [inlineEditor() setString:@"Cancelled"];
         [inlineEditor() doCommandBySelector:@selector(cancelOperation:)];
         check(!inlineEditor() && !visible(@"Cancelled"), "Escape discards draft");
@@ -2303,14 +2711,14 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return !app->window.attachedSheet && !visible(@"Renamed inline") && visible(@"Encore");
         });
         selectSource(1);
-        [app->sourcePlaylistAdd performClick:nil];
+        [app newPlaylist:[app creationMenu:app->sourcePlaylistAdd].itemArray.firstObject];
         [inlineEditor() setString:@"  "];
         [inlineEditor() doCommandBySelector:@selector(insertNewline:)];
         check(inlineEditor() && !app->editing, "blank name keeps draft open");
         [inlineEditor() setString:@"Clicked away"];
         [app->window makeFirstResponder:app->tracks];
         check(!inlineEditor() && !app->editing && !visible(@"Clicked away"), "leaving field discards draft");
-        [app->sourcePlaylistAdd performClick:nil];
+        [app newPlaylist:[app creationMenu:app->sourcePlaylistAdd].itemArray.firstObject];
         [inlineEditor() setString:@"Inline source playlist"];
         [inlineEditor() doCommandBySelector:@selector(insertNewline:)];
         waitFor(app, "source plus creates owned playlist", ^{
@@ -2318,6 +2726,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         });
         selectSource(0);
         check(!visible(@"Inline source playlist"), "source draft retains ownership");
+        checkSmartPlaylists(app, interactive);
         [app dock:@"sources" index:1];
         check(app->horizontal.arrangedSubviews[1] == app->sideView, "sidebar dock");
         [app dock:@"category0" index:2];

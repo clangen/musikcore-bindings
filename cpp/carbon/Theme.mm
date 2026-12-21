@@ -2,6 +2,13 @@
 #include <filesystem>
 #include <mach-o/dyld.h>
 
+namespace {
+constexpr NSUInteger hexColorLength = 7;
+constexpr unsigned redShift = 16, greenShift = 8, blueShift = 0;
+constexpr int hexBase = 16;
+constexpr CGFloat selectionTint = 0.45, backgroundTint = 0.12;
+CGFloat component(unsigned rgb, unsigned shift) { return ((rgb >> shift) & UINT8_MAX) / CGFloat(UINT8_MAX); }
+} // namespace
 static NSMutableDictionary *colors;
 static BOOL gruvbox;
 
@@ -85,20 +92,21 @@ NSColor *ThemeColor(NSString *key) {
                                  palettes[dir] = palette;
                              }
                              NSString *value = palette[key];
-                             if (value.length != 7) {
+                             if (value.length != hexColorLength) {
                                  return NSColor.windowBackgroundColor;
                              }
-                             unsigned rgb = (unsigned)strtoul(value.UTF8String + 1, nullptr, 16);
-                             NSColor *base = [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.
-                                                                 green:((rgb >> 8) & 255) / 255.
-                                                                  blue:(rgb & 255) / 255.
+                             unsigned rgb = (unsigned)strtoul(value.UTF8String + 1, nullptr, hexBase);
+                             NSColor *base = [NSColor colorWithSRGBRed:component(rgb, redShift)
+                                                                 green:component(rgb, greenShift)
+                                                                  blue:component(rgb, blueShift)
                                                                  alpha:1];
                              if (!tint || [key isEqual:@"foreground"] || [key isEqual:@"headingText"]) {
                                  return base;
                              }
-                             CGFloat amount = [key isEqual:@"accent"]                                  ? 1
-                                              : [key isEqual:@"heading"] || [key isEqual:@"selection"] ? 0.45
-                                                                                                       : 0.12;
+                             CGFloat amount = [key isEqual:@"accent"] ? 1
+                                              : [key isEqual:@"heading"] || [key isEqual:@"selection"]
+                                                  ? selectionTint
+                                                  : backgroundTint;
                              return [base blendedColorWithFraction:amount ofColor:tint];
                          }];
     return colors[key];
@@ -107,7 +115,7 @@ NSImage *ThemeIcon(NSString *name) {
     static NSMutableDictionary *icons = [NSMutableDictionary dictionary];
     if (!icons[name]) {
         icons[name] =
-            [NSImage imageWithSize:NSMakeSize(16, 16)
+            [NSImage imageWithSize:NSMakeSize(carbon::iconSize, carbon::iconSize)
                            flipped:NO
                     drawingHandler:^BOOL(NSRect rect) {
                         static NSMutableDictionary *images = [NSMutableDictionary dictionary];

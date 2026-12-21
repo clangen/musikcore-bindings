@@ -3,19 +3,38 @@
 #import "TrackResults.h"
 #import "LibraryBar.h"
 #import "PlaylistEditor.h"
+#import "SmartPlaylistEditor.h"
 #include <array>
 #include <map>
 #include <set>
 
 namespace api = musik::core::api;
 
+namespace carbon {
+constexpr CGFloat iconSize = 16;
+constexpr CGFloat bodyFontSize = 12;
+constexpr CGFloat secondaryFontSize = 11;
+constexpr CGFloat panelMargin = 20;
+constexpr CGFloat fieldHeight = 24;
+constexpr double maxGainDb = 20;
+constexpr size_t categoryPageSize = 64;
+constexpr size_t categoryCount = 3;
+constexpr CGFloat searchHeight = 26;
+constexpr CGFloat searchInset = 6;
+constexpr NSInteger searchRow = 3;
+constexpr NSInteger allTracksRow = 1;
+constexpr NSInteger queueRow = 2;
+constexpr size_t playlistHeading = 2;
+} // namespace carbon
+
 inline NSString *Text(std::string_view value) {
     return [[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding]
                ?: @"";
 }
 inline NSString *Time(double seconds) {
+    constexpr NSInteger secondsPerMinute = 60;
     auto n = (NSInteger)std::max(0., seconds);
-    return [NSString stringWithFormat:@"%ld:%02ld", n / 60, n % 60];
+    return [NSString stringWithFormat:@"%ld:%02ld", n / secondsPerMinute, n % secondsPerMinute];
 }
 
 #ifdef CARBON_TEST
@@ -79,7 +98,7 @@ private:
 
 struct LibraryScrollPositions {
     TableScrollPosition sources;
-    std::array<TableScrollPosition, 3> categories;
+    std::array<TableScrollPosition, carbon::categoryCount> categories;
     TableScrollPosition tracks;
 };
 
@@ -121,8 +140,11 @@ struct LibraryScrollPositions {
     NSSearchField *search;
     std::string filterText;
     PlaylistEditor *playlistEditor;
+    SmartPlaylistEditor *smartEditor;
+    mc_library_capabilities libraryCapabilities;
+    bool revealSavedPlaylist;
     NSButton *globalPlaylistAdd, *sourcePlaylistAdd;
-    std::array<Category, 3> categoryStates;
+    std::array<Category, carbon::categoryCount> categoryStates;
     std::vector<SourcePaneRow> sourcePaneRows;
     std::vector<api::PlaylistEntry> playlists;
     std::vector<api::SourceEntry> sources;
@@ -175,8 +197,11 @@ struct LibraryScrollPositions {
 - (NSInteger)playlistIndexAtRow:(NSInteger)row;
 - (void)refreshSidebar;
 - (void)reloadSidebar;
+- (void)layoutSearch;
+- (void)prepareForSearch;
 - (void)refresh;
 - (void)refreshTracks;
+- (void)clearTracks;
 
 - (void)trackResultsChanged;
 - (void)trackOrderChanged;
@@ -204,6 +229,18 @@ struct LibraryScrollPositions {
 @end
 
 @interface Browser (Playlists)
+- (BOOL)canWritePlaylists;
+- (BOOL)canEditSmartPlaylists;
+- (BOOL)isCurrentLibrary:(uint64_t)generation;
+- (const api::PlaylistEntry *)selectedPlaylist;
+- (BOOL)manualPlaylist;
+- (NSMenu *)creationMenu:(NSButton *)button;
+- (void)choosePlaylistType:(NSButton *)sender;
+- (void)newSmartPlaylist:(id)sender;
+- (void)editRules:(id)sender;
+- (void)saveFixedCopy:(id)sender;
+- (void)openSavedPlaylist:(int64_t)identity owner:(std::optional<int32_t>)owner;
+- (void)endSmartEditor:(SmartPlaylistEditor *)editor;
 - (void)newPlaylist:(id)sender;
 - (void)renamePlaylist:(id)sender;
 - (void)deletePlaylist:(id)sender;

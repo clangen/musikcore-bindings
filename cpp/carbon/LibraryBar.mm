@@ -6,28 +6,53 @@
 
 static NSString *const tabOrderKey = @"CarbonLibraryTabOrder";
 
-static constexpr CGFloat tabPageInset = 4;
-static constexpr CGFloat buttonSize = 18;
-static constexpr CGFloat tabHeight = 27;
-static constexpr CGFloat tabFoot = 4;
+namespace {
+constexpr CGFloat toolbarButtonSize = 24;
+constexpr CGFloat toolbarGap = 3;
+constexpr CGFloat toolbarTop = 3;
+constexpr CGFloat singleTabWidth = 88;
+constexpr CGFloat tabWidth = 130;
+constexpr CGFloat tabSideInset = 1.5;
+constexpr CGFloat contentInset = 9;
+constexpr CGFloat iconGap = 4;
+constexpr CGFloat closeInset = 6;
+constexpr CGFloat dragThreshold = 4;
+constexpr CGFloat dragEdge = 12;
+constexpr CGFloat dragVerticalTolerance = 8;
+constexpr NSTimeInterval dragPageInterval = 0.24;
+constexpr NSTimeInterval pageDuration = 0.17;
+constexpr NSTimeInterval repeatDelay = 0.4;
+constexpr NSTimeInterval repeatInterval = 0.2;
+constexpr NSInteger middleButton = 2;
+constexpr CGFloat glyphStroke = 1.75;
+constexpr CGFloat slashInset = 2;
+constexpr CGFloat offlineImageOpacity = 0.65;
+constexpr CGFloat offlineTextOpacity = 0.7;
+constexpr CGFloat idleTabBlend = 1.0 / 3;
+constexpr CGFloat tabPageInset = 4;
+constexpr CGFloat buttonSize = 18;
+constexpr CGFloat tabHeight = 27;
+constexpr CGFloat tabFoot = 4;
+constexpr CGFloat toolbarHeight = toolbarTop + tabHeight + tabPageInset;
+} // namespace
 
 static NSImage *offlineIcon() {
     static NSImage *icon = [] {
-        NSImage *image = [NSImage imageWithSize:NSMakeSize(16, 16)
+        NSImage *image = [NSImage imageWithSize:NSMakeSize(carbon::iconSize, carbon::iconSize)
                                         flipped:NO
                                  drawingHandler:^BOOL(NSRect rect) {
                                      [ThemeIcon(@"network-server") drawInRect:rect
                                                                      fromRect:NSZeroRect
                                                                     operation:NSCompositingOperationSourceOver
-                                                                     fraction:0.65];
+                                                                     fraction:offlineImageOpacity];
                                      NSBezierPath *slash = [NSBezierPath bezierPath];
-                                     [slash moveToPoint:NSMakePoint(2, 14)];
-                                     [slash lineToPoint:NSMakePoint(14, 2)];
+                                     [slash moveToPoint:NSMakePoint(slashInset, carbon::iconSize - slashInset)];
+                                     [slash lineToPoint:NSMakePoint(carbon::iconSize - slashInset, slashInset)];
                                      slash.lineCapStyle = NSLineCapStyleRound;
-                                     slash.lineWidth = 3.5;
+                                     slash.lineWidth = 2 * glyphStroke;
                                      [ThemeColor(@"tabStrip") setStroke];
                                      [slash stroke];
-                                     slash.lineWidth = 1.75;
+                                     slash.lineWidth = glyphStroke;
                                      [NSColor.systemRedColor setStroke];
                                      [slash stroke];
                                      return YES;
@@ -76,22 +101,29 @@ enum class TabSymbol { Add, Previous, Next, Close };
     }
     [ThemeColor(self.enabled ? @"foreground" : @"mutedForeground") set];
     NSBezierPath *path = [NSBezierPath bezierPath];
+    constexpr CGFloat center = buttonSize / 2;
     if (self.symbol == TabSymbol::Add) {
-        NSRectFill(NSMakeRect(4, 8, 10, 2));
-        NSRectFill(NSMakeRect(8, 4, 2, 10));
+        constexpr CGFloat arm = 5;
+        constexpr CGFloat stroke = 2;
+        NSRectFill(NSMakeRect(center - arm, center - stroke / 2, 2 * arm, stroke));
+        NSRectFill(NSMakeRect(center - stroke / 2, center - arm, stroke, 2 * arm));
     } else if (self.symbol == TabSymbol::Close) {
-        path.lineWidth = 1.75;
+        path.lineWidth = glyphStroke;
         path.lineCapStyle = NSLineCapStyleRound;
-        [path moveToPoint:NSMakePoint(6, 6)];
-        [path lineToPoint:NSMakePoint(12, 12)];
-        [path moveToPoint:NSMakePoint(6, 12)];
-        [path lineToPoint:NSMakePoint(12, 6)];
+        constexpr CGFloat arm = 3;
+        constexpr CGFloat low = center - arm, high = center + arm;
+        [path moveToPoint:NSMakePoint(low, low)];
+        [path lineToPoint:NSMakePoint(high, high)];
+        [path moveToPoint:NSMakePoint(low, high)];
+        [path lineToPoint:NSMakePoint(high, low)];
         [path stroke];
     } else {
-        BOOL right = self.symbol == TabSymbol::Next;
-        [path moveToPoint:NSMakePoint(right ? 7 : 11, 4)];
-        [path lineToPoint:NSMakePoint(right ? 12 : 6, 9)];
-        [path lineToPoint:NSMakePoint(right ? 7 : 11, 14)];
+        constexpr CGFloat arrowRadius = 5, backOffset = 2;
+        CGFloat direction = self.symbol == TabSymbol::Next ? 1 : -1;
+        CGFloat back = center - direction * backOffset;
+        [path moveToPoint:NSMakePoint(back, center - arrowRadius)];
+        [path lineToPoint:NSMakePoint(back + direction * arrowRadius, center)];
+        [path lineToPoint:NSMakePoint(back, center + arrowRadius)];
         [path fill];
     }
 }
@@ -112,7 +144,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
     CGFloat dropX;
 }
 - (NSRect)tabRect:(NSInteger)index {
-    CGFloat width = self.segmentCount == 1 ? 88 : 130;
+    CGFloat width = self.segmentCount == 1 ? singleTabWidth : tabWidth;
     return NSMakeRect(tabFoot + index * width, 0, width, tabHeight);
 }
 - (NSEdgeInsets)alignmentRectInsets {
@@ -155,15 +187,15 @@ enum class TabSymbol { Add, Previous, Next, Close };
             location = next.locationInWindow;
         }
         NSPoint point = [self convertPoint:location fromView:nil];
-        if (!dragging && std::hypot(point.x - start.x, point.y - start.y) >= 4) {
+        if (!dragging && std::hypot(point.x - start.x, point.y - start.y) >= dragThreshold) {
             dragging = YES;
             [NSCursor.closedHandCursor push];
-            [NSEvent startPeriodicEventsAfterDelay:0.24 withPeriod:0.24];
+            [NSEvent startPeriodicEventsAfterDelay:dragPageInterval withPeriod:dragPageInterval];
         }
         if (dragging) {
             /* a held drag at either edge scrolls by one tab without selecting it. */
             NSRect visible = self.visibleRect;
-            if (NSPointInRect(point, NSInsetRect(visible, -12, -8))) {
+            if (NSPointInRect(point, NSInsetRect(visible, -dragEdge, -dragVerticalTolerance))) {
                 point.x = std::clamp(point.x, NSMinX(visible) + tabFoot, NSMaxX(visible) - tabFoot - 1);
                 point.y = NSMidY(visible);
             } else {
@@ -212,8 +244,8 @@ enum class TabSymbol { Add, Previous, Next, Close };
     NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
     BOOL hot = NSApp.active && self.enabled && NSPointInRect(mouse, tab);
     constexpr CGFloat radius = 10;
-    CGFloat left = NSMinX(tab) + 1.5;
-    CGFloat right = NSMaxX(tab) - 1.5;
+    CGFloat left = NSMinX(tab) + tabSideInset;
+    CGFloat right = NSMaxX(tab) - tabSideInset;
     CGFloat top = NSMinY(tab) + 0.5;
     CGFloat base = NSMaxY(tab) - (selected ? 0.5 : 1);
     NSBezierPath *path = [NSBezierPath bezierPath];
@@ -232,7 +264,8 @@ enum class TabSymbol { Add, Previous, Next, Close };
                                     radius:tabFoot];
     NSColor *fill = ThemeColor(selected ? @"tabSurface" : @"tabHover");
     if (!selected && !hot) {
-        fill = [ThemeColor(@"tabStrip") blendedColorWithFraction:1.0 / 3 ofColor:ThemeColor(@"tabSurface")];
+        fill = [ThemeColor(@"tabStrip") blendedColorWithFraction:idleTabBlend
+                                                         ofColor:ThemeColor(@"tabSurface")];
     }
     [fill setFill];
     [path fill];
@@ -249,7 +282,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
     NSImage *icon = [self imageForSegment:index];
     NSColor *text = ThemeColor(@"foreground");
     if (icon == offlineIcon()) {
-        text = [text colorWithAlphaComponent:0.7];
+        text = [text colorWithAlphaComponent:offlineTextOpacity];
     }
     NSDictionary *style = @{
         NSFontAttributeName : self.font,
@@ -257,8 +290,8 @@ enum class TabSymbol { Add, Previous, Next, Close };
         NSParagraphStyleAttributeName : paragraph
     };
     NSSize size = [label sizeWithAttributes:style];
-    CGFloat step = icon.size.width + 4;
-    NSRect content = NSInsetRect(tab, 9, 0);
+    CGFloat step = icon.size.width + iconGap;
+    NSRect content = NSInsetRect(tab, contentInset, 0);
     if ([self tagForSegment:index]) {
         content.size.width -= buttonSize;
     }
@@ -287,7 +320,9 @@ enum class TabSymbol { Add, Previous, Next, Close };
     }
     if (dropX) {
         [ThemeColor(@"accent") setFill];
-        NSRectFill(NSMakeRect(dropX - 1, 3, 2, NSHeight(self.bounds) - 6));
+        constexpr CGFloat markerInset = 3, markerWidth = 2;
+        NSRectFill(NSMakeRect(dropX - markerWidth / 2, markerInset, markerWidth,
+                              NSHeight(self.bounds) - 2 * markerInset));
     }
 }
 @end
@@ -331,7 +366,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
                                       action:@selector(page:)];
     for (NSButton *arrow in @[ previous, next ]) {
         arrow.continuous = YES;
-        [arrow setPeriodicDelay:0.4 interval:0.2];
+        [arrow setPeriodicDelay:repeatDelay interval:repeatInterval];
     }
     add.identifier = @"addTab";
     previous.identifier = @"previousTabPage";
@@ -342,14 +377,14 @@ enum class TabSymbol { Add, Previous, Next, Close };
     self.orientation = NSUserInterfaceLayoutOrientationHorizontal;
     self.alignment = NSLayoutAttributeTop;
     self.detachesHiddenViews = NO;
-    self.spacing = 3;
-    self.edgeInsets = NSEdgeInsetsMake(3, 0, tabPageInset, 4);
-    [self.heightAnchor constraintEqualToConstant:34].active = YES;
+    self.spacing = toolbarGap;
+    self.edgeInsets = NSEdgeInsetsMake(toolbarTop, 0, tabPageInset, tabFoot);
+    [self.heightAnchor constraintEqualToConstant:toolbarHeight].active = YES;
     [self addArrangedSubview:strip];
     for (NSButton *button in buttons) {
         [self addArrangedSubview:button];
-        [button.widthAnchor constraintEqualToConstant:24].active = YES;
-        [button.heightAnchor constraintEqualToConstant:24].active = YES;
+        [button.widthAnchor constraintEqualToConstant:toolbarButtonSize].active = YES;
+        [button.heightAnchor constraintEqualToConstant:toolbarButtonSize].active = YES;
     }
     std::vector<LibraryTab> initial{{@"local", @"Local"}};
     [self displayTabs:initial selected:0];
@@ -367,7 +402,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
     }
     if (animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-            context.duration = 0.17;
+            context.duration = pageDuration;
             context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:1.f / 3:0:2.f / 3:1];
             [[document animator] setFrameOrigin:origin];
         }];
@@ -418,8 +453,8 @@ enum class TabSymbol { Add, Previous, Next, Close };
 }
 - (void)pageDuringDrag:(NSPoint)location {
     NSPoint point = [viewport convertPoint:location fromView:nil];
-    if (NSPointInRect(point, NSInsetRect(viewport.bounds, -12, -8))) {
-        first += point.x < 12 ? -1 : point.x > NSWidth(viewport.bounds) - 12 ? 1 : 0;
+    if (NSPointInRect(point, NSInsetRect(viewport.bounds, -dragEdge, -dragVerticalTolerance))) {
+        first += point.x < dragEdge ? -1 : point.x > NSWidth(viewport.bounds) - dragEdge ? 1 : 0;
         [self positionTabs:NO];
     }
 }
@@ -433,14 +468,14 @@ enum class TabSymbol { Add, Previous, Next, Close };
     return tag ? (NSButton *)[tabs.superview viewWithTag:tag] : nil;
 }
 - (void)otherMouseDown:(NSEvent *)event {
-    if (event.buttonNumber == 2) {
+    if (event.buttonNumber == middleButton) {
         middlePressed = [self closeButtonAtEvent:event];
     } else {
         [super otherMouseDown:event];
     }
 }
 - (void)otherMouseUp:(NSEvent *)event {
-    if (event.buttonNumber == 2) {
+    if (event.buttonNumber == middleButton) {
         NSButton *close = middlePressed;
         middlePressed = nil;
         if (close && close == [self closeButtonAtEvent:event]) {
@@ -504,7 +539,8 @@ enum class TabSymbol { Add, Previous, Next, Close };
                                                target:target
                                                action:@selector(closeConnection:)];
                 close.tag = indices[i];
-                close.frame = NSMakeRect(NSMaxX(rect) - buttonSize - 6, 5, buttonSize, buttonSize);
+                close.frame = NSMakeRect(NSMaxX(rect) - buttonSize - closeInset,
+                                         ceil((tabHeight - buttonSize) / 2), buttonSize, buttonSize);
                 [document addSubview:close];
             }
         }

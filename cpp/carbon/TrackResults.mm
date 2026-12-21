@@ -52,6 +52,9 @@ struct SortRead {
 - (size_t)count {
     return rows ? rows->Result().Size() : 0;
 }
+- (uint64_t)generation {
+    return searchGeneration;
+}
 - (BOOL)pending {
     return searchRequest != 0;
 }

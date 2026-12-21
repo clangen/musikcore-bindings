@@ -3,6 +3,22 @@
 #include <algorithm>
 #include <charconv>
 
+namespace {
+constexpr CGFloat sliderHeight = 10, thumbWidth = 10, thumbHeight = 14;
+constexpr CGFloat hoverOpacity = 0.12, disabledOpacity = 0.4;
+constexpr CGFloat transportGap = 5;
+constexpr CGFloat transportInset = 12;
+constexpr CGFloat transportVerticalInset = 6;
+constexpr CGFloat transportHeight = 64;
+constexpr CGFloat transportButtonHeight = 24, transportButtonsWidth = 160;
+constexpr CGFloat titleFontSize = 13;
+constexpr CGFloat volumeWidth = 62, volumeReadoutWidth = 34;
+constexpr size_t maximumArtworkBytes = 32 * 1024 * 1024;
+constexpr NSTimeInterval playbackTick = 0.2;
+constexpr NSTimeInterval visualizerCheckInterval = 0.2;
+enum DockCommand : NSInteger { SourcesLeft, SourcesRight, PlaybackTop, PlaybackBottom };
+} // namespace
+
 static NSMenuItem *item(NSMenu *menu, NSString *title, id target, SEL action, NSString *key = @"",
                         NSInteger tag = 0) {
     NSMenuItem *entry = [menu addItemWithTitle:title action:action keyEquivalent:key];
@@ -31,7 +47,7 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
 
     /* keep the endpoints fixed even when AppKit changes the native knob width. */
     constexpr CGFloat inset = 9;
-    NSRect bar = NSInsetRect(bounds, inset, (NSHeight(bounds) - 10) / 2);
+    NSRect bar = NSInsetRect(bounds, inset, (NSHeight(bounds) - sliderHeight) / 2);
     if (NSIsEmptyRect(bar)) {
         return;
     }
@@ -52,7 +68,8 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
     if (self.highlighted) {
         color = dark ? @"foreground" : @"hover";
     }
-    NSRect thumb = NSMakeRect(NSMidX(knob) - 5, NSMidY(self.controlView.bounds) - 7, 10, 14);
+    NSRect thumb = NSMakeRect(NSMidX(knob) - thumbWidth / 2, NSMidY(self.controlView.bounds) - thumbHeight / 2,
+                              thumbWidth, thumbHeight);
     [ThemeColor(color) setFill];
     NSRectFill(thumb);
     [ThemeColor(@"border") setFill];
@@ -124,12 +141,14 @@ only playback and visualizer updates should change the selected state. */
     NSRectFill(self.bounds);
     if (active && self.enabled && (self.highlighted || hovering)) {
         NSColor *overlay = self.highlighted ? NSColor.blackColor : NSColor.whiteColor;
-        [[overlay colorWithAlphaComponent:0.12] setFill];
+        [[overlay colorWithAlphaComponent:hoverOpacity] setFill];
         NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
     }
     [ThemeColor(active ? @"accent" : @"border") setFill];
     NSFrameRectWithWidth(self.bounds, 1);
-    NSRect icon = NSMakeRect(floor(NSMidX(self.bounds)) - 8, floor(NSMidY(self.bounds)) - 8, 16, 16);
+    NSRect icon =
+        NSMakeRect(floor(NSMidX(self.bounds)) - carbon::iconSize / 2,
+                   floor(NSMidY(self.bounds)) - carbon::iconSize / 2, carbon::iconSize, carbon::iconSize);
     /* tint only the icon's opaque pixels, leaving the shared theme image unchanged. */
     CGContextRef context = NSGraphicsContext.currentContext.CGContext;
     if (active) {
@@ -138,7 +157,7 @@ only playback and visualizer updates should change the selected state. */
     [self.image drawInRect:icon
                   fromRect:NSZeroRect
                  operation:NSCompositingOperationSourceOver
-                  fraction:self.enabled ? 1 : 0.4
+                  fraction:self.enabled ? 1 : disabledOpacity
             respectFlipped:YES
                      hints:nil];
     if (active) {
@@ -175,7 +194,7 @@ static NSStackView *stack(NSArray<NSView *> *views, BOOL vertical) {
     s.orientation =
         vertical ? NSUserInterfaceLayoutOrientationVertical : NSUserInterfaceLayoutOrientationHorizontal;
     s.alignment = vertical ? NSLayoutAttributeLeading : NSLayoutAttributeCenterY;
-    s.spacing = 5;
+    s.spacing = transportGap;
     return s;
 }
 static void appendMetadata(NSMutableAttributedString *line, NSTextField *field, NSString *prefix,
@@ -225,6 +244,9 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     item(file, @"Rescan Library", self, @selector(rescan:));
     [file addItem:NSMenuItem.separatorItem];
     item(file, @"New Playlist…", self, @selector(newPlaylist:), @"n");
+    item(file, @"New Smart Playlist…", self, @selector(newSmartPlaylist:));
+    item(file, @"Edit Rules…", self, @selector(editRules:));
+    item(file, @"Save a Fixed Copy…", self, @selector(saveFixedCopy:));
     item(file, @"Rename Playlist…", self, @selector(renamePlaylist:));
     item(file, @"Delete Playlist…", self, @selector(deletePlaylist:));
     NSMenu *edit = submenu(main, @"Edit");
@@ -252,7 +274,8 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 }
 - (void)positionPane:(id)sender {
     NSInteger tag = [sender tag];
-    [self dock:tag < 2 ? @"sources" : @"player" index:tag % 2];
+    BOOL sourcePane = tag == SourcesLeft || tag == SourcesRight;
+    [self dock:sourcePane ? @"sources" : @"player" index:tag == SourcesRight || tag == PlaybackBottom];
 }
 - (void)buildTransport {
     /* reveal the cover at its natural size as the space beside the title opens. */
@@ -269,17 +292,18 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 
     song = [NSTextField labelWithString:@"Nothing playing"];
     song.lineBreakMode = NSLineBreakByTruncatingTail;
-    song.font = [NSFont systemFontOfSize:13];
+    song.font = [NSFont systemFontOfSize:titleFontSize];
     seek = [TransportSlider sliderWithValue:0 minValue:0 maxValue:1 target:self action:@selector(seek:)];
     seek.focusRingType = NSFocusRingTypeNone;
     seek.continuous = NO;
     clockLabel = [NSTextField labelWithString:@"0:00"];
-    clockLabel.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular];
+    clockLabel.font = [NSFont monospacedDigitSystemFontOfSize:carbon::secondaryFontSize
+                                                       weight:NSFontWeightRegular];
     durationLabel = [NSTextField labelWithString:@"0:00"];
     durationLabel.font = clockLabel.font;
     credits = [NSTextField labelWithString:@""];
     credits.lineBreakMode = NSLineBreakByTruncatingTail;
-    credits.font = [NSFont systemFontOfSize:11];
+    credits.font = [NSFont systemFontOfSize:carbon::secondaryFontSize];
     credits.hidden = YES;
     NSStackView *timeline = stack(@[ clockLabel, seek, durationLabel ], NO);
     playButton =
@@ -290,13 +314,13 @@ static constexpr NSTimeInterval coverTransition = 0.18;
         button(self, @"media-playlist-shuffle", @"Shuffle", @selector(command:), MC_PLAYBACK_TOGGLE_SHUFFLE);
     muteButton = button(self, @"audio-volume-high", @"Mute", @selector(command:), MC_PLAYBACK_TOGGLE_MUTE);
     volume = [TransportSlider sliderWithValue:1 minValue:0 maxValue:1 target:self action:@selector(volume:)];
-    [volume.widthAnchor constraintEqualToConstant:62].active = YES;
+    [volume.widthAnchor constraintEqualToConstant:volumeWidth].active = YES;
     volume.controlSize = NSControlSizeSmall;
     volume.focusRingType = NSFocusRingTypeNone;
     volumePercent = [NSTextField labelWithString:@"100%"];
     volumePercent.font = clockLabel.font;
     volumePercent.alignment = NSTextAlignmentRight;
-    [volumePercent.widthAnchor constraintEqualToConstant:34].active = YES;
+    [volumePercent.widthAnchor constraintEqualToConstant:volumeReadoutWidth].active = YES;
     NSTextField *volumeLabel = [NSTextField labelWithString:@"vol:"];
     for (NSTextField *label in @[ song, credits, clockLabel, durationLabel, volumeLabel, volumePercent ]) {
         label.textColor = ThemeColor(@"foreground");
@@ -315,24 +339,23 @@ static constexpr NSTimeInterval coverTransition = 0.18;
         .active = YES;
     [volumeGroup.trailingAnchor constraintEqualToAnchor:upper.trailingAnchor].active = YES;
     [metadata.leadingAnchor constraintEqualToAnchor:upper.leadingAnchor].active = YES;
-    [volumeGroup.leadingAnchor constraintEqualToAnchor:metadata.trailingAnchor constant:5].active = YES;
+    [volumeGroup.leadingAnchor constraintEqualToAnchor:metadata.trailingAnchor constant:transportGap].active =
+        YES;
     [song.widthAnchor constraintEqualToAnchor:metadata.widthAnchor].active = YES;
     [credits.widthAnchor constraintEqualToAnchor:metadata.widthAnchor].active = YES;
     [metadata setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSStackView *display = stack(@[ upper, timeline ], YES);
     display.spacing = 1;
     [volumePercent.trailingAnchor constraintEqualToAnchor:durationLabel.trailingAnchor].active = YES;
-    [volume.trailingAnchor constraintEqualToAnchor:volumePercent.leadingAnchor constant:-5].active = YES;
-    [volumeLabel.trailingAnchor constraintEqualToAnchor:volume.leadingAnchor constant:-5].active = YES;
+    [volume.trailingAnchor constraintEqualToAnchor:volumePercent.leadingAnchor constant:-transportGap].active =
+        YES;
+    [volumeLabel.trailingAnchor constraintEqualToAnchor:volume.leadingAnchor constant:-transportGap].active =
+        YES;
     for (NSView *row in @[ upper, timeline ]) {
         [row.widthAnchor constraintEqualToAnchor:display.widthAnchor].active = YES;
     }
     [durationLabel.widthAnchor constraintEqualToAnchor:volumePercent.widthAnchor].active = YES;
     durationLabel.alignment = NSTextAlignmentRight;
-    search = [NSSearchField new];
-    search.placeholderString = @"Search music";
-    search.delegate = self;
-    search.controlSize = NSControlSizeSmall;
     visualizerButton =
         button(self, @"view-media-visualization", @"Show or hide visualizer", @selector(visualize:));
     NSStackView *modes = stack(@[ shuffleButton, repeatButton, muteButton, visualizerButton ], NO);
@@ -347,14 +370,14 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     for (NSStackView *group in @[ modes, actions ]) {
         group.distribution = NSStackViewDistributionFillEqually;
         group.spacing = buttonGap;
-        [group.heightAnchor constraintEqualToConstant:24].active = YES;
+        [group.heightAnchor constraintEqualToConstant:transportButtonHeight].active = YES;
         for (NSView *view in group.arrangedSubviews) {
             [view.heightAnchor constraintEqualToAnchor:group.heightAnchor].active = YES;
         }
     }
     NSStackView *buttons = stack(@[ modes, actions ], YES);
     buttons.spacing = buttonGap;
-    [buttons.widthAnchor constraintEqualToConstant:160].active = YES;
+    [buttons.widthAnchor constraintEqualToConstant:transportButtonsWidth].active = YES;
     for (NSStackView *group in @[ modes, actions ]) {
         [group.widthAnchor constraintEqualToAnchor:buttons.widthAnchor].active = YES;
     }
@@ -363,11 +386,13 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     timeline.distribution = NSStackViewDistributionFill;
     [seek setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 
-    [display.trailingAnchor constraintEqualToAnchor:transport.trailingAnchor constant:-12].active = YES;
-    transport.spacing = 12;
+    [display.trailingAnchor constraintEqualToAnchor:transport.trailingAnchor constant:-transportInset].active =
+        YES;
+    transport.spacing = transportInset;
     [transport setCustomSpacing:0 afterView:artSlot];
-    transport.edgeInsets = NSEdgeInsetsMake(6, 12, 6, 12);
-    [transport.heightAnchor constraintEqualToConstant:64].active = YES;
+    transport.edgeInsets =
+        NSEdgeInsetsMake(transportVerticalInset, transportInset, transportVerticalInset, transportInset);
+    [transport.heightAnchor constraintEqualToConstant:transportHeight].active = YES;
 
     [display setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 }
@@ -398,8 +423,12 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     /* floating panels leave a placeholder at their dock position. */
     BOOL right = horizontal.arrangedSubviews.lastObject == (homeSlots[@"sources"] ?: sideView);
     BOOL top = root.arrangedSubviews[1] == (homeSlots[@"player"] ?: transport);
-    item(layout, @"Dock Sources on Right", self, @selector(positionPane:), @"", right ? 0 : 1).state = right;
-    item(layout, @"Dock Playback at Top", self, @selector(positionPane:), @"", top ? 3 : 2).state = top;
+    item(layout, @"Dock Sources on Right", self, @selector(positionPane:), @"",
+         right ? SourcesLeft : SourcesRight)
+        .state = right;
+    item(layout, @"Dock Playback at Top", self, @selector(positionPane:), @"",
+         top ? PlaybackBottom : PlaybackTop)
+        .state = top;
     [layout addItem:NSMenuItem.separatorItem];
     item(layout, @"Reset Layout", self, @selector(resetLayout:));
 
@@ -414,6 +443,28 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     return menu;
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)entry {
+    SEL action = entry.action;
+    if (action == @selector(find:)) {
+        return search.enabled;
+    }
+    if (action == @selector(newPlaylist:) || action == @selector(newSmartPlaylist:)) {
+        return !editing && !smartEditor &&
+               (action == @selector(newPlaylist:) ? [self canWritePlaylists] : [self canEditSmartPlaylists]);
+    }
+    if (action == @selector(renamePlaylist:) || action == @selector(deletePlaylist:) ||
+        action == @selector(editRules:) || action == @selector(saveFixedCopy:)) {
+        auto selected = [self selectedPlaylist];
+        if (editing || smartEditor || !selected || ![self canWritePlaylists]) {
+            return NO;
+        }
+        if (action == @selector(saveFixedCopy:)) {
+            return selected->kind == MC_PLAYLIST_SMART && rows.list && !rows.pending;
+        }
+        if (action == @selector(editRules:)) {
+            return selected->kind == MC_PLAYLIST_SMART && [self canEditSmartPlaylists];
+        }
+        return YES;
+    }
     if (entry.action == @selector(folders:) || entry.action == @selector(rescan:) ||
         entry.action == @selector(cancelScan:)) {
         return indexer && ![self browsingRemote];
@@ -541,7 +592,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
         song.attributedStringValue = title;
     } else {
         song.stringValue = loading ? @"Loading…" : @"Nothing playing";
-        song.font = [NSFont systemFontOfSize:13];
+        song.font = [NSFont systemFontOfSize:titleFontSize];
     }
 }
 - (void)updateTransport {
@@ -555,7 +606,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     [self setSpectrumPlaying:playing];
     if (playing && !clockTimer) {
         /* playback events report state changes. sample the position while the track plays. */
-        clockTimer = [NSTimer timerWithTimeInterval:0.2
+        clockTimer = [NSTimer timerWithTimeInterval:playbackTick
                                             repeats:YES
                                               block:^(NSTimer *timer) {
                                                   if (auto current = playback->State()) {
@@ -624,7 +675,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
                                   return;
                               }
                               NSImage *image = nil;
-                              if (result == MC_OK && bytes.length && bytes.length <= 32 * 1024 * 1024) {
+                              if (result == MC_OK && bytes.length && bytes.length <= maximumArtworkBytes) {
                                   image = [[NSImage alloc] initWithData:[NSData dataWithBytes:bytes.data
                                                                                        length:bytes.length]];
                               }
@@ -691,14 +742,17 @@ static constexpr NSTimeInterval coverTransition = 0.18;
         visualizerButton.state = !visible;
         if (!visible) {
             /* the plugin window can close itself. check its visibility only while it is open. */
-            visualizerTimer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
-                bool open = false;
-                if (mc_visualizer_is_visible(core->Get(), &open) == MC_OK && !open) {
-                    visualizerButton.state = NSControlStateValueOff;
-                    [timer invalidate];
-                    visualizerTimer = nil;
-                }
-            }];
+            visualizerTimer = [NSTimer
+                timerWithTimeInterval:visualizerCheckInterval
+                              repeats:YES
+                                block:^(NSTimer *timer) {
+                                    bool open = false;
+                                    if (mc_visualizer_is_visible(core->Get(), &open) == MC_OK && !open) {
+                                        visualizerButton.state = NSControlStateValueOff;
+                                        [timer invalidate];
+                                        visualizerTimer = nil;
+                                    }
+                                }];
             [NSRunLoop.mainRunLoop addTimer:visualizerTimer forMode:NSRunLoopCommonModes];
         }
     }

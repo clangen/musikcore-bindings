@@ -4,7 +4,19 @@
 #include <filesystem>
 
 namespace {
-constexpr size_t pageSize = 64;
+using carbon::categoryPageSize;
+constexpr size_t requestRadius = 4 * categoryPageSize;
+constexpr size_t cacheLeadingMargin = 2 * categoryPageSize;
+constexpr NSTimeInterval searchDelay = 0.14;
+constexpr CGFloat collapsedHeight = 80;
+constexpr CGFloat restoredHeight = 90;
+constexpr CGFloat restoredHeightFraction = 0.2;
+constexpr CGFloat minimumPaneWidth = 90;
+constexpr CGFloat maximumPaneFraction = 0.55;
+using carbon::searchHeight;
+using carbon::searchInset;
+constexpr CGFloat addButtonWidth = 22;
+constexpr CGFloat addButtonInset = 2;
 Browser *host(void *data) { return (__bridge Browser *)data; }
 
 std::filesystem::path runtimePath() {
@@ -62,13 +74,14 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     [self configureDragging];
     [window layoutIfNeeded];
     /* restore a usable browser when AppKit saved a collapsed divider. */
-    if (NSHeight(categories.frame) < 80) {
-        [vertical setPosition:std::max(90., NSHeight(vertical.bounds) / 5.) ofDividerAtIndex:0];
+    if (NSHeight(categories.frame) < collapsedHeight) {
+        [vertical setPosition:std::max(restoredHeight, NSHeight(vertical.bounds) * restoredHeightFraction)
+             ofDividerAtIndex:0];
     }
     [window layoutIfNeeded];
     CGFloat available = NSWidth(categories.bounds);
     for (NSScrollView *pane in categories.arrangedSubviews) {
-        if (NSWidth(pane.frame) < 90 || NSWidth(pane.frame) > available * 0.55) {
+        if (NSWidth(pane.frame) < minimumPaneWidth || NSWidth(pane.frame) > available * maximumPaneFraction) {
             [self equalizeCategories];
             break;
         }
@@ -174,6 +187,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     }
     [CATransaction flush];
 
+    [smartEditor invalidate];
     [self cancelPlaylistEdit];
     [spectrumTimer invalidate];
     [clockTimer invalidate];
@@ -219,10 +233,21 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     return activeRemote != nil;
 }
 - (void)displayLibrary:(std::optional<api::Library>)selection {
+    [smartEditor invalidate];
     [self cancelPlaylistEdit];
     ++libraryGeneration;
     library = std::move(selection);
-    sidebar.enabled = globalPlaylistAdd.enabled = library.has_value();
+    revealSavedPlaylist = false;
+    libraryCapabilities = 0;
+    if (library) {
+        try {
+            libraryCapabilities = library->GetStatus().capabilities;
+        } catch (const api::Error &error) {
+            [self report:error.Result()];
+        }
+    }
+    sidebar.enabled = search.enabled = library.has_value();
+    globalPlaylistAdd.enabled = sourcePlaylistAdd.enabled = [self canWritePlaylists];
     showingQueue = false;
     playlist = 0;
     source.reset();
@@ -250,7 +275,6 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         /* an explicitly selected offline tab has no rows or actions from the previous library. */
         categoryMinimum.active = NO;
         categories.hidden = YES;
-        search.enabled = NO;
         for (NSUInteger i = 0; i < panes.count; ++i) {
             [self resetCategory:i];
         }
@@ -294,6 +318,11 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         }
         [self reloadSidebar];
         [self scrollPositions].sources.Restore(sidebar);
+        if (revealSavedPlaylist && lists->playlists && playlist &&
+            [self playlistIndexAtRow:sidebar.selectedRow] >= 0) {
+            [sidebar scrollRowToVisible:sidebar.selectedRow];
+            revealSavedPlaylist = false;
+        }
     };
     try {
         library->ListSources(
@@ -339,15 +368,30 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
                 row:(NSInteger)row {
     if (table == sidebar) {
         BOOL heading = sourcePaneRows.at(row).kind == SourcePaneRow::Heading;
-        [cell setFont:heading ? [NSFont boldSystemFontOfSize:11] : [NSFont systemFontOfSize:12]];
+        [cell setFont:heading ? [NSFont boldSystemFontOfSize:carbon::secondaryFontSize]
+                              : [NSFont systemFontOfSize:carbon::bodyFontSize]];
         [cell setTextColor:heading ? NSColor.secondaryLabelColor : NSColor.labelColor];
     } else if (table != tracks && [panes containsObject:table]) {
         CGFloat size = [cell font].pointSize;
         [cell setFont:row == 0 ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size]];
     }
 }
+- (void)layoutSearch {
+    if (sidebar.numberOfRows <= carbon::searchRow) {
+        return;
+    }
+    /* the blank splitter visually extends the docked sidebar on its inner edge. */
+    CGFloat left = searchInset;
+    if (sideView.superview == horizontal) {
+        left +=
+            (horizontal.arrangedSubviews.firstObject == sideView ? 1 : -1) * horizontal.dividerThickness / 2;
+    }
+    NSRect slot = [sidebar rectOfRow:carbon::searchRow];
+    search.frame = NSMakeRect(left, floor(NSMidY(slot) - searchHeight / 2),
+                              std::max(0., NSWidth(slot) - 2 * searchInset), searchHeight);
+}
 - (void)reloadSidebar {
-    NSInteger selected = showingQueue ? 2 : 1;
+    NSInteger selected = showingQueue ? carbon::queueRow : carbon::allTracksRow;
     using Row = SourcePaneRow;
     sourcePaneRows = {
         {Row::Heading, 0, @"Library"},
@@ -360,8 +404,10 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         if (playlist == playlists[i].id) {
             selected = sourcePaneRows.size();
         }
-        sourcePaneRows.push_back({Row::Playlist, i, Text(playlists[i].name), @"view-media-playlist",
-                                  playlists[i].sourceId.has_value()});
+        sourcePaneRows.push_back(
+            {Row::Playlist, i, Text(playlists[i].name),
+             playlists[i].kind == MC_PLAYLIST_SMART ? @"view-media-smart-playlist" : @"view-media-playlist",
+             playlists[i].sourceId.has_value()});
     };
     for (size_t i = 0; i < sources.size(); ++i) {
         bool active = source == sources[i].id;
@@ -382,7 +428,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
             }
         }
     }
-    sourcePaneRows.push_back({Row::Heading, 2, @"Playlists"});
+    sourcePaneRows.push_back({Row::Heading, carbon::playlistHeading, @"Playlists"});
     for (size_t j = 0; j < playlists.size(); ++j) {
         if (!playlists[j].sourceId) {
             addPlaylist(j);
@@ -393,8 +439,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     }
     suppress = true;
     [sidebar reloadData];
-    NSRect searchRow = [sidebar rectOfRow:3];
-    search.frame = NSMakeRect(4, floor(NSMidY(searchRow) - 10), std::max(0., NSWidth(searchRow) - 8), 20);
+    [self layoutSearch];
     sourcePlaylistAdd.hidden = YES;
     for (size_t row = 0; row < sourcePaneRows.size(); ++row) {
         const auto &entry = sourcePaneRows[row];
@@ -404,7 +449,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
             [playlistEditor positionIn:sidebar row:row];
         }
         NSButton *button = nil;
-        if (entry.kind == Row::Heading && entry.index == 2) {
+        if (entry.kind == Row::Heading && entry.index == carbon::playlistHeading) {
             button = globalPlaylistAdd;
         }
         if (entry.kind == Row::Source && source == sources[entry.index].id) {
@@ -412,7 +457,8 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         }
         if (button) {
             NSRect rect = [sidebar rectOfRow:row];
-            button.frame = NSMakeRect(NSMaxX(rect) - 24, NSMinY(rect), 22, NSHeight(rect));
+            button.frame = NSMakeRect(NSMaxX(rect) - addButtonWidth - addButtonInset, NSMinY(rect),
+                                      addButtonWidth, NSHeight(rect));
             button.hidden = NO;
         }
     }
@@ -567,7 +613,7 @@ the keys for every matching value, including those outside the visible page. */
 - (std::optional<api::LibraryFilter>)filterExcept:(NSInteger)excluded {
     api::LibraryFilter result;
     result.trackFilter = filterText;
-    for (NSInteger i = 0; i < 3; ++i) {
+    for (NSInteger i = 0; i < (NSInteger)categoryStates.size(); ++i) {
         if (i == excluded) {
             continue;
         }
@@ -628,10 +674,10 @@ the keys for every matching value, including those outside the visible page. */
     query.filter = std::move(*filter);
     query.nameFilter = c.nameFilter;
     query.offset = offset;
-    query.limit = pageSize;
+    query.limit = categoryPageSize;
     /* discard obsolete requests when a fast scroll jumps to a different set of pages. */
     for (auto it = c.pending.begin(); it != c.pending.end();) {
-        if (it->first + 4 * pageSize < offset || it->first > offset + 4 * pageSize) {
+        if (it->first + requestRadius < offset || it->first > offset + requestRadius) {
             core->Cancel(it->second);
             it = c.pending.erase(it);
         } else {
@@ -664,14 +710,15 @@ the keys for every matching value, including those outside the visible page. */
             [self scrollPositions].categories[i].Restore(table);
             NSRange visible = [table rowsInRect:table.visibleRect];
             for (auto it = state.pages.begin(); it != state.pages.end();) {
-                if (it->first + 2 * pageSize < visible.location || it->first > NSMaxRange(visible) + pageSize) {
+                if (it->first + cacheLeadingMargin < visible.location ||
+                    it->first > NSMaxRange(visible) + categoryPageSize) {
                     it = state.pages.erase(it);
                 } else {
                     ++it;
                 }
             }
             NSRange redraw =
-                NSIntersectionRange(NSMakeRange(offset + 1, pageSize), NSMakeRange(0, state.count + 1));
+                NSIntersectionRange(NSMakeRange(offset + 1, categoryPageSize), NSMakeRange(0, state.count + 1));
             if (redraw.length) {
                 [table reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:redraw]
                                  columnIndexes:[NSIndexSet indexSetWithIndex:0]];
@@ -696,7 +743,6 @@ the keys for every matching value, including those outside the visible page. */
     filterText = search.stringValue.UTF8String;
     categoryMinimum.active = !(showingQueue || playlist);
     categories.hidden = showingQueue || playlist;
-    search.enabled = !categories.hidden;
     for (auto &category : categoryStates) {
         [self cancelFilter:category];
     }
@@ -725,6 +771,13 @@ the keys for every matching value, including those outside the visible page. */
     if (showingQueue) {
         [self refreshQueue];
     } else if (playlist) {
+        auto selected = [self selectedPlaylist];
+        if (selected && selected->kind == MC_PLAYLIST_SMART && rows.list && !rows.pending &&
+            selectionIds.empty()) {
+            for (auto index : [self selectedPositions]) {
+                selectionIds.push_back(rows.list->Id(index));
+            }
+        }
         [rows openPlaylist:playlist inLibrary:*library];
     } else {
         if ([self resolvingFilters]) {
@@ -795,9 +848,10 @@ the keys for every matching value, including those outside the visible page. */
     const auto &category = categoryStates[pane];
     const auto name = activeTrack->Value(category.field);
     size_t index = row - 1;
-    auto page = category.pages.find(index / pageSize * pageSize);
-    return !name.empty() && page != category.pages.end() && index % pageSize < page->second.entries.size() &&
-           page->second.entries[index % pageSize].value == name;
+    auto page = category.pages.find(index / categoryPageSize * categoryPageSize);
+    return !name.empty() && page != category.pages.end() &&
+           index % categoryPageSize < page->second.entries.size() &&
+           page->second.entries[index % categoryPageSize].value == name;
 }
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
@@ -811,7 +865,7 @@ the keys for every matching value, including those outside the visible page. */
         return rows.count;
     }
     auto pane = [panes indexOfObjectIdenticalTo:table];
-    return pane < 3 ? categoryStates[pane].count + 1 : 0;
+    return pane < categoryStates.size() ? categoryStates[pane].count + 1 : 0;
 }
 - (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
     if (table == activityTable && row >= 0 && row < (NSInteger)activity.count) {
@@ -822,13 +876,13 @@ the keys for every matching value, including those outside the visible page. */
     }
     if (table != tracks) {
         NSUInteger pane = [panes indexOfObjectIdenticalTo:table];
-        if (pane >= 3 || row < 0) {
+        if (pane >= categoryStates.size() || row < 0) {
             return @"";
         }
         if (!row) {
             return @[ @"All Genres", @"All Artists", @"All Albums" ][pane];
         }
-        size_t index = row - 1, offset = index / pageSize * pageSize;
+        size_t index = row - 1, offset = index / categoryPageSize * categoryPageSize;
         auto &c = categoryStates[pane];
         auto it = c.pages.find(offset);
         if (it == c.pages.end()) {
@@ -868,7 +922,7 @@ the keys for every matching value, including those outside the visible page. */
         return Time(item->Duration().value_or(std::chrono::seconds(0)).count());
     }
     if ([col.identifier isEqual:@"Rating"]) {
-        NSUInteger rating = std::clamp<int64_t>(item->Rating().value_or(0), 0, 5);
+        NSUInteger rating = std::clamp<int64_t>(item->Rating().value_or(0), 0, MC_TRACK_RATING_MAX);
         return
             [[@"★★★★★" substringToIndex:rating] stringByAppendingString:[@"•••••" substringFromIndex:rating]];
     }
@@ -914,7 +968,9 @@ the keys for every matching value, including those outside the visible page. */
         auto previousSource = source;
         manualSort = nil;
         selectionIds.clear();
-        showingQueue = row == 2;
+        revealSavedPlaylist = false;
+        showingQueue = row == carbon::queueRow;
+        [tracks deselectAll:nil];
         playlist = 0;
         auto entry = sourcePaneRows.at(row);
         if (entry.kind == SourcePaneRow::Playlist) {
@@ -940,7 +996,7 @@ the keys for every matching value, including those outside the visible page. */
         [self refresh];
     } else if (table != tracks) {
         auto i = [panes indexOfObjectIdenticalTo:table];
-        if (i >= 3) {
+        if (i >= categoryStates.size()) {
             return;
         }
         if ([table isRowSelected:0]) {
@@ -952,7 +1008,7 @@ the keys for every matching value, including those outside the visible page. */
         std::set<int64_t> keys;
         for (NSUInteger row = table.selectedRowIndexes.firstIndex; row != NSNotFound;
              row = [table.selectedRowIndexes indexGreaterThanIndex:row]) {
-            size_t index = row - 1, offset = index / pageSize * pageSize;
+            size_t index = row - 1, offset = index / categoryPageSize * categoryPageSize;
             auto p = c.pages.find(offset);
             if (p != c.pages.end() && index - offset < p->second.entries.size()) {
                 keys.insert(p->second.entries[index - offset].key);
@@ -967,7 +1023,7 @@ the keys for every matching value, including those outside the visible page. */
             }
         }
         c.selection = std::move(keys);
-        for (NSUInteger other = 0; other < 3; ++other) {
+        for (NSUInteger other = 0; other < categoryStates.size(); ++other) {
             if (other != i) {
                 [self resetCategory:other];
             }
@@ -1005,10 +1061,13 @@ the keys for every matching value, including those outside the visible page. */
     NSMutableIndexSet *select = [NSMutableIndexSet indexSet];
     std::set<int64_t> wanted(selectionIds.begin(), selectionIds.end());
     if (queue || !wanted.empty()) {
+        auto selected = [self selectedPlaylist];
+        const bool manual = selected && selected->kind == MC_PLAYLIST_MANUAL;
         for (size_t i = 0; i < rows.count; ++i) {
             auto sourceIndex = [rows sourceRow:i];
             if ((showingQueue && queue && sourceIndex == queue->CurrentIndex()) ||
-                (playlist && wanted.count(rows.list->PlaylistTrackId(sourceIndex)))) {
+                (playlist &&
+                 wanted.count(manual ? rows.list->PlaylistTrackId(sourceIndex) : rows.list->Id(sourceIndex)))) {
                 [select addIndex:i];
             }
         }
@@ -1024,9 +1083,19 @@ the keys for every matching value, including those outside the visible page. */
         return;
     }
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
-    [self performSelector:@selector(refresh) withObject:nil afterDelay:0.14];
+    [self performSelector:@selector(refresh) withObject:nil afterDelay:searchDelay];
+}
+- (void)prepareForSearch {
+    if (library && !closing && (playlist || showingQueue)) {
+        [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::allTracksRow] byExtendingSelection:NO];
+        [sidebar scrollRowToVisible:carbon::allTracksRow];
+    }
 }
 - (void)find:(id)sender {
-    [window makeFirstResponder:search];
+    if (search.enabled) {
+        [self prepareForSearch];
+        [sidebar scrollRowToVisible:carbon::searchRow];
+        [search.window makeFirstResponder:search];
+    }
 }
 @end

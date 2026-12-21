@@ -2,6 +2,19 @@
 
 static constexpr NSTimeInterval spectrumInterval = 1. / 15;
 static constexpr NSInteger maxBands = 64;
+namespace {
+constexpr NSInteger minBands = 8, bandWidth = 12;
+constexpr double attackSeconds = 0.033;
+constexpr double decayPerSecond = 0.044 / 0.045;
+constexpr double lowHz = 65, highHz = 11050;
+constexpr int binCount = MC_VISUALIZER_SPECTRUM_BINS;
+constexpr int fftSize = 2 * binCount;
+constexpr float noiseFloorDb = 26, displayRangeDb = 59;
+constexpr NSUInteger activityLimit = 512;
+constexpr NSSize activitySize = {680, 320};
+constexpr CGFloat activityColumnWidth = 1100;
+constexpr CGFloat uriWidth = 400;
+} // namespace
 static constexpr int spectrumRows = 8;
 
 static int litRows(float level) { return std::clamp(int(std::ceil(level * spectrumRows)), 0, spectrumRows); }
@@ -31,22 +44,24 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
     bool available = result == MC_OK && rate;
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     double elapsed = lastUpdate ? std::clamp(now - lastUpdate, 0., 1.) : spectrumInterval;
-    float attack = -std::expm1(-elapsed / 0.033);
-    float fall = elapsed * (0.044 / 0.045);
+    float attack = -std::expm1(-elapsed / attackSeconds);
+    float fall = elapsed * decayPerSecond;
     lastUpdate = now;
-    NSInteger count = std::clamp((NSInteger)NSWidth(self.bounds) / 12, 8L, maxBands);
+    NSInteger count = std::clamp((NSInteger)NSWidth(self.bounds) / bandWidth, minBands, maxBands);
     bool changed = count != bands;
     bands = count;
-    int lower = 1, upper = available ? std::clamp(int(11050. * 512 / rate), int(bands + 1), 256) : 256;
+    int lower = 1,
+        upper = available ? std::clamp(int(highHz * fftSize / rate), int(bands + 1), binCount) : binCount;
     for (int band = 0; band < bands; ++band) {
         float peak = 0;
         if (available) {
             int next = band + 1 == bands
                            ? upper
-                           : std::clamp(int(65. * std::pow(170., double(band + 1) / bands) * 512 / rate),
+                           : std::clamp(int(lowHz * std::pow(highHz / lowHz, double(band + 1) / bands) *
+                                            fftSize / rate),
                                         lower + 1, upper - int(bands - band - 1));
             for (int i = lower; i < next; ++i) {
-                peak = std::max(peak, std::clamp((bins[i] - 26.f) / 59.f, 0.f, 1.f));
+                peak = std::max(peak, std::clamp((bins[i] - noiseFloorDb) / displayRangeDb, 0.f, 1.f));
             }
             lower = next;
         }
@@ -141,7 +156,7 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
     [NSRunLoop.mainRunLoop addTimer:spectrumTimer forMode:NSRunLoopCommonModes];
 }
 - (void)record:(NSString *)line {
-    if (activity.count == 512) {
+    if (activity.count == activityLimit) {
         [activity removeObjectAtIndex:0];
     }
     [activity addObject:line];
@@ -152,7 +167,7 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
 - (void)showActivity:(id)sender {
     if (!activityPanel) {
         activityPanel = [[NSPanel alloc]
-            initWithContentRect:NSMakeRect(0, 0, 680, 320)
+            initWithContentRect:NSRect{NSZeroPoint, activitySize}
                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
                         backing:NSBackingStoreBuffered
                           defer:NO];
@@ -163,7 +178,7 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
         activityTable = [NSTableView new];
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"Message"];
         column.title = @"Message";
-        column.width = 1100;
+        column.width = activityColumnWidth;
         [activityTable addTableColumn:column];
         activityTable.dataSource = self;
         scroll.documentView = activityTable;
@@ -176,7 +191,7 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
 - (void)openURI:(id)sender {
     NSAlert *dialog = [NSAlert new];
     dialog.messageText = @"Play audio file or URL";
-    NSTextField *path = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 400, 24)];
+    NSTextField *path = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, uriWidth, carbon::fieldHeight)];
     dialog.accessoryView = path;
     [dialog addButtonWithTitle:@"Play"];
     [dialog addButtonWithTitle:@"Cancel"];

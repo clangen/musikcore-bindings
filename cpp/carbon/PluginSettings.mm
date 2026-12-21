@@ -16,6 +16,14 @@
 @end
 
 static constexpr CGFloat formWidth = 540;
+static constexpr CGFloat formInset = 12;
+static constexpr CGFloat sectionGap = 12;
+static constexpr CGFloat fieldGap = 10;
+static constexpr CGFloat labelWidth = 248;
+static constexpr CGFloat editorWidth = 170;
+static constexpr CGFloat serverFieldWidth = 136;
+static constexpr CGFloat scrollbarAllowance = 20;
+static constexpr int maxDecimalPlaces = 15;
 static constexpr CGFloat maxFormHeight = 260;
 
 static NSString *settingTitle(const std::string &key) {
@@ -74,7 +82,8 @@ static void displayValue(NSControl *editor, const api::SettingField &field) {
     } else if (auto integer = std::get_if<int32_t>(&field.value)) {
         editor.stringValue = Text(std::to_string(*integer));
     } else if (auto number = std::get_if<double>(&field.value)) {
-        editor.stringValue = [NSString stringWithFormat:@"%.*f", std::clamp(field.precision, 0, 15), *number];
+        editor.stringValue =
+            [NSString stringWithFormat:@"%.*f", std::clamp(field.precision, 0, maxDecimalPlaces), *number];
     } else {
         NSString *text = Text(std::get<std::string>(field.value));
         if (field.choices.empty()) {
@@ -131,7 +140,7 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
     plugins = api::ListPlugins(runtime);
     self.orientation = NSUserInterfaceLayoutOrientationVertical;
     self.alignment = NSLayoutAttributeLeading;
-    self.spacing = 12;
+    self.spacing = sectionGap;
     picker = [NSPopUpButton new];
     picker.target = self;
     picker.action = @selector(loadPlugin:);
@@ -204,7 +213,7 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
             box.tag = rows.count;
             box.identifier = box.toolTip = Text(field.key);
             box.lineBreakMode = NSLineBreakByTruncatingTail;
-            [box.widthAnchor constraintLessThanOrEqualToConstant:formWidth - 48].active = YES;
+            [box.widthAnchor constraintLessThanOrEqualToConstant:formWidth - 4 * formInset].active = YES;
             displayValue(box, field);
             [rows addObject:@[ box, NSGridCell.emptyContentView, NSGridCell.emptyContentView ]];
             continue;
@@ -212,7 +221,7 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
         NSTextField *label = SettingsLabel(name);
         label.lineBreakMode = NSLineBreakByTruncatingTail;
         label.toolTip = Text(field.key);
-        [label.widthAnchor constraintEqualToConstant:248].active = YES;
+        [label.widthAnchor constraintEqualToConstant:labelWidth].active = YES;
         NSControl *editor;
         NSView *submit = NSGridCell.emptyContentView;
         if (!field.choices.empty()) {
@@ -246,7 +255,7 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
         editor.identifier = Text(field.key);
         editor.tag = rows.count;
         [editor setAccessibilityLabel:name];
-        [editor.widthAnchor constraintEqualToConstant:170].active = YES;
+        [editor.widthAnchor constraintEqualToConstant:editorWidth].active = YES;
         displayValue(editor, field);
         [rows addObject:@[ label, editor, submit ]];
     }
@@ -257,8 +266,8 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
         }
     }
     form.xPlacement = NSGridCellPlacementLeading;
-    form.rowSpacing = 10;
-    form.columnSpacing = 10;
+    form.rowSpacing = fieldGap;
+    form.columnSpacing = fieldGap;
     form.yPlacement = NSGridCellPlacementCenter;
     return form;
 }
@@ -293,10 +302,10 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
         body = label;
     }
     NSSize size = body.fittingSize;
-    CGFloat height = ceil(size.height) + 24;
-    CGFloat width = formWidth - 20;
+    CGFloat height = ceil(size.height) + 2 * formInset;
+    CGFloat width = formWidth - scrollbarAllowance;
     document.frame = NSMakeRect(0, 0, width, height);
-    body.frame = NSMakeRect(grid ? 12 : (width - size.width) / 2, 12, size.width, size.height);
+    body.frame = NSMakeRect(grid ? formInset : (width - size.width) / 2, formInset, size.width, size.height);
     [document addSubview:body];
     scroll.documentView = document;
     scrollHeight.constant = std::min(maxFormHeight, height + 2);
@@ -370,7 +379,7 @@ static constexpr char serverPlugin[] = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
     fields = std::move(*settings);
     self.orientation = NSUserInterfaceLayoutOrientationVertical;
     self.alignment = NSLayoutAttributeLeading;
-    self.spacing = 12;
+    self.spacing = sectionGap;
 
     auto check = [](NSString *title) { return [NSButton checkboxWithTitle:title target:nil action:nil]; };
     auto number = [](NSString *label) {
@@ -378,14 +387,14 @@ static constexpr char serverPlugin[] = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
         input.formatter = [PluginNumberFormatter new];
         input.usesSingleLineMode = YES;
         [input setAccessibilityLabel:label];
-        [input.widthAnchor constraintEqualToConstant:136].active = YES;
+        [input.widthAnchor constraintEqualToConstant:serverFieldWidth].active = YES;
         return input;
     };
     NSString *cache = @"Transcoded files to keep in cache";
     NSString *limit = @"Maximum simultaneous transcodes";
     NSSecureTextField *password = [NSSecureTextField new];
     [password setAccessibilityLabel:@"Password"];
-    [password.widthAnchor constraintEqualToConstant:136].active = YES;
+    [password.widthAnchor constraintEqualToConstant:serverFieldWidth].active = YES;
     incoming = check(@"Allow incoming remote connections");
     incoming.identifier = @"allowIncoming";
     editors = @{

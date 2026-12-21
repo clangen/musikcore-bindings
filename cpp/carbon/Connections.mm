@@ -4,6 +4,19 @@ static NSString *const profilesKey = @"CarbonConnections";
 static NSString *const checkedKey = @"OpenConnectionIDs";
 static NSString *const selectedKey = @"SelectedConnectionID";
 
+namespace {
+constexpr NSInteger defaultBitrateKbps = 128;
+constexpr NSInteger bitratesKbps[] = {64, 96, defaultBitrateKbps, 196, 256, 320};
+constexpr NSSize initialEditorSize = {616, 304};
+constexpr CGFloat connectionRowHeight = 27;
+constexpr CGFloat listWidth = 190, checkWidth = 24, titleWidth = 150;
+constexpr CGFloat portWidth = 75, connectionFieldWidth = 270;
+constexpr CGFloat topMargin = 16, bottomMargin = 18;
+constexpr CGFloat sectionSpacing = 14, formSpacing = 18, buttonSpacing = 10;
+constexpr CGFloat headingSize = 15, applyWidth = 80;
+constexpr CGFloat failureTitleSize = 16, failureDetailSize = 13, failureLineGap = 5;
+} // namespace
+
 enum class TabSelection { Background, WhenConnected, Immediate };
 
 @interface RemoteTab : NSObject {
@@ -43,7 +56,7 @@ static NSString *trim(NSString *text) {
 static BOOL validPort(NSString *value) {
     return [value rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location ==
                NSNotFound &&
-           value.integerValue >= 1 && value.integerValue <= 65535;
+           value.integerValue >= 1 && value.integerValue <= UINT16_MAX;
 }
 
 static NSString *connectionName(NSDictionary *profile) {
@@ -104,7 +117,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     return field;
 }
 - (instancetype)initWithSelection:(NSString *)key error:(NSString *)error {
-    self = [super initWithContentRect:NSMakeRect(0, 0, 616, 304)
+    self = [super initWithContentRect:NSRect{NSZeroPoint, initialEditorSize}
                             styleMask:NSWindowStyleMaskTitled
                               backing:NSBackingStoreBuffered
                                 defer:NO];
@@ -119,16 +132,16 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     list = [NSTableView new];
     list.identifier = @"connections";
     list.headerView = nil;
-    list.rowHeight = 27;
+    list.rowHeight = connectionRowHeight;
     list.allowsEmptySelection = NO;
     list.style = NSTableViewStyleFullWidth;
     NSTableColumn *toggle = [[NSTableColumn alloc] initWithIdentifier:@"open"];
-    toggle.minWidth = 22;
-    toggle.width = 24;
+    toggle.minWidth = checkWidth - 2;
+    toggle.width = checkWidth;
     toggle.resizingMask = NSTableColumnNoResizing;
     [list addTableColumn:toggle];
     NSTableColumn *title = [[NSTableColumn alloc] initWithIdentifier:@"title"];
-    title.width = 150;
+    title.width = titleWidth;
     [list addTableColumn:title];
     list.dataSource = self;
     list.delegate = self;
@@ -137,7 +150,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     scroll.hasVerticalScroller = YES;
     scroll.autohidesScrollers = YES;
     scroll.documentView = list;
-    [scroll.widthAnchor constraintEqualToConstant:190].active = YES;
+    [scroll.widthAnchor constraintEqualToConstant:listWidth].active = YES;
 
     NSButton *add = [NSButton buttonWithTitle:@"New" target:self action:@selector(addProfile:)];
     remove = [NSButton buttonWithTitle:@"Remove…" target:self action:@selector(removeProfile:)];
@@ -159,7 +172,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     tls.identifier = @"tls";
     server.identifier = @"playback";
     NSStackView *ports = [NSStackView stackViewWithViews:@[ ws, SettingsLabel(@"Audio"), http ]];
-    [ws.widthAnchor constraintEqualToConstant:75].active = YES;
+    [ws.widthAnchor constraintEqualToConstant:portWidth].active = YES;
     [http.widthAnchor constraintEqualToAnchor:ws.widthAnchor].active = YES;
 
     auto popup = [&](NSString *key, NSString *label) {
@@ -186,7 +199,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     addItem(format, @"FLAC (lossless)", MC_REMOTE_TRANSCODER_FLAC);
     addItem(format, @"AAC", MC_REMOTE_TRANSCODER_AAC);
     bitrate = popup(@"bitrate", @"Transcoding bitrate");
-    for (NSInteger rate : {64, 96, 128, 196, 256, 320}) {
+    for (NSInteger rate : bitratesKbps) {
         addItem(bitrate, [NSString stringWithFormat:@"%ld kbps", (long)rate], rate);
     }
     NSStackView *encoding = [NSStackView stackViewWithViews:@[ format, bitrate ]];
@@ -197,15 +210,15 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         @[ NSGridCell.emptyContentView, tls ], @[ NSGridCell.emptyContentView, server ]
     ]);
     for (NSView *v in @[ name, host, password, transcode ]) {
-        [v.widthAnchor constraintEqualToConstant:270].active = YES;
+        [v.widthAnchor constraintEqualToConstant:connectionFieldWidth].active = YES;
     }
 
     NSTextField *heading = [NSTextField labelWithString:@"Connections"];
-    heading.font = [NSFont boldSystemFontOfSize:15];
+    heading.font = [NSFont boldSystemFontOfSize:headingSize];
 
     message = [NSTextField wrappingLabelWithString:@""];
     message.identifier = @"message";
-    message.font = [NSFont systemFontOfSize:11];
+    message.font = [NSFont systemFontOfSize:carbon::secondaryFontSize];
     message.maximumNumberOfLines = 2;
     message.lineBreakMode = NSLineBreakByTruncatingTail;
     NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelOperation:)];
@@ -214,7 +227,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     apply = [NSButton buttonWithTitle:@"Apply" target:self action:@selector(applyChanges:)];
     apply.identifier = @"apply";
     apply.keyEquivalent = @"\r";
-    [apply.widthAnchor constraintGreaterThanOrEqualToConstant:80].active = YES;
+    [apply.widthAnchor constraintGreaterThanOrEqualToConstant:applyWidth].active = YES;
     NSStackView *buttons = [NSStackView stackViewWithViews:@[ cancel, apply ]];
 
     NSView *content = self.contentView;
@@ -223,24 +236,24 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [content addSubview:view];
     }
     [NSLayoutConstraint activateConstraints:@[
-        [heading.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
-        [heading.topAnchor constraintEqualToAnchor:content.topAnchor constant:16],
+        [heading.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:carbon::panelMargin],
+        [heading.topAnchor constraintEqualToAnchor:content.topAnchor constant:topMargin],
         [scroll.leadingAnchor constraintEqualToAnchor:heading.leadingAnchor],
-        [scroll.topAnchor constraintEqualToAnchor:heading.bottomAnchor constant:14],
+        [scroll.topAnchor constraintEqualToAnchor:heading.bottomAnchor constant:sectionSpacing],
         [form.topAnchor constraintEqualToAnchor:scroll.topAnchor],
-        [form.leadingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:18],
+        [form.leadingAnchor constraintEqualToAnchor:scroll.trailingAnchor constant:formSpacing],
         [scroll.bottomAnchor constraintEqualToAnchor:form.bottomAnchor],
         [actions.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
-        [actions.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:14],
+        [actions.topAnchor constraintEqualToAnchor:scroll.bottomAnchor constant:sectionSpacing],
         [buttons.centerYAnchor constraintEqualToAnchor:actions.centerYAnchor],
-        [buttons.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
+        [buttons.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-carbon::panelMargin],
         [message.leadingAnchor constraintEqualToAnchor:form.leadingAnchor],
-        [message.trailingAnchor constraintEqualToAnchor:buttons.leadingAnchor constant:-10],
+        [message.trailingAnchor constraintEqualToAnchor:buttons.leadingAnchor constant:-buttonSpacing],
         [message.centerYAnchor constraintEqualToAnchor:buttons.centerYAnchor]
     ]];
     [self layoutIfNeeded];
-    [self setContentSize:NSMakeSize(NSMaxX(form.frame) + 20,
-                                    NSHeight(content.bounds) - NSMinY(actions.frame) + 18)];
+    [self setContentSize:NSMakeSize(NSMaxX(form.frame) + carbon::panelMargin,
+                                    NSHeight(content.bounds) - NSMinY(actions.frame) + bottomMargin)];
     [list reloadData];
     if (!profiles.count) {
         [self addProfile:nil];
@@ -310,7 +323,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     tls.enabled = server.enabled = remove.enabled = profile != nil;
     for (NSPopUpButton *popup in @[ transcode, format, bitrate ]) {
         if (![popup selectItemWithTag:[profile[popup.identifier] integerValue]]) {
-            [popup selectItemWithTag:popup == bitrate ? 128 : 0];
+            [popup selectItemWithTag:popup == bitrate ? defaultBitrateKbps : 0];
         }
     }
     [self validateProfiles];
@@ -381,8 +394,8 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         @"name" : @"",
         @"host" : @"localhost",
         @"password" : @"",
-        @"ws" : @"7905",
-        @"http" : @"7906",
+        @"ws" : @(MC_REMOTE_DEFAULT_WEBSOCKET_PORT).stringValue,
+        @"http" : @(MC_REMOTE_DEFAULT_HTTP_PORT).stringValue,
         @"tls" : @NO,
         @"playback" : @NO
     }];
@@ -441,8 +454,8 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             @"name" : host,
             @"host" : host,
             @"password" : [prefs stringForKey:@"ServerPassword"] ?: @"",
-            @"ws" : [prefs stringForKey:@"WebSocketPort"] ?: @"7905",
-            @"http" : [prefs stringForKey:@"AudioPort"] ?: @"7906",
+            @"ws" : [prefs stringForKey:@"WebSocketPort"] ?: @(MC_REMOTE_DEFAULT_WEBSOCKET_PORT).stringValue,
+            @"http" : [prefs stringForKey:@"AudioPort"] ?: @(MC_REMOTE_DEFAULT_HTTP_PORT).stringValue,
             @"tls" : @([prefs boolForKey:@"ServerTLS"]),
             @"playback" : @([prefs boolForKey:@"RemotePlayback"])
         };
@@ -510,20 +523,21 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
         initWithString:title
             attributes:@{
-                NSFontAttributeName : [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold],
+                NSFontAttributeName : [NSFont systemFontOfSize:failureTitleSize weight:NSFontWeightSemibold],
                 NSForegroundColorAttributeName : ThemeColor(@"foreground")
             }];
     if (detail.length) {
         [text appendAttributedString:[[NSAttributedString alloc]
                                          initWithString:[@"\n" stringByAppendingString:detail]
                                              attributes:@{
-                                                 NSFontAttributeName : [NSFont systemFontOfSize:13],
+                                                 NSFontAttributeName :
+                                                     [NSFont systemFontOfSize:failureDetailSize],
                                                  NSForegroundColorAttributeName : NSColor.secondaryLabelColor
                                              }]];
     }
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
     paragraph.alignment = NSTextAlignmentCenter;
-    paragraph.paragraphSpacing = 5;
+    paragraph.paragraphSpacing = failureLineGap;
     [text addAttribute:NSParagraphStyleAttributeName value:paragraph range:NSMakeRange(0, text.length)];
     connectionMessage.attributedStringValue = text;
 }

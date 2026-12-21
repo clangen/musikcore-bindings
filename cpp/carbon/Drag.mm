@@ -1,4 +1,16 @@
 #import "Browser.h"
+#import <Carbon/Carbon.h>
+
+namespace {
+using carbon::categoryPageSize;
+constexpr CGFloat dockZone = 1. / 3.;
+constexpr CGFloat titleInset = 6;
+constexpr CGFloat headingHeight = 19;
+constexpr CGFloat floatingMinWidth = 180;
+constexpr CGFloat floatingMinHeight = 62;
+constexpr NSSize dragImageSize = {32, 22};
+constexpr NSSize gripSize = {14, 32};
+} // namespace
 
 static NSPasteboardType const rowsType = @"io.musikcube.carbon.rows";
 static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
@@ -29,17 +41,17 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
         return -1;
     }
     if ([_part isEqual:@"sources"]) {
-        if (pt.x < NSWidth(self.bounds) / 3) {
+        if (pt.x < NSWidth(self.bounds) * dockZone) {
             return 0;
         }
-        if (pt.x > NSWidth(self.bounds) * 2 / 3) {
+        if (pt.x > NSWidth(self.bounds) * (1 - dockZone)) {
             return 1;
         }
     } else if ([_part isEqual:@"player"]) {
-        if (pt.y > NSHeight(self.bounds) * 2 / 3) {
+        if (pt.y > NSHeight(self.bounds) * (1 - dockZone)) {
             return 0;
         }
-        if (pt.y < NSHeight(self.bounds) / 3) {
+        if (pt.y < NSHeight(self.bounds) * dockZone) {
             return 1;
         }
     } else {
@@ -84,10 +96,11 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
     NSDictionary *attrs = @{
         NSParagraphStyleAttributeName : style,
         NSForegroundColorAttributeName : ThemeColor(filtered ? @"categoryFilterText" : @"headingText"),
-        NSFontAttributeName : [NSFont boldSystemFontOfSize:11]
+        NSFontAttributeName : [NSFont boldSystemFontOfSize:carbon::secondaryFontSize]
     };
     CGFloat height = [title sizeWithAttributes:attrs].height;
-    [title drawInRect:NSMakeRect(6, (NSHeight(self.bounds) - height) / 2, NSWidth(self.bounds) - 12, height)
+    [title drawInRect:NSMakeRect(titleInset, (NSHeight(self.bounds) - height) / 2,
+                                 NSWidth(self.bounds) - 2 * titleInset, height)
         withAttributes:attrs];
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
@@ -114,7 +127,8 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
     NSDraggingItem *drag = [[NSDraggingItem alloc] initWithPasteboardWriter:payload];
     NSImage *icon = [NSImage imageWithSystemSymbolName:@"rectangle.split.3x1"
                               accessibilityDescription:@"Move pane"];
-    [drag setDraggingFrame:NSMakeRect([self convertPoint:event.locationInWindow fromView:nil].x, 0, 32, 22)
+    [drag setDraggingFrame:NSMakeRect([self convertPoint:event.locationInWindow fromView:nil].x, 0,
+                                      dragImageSize.width, dragImageSize.height)
                   contents:icon];
     [self beginDraggingSessionWithItems:@[ drag ] event:next source:self];
 }
@@ -126,7 +140,7 @@ static NSPasteboardType const layoutType = @"io.musikcube.carbon.layout";
     [_guide removeFromSuperview];
     self.guide = nil;
     if (op == NSDragOperationNone && ![_app containsScreenPoint:p] &&
-        !(NSApp.currentEvent.type == NSEventTypeKeyDown && NSApp.currentEvent.keyCode == 53)) {
+        !(NSApp.currentEvent.type == NSEventTypeKeyDown && NSApp.currentEvent.keyCode == kVK_Escape)) {
         [_app floatPane:_part at:p];
     }
 }
@@ -172,7 +186,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
 }
 static NSArray<NSNumber *> *categoryOrder() {
     NSArray *saved = [NSUserDefaults.standardUserDefaults arrayForKey:@"CategoryOrder"];
-    if (saved.count == 3 && [saved containsObject:@0] && [saved containsObject:@1] &&
+    if (saved.count == carbon::categoryCount && [saved containsObject:@0] && [saved containsObject:@1] &&
         [saved containsObject:@2]) {
         return saved;
     }
@@ -185,7 +199,8 @@ static NSArray<NSNumber *> *categoryOrder() {
     homeSlots = [NSMutableDictionary dictionary];
     int index = 0;
     for (NSTableView *table in [@[ sidebar ] arrayByAddingObjectsFromArray:panes]) {
-        LayoutHandle *header = [[LayoutHandle alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(table.frame), 19)];
+        LayoutHandle *header =
+            [[LayoutHandle alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(table.frame), headingHeight)];
         header.app = self;
         header.part = index ? [NSString stringWithFormat:@"category%d", index - 1] : @"sources";
         if (index) {
@@ -199,7 +214,7 @@ static NSArray<NSNumber *> *categoryOrder() {
         }
         ++index;
     }
-    LayoutHandle *grip = [[LayoutHandle alloc] initWithFrame:NSMakeRect(0, 0, 14, 32)];
+    LayoutHandle *grip = [[LayoutHandle alloc] initWithFrame:NSRect{NSZeroPoint, gripSize}];
     grip.app = self;
     grip.part = @"player";
     grip.toolTip = @"Drag playback to the top or bottom";
@@ -255,6 +270,7 @@ static NSArray<NSNumber *> *categoryOrder() {
         }
         [horizontal setHoldingPriority:NSLayoutPriorityDefaultLow forSubviewAtIndex:1 - index];
         [horizontal setHoldingPriority:NSLayoutPriorityDragThatCannotResizeWindow - 1 forSubviewAtIndex:index];
+        [self layoutSearch];
         [NSUserDefaults.standardUserDefaults setInteger:index forKey:@"SourcesPosition"];
     } else if ([part isEqual:@"player"]) {
         [NSUserDefaults.standardUserDefaults setBool:index == 0 forKey:@"PlaybackAtTop"];
@@ -316,8 +332,21 @@ static NSArray<NSNumber *> *categoryOrder() {
         [table selectRowIndexes:[NSIndexSet indexSetWithIndex:table.clickedRow] byExtendingSelection:NO];
     }
     if (menu != trackMenu) {
+        if (![self canWritePlaylists]) {
+            return;
+        }
         menuEntry(menu, @"New Playlist…", self, @selector(newPlaylist:));
-        if (playlist) {
+        if ([self canEditSmartPlaylists]) {
+            menuEntry(menu, @"New Smart Playlist…", self, @selector(newSmartPlaylist:));
+        }
+        auto selected = [self selectedPlaylist];
+        if (selected && selected->kind == MC_PLAYLIST_SMART) {
+            if ([self canEditSmartPlaylists]) {
+                menuEntry(menu, @"Edit Rules…", self, @selector(editRules:));
+            }
+            menuEntry(menu, @"Save a Fixed Copy…", self, @selector(saveFixedCopy:));
+        }
+        if (selected) {
             menuEntry(menu, @"Rename Playlist…", self, @selector(renamePlaylist:));
             menuEntry(menu, @"Delete Playlist…", self, @selector(deletePlaylist:));
         }
@@ -326,22 +355,25 @@ static NSArray<NSNumber *> *categoryOrder() {
     menuEntry(menu, @"Play", self, @selector(playSelection:));
     menuEntry(menu, @"Play Next", self, @selector(queueSelection:), MC_PLAYBACK_TRACK_PLAY_NEXT);
     menuEntry(menu, @"Add to Queue", self, @selector(queueSelection:), MC_PLAYBACK_TRACK_APPEND);
-    auto entry = [menu addItemWithTitle:@"Add to Playlist" action:nil keyEquivalent:@""];
-    entry.submenu = [NSMenu new];
-    for (auto &p : playlists) {
-        if (p.sourceId && p.sourceId != source) {
-            continue;
+    if ([self canWritePlaylists]) {
+        auto entry = [menu addItemWithTitle:@"Add to Playlist" action:nil keyEquivalent:@""];
+        entry.submenu = [NSMenu new];
+        auto positions = [self selectedPositions];
+        for (auto &p : playlists) {
+            if (![self accepts:p positions:positions]) {
+                continue;
+            }
+            menuEntry(entry.submenu, Text(p.name), self, @selector(addSelection:), p.id);
         }
-        menuEntry(entry.submenu, Text(p.name), self, @selector(addSelection:), p.id);
+        auto rating = [menu addItemWithTitle:@"Rating" action:nil keyEquivalent:@""];
+        rating.submenu = [NSMenu new];
+        for (int i = 0; i <= MC_TRACK_RATING_MAX; ++i) {
+            menuEntry(rating.submenu,
+                      i ? [@"" stringByPaddingToLength:i withString:@"★" startingAtIndex:0] : @"Unrated", self,
+                      @selector(rate:), i);
+        }
     }
-    auto rating = [menu addItemWithTitle:@"Rating" action:nil keyEquivalent:@""];
-    rating.submenu = [NSMenu new];
-    for (int i = 0; i <= 5; ++i) {
-        menuEntry(rating.submenu,
-                  i ? [@"" stringByPaddingToLength:i withString:@"★" startingAtIndex:0] : @"Unrated", self,
-                  @selector(rate:), i);
-    }
-    if (playlist || showingQueue) {
+    if ([self manualPlaylist] || showingQueue) {
         menuEntry(menu, @"Remove Selected Rows", self, @selector(removeRows:));
     }
 }
@@ -386,6 +418,9 @@ static NSArray<NSNumber *> *categoryOrder() {
     }
 }
 - (void)setRating:(NSInteger)value sourceRow:(size_t)index {
+    if (![self canWritePlaylists]) {
+        return;
+    }
     rows.list->Ref(index).SetRating(*core, value, [self](mc_result r, std::string_view) {
         if (closing) {
             return;
@@ -436,7 +471,7 @@ static NSArray<NSNumber *> *categoryOrder() {
     if (positions.empty()) {
         return;
     }
-    if (playlist) {
+    if ([self manualPlaylist]) {
         editing = YES;
         library->RemovePlaylistRows(*core, playlist, positions,
                                 [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
@@ -456,7 +491,8 @@ static NSArray<NSNumber *> *categoryOrder() {
     }
 }
 - (BOOL)accepts:(const api::PlaylistEntry &)target positions:(const std::vector<size_t> &)positions {
-    if (rows.pending || positions.empty() || !rows.list || editing) {
+    if (target.kind != MC_PLAYLIST_MANUAL || ![self canWritePlaylists] || rows.pending || positions.empty() ||
+        !rows.list || editing) {
         return NO;
     }
     for (auto i : positions) {
@@ -532,6 +568,9 @@ static NSArray<NSNumber *> *categoryOrder() {
             return NSDragOperationNone;
         }
         const auto &target = playlists[i];
+        if (target.kind != MC_PLAYLIST_MANUAL || ![self canWritePlaylists]) {
+            return NSDragOperationNone;
+        }
         if (dragCategory >= 0) {
             if (target.sourceId && target.sourceId != source) {
                 return NSDragOperationNone;
@@ -548,7 +587,8 @@ static NSArray<NSNumber *> *categoryOrder() {
         [table setDropRow:row dropOperation:NSTableViewDropOn];
         return NSDragOperationCopy;
     }
-    if (table == tracks && dragCategory < 0 && (playlist || (showingQueue && dragRows.count == 1))) {
+    if (table == tracks && dragCategory < 0 &&
+        ([self manualPlaylist] || (showingQueue && dragRows.count == 1))) {
         [table setDropRow:row dropOperation:NSTableViewDropAbove];
         return NSDragOperationMove;
     }
@@ -574,24 +614,30 @@ static NSArray<NSNumber *> *categoryOrder() {
         query.filter = std::move(*filter);
         for (NSNumber *n in dragRows) {
             size_t j = n.unsignedIntegerValue - 1;
-            auto page = c.pages.find(j / 64 * 64);
-            if (page == c.pages.end() || j % 64 >= page->second.entries.size()) {
+            auto page = c.pages.find(j / categoryPageSize * categoryPageSize);
+            if (page == c.pages.end() || j % categoryPageSize >= page->second.entries.size()) {
                 return NO;
             }
-            query.filter.selections.push_back({c.field, page->second.entries[j % 64].key});
+            query.filter.selections.push_back({c.field, page->second.entries[j % categoryPageSize].key});
         }
         editing = YES;
-        library->OpenTrackSearch(*core, query,
-                             [self, ticket, dest](mc_result r, api::TrackList found, std::string_view) {
-                                 if (closing || ticket != libraryGeneration || r != MC_OK) {
-                                     [self writeFinished:r];
-                                     return;
-                                 }
-                                 library->AppendTracksToPlaylist(*core, dest, found,
-                                                             [self](mc_result r, int64_t, std::string_view) {
-                                                                 [self writeFinished:r];
-                                                             });
-                             });
+        library->OpenTrackSearch(
+            *core, query, [self, ticket, dest](mc_result r, api::TrackList found, std::string_view) {
+                if (![self isCurrentLibrary:ticket]) {
+                    editing = NO;
+                    return;
+                }
+                if (r != MC_OK || ![self canWritePlaylists] ||
+                    std::none_of(playlists.begin(), playlists.end(), [dest](const auto &entry) {
+                        return entry.id == dest && entry.kind == MC_PLAYLIST_MANUAL;
+                    })) {
+                    [self writeFinished:r];
+                    return;
+                }
+                library->AppendTracksToPlaylist(
+                    *core, dest, found,
+                    [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
+            });
     } else {
         std::vector<size_t> positions;
         for (NSNumber *n in dragRows) {
@@ -599,7 +645,7 @@ static NSArray<NSNumber *> *categoryOrder() {
         }
         if (table == sidebar) {
             [self append:positions to:playlists[[self playlistIndexAtRow:row]]];
-        } else if (playlist) {
+        } else if ([self manualPlaylist]) {
             selectionIds.clear();
             for (auto i : positions) {
                 selectionIds.push_back(rows.list->PlaylistTrackId(i));
@@ -653,7 +699,8 @@ static NSArray<NSNumber *> *categoryOrder() {
     }
     homeSlots[part] = slot;
     NSPanel *panel = [[NSPanel alloc]
-        initWithContentRect:NSMakeRect(0, 0, std::max(180., size.width), std::max(62., size.height))
+        initWithContentRect:NSMakeRect(0, 0, std::max(floatingMinWidth, size.width),
+                                       std::max(floatingMinHeight, size.height))
                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
                     backing:NSBackingStoreBuffered
                       defer:NO];
@@ -663,6 +710,9 @@ static NSArray<NSNumber *> *categoryOrder() {
                       ? @"Sources"
                       : ((NSTableView *)[(NSScrollView *)view documentView]).tableColumns.firstObject.title;
     panel.contentView = view;
+    if (view == sideView) {
+        [self layoutSearch];
+    }
     [panel setFrameTopLeftPoint:point];
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(floatingClosed:)
@@ -697,6 +747,9 @@ static NSArray<NSNumber *> *categoryOrder() {
         [slot removeFromSuperview];
         [split insertArrangedSubview:view atIndex:index];
         [split adjustSubviews];
+    }
+    if (view == sideView) {
+        [self layoutSearch];
     }
     [homeSlots removeObjectForKey:part];
     [floating removeObjectForKey:part];

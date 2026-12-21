@@ -2,18 +2,22 @@
 #include <cmath>
 
 namespace {
+constexpr double hertzPerKhz = 1000;
+constexpr CGFloat sliderHeight = 76, bandFontSize = 10, bandInset = 8;
+double roundGain(double db) {
+    constexpr double stepsPerDb = 10;
+    return std::round(db * stepsPerDb) / stepsPerDb;
+}
 constexpr double anchors[] = {60, 250, 1000, 4000, 16000};
-constexpr double curves[][5] = {{0, 0, 0, 0, 0},    {6, 3, 0, 0, 0},  {0, 0, 0, 3, 6},
-                                {-3, -1, 3, 4, -1}, {5, 2, -2, 2, 4}, {3, 1, -1, 2, 3}};
+constexpr double curves[][std::size(anchors)] = {{0, 0, 0, 0, 0},    {6, 3, 0, 0, 0},  {0, 0, 0, 3, 6},
+                                                 {-3, -1, 3, 4, -1}, {5, 2, -2, 2, 4}, {3, 1, -1, 2, 3}};
 api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
     api::EqualizerGains gains;
     for (size_t i = 0; i < gains.size(); ++i) {
-        double hz = std::clamp(double(state.bands[i].frequency), anchors[0], anchors[4]);
-        auto hi = std::lower_bound(anchors + 1, anchors + 5, hz) - anchors;
+        double hz = std::clamp(double(state.bands[i].frequency), *std::begin(anchors), *std::rbegin(anchors));
+        auto hi = std::lower_bound(anchors + 1, std::end(anchors), hz) - anchors;
         double fraction = std::log(hz / anchors[hi - 1]) / std::log(anchors[hi] / anchors[hi - 1]);
-        gains[i] = std::round(10 * (curves[preset][hi - 1] +
-                                    fraction * (curves[preset][hi] - curves[preset][hi - 1]))) /
-                   10;
+        gains[i] = roundGain(curves[preset][hi - 1] + fraction * (curves[preset][hi] - curves[preset][hi - 1]));
     }
     return gains;
 }
@@ -50,23 +54,24 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
     NSMutableArray *sliders = [NSMutableArray array], *labels = [NSMutableArray array];
     for (size_t i = 0; i < MC_EQUALIZER_BAND_COUNT; ++i) {
         auto hz = state->bands[i].frequency;
-        NSTextField *frequency =
-            [NSTextField labelWithString:hz >= 1000 ? [NSString stringWithFormat:@"%.2gk", hz / 1000.]
-                                                    : [NSString stringWithFormat:@"%u", hz]];
+        NSTextField *frequency = [NSTextField
+            labelWithString:hz >= hertzPerKhz ? [NSString stringWithFormat:@"%.2gk", hz / hertzPerKhz]
+                                              : [NSString stringWithFormat:@"%u", hz]];
         NSSlider *slider = [NSSlider sliderWithValue:0
-                                            minValue:-20
-                                            maxValue:20
+                                            minValue:-carbon::maxGainDb
+                                            maxValue:carbon::maxGainDb
                                               target:self
                                               action:@selector(gain:)];
         slider.vertical = YES;
         slider.tag = i;
         slider.continuous = YES;
         slider.controlSize = NSControlSizeSmall;
-        [slider.heightAnchor constraintEqualToConstant:76].active = YES;
+        [slider.heightAnchor constraintEqualToConstant:sliderHeight].active = YES;
         slider.toolTip = [NSString stringWithFormat:@"%u Hz gain (dB)", hz];
         [slider setAccessibilityLabel:slider.toolTip];
         NSTextField *readout = [NSTextField labelWithString:@"0.0"];
-        readout.font = frequency.font = [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular];
+        readout.font = frequency.font = [NSFont monospacedDigitSystemFontOfSize:bandFontSize
+                                                                         weight:NSFontWeightRegular];
         NSStackView *column = [NSStackView stackViewWithViews:@[ readout, slider, frequency ]];
         column.orientation = NSUserInterfaceLayoutOrientationVertical;
         column.spacing = 1;
@@ -82,7 +87,7 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
     equalizer.edgeInsets = NSEdgeInsetsMake(4, 8, 4, 8);
     [root insertArrangedSubview:equalizer atIndex:[root.arrangedSubviews indexOfObject:horizontal] + 1];
     [equalizer.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
-    [bands.widthAnchor constraintEqualToAnchor:equalizer.widthAnchor constant:-16].active = YES;
+    [bands.widthAnchor constraintEqualToAnchor:equalizer.widthAnchor constant:-2 * bandInset].active = YES;
     try {
         equalizerListener = api::RegisterEqualizerListener(*core, [owner = (__bridge void *)self](const mc_equalizer_event &) {
             [(__bridge Browser *)owner refreshEqualizer];
@@ -129,7 +134,7 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
 - (void)gain:(NSSlider *)slider {
     api::EqualizerGains gains;
     for (size_t i = 0; i < gains.size(); ++i) {
-        gains[i] = std::round(eqSliders[i].doubleValue * 10) / 10;
+        gains[i] = roundGain(eqSliders[i].doubleValue);
     }
     [self report:api::SetEqualizerGains(*core, gains)];
 }

@@ -1,5 +1,30 @@
 #import "Browser.h"
 
+namespace {
+constexpr CGFloat ratingSlotMaxWidth = 14;
+constexpr NSTimeInterval scrollIdleDelay = 0.65;
+constexpr CGFloat selectionBandPixels = 12;
+constexpr CGFloat playlistIndent = 12;
+constexpr CGFloat iconGap = 4;
+constexpr CGFloat rowHeight = 18;
+constexpr CGFloat sidebarRowHeight = 26;
+constexpr CGFloat searchVerticalInset = 5;
+constexpr CGFloat columnMinWidth = 42;
+constexpr CGFloat initialSidebarWidth = 150, initialCategoryWidth = 180;
+constexpr NSSize cellSpacing = {4, 1};
+constexpr CGFloat titleWidth = 232, albumWidth = 147, artistWidth = 146;
+constexpr CGFloat genreWidth = 78, ratingWidth = 67, durationWidth = 52;
+constexpr CGFloat zoomIncrement = 0.1;
+constexpr NSInteger minimumZoomStep = -3, maximumZoomStep = 5;
+constexpr CGFloat sidebarFraction = 0.17, categoryFraction = 0.19;
+constexpr CGFloat minimumCategoryHeight = 96;
+constexpr CGFloat summaryHeight = 26;
+constexpr CGFloat offlineMargin = 24, reconnectSpacing = 14;
+constexpr NSRect initialFrame = {{100, 100}, {1002, 650}};
+constexpr NSSize minimumWindowSize = {660, 400};
+constexpr NSSize initialTableSize = {220, 200};
+} // namespace
+
 @interface BrowserSplit : NSSplitView
 @end
 @implementation BrowserSplit
@@ -81,7 +106,9 @@
 }
 @end
 
-static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(frame) / 5); }
+static CGFloat ratingSlotWidth(NSRect frame) {
+    return std::min(ratingSlotMaxWidth, NSWidth(frame) / MC_TRACK_RATING_MAX);
+}
 
 @interface RatingCell : NSTextFieldCell
 @end
@@ -162,7 +189,7 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(endInteraction) object:nil];
     [self performSelector:@selector(endInteraction)
                withObject:nil
-               afterDelay:0.65
+               afterDelay:scrollIdleDelay
                   inModes:@[ NSRunLoopCommonModes ]];
 }
 - (void)scrollWheel:(NSEvent *)event {
@@ -233,7 +260,7 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
         NSRect frame = [self frameOfCellAtColumn:column row:row];
         CGFloat width = ratingSlotWidth(frame);
         CGFloat offset = point.x - NSMinX(frame);
-        if (event.clickCount == 1 && offset >= 0 && offset < 5 * width) {
+        if (event.clickCount == 1 && offset >= 0 && offset < MC_TRACK_RATING_MAX * width) {
             [(Browser *)self.dataSource clickRating:1 + NSInteger(offset / width) row:row];
         }
         return;
@@ -260,12 +287,37 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
 }
 @end
 
-@interface SourceTable : ListTable {
+@interface LibrarySearch : NSSearchField
+@end
+
+@implementation LibrarySearch
+- (BOOL)becomeFirstResponder {
+    [(Browser *)self.delegate prepareForSearch];
+    return [super becomeFirstResponder];
+}
+- (void)mouseDown:(NSEvent *)event {
+    /* clicking inside the field can start editing directly through the field editor. */
+    [(Browser *)self.delegate prepareForSearch];
+    [super mouseDown:event];
+}
+@end
+
+@interface SourceTable : ListTable <NSTableViewDelegate> {
     NSInteger hoveredRow;
     NSTrackingArea *hoverArea;
 }
 @end
 @implementation SourceTable
+/* only the sidebar has variable heights. keep the large track and category tables on the fixed-height path. */
+- (CGFloat)tableView:(NSTableView *)table heightOfRow:(NSInteger)row {
+    return row == carbon::searchRow ? carbon::searchHeight + 2 * searchVerticalInset : sidebarRowHeight;
+}
+- (BOOL)tableView:(NSTableView *)table shouldSelectRow:(NSInteger)row {
+    return [(Browser *)self.dataSource tableView:table shouldSelectRow:row];
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)note {
+    [(Browser *)self.dataSource tableViewSelectionDidChange:note];
+}
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (hoverArea) {
@@ -306,8 +358,9 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
     }
     const auto &entry = *item;
     BOOL heading = entry.kind == SourcePaneRow::Heading, selected = [self isRowSelected:row];
-    BOOL hover = !heading && entry.kind != SourcePaneRow::Pending && row == hoveredRow;
-    CGFloat bandWidth = [self convertSizeFromBacking:NSMakeSize(12, 0)].width;
+    BOOL hover = !heading && entry.kind != SourcePaneRow::Pending && entry.kind != SourcePaneRow::Search &&
+                 row == hoveredRow;
+    CGFloat bandWidth = [self convertSizeFromBacking:NSMakeSize(selectionBandPixels, 0)].width;
     NSRect rect = [self rectOfRow:row];
     [ThemeColor(heading ? @"panel" : selected ? @"surface" : hover ? @"hover" : @"background") setFill];
     NSRectFill(rect);
@@ -324,24 +377,25 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
     }
     NSString *title = entry.title;
     /* reserve the band on every selectable row so icons stay aligned when selection moves. */
-    CGFloat left = heading ? 8 : bandWidth + 4;
+    CGFloat left = heading ? 8 : bandWidth + iconGap;
     if (entry.indented) {
-        left += 12;
+        left += playlistIndent;
     }
     if (entry.icon) {
-        [ThemeIcon(entry.icon) drawInRect:NSMakeRect(left, floor(NSMidY(rect)) - 8, 16, 16)
+        [ThemeIcon(entry.icon) drawInRect:NSMakeRect(left, floor(NSMidY(rect)) - carbon::iconSize / 2,
+                                                     carbon::iconSize, carbon::iconSize)
                                  fromRect:NSZeroRect
                                 operation:NSCompositingOperationSourceOver
                                  fraction:1
                            respectFlipped:YES
                                     hints:nil];
-        left += 20;
+        left += carbon::iconSize + iconGap;
     }
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
     style.lineBreakMode = NSLineBreakByTruncatingTail;
     NSDictionary *attrs = @{
-        NSFontAttributeName : heading || selected ? [NSFont boldSystemFontOfSize:12]
-                                                  : [NSFont systemFontOfSize:12],
+        NSFontAttributeName : heading || selected ? [NSFont boldSystemFontOfSize:carbon::bodyFontSize]
+                                                  : [NSFont systemFontOfSize:carbon::bodyFontSize],
         NSForegroundColorAttributeName : ThemeColor(@"foreground"),
         NSParagraphStyleAttributeName : style
     };
@@ -353,11 +407,11 @@ static CGFloat ratingSlotWidth(NSRect frame) { return std::min(14., NSWidth(fram
 
 static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArray<NSNumber *> *widths) {
     Class tableClass = [headers.firstObject isEqual:@"Sources"] ? SourceTable.class : ListTable.class;
-    NSTableView *table = [[tableClass alloc] initWithFrame:NSMakeRect(0, 0, 220, 200)];
+    NSTableView *table = [[tableClass alloc] initWithFrame:NSRect{NSZeroPoint, initialTableSize}];
     table.focusRingType = NSFocusRingTypeNone;
     table.style = NSTableViewStylePlain;
-    table.rowHeight = 18;
-    table.intercellSpacing = NSMakeSize(4, 1);
+    table.rowHeight = rowHeight;
+    table.intercellSpacing = cellSpacing;
     table.delegate = app;
     table.dataSource = app;
     table.backgroundColor = ThemeColor(@"surface");
@@ -371,13 +425,13 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:headers[i]];
         Class cellClass = [headers[i] isEqual:@"Rating"] ? RatingCell.class : CenteredListCell.class;
         NSTextFieldCell *cell = [[cellClass alloc] initTextCell:@""];
-        cell.font = [NSFont systemFontOfSize:12];
+        cell.font = [NSFont systemFontOfSize:carbon::bodyFontSize];
         cell.lineBreakMode = NSLineBreakByTruncatingTail;
         cell.usesSingleLineMode = YES;
         column.dataCell = cell;
         column.title = headers[i];
         column.width = widths[i].doubleValue;
-        column.minWidth = 42;
+        column.minWidth = columnMinWidth;
         [table addTableColumn:column];
     }
     Class scrollClass = headers.count > 1 ? TrackScrollView.class : NSScrollView.class;
@@ -402,13 +456,13 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
 @implementation ScaledContent
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
-    CGFloat scale = 1 + _zoomStep * 0.1;
+    CGFloat scale = 1 + _zoomStep * zoomIncrement;
     [self setBoundsSize:NSMakeSize(size.width / scale, size.height / scale)];
     self.documentWidth.constant = NSWidth(self.bounds);
     self.documentHeight.constant = NSHeight(self.bounds);
 }
 - (void)setZoomStep:(NSInteger)step {
-    _zoomStep = std::clamp(step, -3L, 5L);
+    _zoomStep = std::clamp(step, minimumZoomStep, maximumZoomStep);
     [self setFrameSize:self.frame.size];
 }
 @end
@@ -419,7 +473,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     NSSize logicalSize = content.bounds.size;
     content.zoomStep = sender.tag ? content.zoomStep + sender.tag : 0;
     if (!(window.styleMask & NSWindowStyleMaskFullScreen)) {
-        CGFloat scale = 1 + content.zoomStep * 0.1;
+        CGFloat scale = 1 + content.zoomStep * zoomIncrement;
         NSRect target = [window frameRectForContentRect:NSMakeRect(0, 0, round(logicalSize.width * scale),
                                                                    round(logicalSize.height * scale))];
         NSScreen *screen = window.screen ?: NSScreen.mainScreen;
@@ -445,11 +499,11 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
 }
 - (void)resetPaneSizes {
     [window layoutIfNeeded];
-    [horizontal setPosition:round(NSWidth(root.bounds) * 0.17) ofDividerAtIndex:0];
-    [vertical setPosition:round(NSHeight(root.bounds) * 0.19) ofDividerAtIndex:0];
+    [horizontal setPosition:round(NSWidth(root.bounds) * sidebarFraction) ofDividerAtIndex:0];
+    [vertical setPosition:round(NSHeight(root.bounds) * categoryFraction) ofDividerAtIndex:0];
 }
 - (void)buildWindow {
-    window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 1002, 650)
+    window = [[NSWindow alloc] initWithContentRect:initialFrame
                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                                            backing:NSBackingStoreBuffered
@@ -458,7 +512,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     window.animationBehavior = NSWindowAnimationBehaviorNone;
     window.title = @"musikcube";
     window.backgroundColor = ThemeColor(@"background");
-    window.minSize = NSMakeSize(660, 400);
+    window.minSize = minimumWindowSize;
     [window setFrameAutosaveName:@"CarbonLibraryWindow"];
     root = [FrameStack new];
     root.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -507,25 +561,32 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     [NSLayoutConstraint activateConstraints:@[
         [connectionMessage.centerXAnchor constraintEqualToAnchor:horizontal.centerXAnchor],
         [connectionMessage.centerYAnchor constraintEqualToAnchor:horizontal.centerYAnchor],
-        [connectionMessage.widthAnchor constraintEqualToAnchor:horizontal.widthAnchor constant:-48],
+        [connectionMessage.widthAnchor constraintEqualToAnchor:horizontal.widthAnchor
+                                                      constant:-2 * offlineMargin],
         [reconnectButton.centerXAnchor constraintEqualToAnchor:connectionMessage.centerXAnchor],
-        [reconnectButton.topAnchor constraintEqualToAnchor:connectionMessage.bottomAnchor constant:14]
+        [reconnectButton.topAnchor constraintEqualToAnchor:connectionMessage.bottomAnchor
+                                                  constant:reconnectSpacing]
     ]];
 
-    NSScrollView *side = tablePane(self, @[ @"Sources" ], @[ @150 ]);
+    NSScrollView *side = tablePane(self, @[ @"Sources" ], @[ @(initialSidebarWidth) ]);
     sidebar = side.documentView;
-    sidebar.rowHeight = 26;
+    sidebar.rowHeight = sidebarRowHeight;
+    sidebar.delegate = (SourceTable *)sidebar;
     sidebar.intercellSpacing = NSZeroSize;
     sidebar.allowsMultipleSelection = NO;
     sidebar.usesAlternatingRowBackgroundColors = NO;
     sidebar.backgroundColor = side.backgroundColor = ThemeColor(@"background");
-    search.frame = NSInsetRect([sidebar rectOfRow:3], 4, 0);
+    search = [LibrarySearch new];
+    search.placeholderString = @"Search music";
+    search.delegate = self;
+    search.controlSize = NSControlSizeRegular;
+    search.bezelStyle = NSTextFieldRoundedBezel;
     search.autoresizingMask = NSViewWidthSizable;
     [sidebar addSubview:search];
     for (NSUInteger i = 0; i < 2; ++i) {
         NSButton *add = [NSButton buttonWithImage:ThemeIcon(@"list-add")
                                            target:self
-                                           action:@selector(newPlaylist:)];
+                                           action:@selector(choosePlaylistType:)];
         add.bordered = NO;
         add.showsBorderOnlyWhileMouseInside = YES;
         add.autoresizingMask = NSViewMinXMargin;
@@ -549,21 +610,24 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     categories.dividerStyle = NSSplitViewDividerStyleThin;
     NSMutableArray *tables = [NSMutableArray array];
     for (NSString *name in @[ @"Genre", @"Artist", @"Album" ]) {
-        NSScrollView *view = tablePane(self, @[ name ], @[ @180 ]);
+        NSScrollView *view = tablePane(self, @[ name ], @[ @(initialCategoryWidth) ]);
         [categories addArrangedSubview:view];
         [tables addObject:view.documentView];
     }
     panes = tables;
     [vertical addArrangedSubview:categories];
-    categoryMinimum = [categories.heightAnchor constraintGreaterThanOrEqualToConstant:96];
+    categoryMinimum = [categories.heightAnchor constraintGreaterThanOrEqualToConstant:minimumCategoryHeight];
     categoryMinimum.active = YES;
     NSLayoutConstraint *browseHeight = [categories.heightAnchor constraintEqualToAnchor:root.heightAnchor
-                                                                             multiplier:0.19];
+                                                                             multiplier:categoryFraction];
     /* the initial height must yield to the split view's saved or dragged position. */
     browseHeight.priority = NSLayoutPriorityDefaultLow - 1;
     browseHeight.active = YES;
-    NSScrollView *list = tablePane(self, @[ @"#", @"Title", @"Album", @"Artist", @"Genre", @"Rating", @"Time" ],
-                                   @[ @42, @232, @147, @146, @78, @67, @52 ]);
+    NSScrollView *list =
+        tablePane(self, @[ @"#", @"Title", @"Album", @"Artist", @"Genre", @"Rating", @"Time" ], @[
+            @(columnMinWidth), @(titleWidth), @(albumWidth), @(artistWidth), @(genreWidth), @(ratingWidth),
+            @(durationWidth)
+        ]);
     tracks = list.documentView;
     tracks.allowsColumnReordering = YES;
     tracks.autosaveName = @"CarbonTracks";
@@ -586,14 +650,14 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     status = [NSTextField labelWithString:@"Opening library…"];
     status.textColor = ThemeColor(@"foreground");
     status.alignment = NSTextAlignmentCenter;
-    status.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    status.font = [NSFont systemFontOfSize:carbon::bodyFontSize weight:NSFontWeightMedium];
     summaryPanel = [NSView new];
 
     status.translatesAutoresizingMaskIntoConstraints = NO;
     [summaryPanel addSubview:status];
     [status.centerXAnchor constraintEqualToAnchor:summaryPanel.centerXAnchor].active = YES;
     [status.centerYAnchor constraintEqualToAnchor:summaryPanel.centerYAnchor].active = YES;
-    [summaryPanel.heightAnchor constraintEqualToConstant:26].active = YES;
+    [summaryPanel.heightAnchor constraintEqualToConstant:summaryHeight].active = YES;
     [trackPane addArrangedSubview:summaryPanel];
     [summaryPanel.widthAnchor constraintEqualToAnchor:trackPane.widthAnchor].active = YES;
     [trackPane addArrangedSubview:list];

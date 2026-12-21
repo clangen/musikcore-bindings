@@ -23,6 +23,7 @@
 - (std::optional<musik::core::api::Track>)trackAtRow:(NSInteger)row;
 /* borrowed until the next replacement or clear. the source list preserves duplicate occurrences. */
 @property(nonatomic, readonly) const musik::core::api::TrackList *list;
+@property(nonatomic, readonly) uint64_t generation;
 @property(nonatomic, readonly) size_t count;
 @property(nonatomic, readonly) BOOL pending;
 @property(nonatomic, readonly) BOOL sorting;

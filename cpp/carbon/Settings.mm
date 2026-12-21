@@ -1,5 +1,13 @@
 #import "Browser.h"
 
+namespace {
+constexpr CGFloat verticalMargin = 18, minimumWidth = 320;
+constexpr CGFloat gridRowGap = 9, gridColumnGap = 10;
+constexpr NSSize initialSettingsSize = {400, 200};
+constexpr NSSize tintSize = {52, 25};
+constexpr CGFloat preampWidth = 160;
+} // namespace
+
 void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size) {
     NSRect frame = NSMakeRect(floor(NSMidX(parent.frame)) - floor(size.width / 2),
                               floor(NSMidY(parent.frame)) - floor(size.height / 2), size.width, size.height);
@@ -8,7 +16,8 @@ void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size) {
 
 void FitSettingsPanel(NSView *view, NSWindow *parent) {
     NSSize fit = view.fittingSize;
-    NSRect content = NSMakeRect(0, 0, std::max(320., fit.width + 40), fit.height + 36);
+    NSRect content = NSMakeRect(0, 0, std::max(minimumWidth, fit.width + 2 * carbon::panelMargin),
+                                fit.height + 2 * verticalMargin);
     CenterDialog(view.window, parent, [view.window frameRectForContentRect:content].size);
 }
 
@@ -26,8 +35,8 @@ NSTextField *SettingsLabel(NSString *title) {
 }
 NSGridView *SettingsGrid(NSArray *rows) {
     NSGridView *grid = [NSGridView gridViewWithViews:rows];
-    grid.rowSpacing = 9;
-    grid.columnSpacing = 10;
+    grid.rowSpacing = gridRowGap;
+    grid.columnSpacing = gridColumnGap;
     grid.yPlacement = NSGridCellPlacementCenter;
     [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
     [grid columnAtIndex:1].xPlacement = NSGridCellPlacementLeading;
@@ -48,7 +57,7 @@ static void redraw(NSView *view) {
 }
 - (void)settings:(NSString *)name view:(NSView *)view {
     if (!settingsPanel) {
-        settingsPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 400, 200)
+        settingsPanel = [[NSPanel alloc] initWithContentRect:NSRect{NSZeroPoint, initialSettingsSize}
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
@@ -59,8 +68,8 @@ static void redraw(NSView *view) {
     [content addSubview:view];
     view.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
-        [view.topAnchor constraintEqualToAnchor:content.topAnchor constant:18],
-        [view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20]
+        [view.topAnchor constraintEqualToAnchor:content.topAnchor constant:verticalMargin],
+        [view.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:carbon::panelMargin]
     ]];
     settingsPanel.contentView = content;
     FitSettingsPanel(view, window);
@@ -75,8 +84,8 @@ static void redraw(NSView *view) {
     well.action = @selector(tintChanged:);
     NSButton *reset = [NSButton buttonWithTitle:@"Reset" target:self action:@selector(resetTint:)];
     NSStackView *tint = [NSStackView stackViewWithViews:@[ well, reset ]];
-    [well.widthAnchor constraintEqualToConstant:52].active = YES;
-    [well.heightAnchor constraintEqualToConstant:25].active = YES;
+    [well.widthAnchor constraintEqualToConstant:tintSize.width].active = YES;
+    [well.heightAnchor constraintEqualToConstant:tintSize.height].active = YES;
     visualizerChoice = choices(@[], self, @selector(providerChanged:));
     for (auto &name : api::ListVisualizers(*core)) {
         [visualizerChoice addItemWithTitle:Text(name)];
@@ -156,11 +165,11 @@ static void redraw(NSView *view) {
         NSPopUpButton *replay = choices(@[ @"Off", @"Track", @"Album" ], self, @selector(replayChanged:));
         [replay selectItemAtIndex:gain.replay_gain];
         NSSlider *pre = [NSSlider sliderWithValue:gain.preamp_db
-                                         minValue:-20
-                                         maxValue:20
+                                         minValue:-carbon::maxGainDb
+                                         maxValue:carbon::maxGainDb
                                            target:self
                                            action:@selector(preampChanged:)];
-        [pre.widthAnchor constraintEqualToConstant:160].active = YES;
+        [pre.widthAnchor constraintEqualToConstant:preampWidth].active = YES;
         [fields addObject:row(@"ReplayGain", replay)];
         [fields addObject:row(@"Preamp (dB)", pre)];
     }
