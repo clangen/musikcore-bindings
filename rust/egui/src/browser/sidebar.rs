@@ -287,7 +287,7 @@ impl Browser {
                                     .library
                                     .open_snapshot(playlist.id.as_raw(), revision)
                                     .is_some()
-                                && ui.button("Save a fixed copy…").clicked()
+                                && ui.button("Save as regular playlist…").clicked()
                             {
                                 self.dialogs.smart =
                                     Some(crate::smart::Editor::copy(&self.library, &playlist));

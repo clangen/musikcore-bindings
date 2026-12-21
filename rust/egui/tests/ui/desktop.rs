@@ -1212,8 +1212,8 @@ fn smart_playlist_checks(d: &mut Driver) -> Result<()> {
             && !d.app.library.browse.searching
     })?;
     d.click_at(d.point("Smart actions")?, PointerButton::Secondary);
-    d.until("fixed copy menu", |d| d.text("Save a fixed copy…").is_some())?;
-    d.click("Save a fixed copy…")?;
+    d.until("fixed copy menu", |d| d.text("Save as regular playlist…").is_some())?;
+    d.click("Save as regular playlist…")?;
     d.until("copy prompt", |d| d.text("Smart actions copy").is_some())?;
     d.click("Save")?;
     d.until("saved copy", |d| {

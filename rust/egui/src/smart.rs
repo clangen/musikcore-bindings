@@ -503,7 +503,7 @@ impl Editor {
                 ui.spacing_mut().interact_size.y = 24.0;
                 ui.label(
                     RichText::new(if copy {
-                        "Save a fixed copy"
+                        "Save as regular playlist"
                     } else {
                         "Smart playlist"
                     })

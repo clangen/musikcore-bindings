@@ -41,7 +41,7 @@ public sealed partial class MainWindow
     private async Task SaveFixedCopy(LibraryEntry target, TrackList snapshot)
     {
         var name = new TextBox { Header = "Name", Text = $"{target.Name} (copy)" };
-        if (await Dialog("Save a fixed copy", name, "Save") != ContentDialogResult.Primary ||
+        if (await Dialog("Save as regular playlist", name, "Save") != ContentDialogResult.Primary ||
             name.Text.Trim() is not { Length: > 0 } title || core is not { } runtime)
         {
             return;

@@ -246,7 +246,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     item(file, @"New Playlist…", self, @selector(newPlaylist:), @"n");
     item(file, @"New Smart Playlist…", self, @selector(newSmartPlaylist:));
     item(file, @"Edit Rules…", self, @selector(editRules:));
-    item(file, @"Save a Fixed Copy…", self, @selector(saveFixedCopy:));
+    item(file, @"Save as Regular Playlist…", self, @selector(saveFixedCopy:));
     item(file, @"Rename Playlist…", self, @selector(renamePlaylist:));
     item(file, @"Delete Playlist…", self, @selector(deletePlaylist:));
     NSMenu *edit = submenu(main, @"Edit");

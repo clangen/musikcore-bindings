@@ -197,7 +197,7 @@
     const auto snapshot = rows.generation;
     const auto identity = playlist;
     NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Save a Fixed Copy";
+    alert.messageText = @"Save as Regular Playlist";
     alert.informativeText = @"Create a manual playlist from the tracks in this result.";
     NSTextField *name = [NSTextField textFieldWithString:[Text(entry->name) stringByAppendingString:@" Copy"]];
     constexpr CGFloat copyNameWidth = 310;

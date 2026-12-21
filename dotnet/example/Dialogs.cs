@@ -254,7 +254,7 @@ public sealed partial class MainWindow
 
             if (playlist?.Id == target.Id && shown is { } snapshot)
             {
-                var copy = new MenuFlyoutItem { Text = "Save a fixed copy…" };
+                var copy = new MenuFlyoutItem { Text = "Save as regular playlist…" };
                 copy.Click += async (_, _) => await Run(() => SaveFixedCopy(target, snapshot));
                 menu.Items.Add(copy);
             }

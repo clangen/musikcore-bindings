@@ -344,7 +344,7 @@ static NSArray<NSNumber *> *categoryOrder() {
             if ([self canEditSmartPlaylists]) {
                 menuEntry(menu, @"Edit Rules…", self, @selector(editRules:));
             }
-            menuEntry(menu, @"Save a Fixed Copy…", self, @selector(saveFixedCopy:));
+            menuEntry(menu, @"Save as Regular Playlist…", self, @selector(saveFixedCopy:));
         }
         if (selected) {
             menuEntry(menu, @"Rename Playlist…", self, @selector(renamePlaylist:));
