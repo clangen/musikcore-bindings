@@ -127,9 +127,10 @@ default.
 - Track menus provide Play, Play next, Add to queue, and Add to playlist.
   Drag selected queue or manual playlist rows to move them together. Delete removes
   selected entries from a queue or manual playlist.
-- Use the sidebar + button to name a new playlist inline. Rename from its
-  context menu. Enter saves, Escape or clicking away cancels. Changing the
-  source or library cancels an inline draft. Playlist menus also provide Delete.
+- Click **+** beside **Playlists** and choose **Regular playlist** to name it
+  inline. Choose **Rename playlist** from its context menu to edit the name.
+  Press Enter to save. Escape, clicking away, or switching sources or libraries
+  cancels the edit. Playlist menus also provide Delete.
   Accepted drag-and-drop changes are quiet; errors stay visible.
 - The transport includes artwork, independent shuffle/repeat states, seek,
   volume, and clickable mute. Long metadata wraps within its own space.
@@ -168,7 +169,7 @@ Motion setting is also read at startup.
 
 ### Smart playlists
 
-Click the star beside **Playlists** to create a smart playlist. Choose its name,
+Click **+** beside **Playlists** and choose **Smart playlist**. Set its name,
 source, sort order and optional limit. A global playlist evaluates all sources
 even if you are browsing just one. **+ Rule** adds a comparison. **+ Group** nests
 conditions with their own **Match all rules** or **Match any rule** choice.

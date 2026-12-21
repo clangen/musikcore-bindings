@@ -88,6 +88,14 @@ impl Driver {
         Ok(())
     }
 
+    fn choose_playlist_type(&mut self, name: &str) -> Result<()> {
+        self.click_icon(crate::icons::Icon::Add)?;
+        self.until("playlist menu", |d| {
+            d.text("Regular playlist").is_some() && d.text("Smart playlist").is_some()
+        })?;
+        self.click(name)
+    }
+
     /* target the center of a visible label, failing clearly if it disappeared. */
     fn point(&self, name: &str) -> Result<Pos2> {
         self.text(name)
@@ -948,8 +956,21 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
     assert_eq!(d.app.selected.rows.iter().copied().collect::<Vec<_>>(), vec![2, 3, 4]);
     d.command(egui::Key::A);
     assert_eq!(d.app.selected.rows.len(), 72);
-    d.click_icon(crate::icons::Icon::Add)?;
-    d.frame(vec![Event::Text("Inline actions".into())]);
+    d.choose_playlist_type("Regular playlist")?;
+    for label in ["Playlist name", "Inline actions"] {
+        if label == "Inline actions" {
+            d.frame(vec![Event::Text(label.into())]);
+        }
+        d.frame(vec![]);
+        let field = d.ctx.read_response(egui::Id::unique("inline-playlist")).unwrap().rect;
+        let center = d.point(label)?;
+        assert!(
+            (center.y - field.center().y).abs() <= 1.0,
+            "{label}: painted center {}, field center {}",
+            center.y,
+            field.center().y
+        );
+    }
     d.key(egui::Key::Enter);
     d.until("inline playlist creation", |d| {
         d.app.library.browse.playlists.iter().any(|p| p.name == "Inline actions")
@@ -995,7 +1016,7 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
     );
     d.key(egui::Key::Enter);
     d.until("inline rename", |d| d.app.library.playlist_name(playlist) == "Renamed inline")?;
-    d.click_icon(crate::icons::Icon::Add)?;
+    d.choose_playlist_type("Regular playlist")?;
     d.frame(vec![Event::Text("Cancelled draft".into())]);
     d.key(egui::Key::Escape);
     assert!(d.app.playlist_draft.is_none());
@@ -1141,7 +1162,7 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
 }
 
 fn smart_playlist_checks(d: &mut Driver) -> Result<()> {
-    d.click_icon(crate::icons::Icon::SmartPlaylist)?;
+    d.choose_playlist_type("Smart playlist")?;
     d.until("smart editor", |d| d.text("Match all rules").is_some())?;
     d.frame(vec![]);
     d.frame(vec![Event::Text("Smart actions".into())]);

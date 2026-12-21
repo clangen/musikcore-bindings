@@ -17,6 +17,7 @@ impl Browser {
             vec2(ui.available_width(), 34.0),
             egui::TextEdit::singleline(&mut draft.name)
                 .id(Id::unique("inline-playlist"))
+                .align(egui::Align2::LEFT_CENTER)
                 .hint_text("Playlist name"),
         );
         if draft.first_frame {
@@ -159,31 +160,27 @@ impl Browser {
             self.dialogs.local_server(&mut self.library);
         }
         ui.add_space(8.0);
-        let smart_enabled =
-            !loading && !self.library.writing() && self.library.supports_smart_playlists();
+        let can_create = !loading && !self.library.writing();
+        let smart_enabled = can_create && self.library.supports_smart_playlists();
         ui.horizontal(|ui| {
             ui.label(RichText::new("Playlists").color(MUTED));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_button_size(ui, Icon::Add, "New playlist", false, false, vec2(36.0, 26.0))
-                    .clicked()
-                    && !loading
-                {
-                    self.begin_playlist_edit(None, String::new());
+                if !can_create {
+                    ui.disable();
                 }
-                if smart_enabled
-                    && icon_button_size(
-                        ui,
-                        Icon::SmartPlaylist,
-                        "New smart playlist",
-                        false,
-                        false,
-                        vec2(36.0, 26.0),
-                    )
-                    .clicked()
-                {
-                    self.playlist_draft = None;
-                    self.dialogs.smart = Some(crate::smart::Editor::new(&self.library, None));
-                }
+                let add =
+                    icon_button_size(ui, Icon::Add, "New playlist", false, false, vec2(36.0, 26.0));
+                egui::Popup::menu(&add).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+                    ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
+                    if ui.button("Regular playlist").clicked() {
+                        self.begin_playlist_edit(None, String::new());
+                    }
+                    if ui.add_enabled(smart_enabled, egui::Button::new("Smart playlist")).clicked()
+                    {
+                        self.playlist_draft = None;
+                        self.dialogs.smart = Some(crate::smart::Editor::new(&self.library, None));
+                    }
+                });
             });
         });
         let playlist_height = ui.available_height().max(20.0);
