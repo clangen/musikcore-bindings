@@ -1758,6 +1758,17 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check([[TrackResults summaryForCount:2 seconds:65
                                        bytes:1] hasPrefix:[summary stringByAppendingString:@"  ·  size: "]],
               "a nonzero total includes the size");
+        constexpr auto day = 24 * 60 * 60;
+        check([[TrackResults summaryForCount:2 seconds:day - 0.25 bytes:0] hasSuffix:@"running time: 23:59:59"],
+              "fractional seconds do not round up to a day");
+        check([[TrackResults summaryForCount:2 seconds:day bytes:0] hasSuffix:@"running time: 1d 0h 00m 00s"],
+              "a full day resets the hour count");
+        check([[TrackResults summaryForCount:2 seconds:7 * day
+                                       bytes:0] hasSuffix:@"running time: 1w 0h 00m 00s"],
+              "whole weeks omit the empty days field");
+        check([[TrackResults summaryForCount:2 seconds:17 * day + 3600 + 65
+                                       bytes:0] hasSuffix:@"running time: 2w 3d 1h 01m 05s"],
+              "long running times show weeks and remaining days, hours, minutes and seconds");
         /* an unused loopback endpoint lets the real session fail without a server. */
         NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
         if (!restoreRemote && !restoreLocal) {

@@ -6,6 +6,35 @@ namespace {
 constexpr size_t pageSize = 64;
 constexpr size_t batchSize = 256;
 
+NSString *RunningTime(double seconds) {
+    constexpr NSInteger secondsPerMinute = 60;
+    constexpr NSInteger minutesPerHour = 60;
+    constexpr NSInteger hoursPerDay = 24;
+    constexpr NSInteger daysPerWeek = 7;
+    const auto total = static_cast<NSInteger>(std::max(0., seconds));
+    const auto minutes = total / secondsPerMinute;
+    const auto hours = minutes / minutesPerHour;
+    const auto days = hours / hoursPerDay;
+    if (!hours) {
+        return Time(seconds);
+    }
+    if (!days) {
+        return [NSString
+            stringWithFormat:@"%ld:%02ld:%02ld", hours, minutes % minutesPerHour, total % secondsPerMinute];
+    }
+
+    NSMutableString *text = [NSMutableString string];
+    if (days >= daysPerWeek) {
+        [text appendFormat:@"%ldw ", days / daysPerWeek];
+    }
+    if (days % daysPerWeek) {
+        [text appendFormat:@"%ldd ", days % daysPerWeek];
+    }
+    [text appendFormat:@"%ldh %02ldm %02lds", hours % hoursPerDay, minutes % minutesPerHour,
+                       total % secondsPerMinute];
+    return text;
+}
+
 /* a playlist can include the same track more than once. keep the occurrence index with the key. */
 struct SortKey {
     size_t index;
@@ -203,7 +232,7 @@ struct SortRead {
 }
 + (NSString *)summaryForCount:(size_t)count seconds:(double)seconds bytes:(uint64_t)bytes {
     NSString *summary =
-        [NSString stringWithFormat:@"song count: %zu  ·  running time: %@", count, Time(seconds)];
+        [NSString stringWithFormat:@"song count: %zu  ·  running time: %@", count, RunningTime(seconds)];
     if (!bytes) {
         return summary;
     }
