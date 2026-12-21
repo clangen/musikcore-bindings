@@ -82,7 +82,7 @@ enum Event {
     Library,
     Remote(u64, u64, Option<String>),
     Queue,
-    Playlists,
+    Playlist(::musikcore::PlaylistEvent, i64),
     Index(::musikcore::IndexerEvent),
 }
 type Inbox = Rc<RefCell<Vec<Event>>>;

@@ -10,8 +10,9 @@ impl Library {
                     ..
                 } => Event::Library,
                 ::musikcore::ContextEvent::PlaylistChanged {
-                    ..
-                } => Event::Playlists,
+                    event,
+                    id,
+                } => Event::Playlist(event, id),
                 ::musikcore::ContextEvent::EqualizerChanged => Event::Playback,
             });
         }
@@ -49,13 +50,19 @@ impl Library {
         let mut playback = false;
         let mut queue = false;
         let mut playlists = false;
+        let mut playlist_tracks = false;
         for event in events {
             match event {
                 Event::Playback => playback = true,
                 Event::Library => {}
                 Event::Remote(id, ticket, error) => self.remote_changed(id, ticket, error)?,
                 Event::Queue => queue = true,
-                Event::Playlists => playlists = true,
+                Event::Playlist(event, id) => {
+                    // A smart rule edit can also change the name or owner.
+                    playlists = true;
+                    playlist_tracks |= event == ::musikcore::PlaylistEvent::ContentsChanged
+                        && self.browse.page == View::Playlist(id);
+                }
                 Event::Index(event) => {
                     let count = match event {
                         ::musikcore::IndexerEvent::Started(n)
@@ -305,7 +312,9 @@ impl Library {
                             if !message.is_empty() {
                                 self.report(message, false, true);
                             }
+                            // Older servers send only the write completion.
                             playlists = true;
+                            playlist_tracks = true;
                         }
                         (Kind::CoverId(epoch), Payload::CoverId(id)) => {
                             if epoch != self.artwork.revision {
@@ -343,7 +352,7 @@ impl Library {
         }
         if playlists {
             self.refresh_playlists()?;
-            if matches!(self.browse.page, View::Playlist(_)) {
+            if playlist_tracks && matches!(self.browse.page, View::Playlist(_)) {
                 self.refresh()?;
             }
         }

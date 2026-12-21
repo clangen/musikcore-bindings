@@ -2,6 +2,7 @@
 categories and streamed playback without accessing the user's server or credentials. */
 use crate::{
     library::Library,
+    model::Page,
     musikcore::Result,
     profiles::{Encoder, Profiles, Server, Streaming},
 };
@@ -38,6 +39,89 @@ fn until(
         c.playing.album
     ))
 }
+
+fn receive<T: 'static>(
+    context: &::musikcore::Context,
+    submit: impl FnOnce(
+        Box<dyn FnOnce(::musikcore::Result<T>)>,
+    ) -> ::musikcore::Result<::musikcore::Request>,
+) -> Result<T> {
+    let result = std::rc::Rc::new(std::cell::Cell::new(None));
+    let saved = result.clone();
+    let request =
+        submit(Box::new(move |value| saved.set(Some(value)))).map_err(|e| e.to_string())?;
+    context.wait(&request).map_err(|e| e.to_string())?;
+    result.take().ok_or("No completion")?.map_err(|e| e.to_string())
+}
+
+/* use a second session to bypass the foreground tab's write completion handler.
+only a change delivered by the server can refresh its sidebar and open list. */
+fn playlist_changes(
+    c: &mut Library,
+    ui: &egui::Context,
+    writer: &::musikcore::Library,
+) -> Result<()> {
+    use ::musikcore::predicates::{Predicate, SmartPlaylist, TrackPredicateQuery};
+
+    let first = c.ids()[0];
+    let track = writer.track_id_from_raw(first).map_err(|e| e.to_string())?;
+    let playlist = receive(c.core(), |done| {
+        writer.create_playlist(c.core(), "Shared playlist", &[track], done)
+    })?
+    .ok_or("Missing playlist ID")?;
+    let id = playlist.as_raw();
+    until(c, ui, "remote playlist creation", |c| c.playlist_name(id) == "Shared playlist")?;
+    c.navigate(Page::Playlist(id))?;
+    until(c, ui, "open shared playlist", |c| !c.browse.searching && c.ids() == [first])?;
+
+    receive(c.core(), |done| writer.rename_playlist(c.core(), &playlist, "New name", done))?;
+    until(c, ui, "remote playlist rename", |c| c.playlist_name(id) == "New name")?;
+    assert_eq!(c.browse.page, Page::Playlist(id));
+    assert_eq!(c.ids(), [first]);
+
+    let duplicate = writer.track_id_from_raw(first).map_err(|e| e.to_string())?;
+    receive(c.core(), |done| writer.append_playlist(c.core(), &playlist, &[duplicate], done))?;
+    until(c, ui, "remote playlist append", |c| !c.browse.searching && c.ids() == [first, first])?;
+
+    receive(c.core(), |done| writer.delete_playlist(c.core(), &playlist, done))?;
+    until(c, ui, "remote playlist deletion", |c| {
+        c.browse.page == Page::Library
+            && !c.browse.searching
+            && c.count() == 72
+            && !c.browse.playlists.iter().any(|p| p.id.as_raw() == id)
+    })?;
+
+    let draft = SmartPlaylist {
+        name: "Two tracks".into(),
+        source: None,
+        query: TrackPredicateQuery {
+            predicate: Predicate::MatchAll,
+            order: ::musikcore::Sort::Title,
+            max_tracks: Some(2),
+        },
+    };
+    let smart = receive(c.core(), |done| writer.create_smart_playlist(c.core(), &draft, done))?;
+    let id = smart.as_raw();
+    until(c, ui, "smart playlist created", |c| c.playlist_name(id) == "Two tracks")?;
+    c.navigate(Page::Playlist(id))?;
+    until(c, ui, "open smart playlist", |c| !c.browse.searching && c.count() == 2)?;
+    let mut saved =
+        receive(c.core(), |done| writer.smart_playlist_definition(c.core(), &smart, done))?;
+    saved.playlist.name = "One track".into();
+    saved.playlist.query.max_tracks = Some(1);
+    receive(c.core(), |done| writer.update_smart_playlist(c.core(), &saved, done))?;
+    until(c, ui, "combined name and rule edit", |c| {
+        c.playlist_name(id) == "One track" && !c.browse.searching && c.count() == 1
+    })?;
+    receive(c.core(), |done| writer.delete_playlist(c.core(), &smart, done))?;
+    until(c, ui, "deleted smart playlist", |c| {
+        c.browse.page == Page::Library && !c.browse.searching && c.count() == 72
+    })?;
+    assert_eq!(c.profiles().selected, 1);
+    println!("ok: a second session creates, renames, edits and deletes manual and smart playlists");
+    Ok(())
+}
+
 /* keep both ephemeral reservations alive until their distinct port numbers are
 known, then hand the ports to the actual server plugin. */
 pub fn run(
@@ -134,6 +218,7 @@ pub fn run(
         assert_eq!(c.source_revision(), revision);
         assert_eq!(c.profiles().selected, 1);
         c.select_tab(2)?;
+        let writer = c.core().library().map_err(|e| e.to_string())?;
         c.select_tab(1)?;
         println!(
             "ok: both sessions reconnect after a server restart and background edits keep focus"
@@ -141,6 +226,9 @@ pub fn run(
         until(c, ui, "fixture remote library", |c| {
             c.using_remote() && !c.browse.searching && c.count() == 72 && !c.categories_loading()
         })?;
+        until(c, ui, "initial remote reads", |c| c.requests_idle())?;
+        playlist_changes(c, ui, &writer)?;
+        drop(writer);
         until(c, ui, "remote sources", |c| !c.browse.sources_loading)?;
         let files = c
             .browse

@@ -489,7 +489,6 @@ impl App {
             self.report(result);
         }
         let mut playlist_list_changed = false;
-        let mut playlist_tracks_changed = false;
         for event in self.events.take_events() {
             let result = match event {
                 ContextEvent::LibraryChanged {
@@ -535,15 +534,11 @@ impl App {
                     self.refresh()
                 }
                 ContextEvent::PlaylistChanged {
-                    event,
-                    id,
+                    ..
                 } if self.view == View::Playlists => {
-                    if event == musikcore::PlaylistEvent::ContentsChanged {
-                        playlist_tracks_changed |=
-                            self.playlist.as_ref().is_some_and(|selected| selected.as_raw() == id);
-                    } else {
-                        playlist_list_changed = true;
-                    }
+                    // A rule edit may also rename or move the playlist. Reopening the
+                    // selected ID after refreshing the names picks up both changes.
+                    playlist_list_changed = true;
                     Ok(())
                 }
                 ContextEvent::EqualizerChanged if self.view == View::Settings => {
@@ -706,9 +701,6 @@ impl App {
         });
         if playlist_list_changed {
             let result = self.query_playlists();
-            self.report(result);
-        } else if playlist_tracks_changed {
-            let result = self.query_tracks();
             self.report(result);
         } else if changed {
             let result = self.refresh();
