@@ -42,7 +42,7 @@ void MainWindow::CreatePlayerControls() {
     transport.volume.SetRange(0, 100);
     wtl::ConfigureSlider(transport.position);
     wtl::ConfigureSlider(transport.volume);
-    transport.nowPlaying.Create(m_hWnd, CWindow::rcDefault, L"Nothing playing",
+    transport.nowPlaying.Create(m_hWnd, CWindow::rcDefault, L"nothing playing",
         WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY, 0, IDC_NOW_PLAYING);
     transport.credits.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_CREDITS);
 

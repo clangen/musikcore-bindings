@@ -2109,7 +2109,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return [NSFontManager.sharedFontManager traitsOfFont:font] & NSBoldFontMask;
         };
         auto songFrame = [app->song convertRect:app->song.bounds toView:app->root];
-        check([app->song.stringValue isEqual:@"Nothing playing"] && !bold(app->song, @"Nothing playing") &&
+        check([app->song.stringValue isEqual:@"nothing playing"] && !bold(app->song, @"nothing playing") &&
                   app->credits.hidden && std::abs(NSMidY(songFrame) - NSMidY(volumeFrame)) <= 1,
               "idle transport centers the title beside the volume controls");
         [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_BUFFERING];
@@ -2122,7 +2122,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         [app displayTrack:MC_PLAYBACK_PLAYING stream:MC_PLAYBACK_STREAM_PLAYING];
         check([app->song.stringValue isEqual:@"Loading…"], "late metadata does not flash the idle title");
         [app displayTrack:MC_PLAYBACK_STOPPED stream:MC_PLAYBACK_STREAM_OPEN_FAILED];
-        check([app->song.stringValue isEqual:@"Nothing playing"], "failed open clears loading");
+        check([app->song.stringValue isEqual:@"nothing playing"], "failed open clears loading");
         NSSlider *volume = app->volume;
         double savedVolume = volume.doubleValue;
         volume.doubleValue = volume.maxValue;
@@ -2537,7 +2537,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         waitFor(app, "stop reaches transport", ^{
             return app->playButton.image == ThemeIcon(@"media-playback-start") && !app->activeTrack;
         });
-        check([app->song.stringValue isEqual:@"Nothing playing"] && !bold(app->song, @"Nothing playing") &&
+        check([app->song.stringValue isEqual:@"nothing playing"] && !bold(app->song, @"nothing playing") &&
                   app->credits.hidden && !app->credits.stringValue.length,
               "stop clears the title and credits even if the queue retains the track");
         check(!app->art.contents, "explicit Stop clears the cover");

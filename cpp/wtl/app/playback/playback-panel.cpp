@@ -121,7 +121,7 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
     const bool loadingChanged = loading != this->loadingTrack;
     const bool titlePresenceChanged = metadata.has_value() != (this->playingId != 0);
     this->loadingTrack = loading;
-    auto label = metadata ? wtl::Wide(metadata->Title()) : loading ? L"Loading\u2026" : L"Nothing playing";
+    auto label = metadata ? wtl::Wide(metadata->Title()) : loading ? L"Loading\u2026" : L"nothing playing";
     auto trimCredit = [](std::wstring name) {
         size_t first = 0;
         size_t end = name.size();

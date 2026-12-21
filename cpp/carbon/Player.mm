@@ -12,7 +12,7 @@ constexpr CGFloat transportVerticalInset = 6;
 constexpr CGFloat transportHeight = 64;
 constexpr CGFloat transportButtonHeight = 24, transportButtonsWidth = 160;
 constexpr CGFloat titleFontSize = 13;
-constexpr CGFloat volumeWidth = 62, volumeReadoutWidth = 34;
+constexpr CGFloat volumeWidth = 100, volumeReadoutWidth = 34;
 constexpr size_t maximumArtworkBytes = 32 * 1024 * 1024;
 constexpr NSTimeInterval playbackTick = 0.2;
 constexpr NSTimeInterval visualizerCheckInterval = 0.2;
@@ -290,7 +290,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     art.contentsGravity = kCAGravityResizeAspect;
     [artSlot.layer addSublayer:art];
 
-    song = [NSTextField labelWithString:@"Nothing playing"];
+    song = [NSTextField labelWithString:@"nothing playing"];
     song.lineBreakMode = NSLineBreakByTruncatingTail;
     song.font = [NSFont systemFontOfSize:titleFontSize];
     seek = [TransportSlider sliderWithValue:0 minValue:0 maxValue:1 target:self action:@selector(seek:)];
@@ -591,7 +591,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     if (title.length) {
         song.attributedStringValue = title;
     } else {
-        song.stringValue = loading ? @"Loading…" : @"Nothing playing";
+        song.stringValue = loading ? @"Loading…" : @"nothing playing";
         song.font = [NSFont systemFontOfSize:titleFontSize];
     }
 }
