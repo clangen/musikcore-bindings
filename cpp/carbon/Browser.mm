@@ -410,7 +410,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         const auto &entry = playlists[i];
         ordered.push_back({Row::Playlist, i, Text(entry.name),
                            entry.kind == MC_PLAYLIST_SMART ? @"lightbulb" : @"view-media-playlist",
-                           entry.sourceId.has_value()});
+                           source && entry.sourceId});
     }
     std::sort(ordered.begin(), ordered.end(), [self](const Row &a, const Row &b) {
         const auto &left = playlists[a.index];
@@ -448,7 +448,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     }
     sourcePaneRows.push_back({Row::Heading, carbon::playlistHeading, @"Playlists"});
     for (const auto &row : ordered) {
-        if (!playlists[row.index].sourceId) {
+        if (!source || !playlists[row.index].sourceId) {
             addPlaylist(row);
         }
     }

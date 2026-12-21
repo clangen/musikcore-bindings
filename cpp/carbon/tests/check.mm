@@ -320,6 +320,23 @@ static void captureWindow(NSWindow *window, const char *path, bool interactive) 
     }
 }
 
+static bool playlistInSection(Browser *app, NSString *name, bool nested) {
+    bool inPlaylists = false;
+    bool found = false;
+    for (const auto &row : app->sourcePaneRows) {
+        if (row.kind == SourcePaneRow::Heading && row.index == carbon::playlistHeading) {
+            inPlaylists = true;
+        }
+        if (row.kind == SourcePaneRow::Playlist && [row.title isEqual:name]) {
+            if (found || inPlaylists == nested || row.indented != nested) {
+                return false;
+            }
+            found = true;
+        }
+    }
+    return found;
+}
+
 static void checkSmartPlaylists(Browser *app, bool interactive) {
     using P = api::Predicate;
     auto queueBefore = app->playback->Queue();
@@ -548,6 +565,10 @@ static void checkSmartPlaylists(Browser *app, bool interactive) {
     created(@"Smart source Copy", 3);
     auto fixed = app->playlist;
     check([app manualPlaylist], "copy is manual");
+    waitFor(app, "all tracks lists the source smart playlist alongside its global copy", ^bool {
+        return !app->source && playlistInSection(app, @"Smart source", false) &&
+               playlistInSection(app, @"Smart source Copy", false);
+    });
     [app openSavedPlaylist:identity owner:0];
     created(@"Smart source", 3);
     [app editRules:nil];
@@ -2654,7 +2675,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         };
         selectSource(1);
         waitFor(app, "owner shows its playlist and global playlist", ^{
-            return app->source == owner && visible(@"Source test") && visible(@"Encore");
+            return app->source == owner && playlistInSection(app, @"Source test", true) &&
+                   playlistInSection(app, @"Encore", false);
         });
         [app find:nil];
         check(app->source == owner && app->search.currentEditor, "Find respects a searchable source");
@@ -2664,8 +2686,10 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return app->source != owner && !visible(@"Source test") && visible(@"Encore");
         });
         selectSource(0);
-        check(!app->source && visible(@"Encore") && !visible(@"Source test"),
-              "all sources shows global playlists");
+        waitFor(app, "all tracks lists both source and global playlists under Playlists", ^bool {
+            return !app->source && playlistInSection(app, @"Source test", false) &&
+                   playlistInSection(app, @"Encore", false);
+        });
         [app newPlaylist:[app creationMenu:app->globalPlaylistAdd].itemArray.firstObject];
         auto inlineEditor = [&]() -> NSTextView * {
             id responder = app->sidebar.window.firstResponder;
@@ -2726,7 +2750,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return visible(@"Inline source playlist");
         });
         selectSource(0);
+        check(playlistInSection(app, @"Inline source playlist", false),
+              "new source playlist appears in the combined list");
+        selectSource(2);
         check(!visible(@"Inline source playlist"), "source draft retains ownership");
+        selectSource(0);
         checkSmartPlaylists(app, interactive);
         [app dock:@"sources" index:1];
         check(app->horizontal.arrangedSubviews[1] == app->sideView, "sidebar dock");
