@@ -136,9 +136,9 @@ if(MUSIKCUBE_WTL_TESTS)
 
     add_executable(musikcube-wtl-smart-rules-test tests/app/smart-rules.cpp
         app/dialogs/smart-rule-rows.cpp app/dialogs/smart-rule-input.cpp app/dialogs/smart-rule-paint.cpp
-        app/settings/localization.cpp resources/app.rc)
+        app/navigation/navigation.cpp app/settings/localization.cpp resources/app.rc)
     target_include_directories(musikcube-wtl-smart-rules-test PRIVATE . resources "${MUSIKCORE_SDK}/include")
-    target_link_libraries(musikcube-wtl-smart-rules-test PRIVATE smart-rules wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib")
+    target_link_libraries(musikcube-wtl-smart-rules-test PRIVATE smart-rules wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib" shlwapi)
     target_link_options(musikcube-wtl-smart-rules-test PRIVATE /MANIFEST:NO)
     add_test(NAME wtl-smart-rules COMMAND musikcube-wtl-smart-rules-test)
 

@@ -35,7 +35,7 @@ impl Icon {
         match self {
             Self::Add => fluent!("list-add"),
             Self::Playlist => fluent!("view-media-playlist"),
-            Self::SmartPlaylist => fluent!("view-media-smart-playlist"),
+            Self::SmartPlaylist => fluent!("lightbulb"),
             Self::Note => fluent!("view-media-track"),
             Self::Settings => fluent!("configure"),
             Self::Equalizer => fluent!("equalizer"),

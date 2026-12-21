@@ -279,6 +279,7 @@ impl Library {
                         }
                         (Kind::Playlists, Payload::Playlists(choices)) => {
                             self.browse.playlists = choices;
+                            self.browse.sort_playlists();
                             if let View::Playlist(id) = self.browse.page
                                 && !self.browse.playlists.iter().any(|p| p.id.as_raw() == id)
                             {

@@ -1,6 +1,7 @@
 #import "Browser.h"
 #import <QuartzCore/CATransaction.h>
 #include <mach-o/dyld.h>
+#include <algorithm>
 #include <filesystem>
 
 namespace {
@@ -401,14 +402,30 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         {Row::Search},
         {Row::Heading, 1, @"Browse by source"},
     };
-    auto addPlaylist = [&](size_t i) {
-        if (playlist == playlists[i].id) {
+    // Sort display rows so selection and drag targets still use the original
+    // playlist indices. Both the source and global sections share this order.
+    std::vector<Row> ordered;
+    ordered.reserve(playlists.size());
+    for (size_t i = 0; i < playlists.size(); ++i) {
+        const auto &entry = playlists[i];
+        ordered.push_back({Row::Playlist, i, Text(entry.name),
+                           entry.kind == MC_PLAYLIST_SMART ? @"lightbulb" : @"view-media-playlist",
+                           entry.sourceId.has_value()});
+    }
+    std::sort(ordered.begin(), ordered.end(), [self](const Row &a, const Row &b) {
+        const auto &left = playlists[a.index];
+        const auto &right = playlists[b.index];
+        if (left.kind != right.kind) {
+            return left.kind == MC_PLAYLIST_SMART;
+        }
+        auto comparison = [a.title localizedStandardCompare:b.title];
+        return comparison == NSOrderedSame ? left.id < right.id : comparison == NSOrderedAscending;
+    });
+    auto addPlaylist = [&](const Row &row) {
+        if (playlist == playlists[row.index].id) {
             selected = sourcePaneRows.size();
         }
-        sourcePaneRows.push_back(
-            {Row::Playlist, i, Text(playlists[i].name),
-             playlists[i].kind == MC_PLAYLIST_SMART ? @"view-media-smart-playlist" : @"view-media-playlist",
-             playlists[i].sourceId.has_value()});
+        sourcePaneRows.push_back(row);
     };
     for (size_t i = 0; i < sources.size(); ++i) {
         bool active = source == sources[i].id;
@@ -419,9 +436,9 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         sourcePaneRows.push_back(
             {Row::Source, i, title, [title containsString:@"CD"] ? @"media-optical-audio" : @"folder"});
         if (active) {
-            for (size_t j = 0; j < playlists.size(); ++j) {
-                if (playlists[j].sourceId == source) {
-                    addPlaylist(j);
+            for (const auto &row : ordered) {
+                if (playlists[row.index].sourceId == source) {
+                    addPlaylist(row);
                 }
             }
             if (playlistEditor && !playlistEditor.playlistID && playlistEditor.source == source) {
@@ -430,9 +447,9 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         }
     }
     sourcePaneRows.push_back({Row::Heading, carbon::playlistHeading, @"Playlists"});
-    for (size_t j = 0; j < playlists.size(); ++j) {
-        if (!playlists[j].sourceId) {
-            addPlaylist(j);
+    for (const auto &row : ordered) {
+        if (!playlists[row.index].sourceId) {
+            addPlaylist(row);
         }
     }
     if (playlistEditor && !playlistEditor.playlistID && !playlistEditor.source) {

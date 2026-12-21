@@ -432,8 +432,7 @@ static void checkSmartPlaylists(Browser *app, bool interactive) {
     created(@"Smart fixture", 5);
     check([app selectedPlaylist]->kind == MC_PLAYLIST_SMART && app->rows.list->PlaylistTrackId(0) == 0,
           "computed result has no occurrences");
-    check([app->sourcePaneRows[app->sidebar.selectedRow].icon isEqual:@"view-media-smart-playlist"],
-          "smart sidebar icon");
+    check([app->sourcePaneRows[app->sidebar.selectedRow].icon isEqual:@"lightbulb"], "smart sidebar icon");
     [app->tracks selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     auto smartRow = app->sidebar.selectedRow;
     TestDrop *drop = [TestDrop new];
@@ -554,7 +553,7 @@ static void checkSmartPlaylists(Browser *app, bool interactive) {
     [app editRules:nil];
     matches(@"3 tracks match");
     type(@"smartName", @"Keep my unsaved title");
-    options.name = "Concurrent update";
+    options.name = "Updated remotely";
     query.maxTracks = 1;
     bool updated = false;
     app->library->UpdateSmartPlaylist(*app->core, identity, saved.revision, options, query,
@@ -573,7 +572,7 @@ static void checkSmartPlaylists(Browser *app, bool interactive) {
           "stale write keeps draft and requires reload");
     click(@"smartRefresh");
     matches(@"1 track matches");
-    check([control(@"smartName").stringValue isEqual:@"Concurrent update"], "reload reads new revision");
+    check([control(@"smartName").stringValue isEqual:@"Updated remotely"], "reload reads new revision");
     click(@"smartCancel");
     closed();
     [app openSavedPlaylist:fixed owner:std::nullopt];
@@ -582,7 +581,7 @@ static void checkSmartPlaylists(Browser *app, bool interactive) {
         check(app->rows.list->Id(i) == snapshots[i], "fixed copy retains the original order and membership");
     }
     [app openSavedPlaylist:identity owner:std::nullopt];
-    created(@"Concurrent update", 1);
+    created(@"Updated remotely", 1);
     auto track = app->rows.list->Id(0);
     NSInteger destination = -1;
     for (NSInteger i = 0; i < app->sidebar.numberOfRows; ++i) {
@@ -592,6 +591,8 @@ static void checkSmartPlaylists(Browser *app, bool interactive) {
             break;
         }
     }
+    check(app->sidebar.selectedRow >= 0 && app->sidebar.selectedRow < destination,
+          "the renamed smart playlist sorts above its alphabetically earlier manual copy");
     drop.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
     check([drop.draggingPasteboard writeObjects:@[ [app tableView:app->tracks pasteboardWriterForRow:0] ]],
           "drag the computed track");

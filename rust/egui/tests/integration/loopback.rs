@@ -83,14 +83,6 @@ fn playlist_changes(
     receive(c.core(), |done| writer.append_playlist(c.core(), &playlist, &[duplicate], done))?;
     until(c, ui, "remote playlist append", |c| !c.browse.searching && c.ids() == [first, first])?;
 
-    receive(c.core(), |done| writer.delete_playlist(c.core(), &playlist, done))?;
-    until(c, ui, "remote playlist deletion", |c| {
-        c.browse.page == Page::Library
-            && !c.browse.searching
-            && c.count() == 72
-            && !c.browse.playlists.iter().any(|p| p.id.as_raw() == id)
-    })?;
-
     let draft = SmartPlaylist {
         name: "Two tracks".into(),
         source: None,
@@ -101,8 +93,28 @@ fn playlist_changes(
         },
     };
     let smart = receive(c.core(), |done| writer.create_smart_playlist(c.core(), &draft, done))?;
+    until(c, ui, "smart playlist created", |c| c.playlist_name(smart.as_raw()) == "Two tracks")?;
+    // "Two tracks" precedes "New name" even though the manual playlist
+    // sorts first by name. Moving its row must preserve the open selection.
+    let names: Vec<_> = c
+        .browse
+        .playlists
+        .iter()
+        .filter(|p| p.id.as_raw() == smart.as_raw() || p.id.as_raw() == id)
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["Two tracks", "New name"]);
+    assert_eq!(c.browse.page, Page::Playlist(id));
+
+    receive(c.core(), |done| writer.delete_playlist(c.core(), &playlist, done))?;
+    until(c, ui, "remote playlist deletion", |c| {
+        c.browse.page == Page::Library
+            && !c.browse.searching
+            && c.count() == 72
+            && !c.browse.playlists.iter().any(|p| p.id.as_raw() == id)
+    })?;
+
     let id = smart.as_raw();
-    until(c, ui, "smart playlist created", |c| c.playlist_name(id) == "Two tracks")?;
     c.navigate(Page::Playlist(id))?;
     until(c, ui, "open smart playlist", |c| !c.browse.searching && c.count() == 2)?;
     let mut saved =

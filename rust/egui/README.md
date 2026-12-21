@@ -178,7 +178,8 @@ conditions with their own **Match all rules** or **Match any rule** choice.
 all tracks from the chosen source. Empty nested groups need a rule or removal.
 
 The match count includes the limit. **Refresh** discovers new indexed tags and
-recounts without discarding edits. Right-click a starred playlist to **Edit rules**
+recounts without discarding edits. A lightbulb marks smart playlists. They appear
+first, with each group sorted alphabetically. Right-click a smart playlist to **Edit rules**
 or choose **Save a fixed copy** on the open result to create a manual playlist.
 You can drag tracks from a smart playlist into a compatible manual playlist.
 Smart playlist actions require a writable library with smart playlist support.

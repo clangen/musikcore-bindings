@@ -191,7 +191,7 @@
                             <TextBlock Text="Playlists" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="4,0"/>
                             <Button Grid.Column="1" x:Name="NewSmartPlaylist" Click="CreateSmartPlaylist" IsEnabled="False"
                                     ToolTipService.ToolTip="New smart playlist" AutomationProperties.Name="New smart playlist">
-                                <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/view-media-smart-playlist.ico" Width="16" Height="16"/>
+                                <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/lightbulb.ico" Width="16" Height="16"/>
                             </Button>
                             <Button Grid.Column="2" Click="CreatePlaylist" ToolTipService.ToolTip="New playlist" AutomationProperties.Name="New playlist">
                                 <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/list-add.ico" Width="16" Height="16"/>

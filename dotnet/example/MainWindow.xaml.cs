@@ -571,7 +571,7 @@ public sealed partial class MainWindow : Window
     private void PlaylistIconChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
         var smart = args.NewValue is LibraryEntry { Kind: PlaylistKind.Smart };
-        SetIcon((BitmapIcon)sender, smart ? "view-media-smart-playlist" : "view-media-playlist");
+        SetIcon((BitmapIcon)sender, smart ? "lightbulb" : "view-media-playlist");
         ToolTipService.SetToolTip(sender, smart ? "Smart playlist" : "Playlist");
     }
 

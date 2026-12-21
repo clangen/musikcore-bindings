@@ -318,7 +318,7 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     else if (int index = navigation.PlaylistIndex(row);
         index >= 0 && navigation.playlists[index].kind == MC_PLAYLIST_SMART)
     {
-        kind = L"view-media-smart-playlist";
+        kind = L"lightbulb";
     }
 
     const int size = frameLayout.Pixels(item->hwndItem, 16);

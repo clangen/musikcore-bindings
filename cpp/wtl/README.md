@@ -12,7 +12,7 @@ Edit each rule in place. Use **+ Rule** or **+ Group** on the group where you wa
 
 The match count updates as you edit and includes the track limit. Remove the last rule to include all tracks from the chosen source. For example, choose **Recently added** under **Order by** and set the limit to 25 for a playlist of your newest additions. Use **Refresh** after a scan to update the available tags and count while keeping your edits.
 
-A star marks smart playlists in the sidebar. Open one to evaluate it again, then play tracks as usual. Right-click it to **Edit rules...**, rename or delete it. **Save a fixed copy...** on an open smart playlist creates an ordinary editable playlist from that result. Changes to the rules leave the current playback queue alone. Rule editing appears on libraries that support smart playlists and writes.
+A lightbulb marks smart playlists in the sidebar. Each section lists smart playlists first, then manual playlists, with both groups sorted alphabetically. Open one to evaluate it again, then play tracks as usual. Right-click it to **Edit rules...**, rename or delete it. **Save a fixed copy...** on an open smart playlist creates an ordinary editable playlist from that result. Changes to the rules leave the current playback queue alone. Rule editing appears on libraries that support smart playlists and writes.
 
 ### Remote connections
 

@@ -2,6 +2,7 @@
 #include "shared/text/encoding.h"
 #include "app/settings/localization.h"
 #include <algorithm>
+#include <shlwapi.h>
 
 bool Navigation::IsSidebarHeading(int row) const {
     return row >= 0 && size_t(row) < sidebarRows.size() && sidebarRows[row].heading;
@@ -131,6 +132,32 @@ void Navigation::Rebuild() {
     add(Localize(L"browse_by_source"), { -1, -1, true });
     auto selectedSource = SelectedSource();
 
+    // Sort display labels once, keeping the original indices for selection,
+    // drag targets and context menus. Cached and freshly loaded rows use
+    // the same order, including when a rename moves the selected playlist.
+    struct PlaylistLabel {
+        int index;
+        std::wstring name;
+    };
+    std::vector<PlaylistLabel> ordered;
+    ordered.reserve(playlists.size());
+
+    for (size_t i = 0; i < playlists.size(); ++i) {
+        ordered.push_back({ static_cast<int>(i), wtl::Wide(playlists[i].name) });
+    }
+
+    std::sort(ordered.begin(), ordered.end(), [&](const PlaylistLabel& a, const PlaylistLabel& b) {
+        const auto& left = playlists[a.index];
+        const auto& right = playlists[b.index];
+
+        if (left.kind != right.kind) {
+            return left.kind == MC_PLAYLIST_SMART;
+        }
+
+        const int comparison = StrCmpLogicalW(a.name.c_str(), b.name.c_str());
+        return comparison == 0 ? left.id < right.id : comparison < 0;
+    });
+
     for (size_t i = 0; i < sourceEntries.size(); ++i) {
         const auto& sourceLabel = sourceEntries[i].second;
         const wchar_t* sourceKey = sourceLabel == L"Music files" ? L"music_files"
@@ -142,9 +169,9 @@ void Navigation::Rebuild() {
         add(sourceKey ? Localize(sourceKey) : sourceLabel, { (int) i, -1, false });
 
         if (selectedSource && *selectedSource == sourceEntries[i].first) {
-            for (size_t j = 0; j < playlists.size(); ++j) {
-                if (playlists[j].sourceId == selectedSource) {
-                    add(L"  " + wtl::Wide(playlists[j].name), { -1, (int) j, false });
+            for (const auto& item : ordered) {
+                if (playlists[item.index].sourceId == selectedSource) {
+                    add(L"  " + item.name, { -1, item.index, false });
                 }
             }
         }
@@ -153,9 +180,9 @@ void Navigation::Rebuild() {
     globalPlaylistRow = static_cast<int>(nextRows.size());
     add(Localize(L"playlists"), { -1, -1, true });
 
-    for (size_t i = 0; i < playlists.size(); ++i) {
-        if (!selectedSource || !playlists[i].sourceId) {
-            add(wtl::Wide(playlists[i].name), { -1, (int) i, false });
+    for (const auto& item : ordered) {
+        if (!selectedSource || !playlists[item.index].sourceId) {
+            add(item.name, { -1, item.index, false });
         }
     }
 

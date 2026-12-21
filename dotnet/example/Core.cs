@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Dispatching;
 using Musikcore;
 
@@ -244,7 +245,14 @@ internal sealed class Core : IDisposable
             throw new MusikcoreException(Status.LibraryMismatch, "Choose a playlist in the track's own library.");
         }
         var entries = await musikcore.GetPlaylistsAsync(origin);
-        return entries.Where(entry => track is null || entry.Kind == PlaylistKind.Manual).ToArray();
+        var names = CultureInfo.CurrentCulture.CompareInfo.GetStringComparer(
+            CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+        return entries
+            .Where(entry => track is null || entry.Kind == PlaylistKind.Manual)
+            .OrderByDescending(entry => entry.Kind == PlaylistKind.Smart)
+            .ThenBy(entry => entry.Name, names)
+            .ThenBy(entry => entry.Id)
+            .ToArray();
     }
 
     internal bool IsSelected(Library origin)

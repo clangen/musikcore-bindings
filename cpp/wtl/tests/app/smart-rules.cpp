@@ -1,6 +1,7 @@
 #include "tests/fixture.h"
 #include "app/dialogs/smart-rule-rows.h"
 #include "app/library/track-selection.h"
+#include "app/navigation/navigation.h"
 #include "resources/resources.h"
 #include <commctrl.h>
 #include <stdexcept>
@@ -12,6 +13,46 @@ namespace {
         if (!ok) {
             throw std::runtime_error(description);
         }
+    }
+
+    void CheckPlaylistOrder() {
+        Navigation navigation;
+        navigation.sidebar.Attach(CreateWindowW(L"LISTBOX", L"", WS_POPUP | LBS_HASSTRINGS, 0, 0, 240, 600, nullptr,
+            nullptr, GetModuleHandleW(nullptr), nullptr));
+        navigation.search.Attach(
+            CreateWindowW(L"EDIT", L"", WS_POPUP, 0, 0, 240, 30, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr));
+        Check(navigation.sidebar.IsWindow() && navigation.search.IsWindow(), "create sidebar controls");
+
+        navigation.sourceEntries = { { 0, L"Music files" } };
+        navigation.playlists = {
+            { 1, "Zulu", {} },
+            { 2, "Night", 0, MC_PLAYLIST_SMART },
+            { 3, "alpha", {} },
+            { 4, "Zebra", {}, MC_PLAYLIST_SMART },
+            { 5, "Echo", 0 },
+            { 6, "bravo", {}, MC_PLAYLIST_SMART },
+        };
+        navigation.selectedPlaylist = 4;
+        auto order = [&] {
+            navigation.Rebuild();
+            std::vector<int64_t> ids;
+            for (const auto& row : navigation.sidebarRows) {
+                if (row.playlistId) {
+                    ids.push_back(row.playlistId);
+                }
+            }
+            return ids;
+        };
+
+        Check(order() == std::vector<int64_t> { 6, 2, 4, 3, 5, 1 }, "smart first, then manual, each alphabetical");
+        navigation.playlists[3].name = "Autumn";
+        Check(order() == std::vector<int64_t> { 4, 6, 2, 3, 5, 1 }, "renamed playlist moves within its group");
+        Check(navigation.PlaylistIndex(navigation.sidebar.GetCurSel()) == 3, "selection follows the renamed playlist");
+
+        navigation.SelectSource(0);
+        Check(order() == std::vector<int64_t> { 2, 5, 4, 6, 3, 1 }, "source and global sections sort independently");
+        navigation.search.DestroyWindow();
+        navigation.sidebar.DestroyWindow();
     }
 
     void CheckComboBoxUpdate(HWND dialog) {
@@ -124,6 +165,7 @@ namespace {
 }
 
 int main() {
+    CheckPlaylistOrder();
     CheckScrolling(smart::test::Schema());
 
     PlaylistSelection selection { { 1 }, "0" };

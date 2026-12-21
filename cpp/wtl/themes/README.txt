@@ -14,6 +14,7 @@ edit-find.ico  assets/Search/SVG/ic_fluent_search_16_filled.svg
 equalizer.ico  assets/Options/SVG/ic_fluent_options_16_regular.svg
 folder-music.ico  assets/Folder Open/SVG/ic_fluent_folder_open_16_regular.svg
 folder.ico  assets/Folder/SVG/ic_fluent_folder_16_regular.svg
+lightbulb.ico  assets/Lightbulb/SVG/ic_fluent_lightbulb_16_regular.svg
 list-add.ico  assets/Add/SVG/ic_fluent_add_16_regular.svg
 media-optical-audio.ico  assets/CD/SVG/ic_fluent_cd_16_regular.svg
 media-playback-pause.ico  assets/Pause/SVG/ic_fluent_pause_16_regular.svg

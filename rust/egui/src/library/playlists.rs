@@ -1,5 +1,19 @@
 use super::*;
 
+impl Browsing {
+    // Keep a just-saved entry in the same position as the subsequent library
+    // refresh. Compute the case-insensitive key only once per name.
+    pub(super) fn sort_playlists(&mut self) {
+        self.playlists.sort_by_cached_key(|entry| {
+            (
+                entry.kind != ::musikcore::PlaylistKind::Smart,
+                entry.name.to_lowercase(),
+                entry.id.as_raw(),
+            )
+        });
+    }
+}
+
 impl Library {
     #[cfg(feature = "checks")]
     pub fn reorder(&mut self, from: usize, to: usize) -> Result<()> {
@@ -51,6 +65,7 @@ impl Library {
         let id = entry.id.as_raw();
         self.browse.playlists.retain(|p| p.id != entry.id);
         self.browse.playlists.push(entry);
+        self.browse.sort_playlists();
         self.browse.source_changed = true;
         self.refresh_playlists()?;
         self.navigate(View::Playlist(id))
