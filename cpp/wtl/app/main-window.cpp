@@ -108,8 +108,16 @@ void MainWindow::ListenForUpdates() {
         }
     });
 
-    session.playlistListener = session.musikcore->RegisterPlaylistListener([this](const mc_playlist_event&) {
+    session.playlistListener = session.musikcore->RegisterPlaylistListener([this](const mc_playlist_event& event) {
+        if (this->closing || event.type > MC_PLAYLIST_DELETED) {
+            return;
+        }
         this->RefreshPlaylists();
+        if (event.type == MC_PLAYLIST_CONTENTS_CHANGED && this->library && this->navigation.selectedPlaylist &&
+            this->navigation.selectedPlaylist == event.payload.playlist_id)
+        {
+            this->OpenSelectedPlaylist();
+        }
     });
 }
 

@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
     private Page page;
     private bool applying, updatingPlayer;
     private int libraryRevision, requestRevision, artworkRevision;
+    private long playlistRequest, displayedPlaylistRequest;
     private bool indexLibraryDirty, indexRefreshInFlight, sawIndexProgress, scanFinished;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer indexRefreshTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer visualizerStatusTimer;
@@ -139,6 +140,11 @@ public sealed partial class MainWindow : Window
                 {
                     await Run(RefreshTracks);
                 }
+            };
+            core.PlaylistUpdated += async (change, id) =>
+            {
+                var refresh = change == PlaylistEvent.ContentsChanged && page == Page.Playlist && playlist?.Id == id;
+                await Run(() => ReloadPlaylists(refreshTracks: refresh));
             };
             core.IndexerUpdated += HandleIndexUpdate;
             if (core.IndexerState() == IndexerState.Indexing)
@@ -270,6 +276,7 @@ public sealed partial class MainWindow : Window
         {
             requestRevision++;
         }
+        var request = ++playlistRequest;
         var listTask = Optional(runtime.Playlists());
         try
         {
@@ -284,15 +291,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        applying = true;
-        try
-        {
-            SetPlaylists(await listTask);
-        }
-        finally
-        {
-            applying = false;
-        }
+        ApplyPlaylists(request, await listTask);
         UpdatePlayer();
         if (refreshTracks)
         {
@@ -620,12 +619,37 @@ public sealed partial class MainWindow : Window
     private async Task ReloadPlaylists(bool refreshTracks = true, long? openId = null)
     {
         var key = core!.LibraryKey;
+        var revision = libraryRevision;
+        var request = ++playlistRequest;
         var values = await core.Playlists();
-        if (core?.LibraryKey != key)
+        if (core?.LibraryKey != key || revision != libraryRevision)
         {
             return;
         }
 
+        var previousPage = page;
+        ApplyPlaylists(request, values, openId);
+        if (refreshTracks || page != previousPage)
+        {
+            await RefreshTracks();
+        }
+    }
+
+    private void ApplyPlaylists(long request, LibraryEntry[] values, long? openId = null)
+    {
+        // A server notification can finish before the save that requested opening a playlist.
+        if (request < displayedPlaylistRequest)
+        {
+            if (!openId.HasValue || PlaylistList.ItemsSource is not LibraryEntry[] current)
+            {
+                return;
+            }
+            values = current;
+        }
+        else
+        {
+            displayedPlaylistRequest = request;
+        }
         applying = true;
         try
         {
@@ -634,10 +658,6 @@ public sealed partial class MainWindow : Window
         finally
         {
             applying = false;
-        }
-        if (refreshTracks)
-        {
-            await RefreshTracks();
         }
     }
 

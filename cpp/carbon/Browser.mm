@@ -159,7 +159,8 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
             }
             [app refreshSidebar];
             const auto playlistId = notification.payload.playlist_id;
-            if (app->playlist && (!playlistId || playlistId == app->playlist)) {
+            if (notification.type == MC_PLAYLIST_CONTENTS_CHANGED && app->playlist &&
+                (!playlistId || playlistId == app->playlist)) {
                 [app refreshTracks];
             }
         });

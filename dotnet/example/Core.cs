@@ -36,6 +36,7 @@ internal sealed class Core : IDisposable
     internal string LibraryKey { get; private set; } = "local";
     internal event Action<PlaybackEvent>? PlaybackUpdated;
     internal event Action? QueueUpdated;
+    internal event Action<PlaylistEvent, long>? PlaylistUpdated;
     internal event Action<IndexerEvent, int>? IndexerUpdated;
 
     internal Core(DispatcherQueue queue)
@@ -60,6 +61,17 @@ internal sealed class Core : IDisposable
             playbackSession = musikcore.OpenPlayback();
             subscriptions.Add(playbackSession.RegisterListener(change => PlaybackUpdated?.Invoke(change)));
             subscriptions.Add(playbackSession.RegisterQueueListener(() => queue.TryEnqueue(() => QueueUpdated?.Invoke())));
+            subscriptions.Add(musikcore.RegisterPlaylistListener((change, id) =>
+            {
+                var key = LibraryKey;
+                queue.TryEnqueue(() =>
+                {
+                    if (!disposed && LibraryKey == key)
+                    {
+                        PlaylistUpdated?.Invoke(change, id);
+                    }
+                });
+            }));
             subscriptions.Add(musikcore.RegisterIndexerListener((change, updates) => IndexerUpdated?.Invoke(change, updates)));
             musikcore.EnableSpectrum();
         }
