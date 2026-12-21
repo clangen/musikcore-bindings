@@ -109,66 +109,6 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
     Color32::from_rgb(channel(a.r(), b.r()), channel(a.g(), b.g()), channel(a.b(), b.b()))
 }
-pub fn source_switcher(ui: &mut Ui, using_remote: bool, reduced_motion: bool) -> Option<bool> {
-    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect(track, 13, BASE, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-    let inner = track.shrink(3.0);
-    let midpoint = inner.center().x;
-    let local = inner.with_max_x(midpoint - 1.0);
-    let remote = inner.with_min_x(midpoint + 1.0);
-    let segments =
-        [(false, "Local", local), (true, "Remote", remote)].map(|(remote, label, segment)| {
-            let selected = using_remote == remote;
-            let response = ui.interact(segment, ui.scope_id().with(label), Sense::click());
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::Role::RadioButton,
-                    ui.is_enabled(),
-                    selected,
-                    label,
-                )
-            });
-            if !selected && response.hovered() {
-                painter.rect_filled(segment, 10, TILE);
-            }
-            (remote, label, segment, response)
-        });
-    let progress = if reduced_motion {
-        if using_remote {
-            1.0
-        } else {
-            0.0
-        }
-    } else {
-        ui.ctx().animate_bool_with_time(ui.scope_id().with("source-pill"), using_remote, 0.18)
-    };
-    let offset = (remote.left() - local.left()) * progress;
-    painter.rect_filled(local.translate(vec2(offset, 0.0)), 10, SELECTED);
-
-    let mut change = None;
-    for (remote, label, segment, response) in segments {
-        let emphasis = if remote {
-            progress
-        } else {
-            1.0 - progress
-        };
-        painter.with_clip_rect(segment.intersect(ui.clip_rect())).text(
-            segment.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.0),
-            mix(MUTED, TEXT, emphasis),
-        );
-        if response.has_focus() {
-            painter.rect_stroke(segment, 10, Stroke::new(1.0, TEXT), egui::StrokeKind::Inside);
-        }
-        if response.clicked() && using_remote != remote {
-            change = Some(remote);
-        }
-    }
-    change
-}
 
 // Source buttons and playlists share the same icon and text columns.
 pub fn sidebar_label(painter: &Painter, rect: Rect, icon: Icon, label: &str, color: Color32) {

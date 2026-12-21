@@ -12,6 +12,7 @@ mod icons;
 mod library;
 mod model;
 mod musikcore;
+mod profiles;
 #[cfg(any(not(target_os = "windows"), test))]
 #[path = "../runtime-layout.rs"]
 mod runtime_layout;

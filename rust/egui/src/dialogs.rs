@@ -1,19 +1,23 @@
+mod connections;
+mod preferences;
+mod server;
+use crate::profiles::Profiles;
+
 /* modal editors own their drafts. closing an editor cannot leave references into
 an SDK callback, and slow platform dialogs/settings storage run off the UI thread. */
 use crate::{
     library::Library,
     musikcore::Result,
-    settings::{self, Output, Plugin, Server, Setting, Value},
+    settings::{self, Output, Plugin, Setting, Value},
     widgets::*,
 };
 use eframe::egui::{self, RichText, vec2};
 use std::sync::mpsc;
 
 pub enum Editor {
-    Remote {
-        draft: Server,
-        identity: String,
-    },
+    Connections(Box<connections::Manager>),
+    LocalServer(server::LocalServer),
+    CloseTab(u64),
     Delete(i64, String),
     AddToPlaylist {
         tracks: Vec<i64>,
@@ -43,7 +47,6 @@ pub struct SettingsEditor {
     tab: usize,
 }
 enum Background {
-    Loaded(Result<Option<Server>>),
     Saved(Result<()>),
     #[cfg(any(target_os = "macos", windows))]
     Folder(Result<Option<String>>),
@@ -52,11 +55,10 @@ pub struct Dialogs {
     pub open: Option<Editor>,
     pub smart: Option<crate::smart::Editor>,
     first_frame: bool,
-    pub server: Server,
-    pub saved: bool,
+    writer: Option<mpsc::Sender<Profiles>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     tx: mpsc::Sender<Background>,
     rx: mpsc::Receiver<Background>,
-    pending_save: Option<Server>,
     status: Option<String>,
     picking_folder: bool,
     source_revision: u64,
@@ -66,19 +68,23 @@ impl Dialogs {
         let (tx, rx) = mpsc::channel();
         let sender = tx.clone();
         let wake = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(Background::Loaded(Server::load()));
-            wake.request_repaint();
+        let (writer, saves) = mpsc::channel::<Profiles>();
+        let worker = std::thread::spawn(move || {
+            while let Ok(snapshot) = saves.recv() {
+                if let Err(error) = snapshot.save() {
+                    let _ = sender.send(Background::Saved(Err(error)));
+                    wake.request_repaint();
+                }
+            }
         });
         Self {
             open: None,
             smart: None,
             first_frame: false,
-            server: Server::default(),
-            saved: false,
+            writer: Some(writer),
+            worker: Some(worker),
             tx,
             rx,
-            pending_save: None,
             status: None,
             picking_folder: false,
             source_revision: 0,
@@ -90,11 +96,14 @@ impl Dialogs {
         self.first_frame = true;
         self.status = None;
     }
-    pub fn remote(&mut self) {
-        self.open(Editor::Remote {
-            draft: self.server.clone(),
-            identity: self.server.identity(),
-        });
+    pub fn connections(&mut self, library: &Library) {
+        self.open(Editor::Connections(Box::new(connections::Manager::new(library.profiles()))));
+    }
+    pub fn local_server(&mut self, library: &mut Library) {
+        match server::LocalServer::read(library.core()) {
+            Ok(server) => self.open(Editor::LocalServer(server)),
+            Err(e) => library.report(e, true, false),
+        }
     }
     pub fn folders(&mut self) {
         self.open(Editor::Folders {
@@ -103,6 +112,12 @@ impl Dialogs {
         });
     }
     pub fn settings(&mut self, musikcore: &::musikcore::Context) -> Result<()> {
+        self.preferences(musikcore, 0)
+    }
+    pub fn plugins_editor(&mut self, musikcore: &::musikcore::Context) -> Result<()> {
+        self.preferences(musikcore, 1)
+    }
+    fn preferences(&mut self, musikcore: &::musikcore::Context, tab: usize) -> Result<()> {
         let plugins = settings::plugins(musikcore)?;
         let entries = plugins
             .first()
@@ -114,7 +129,7 @@ impl Dialogs {
             plugin: 0,
             settings: entries,
             enabled,
-            tab: 0,
+            tab,
         })));
         Ok(())
     }
@@ -127,39 +142,17 @@ impl Dialogs {
         Ok(())
     }
 
-    pub fn visualizers(&mut self, musikcore: &::musikcore::Context) -> Result<()> {
-        let names = musikcore.visualizers().list().map_err(|e| e.to_string())?;
+    pub fn visualizers(&mut self, names: Vec<String>) {
         self.open(Editor::Visualizers {
             names,
             selected: 0,
         });
-        Ok(())
     }
 
     pub fn poll(&mut self, library: &mut Library, ctx: &egui::Context) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                Background::Loaded(Ok(Some(loaded))) => {
-                    self.saved = true;
-                    if let Some(Editor::Remote {
-                        draft,
-                        identity,
-                    }) = &mut self.open
-                        && *draft == Server::default()
-                    {
-                        *draft = loaded.clone();
-                        *identity = draft.identity();
-                    }
-                    self.server = loaded;
-                }
-                Background::Loaded(Err(error)) => library.report(error, true, false),
-                Background::Saved(result) => {
-                    if let Err(error) = result {
-                        library.report(error, true, false);
-                    } else {
-                        self.saved = true;
-                    }
-                }
+                Background::Saved(result) => library.action(result),
                 #[cfg(any(target_os = "macos", windows))]
                 Background::Folder(result) => {
                     self.picking_folder = false;
@@ -172,38 +165,29 @@ impl Dialogs {
                         _ => {}
                     }
                 }
-                _ => {}
             }
-        }
-        if library.connected_successfully {
-            library.connected_successfully = false;
-            if let Some(server) = self.pending_save.take() {
-                let tx = self.tx.clone();
-                let ui = ctx.clone();
-                std::thread::spawn(move || {
-                    let result = server.save();
-                    let _ = tx.send(Background::Saved(result));
-                    ui.request_repaint();
-                });
-            }
-        } else if !library.connecting {
-            self.pending_save = None;
         }
         if self.picking_folder {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
-    pub fn connect_saved(&mut self, library: &mut Library) -> Result<()> {
-        self.server.validate()?;
-        library.connect(&self.server)
-    }
     pub fn show(&mut self, ctx: &egui::Context, library: &mut Library) {
+        self.draw(ctx, library);
+        if library.take_profiles_changed() {
+            self.writer
+                .as_ref()
+                .unwrap()
+                .send(library.profiles().clone())
+                .expect("connection settings writer stopped");
+        }
+    }
+    fn draw(&mut self, ctx: &egui::Context, library: &mut Library) {
         if self.source_revision != library.source_revision() {
             self.source_revision = library.source_revision();
             /* playlist IDs are source-scoped. never confirm an old editor against
             a newly selected library after an asynchronous disconnect. */
             if matches!(self.open, Some(Editor::Delete(..) | Editor::AddToPlaylist { .. }))
-                || library.using_remote && matches!(self.open, Some(Editor::Folders { .. }))
+                || library.using_remote() && matches!(self.open, Some(Editor::Folders { .. }))
             {
                 self.open = None;
             }
@@ -218,9 +202,9 @@ impl Dialogs {
             return;
         };
         let title = match &editor {
-            Editor::Remote {
-                ..
-            } => "Connect to a library",
+            Editor::Connections(_) => "Connections",
+            Editor::CloseTab(_) => "Close connection?",
+            Editor::LocalServer(_) => "Local server",
             Editor::Delete(..) => "Delete playlist?",
             Editor::AddToPlaylist {
                 ..
@@ -244,24 +228,16 @@ impl Dialogs {
             Editor::Equalizer {
                 ..
             } => 312.0,
-            Editor::Remote {
-                ..
-            } => 314.0,
+            Editor::Connections(_) => 650.,
+            Editor::LocalServer(_) => 420.,
+            Editor::CloseTab(_) => 320.,
             _ => 270.0,
         };
         let mut close = false;
         let first = self.first_frame;
         let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter)) && !first;
         let max_width = (ctx.content_rect().width() - 70.0).max(250.0);
-        let modal = egui::Modal::new(egui::Id::unique("editor"))
-            .frame(
-                egui::Frame::new()
-                    .fill(BASE)
-                    .stroke(egui::Stroke::new(1.0, LINE))
-                    .corner_radius(8)
-                    .inner_margin(24),
-            )
-            .backdrop_color(egui::Color32::from_black_alpha(80))
+        let modal = editor_modal("editor")
             .show(ctx, |ui| {
                 ui.set_width(width.min(max_width));
                 ui.label(RichText::new(title).font(crate::widgets::bold(20.0)));
@@ -273,69 +249,13 @@ impl Dialogs {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         match &mut editor {
-                            Editor::Remote {
-                                draft,
-                                identity,
-                            } => {
-                                let local = ui.checkbox(
-                                    &mut draft.connect_local,
-                                    "Connect to local server / daemon",
-                                );
-                                if first && draft.connect_local {
-                                    local.request_focus();
-                                }
-                                if !draft.connect_local {
-                                    ui.label("Host");
-                                    let response = ui.add(
-                                        egui::TextEdit::singleline(&mut draft.host)
-                                            .hint_text("music.example.net")
-                                            .desired_width(f32::INFINITY),
-                                    );
-                                    if first {
-                                        response.request_focus();
-                                    }
-                                    ui.add_space(8.0);
-                                    ui.label("Password");
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut draft.password)
-                                            .password(true)
-                                            .desired_width(f32::INFINITY),
-                                    );
-                                    ui.add_space(8.0);
-                                    ui.columns(2, |columns| {
-                                        columns[0].label("Metadata port");
-                                        let width = columns[0].available_width();
-                                        columns[0].add_sized(
-                                            vec2(width, 32.0),
-                                            egui::DragValue::new(&mut draft.metadata_port)
-                                                .range(1..=65535),
-                                        );
-                                        columns[1].label("Audio port");
-                                        let width = columns[1].available_width();
-                                        columns[1].add_sized(
-                                            vec2(width, 32.0),
-                                            egui::DragValue::new(&mut draft.audio_port)
-                                                .range(1..=65535),
-                                        );
-                                    });
-                                    ui.add_space(8.0);
-                                    ui.checkbox(&mut draft.tls, "Use TLS");
-                                    ui.add_enabled_ui(draft.tls, |ui| {
-                                        ui.checkbox(
-                                            &mut draft.allow_untrusted,
-                                            "Allow an untrusted or expired audio certificate",
-                                        );
-                                    });
-                                    if !draft.tls {
-                                        draft.allow_untrusted = false;
-                                    }
-                                    draft.reset_trust_if_identity_changed(identity);
-                                }
-                                ui.add_space(8.0);
-                                ui.checkbox(
-                                    &mut draft.control_playback_on_server,
-                                    "Control playback on the server",
-                                );
+                            Editor::Connections(manager) => manager.show(ui, library.profiles()),
+                            Editor::LocalServer(server) => server.show(ui),
+                            Editor::CloseTab(id) => {
+                                ui.label(format!(
+                                    "Disconnect from “{}”? Playback may stop. The connection will stay saved.",
+                                    library.profiles().title(*id)
+                                ));
                             }
                             Editor::Delete(_, name) => {
                                 ui.label(format!("Remove “{name}” from your library?"));
@@ -633,28 +553,36 @@ impl Dialogs {
                         }
                         if let Some(status) = &self.status {
                             ui.add_space(8.0);
-                            ui.colored_label(MUTED, status);
+                            ui.colored_label(if matches!(&editor,Editor::LocalServer(_) | Editor::Connections(_)) {RED} else {MUTED}, status);
                         }
                     });
                 footer(ui, |ui| {
                     let pair = (ui.available_width() - 8.0) / 2.0;
                     match &mut editor {
-                        Editor::Remote {
-                            draft,
-                            ..
-                        } => {
-                            let enabled = !library.connecting;
-                            if action(ui, "Connect", true, enabled, pair) || enter && enabled {
-                                match draft.validate().and_then(|()| library.connect(draft)) {
-                                    Ok(()) => {
-                                        self.server = draft.clone();
-                                        self.pending_save = Some(draft.clone());
-                                        close = true;
-                                    }
-                                    Err(error) => self.status = Some(error),
+                        Editor::Connections(_) | Editor::LocalServer(_) | Editor::CloseTab(_) => {
+                            let label = if matches!(editor, Editor::CloseTab(_)) {
+                                "Disconnect"
+                            } else {
+                                "Apply"
+                            };
+                            let w = pair.min(118.);
+                            if pair > w {
+                                ui.add_space(2. * (pair - w));
+                            }
+                            let confirming = matches!(&editor, Editor::Connections(manager) if manager.removing);
+                            if (action(ui, label, true, true, w) || enter) && !confirming {
+                                let result = match &mut editor {
+                                    Editor::Connections(manager) => manager.apply(library),
+                                    Editor::LocalServer(server) => server.apply(library.core()),
+                                    Editor::CloseTab(id) => library.close_tab(*id),
+                                    _ => unreachable!(),
+                                };
+                                match result {
+                                    Ok(()) => close = true,
+                                    Err(err) => self.status = Some(err),
                                 }
                             }
-                            close |= action(ui, "Cancel", false, true, pair);
+                            close |= action(ui, "Cancel", false, true, w) && !confirming;
                         }
                         Editor::Delete(id, _) => {
                             let enabled = !library.writing();
@@ -718,213 +646,19 @@ impl Dialogs {
         /* outside clicks keep the draft open, matching ContentDialog. Escape
         closes only when a child popup has not consumed it. */
         let escape_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        if close || escape_pressed && modal.should_close() {
+        if let Editor::Connections(manager) = &mut editor
+            && manager.removing
+        {
+            if manager.confirm_removal(ctx, library.profiles()) {
+                self.status = None;
+            }
+            self.open = Some(editor);
+        } else if close || escape_pressed && modal.should_close() {
             self.open = None;
         } else {
             self.open = Some(editor);
         }
         self.first_frame = false;
-    }
-    fn output(
-        &mut self,
-        ui: &mut egui::Ui,
-        core: &::musikcore::Context,
-        settings: &mut SettingsEditor,
-    ) {
-        let output = &mut settings.output;
-        ui.label("Output driver (applies immediately)");
-        let old = output.driver.clone();
-        egui::ComboBox::from_id_salt("output-driver")
-            .width(300.0)
-            .selected_text(&output.driver)
-            .show_ui(ui, |ui| {
-                for name in &output.drivers {
-                    ui.selectable_value(&mut output.driver, name.clone(), name);
-                }
-            });
-        if old != output.driver {
-            let result = core
-                .output()
-                .select_driver(&output.driver)
-                .map_err(|e| e.to_string())
-                .and_then(|()| core.output().reload().map_err(|e| e.to_string()))
-                .and_then(|()| {
-                    *output = Output::read(core)?;
-                    Ok(())
-                });
-            if let Err(error) = result {
-                self.status = Some(error);
-            }
-        }
-        ui.add_space(8.0);
-        ui.label("Output device");
-        let label = output
-            .devices
-            .iter()
-            .find(|d| Some(d.id.as_str()) == output.device.as_deref())
-            .map_or("System default", |d| d.name.as_str());
-        egui::ComboBox::from_id_salt("output-device").width(300.0).selected_text(label).show_ui(
-            ui,
-            |ui| {
-                ui.selectable_value(&mut output.device, None, "System default");
-                for device in &output.devices {
-                    ui.selectable_value(&mut output.device, Some(device.id.clone()), &device.name);
-                }
-            },
-        );
-        ui.add_space(8.0);
-        ui.label("Transitions (applies immediately)");
-        let previous_transport = output.transport;
-        egui::ComboBox::from_id_salt("transport")
-            .width(300.0)
-            .selected_text(if output.transport == ::musikcore::OutputTransport::Gapless {
-                "Gapless"
-            } else {
-                "Crossfade"
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut output.transport,
-                    ::musikcore::OutputTransport::Gapless,
-                    "Gapless",
-                );
-                ui.selectable_value(
-                    &mut output.transport,
-                    ::musikcore::OutputTransport::Crossfade,
-                    "Crossfade",
-                );
-            });
-        ui.add_space(8.0);
-        if output.transport != previous_transport {
-            let result = core.output().set_transport(output.transport).map_err(|e| e.to_string());
-            match result {
-                Ok(()) => {
-                    self.status = core.output().reload().map_err(|e| e.to_string()).err();
-                }
-                Err(error) => {
-                    output.transport = previous_transport;
-                    self.status = Some(error);
-                }
-            }
-        }
-        if ui.button("Apply output device").clicked() {
-            use ::musikcore::OutputDeviceSelection;
-            let device = output
-                .device
-                .as_deref()
-                .map_or(OutputDeviceSelection::SystemDefault, OutputDeviceSelection::Device);
-            let result =
-                core.output().select_device(&output.driver, device).map_err(|e| e.to_string());
-            self.status = Some(result.err().unwrap_or_else(|| "Output device applied.".into()));
-        }
-    }
-    fn plugins(
-        &mut self,
-        ui: &mut egui::Ui,
-        musikcore: &::musikcore::Context,
-        settings: &mut SettingsEditor,
-    ) {
-        ui.label("Installed plugin");
-        if settings.plugins.is_empty() {
-            ui.label("No plugins found.");
-            return;
-        }
-        fn label(plugin: &::musikcore::PluginInfo) -> &str {
-            if plugin.name.is_empty() {
-                &plugin.filename
-            } else {
-                &plugin.name
-            }
-        }
-        let old = settings.plugin;
-        egui::ComboBox::from_id_salt("plugin")
-            .width(ui.available_width())
-            .selected_text(label(&settings.plugins[settings.plugin]))
-            .show_ui(ui, |ui| {
-                for (i, plugin) in settings.plugins.iter().enumerate() {
-                    ui.selectable_value(&mut settings.plugin, i, label(plugin));
-                }
-            });
-        if old != settings.plugin {
-            let plugin = &settings.plugins[settings.plugin];
-            settings.enabled = plugin.enabled;
-            match settings::plugin_settings(musikcore, &plugin.id) {
-                Ok(values) => settings.settings = values,
-                Err(error) => {
-                    settings.settings.clear();
-                    self.status = Some(error);
-                }
-            }
-        }
-        ui.add_space(8.0);
-        ui.checkbox(&mut settings.enabled, "Enabled");
-        let plugin = &settings.plugins[settings.plugin];
-        if !plugin.version.is_empty() {
-            ui.label(
-                RichText::new(format!("{} · {}", plugin.version, plugin.filename))
-                    .small()
-                    .color(MUTED),
-            );
-        }
-        ui.add_space(8.0);
-        for setting in &mut settings.settings {
-            ui.push_id(&setting.key, |ui| {
-                ui.label(setting.key.replace('_', " "));
-                match &mut setting.value {
-                    Value::Boolean(value) => {
-                        ui.checkbox(value, "On");
-                    }
-                    Value::Integer(value) => {
-                        ui.add(
-                            egui::DragValue::new(value)
-                                .range(setting.minimum as i32..=setting.maximum as i32),
-                        );
-                    }
-                    Value::Number(value) => {
-                        ui.add(
-                            egui::DragValue::new(value)
-                                .range(setting.minimum..=setting.maximum)
-                                .speed(10.0_f64.powi(-setting.precision))
-                                .max_decimals(setting.precision.max(0) as usize),
-                        );
-                    }
-                    Value::Text(value) => {
-                        if setting.choices.is_empty() {
-                            ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY));
-                        } else {
-                            egui::ComboBox::from_id_salt("choice")
-                                .selected_text(value.as_str())
-                                .show_ui(ui, |ui| {
-                                    for choice in &setting.choices {
-                                        ui.selectable_value(value, choice.clone(), choice);
-                                    }
-                                });
-                        }
-                    }
-                }
-            });
-            ui.add_space(8.0);
-        }
-        if settings.settings.is_empty() {
-            ui.label("This plugin exposes no settings schema.");
-        }
-        if ui.button("Apply plugin settings").clicked() {
-            let changed = settings.enabled != settings.plugins[settings.plugin].enabled;
-            let result = settings::apply_plugin(
-                musikcore,
-                &mut settings.plugins[settings.plugin],
-                &mut settings.settings,
-                settings.enabled,
-            );
-            self.status = Some(match result {
-                Err(error) => error,
-                Ok(()) if changed => {
-                    "Settings applied. Plugin availability changes take effect after restart."
-                        .into()
-                }
-                _ => "Plugin settings applied.".into(),
-            });
-        }
     }
     fn pick_folder(&mut self, ctx: &egui::Context) {
         #[cfg(windows)]
@@ -977,6 +711,23 @@ impl Dialogs {
 fn apply_eq(musikcore: &::musikcore::Context, state: &::musikcore::EqualizerState) -> Result<()> {
     let gains = state.bands.map(|b| b.gain_db);
     musikcore.equalizer().set_gains(&gains).map_err(|e| e.to_string())
+}
+
+fn editor_modal(id: &'static str) -> egui::Modal {
+    egui::Modal::new(egui::Id::unique(id))
+        .frame(
+            egui::Frame::new()
+                .fill(BASE)
+                .stroke(egui::Stroke::new(1.0, LINE))
+                .corner_radius(8)
+                .inner_margin(egui::Margin {
+                    left: 24,
+                    right: 24,
+                    top: 20,
+                    bottom: 14,
+                }),
+        )
+        .backdrop_color(egui::Color32::from_black_alpha(80))
 }
 
 /* equal action budgets avoid a content-sized Cancel shifting the footer. */
@@ -1043,10 +794,10 @@ pub(crate) fn action(
     .inner
 }
 fn footer(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    ui.add_space(24.0);
+    ui.add_space(16.0);
     let rect = egui::Rect::from_min_size(
         egui::pos2(ui.min_rect().left() - 24.0, ui.cursor().top()),
-        vec2(ui.available_width() + 48.0, 68.0),
+        vec2(ui.available_width() + 48.0, 60.0),
     );
     ui.painter().with_clip_rect(ui.ctx().content_rect()).rect_filled(
         rect,
@@ -1059,9 +810,18 @@ fn footer(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
         PANEL,
     );
     ui.painter().line_segment([rect.left_top(), rect.right_top()], egui::Stroke::new(1.0, LINE));
-    ui.add_space(12.0);
+    ui.add_space(14.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         content(ui);
     });
+}
+
+impl Drop for Dialogs {
+    fn drop(&mut self) {
+        self.writer.take();
+        if let Some(worker) = self.worker.take() {
+            worker.join().expect("connection settings writer failed");
+        }
+    }
 }

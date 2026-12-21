@@ -1,5 +1,5 @@
 /* pure state tests protect ordering and timing without a running audio engine. */
-use crate::{model::*, settings::Server};
+use crate::{model::*, profiles::Server};
 use std::time::{Duration, Instant};
 
 #[test]

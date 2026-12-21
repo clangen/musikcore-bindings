@@ -79,9 +79,16 @@ default.
 
 ## Using the app
 
-- Local and Remote select the collection and clear the toolbar search and category selections.
-- The selector below Local and Remote filters the collection by source. All sources
-  is the default. Each collection keeps its own selection during the session.
+- Open **Connections** with the tab bar **+**, the Settings menu, or
+  Command/Ctrl+Shift+K. Choose **New** to add a server. Check the libraries to
+  open and choose **Apply**. The app restores open tabs, order and selection
+  on launch. Command/Ctrl+K still reveals the playing track.
+- Drag tabs to reorder them. Use the arrows or scroll over the strip to reach
+  hidden tabs. Click **×** or middle-click a remote tab and confirm to close
+  it. Its saved connection stays available. Disconnected tabs show a reason
+  and a **Reconnect** button.
+- Search is at the top of the sidebar. The source selector below it defaults
+  to All sources. Each library keeps its own source during the session.
   Changing it resets category selections and refreshes tracks and playlists;
   playback and the play queue are preserved. New playlists belong to the selected
   source; All sources creates global playlists.
@@ -126,19 +133,27 @@ default.
   Accepted drag-and-drop changes are quiet; errors stay visible.
 - The transport includes artwork, independent shuffle/repeat states, seek,
   volume, and clickable mute. Long metadata wraps within its own space.
-- Bottom tools open Music folders (local only), Visualizers, Equalizer, and
-  Settings. EQ applies live; output and plugin settings use their public SDK
-  configuration surfaces. Music folders offers Stop scan while indexing;
-  processed updates remain after cancellation. Changing output driver applies
-  immediately so its devices can be enumerated.
+- The toolbar contains Visualizers, Equalizer and Settings. With one visualizer,
+  the monitor button shows or hides it immediately. With several, the button
+  opens the chooser. Equalizer changes apply live.
+- Open **Settings → Music folders** to manage local folders. Stop scan keeps
+  updates already processed. Changing the output driver in Audio settings
+  applies immediately so its devices can be enumerated.
 
-Server settings configure the hostname, metadata/audio ports, TLS, and an
-optional audio/artwork certificate exception. The exception retains hostname
-verification. Successful connections save their settings and plaintext password
-in `server.conf`. Changes to the endpoint clear saved authentication from the
-edit. `MUSIKCUBE_GUI_CONFIG` can isolate frontend settings from the engine
-profile. For an existing settings file from an older version, enter the
-password once and connect to save it in the new format.
+**Connections** stores a name, host, WebSocket and audio ports, TLS settings
+and password for each server. You can also use a local daemon. Control playback
+on the server or stream to this computer. For streaming, choose original files,
+transcode only unrecognized formats, or always transcode. Pick an encoder and,
+for lossy formats, a bitrate.
+
+**Apply** saves profiles and tab state as JSON in `server.conf`, including
+offline connections. Passwords are saved as plain text. Existing single-server
+files are read on startup and converted on the next save. Set
+`MUSIKCUBE_GUI_CONFIG` to isolate frontend settings from the engine profile.
+
+**Server settings** controls incoming connections to this computer. Enable
+both listeners together, set their ports and password, and configure IPv6,
+transcoding limits, caching and whether to finish transcoding before streaming.
 
 Artwork is cached locally by source, cover, album, and artist. Cache reads,
 image decoding, writes, and eviction run off the UI thread. The cache budget
@@ -176,7 +191,8 @@ cargo run --locked -- /path/to/file.wav
 ```
 
 The last form opens the small standalone URI-player example. `--remote` uses
-an empty password/default ports; use Server settings for a saved connection.
+the first saved profile matching the host, or default ports and an empty
+password for a new host.
 
 ## Tests and captures
 
@@ -196,6 +212,9 @@ minimum-size dialogs, transport wrapping, artwork caching, and idle repaint
 behavior. Sources are grouped under `tests/unit`, `tests/integration`, and
 `tests/ui`; scripts and generated data live under `tests/scripts` and the shared workspace `../build`.
 The `checks` feature adds test CLI entry points to a development binary.
+On a desktop with one visualizer installed, set `MUSIKCUBE_TEST_VISUALIZER=1`
+to exercise the toolbar toggle and external window closure during UI checks.
+The native window can briefly take focus.
 
 To capture settled GPU-rendered reference states, first run the checks and
 choose their generated `../build/integration-*` profile:
@@ -223,8 +242,7 @@ MUSIKCUBE_GUI_CONFIG=/path/to/frontend-profile \
 ## Platform scope
 
 macOS and Linux use their native SDKs. Windows execution remains separate
-validation work. Native visualizer selection follows
-the installed plugins; the current macOS staging set has no visualizer plugin.
+validation work. Native visualizer availability depends on the installed plugins.
 
 See [SDK observations](../bindings/SDK-NOTES.md) for API contracts and future wrapper work.
 

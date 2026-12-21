@@ -1,6 +1,10 @@
 /* a disposable server runs against tagged silence. this covers remote
 categories and streamed playback without accessing the user's server or credentials. */
-use crate::{library::Library, musikcore::Result, settings::Server};
+use crate::{
+    library::Library,
+    musikcore::Result,
+    profiles::{Encoder, Profiles, Server, Streaming},
+};
 use eframe::egui;
 use std::{
     net::TcpListener,
@@ -69,15 +73,73 @@ pub fn run(
     let result = (|| {
         c.browse.filter.clear();
         c.browse.categories = Default::default();
-        c.connect(&Server {
+        let first = Server {
             host: "127.0.0.1".into(),
             password: password.clone(),
             metadata_port,
             audio_port,
+            name: "Studio".into(),
+            streaming: Streaming::Always,
+            encoder: Encoder::Flac,
             ..Default::default()
+        };
+        let second = Server {
+            id: 2,
+            name: "Kitchen".into(),
+            streaming: Streaming::Unrecognized,
+            ..first.clone()
+        };
+        let profiles = Profiles {
+            servers: vec![first, second],
+            tabs: vec![2, 0, 1],
+            selected: 1,
+        };
+        c.apply_profiles(profiles, true)?;
+        /* let the initial library reads finish before stopping the server.
+        otherwise their errors can arrive before the disconnect event. */
+        until(c, ui, "both tabs connected and library loaded", |c| {
+            c.ready(1) && c.ready(2) && c.count() == 72 && c.requests_idle()
         })?;
+        assert_eq!(c.profiles().selected, 1);
+        let set_listeners = |c: &Library, enabled| -> Result<()> {
+            let mut plugins = c.core().plugins();
+            plugins
+                .write_settings(
+                    SERVER_ID,
+                    &[
+                        ("websocket_server_enabled", Boolean(enabled)),
+                        ("http_server_enabled", Boolean(enabled)),
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            plugins.apply_settings(SERVER_ID).map_err(|e| e.to_string())
+        };
+        set_listeners(c, false)?;
+        until(c, ui, "both tabs stay open offline", |c| {
+            c.offline_reason(1).is_some() && c.offline_reason(2).is_some()
+        })?;
+        assert_eq!(c.profiles().tabs, [2, 0, 1]);
+        assert_eq!(c.profiles().selected, 1);
+        set_listeners(c, true)?;
+        until(c, ui, "tabs recover automatically", |c| {
+            c.ready(1) && c.ready(2) && c.using_remote()
+        })?;
+        assert_eq!(c.profiles().selected, 1);
+        let mut edited = c.profiles().clone();
+        edited.servers[1].streaming = Streaming::Always;
+        edited.servers[1].encoder = Encoder::Opus;
+        let revision = c.source_revision();
+        c.apply_profiles(edited, false)?;
+        until(c, ui, "background transcode options reconnect", |c| c.ready(2))?;
+        assert_eq!(c.source_revision(), revision);
+        assert_eq!(c.profiles().selected, 1);
+        c.select_tab(2)?;
+        c.select_tab(1)?;
+        println!(
+            "ok: both sessions reconnect after a server restart and background edits keep focus"
+        );
         until(c, ui, "fixture remote library", |c| {
-            c.using_remote && !c.browse.searching && c.count() == 72 && !c.categories_loading()
+            c.using_remote() && !c.browse.searching && c.count() == 72 && !c.categories_loading()
         })?;
         until(c, ui, "remote sources", |c| !c.browse.sources_loading)?;
         let files = c
@@ -157,7 +219,7 @@ pub fn run(
             .current_track()
             .and_then(|track| track.library())
             .map_err(|error| error.to_string())?;
-        c.select(false)?;
+        c.select_tab(0)?;
         assert!(!c.playing_in_view());
         c.navigate(crate::model::Page::Queue)?;
         let selection = c.ids()[..2].to_vec();
@@ -176,22 +238,32 @@ pub fn run(
             .borrow_mut()
             .control(::musikcore::PlaybackCommand::Stop)
             .map_err(|e| e.to_string())?;
-        c.select(true)?;
+        c.select_tab(1)?;
         until(c, ui, "stop fixture stream", |c| {
             c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
         })?;
-        c.disconnect()?;
+        c.close_tab(1)?;
         until(c, ui, "restore fixture local", |c| {
-            !c.using_remote && !c.browse.searching && c.count() == 72
+            !c.using_remote() && !c.browse.searching && c.count() == 72
         })?;
         assert!(c.browse.source.is_none());
-        c.connect(&Server {
+        assert!(c.ready(2));
+        c.close_tab(2)?;
+        let local = Server {
             connect_local: true,
             control_playback_on_server: true,
             ..Default::default()
-        })?;
+        };
+        c.apply_profiles(
+            Profiles {
+                servers: vec![local],
+                tabs: vec![0, 1],
+                selected: 1,
+            },
+            true,
+        )?;
         until(c, ui, "browse the embedded server", |c| {
-            c.using_remote && !c.browse.searching && c.count() == 72 && c.row(0).is_some()
+            c.using_remote() && !c.browse.searching && c.count() == 72 && c.row(0).is_some()
         })?;
         let track = c.ids()[0];
         c.play(0, track)?;
@@ -206,7 +278,7 @@ pub fn run(
         until(c, ui, "embedded server stops playback", |c| {
             c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
         })?;
-        c.disconnect()?;
+        c.close_tab(1)?;
         println!("ok: remote source selection is independent of local scope");
         println!(
             "ok: authenticated loopback metadata, contextual categories, HTTP audio, disk artwork cache and disconnect"

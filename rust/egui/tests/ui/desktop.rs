@@ -267,7 +267,10 @@ pub fn run(plugins: &Path) -> Result<()> {
     }
     d.key(egui::Key::Escape);
     d.until("source list", |d| !d.app.library.browse.sources_loading)?;
-    assert!(d.point("All sources")?.y > d.point("Local")?.y);
+    let search = d.point("Search your library")?;
+    assert!(
+        search.y > d.point("Local")?.y && search.y < d.point("All sources")?.y && search.x < 220.
+    );
     d.click("All sources")?;
     d.until("source popup", |d| d.text("Music files").is_some())?;
     d.click("Music files")?;
@@ -287,7 +290,9 @@ pub fn run(plugins: &Path) -> Result<()> {
             && d.app.library.count() == 72
             && d.app.library.row(0).is_some()
     })?;
-    println!("ok: source selector sits below Local/Remote and filters through real UI clicks");
+    println!(
+        "ok: source selector sits below the sidebar search and filters through real UI clicks"
+    );
     smart_playlist_checks(&mut d)?;
     playlist_drop_checks(&mut d)?;
     library_action_checks(&mut d)?;
@@ -405,44 +410,86 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert!(!d.app.library.notice.as_ref().is_some_and(|n| n.text == "Playlist updated."));
     println!("ok: pointer drag reorders the exact queue row quietly");
 
-    d.click("Remote")?;
+    let add = d
+        .ctx
+        .read_response(egui::Id::unique("new-tab"))
+        .ok_or("Missing new tab button")?
+        .rect
+        .center();
+    let local = d.ctx.read_response(egui::Id::unique(("tab", 0_u64))).ok_or("Missing Local tab")?;
+    let screen = d.ctx.content_rect();
+    let center_y = (screen.top() + local.rect.bottom()) / 2.;
+    let settings = fill_at(&d, Pos2::new(screen.right() - 20., center_y), crate::widgets::TILE)
+        .ok_or("Missing settings button")?;
+    for y in [settings.center().y, add.y] {
+        assert!((y - center_y).abs() < 1., "Toolbar center {y}, tab bar center {center_y}");
+    }
+    let step = egui::vec2(settings.width() + 5., 0.);
+    let visualizer = settings.center() - 2. * step;
+    /* a native visualizer can take focus. opt in on a desktop with a display. */
+    if std::env::var_os("MUSIKCUBE_TEST_VISUALIZER").is_some() {
+        let names = d.app.library.core().visualizers().list().map_err(|e| e.to_string())?;
+        assert_eq!(names.len(), 1, "The toggle check requires one visualizer");
+        for (index, expected) in [true, true, false].into_iter().enumerate() {
+            if index == 1 {
+                /* close outside the toolbar while its indicator is still active. */
+                d.app.library.core().visualizers().hide().map_err(|e| e.to_string())?;
+            }
+            d.click_at(visualizer, PointerButton::Primary);
+            assert!(d.app.dialogs.open.is_none(), "Single visualizer opened a dialog");
+            assert_eq!(
+                d.app.library.core().visualizers().is_visible().map_err(|e| e.to_string())?,
+                expected
+            );
+            assert_eq!(d.app.visualizer_active, expected);
+        }
+        println!("ok: toolbar toggles {} directly", names[0]);
+    }
+    assert!(fill_at(&d, visualizer - step, crate::widgets::TILE).is_none());
+    d.click_at(settings.center(), PointerButton::Primary);
+    d.until("settings menu", |d| d.text("Music folders…").is_some())?;
+    d.click("Music folders…")?;
+    d.until("music folders editor", |d| d.text("Music folders").is_some())?;
+    d.key(egui::Key::Escape);
+    d.until("return from folders", |d| d.app.dialogs.open.is_none())?;
+    d.click_at(add, PointerButton::Primary);
     d.frame(vec![]);
-    assert!(d.text("Connect to a library").is_some());
-    assert!(d.text("Metadata port").is_some() && d.text("Audio port").is_some());
+    assert!(d.text("Connections").is_some());
+    assert!(d.text("WebSocket").is_some() && d.text("Streaming").is_some());
+    let password = d.text("Optional").ok_or("Missing password hint")?.0;
+    let port = d.text("7905").ok_or("Missing WebSocket port")?.0;
+    assert!((password.left() - port.left()).abs() < 1.);
+    d.until("connection selection", |d| {
+        d.point("localhost").is_ok_and(|p| fill_at(d, p, crate::widgets::SELECTED).is_some())
+    })?;
+    let title = d.text("localhost").ok_or("Missing connection title")?.0;
+    let selected = fill_at(&d, title.center(), crate::widgets::SELECTED)
+        .ok_or("Missing connection selection")?;
+    assert!(selected.left() < title.left() - 22., "Selection excludes the checkbox");
+    d.click("7905")?;
+    d.command(egui::Key::A);
+    d.frame(vec![Event::Text("65536".into())]);
+    d.click("Apply")?;
+    d.frame(vec![]);
+    assert!(d.text("Enter a host and valid port numbers.").is_some());
+    d.click("Remove…")?;
+    d.until("unsaved connection prompt", |d| {
+        d.text("Discard the settings for this new connection?").is_some()
+    })?;
+    d.click("Remove")?;
+    d.until("empty connections list", |d| d.text("No connections").is_some())?;
+    assert!(d.text("Enter a host and valid port numbers.").is_none());
     d.key(egui::Key::Escape);
     d.frame(vec![]);
-    assert!(d.text("Connect to a library").is_none());
-    println!(
-        "ok: Remote segment opens connection settings with focus isolation and Escape dismissal"
-    );
-
-    d.click("Browse")?;
-    // Switching to a connected library clears notices from the previous source.
-    d.app.library.notice = None;
+    assert!(d.text("Connections").is_none());
+    d.click("Server settings")?;
     d.frame(vec![]);
-    let library_layout = [d.point("Genres")?, d.point("#")?, d.point("Playlists")?];
-    // Hold the connecting state so the UI check does not depend on network timing.
-    d.app.library.connecting = true;
-    for _ in 0..6 {
-        d.frame(vec![]);
-    }
-    assert!(d.text("Connecting…").is_some());
-    let loading_layout = [d.point("Genres")?, d.point("#")?, d.point("Playlists")?];
-    for (ready, loading) in library_layout.into_iter().zip(loading_layout) {
-        assert!(
-            ready.distance(loading) < 1.0,
-            "Loading layout shifted from {ready:?} to {loading:?}"
-        );
-    }
-    assert!(d.text(&first_title).is_none());
-    assert!(fill_at(&d, d.point("Remote")?, crate::widgets::SELECTED).is_some());
-    d.click("Local")?;
+    assert!(d.text("Allow incoming remote connections").is_some());
+    d.key(egui::Key::Escape);
     d.frame(vec![]);
-    assert!(!d.app.library.connecting);
-    assert!(d.text("Connecting…").is_none());
-    println!("ok: pending connection selects Remote, hides local rows, and can be canceled");
-
     d.click("Browse")?;
+    println!("ok: new tab opens the connection manager and local server settings are separate");
+
     d.until("restore library", |d| {
         d.app.library.browse.page == Page::Library && !d.app.library.browse.searching
     })?;
@@ -547,7 +594,8 @@ pub fn run(plugins: &Path) -> Result<()> {
         .iter()
         .find_map(|shape| {
             if let Shape::Rect(rect) = &shape.shape {
-                if (rect.rect.width() - 226.0).abs() < 0.1
+                if rect.rect.width() > 100.
+                    && rect.rect.left() < 30.
                     && (rect.rect.height() - 26.0).abs() < 0.1
                     && rect.fill == crate::widgets::TILE
                 {
@@ -666,22 +714,23 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.size = egui::vec2(800.0, 490.0);
     d.frame(vec![]);
     /* source labels must not wrap and grow beyond the shared button height. */
-    for label in ["Local", "Remote"] {
+    for label in ["Local", "Sources"] {
         assert!(d.text(label).ok_or("Missing source label")?.0.height() <= 20.0);
     }
     /* every editor must keep its actions reachable at the supported minimum. */
-    for name in ["folders", "equalizer", "settings", "server", "visualizers"] {
+    for name in ["folders", "equalizer", "settings", "server", "connections", "visualizers"] {
         match name {
             "folders" => d.app.dialogs.folders(),
             "equalizer" => d.app.dialogs.equalizer(d.app.library.core())?,
             "settings" => d.app.dialogs.settings(d.app.library.core())?,
-            "server" => d.app.dialogs.remote(),
-            _ => d.app.dialogs.visualizers(d.app.library.core())?,
+            "server" => d.app.dialogs.local_server(&mut d.app.library),
+            "connections" => d.app.dialogs.connections(&d.app.library),
+            _ => d.app.dialogs.visualizers(vec!["First".into(), "Second".into()]),
         }
         for _ in 0..5 {
             d.frame(vec![]);
         }
-        let action = if matches!(name, "server" | "visualizers") {
+        let action = if matches!(name, "server" | "connections" | "visualizers") {
             "Cancel"
         } else {
             "Close"
@@ -697,14 +746,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     }
     println!("ok: all modal actions remain visible at 800x490");
 
-    d.app.begin_playlist_edit(None, "Must not cross sources".into());
-    d.frame(vec![]);
-    assert!(d.app.playlist_draft.is_some());
-    d.app.library.select(false)?;
-    d.frame(vec![]);
-    assert!(d.app.dialogs.open.is_none());
-    assert!(d.app.playlist_draft.is_none());
-    println!("ok: source changes invalidate source-scoped editors");
+    check_tabs(&mut d)?;
     d.until("settle source reset", |d| {
         !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
@@ -1173,5 +1215,127 @@ fn smart_playlist_checks(d: &mut Driver) -> Result<()> {
         d.app.library.row(0).is_some() && d.app.library.count() == 72
     })?;
     println!("ok: smart playlist editing, match counts, membership protection and fixed copies");
+    Ok(())
+}
+
+/* exercise the painted strip with a closed loopback port. no public host or
+saved credential is needed to hold multiple tabs in the offline state. */
+fn check_tabs(d: &mut Driver) -> Result<()> {
+    use crate::profiles::{Profiles, Server};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let profiles = Profiles {
+        servers: (1..=7)
+            .map(|id| Server {
+                id,
+                name: format!("Room {id}"),
+                host: "127.0.0.1".into(),
+                metadata_port: port,
+                ..Default::default()
+            })
+            .collect(),
+        tabs: (0..=7).collect(),
+        selected: 0,
+    };
+    d.app.library.apply_profiles(profiles, true)?;
+    d.until("offline tabs", |d| (1..=7).all(|id| d.app.library.offline_reason(id).is_some()))?;
+    d.frame(vec![]);
+    assert!(d.text("Room 3").is_some() && d.text("Room 4").is_none());
+    let control = |d: &Driver, id: egui::Id| d.ctx.read_response(id).unwrap().rect.center();
+    let x = d.point("Room 2")?.x;
+    let step = d.point("Room 3")?.x - x;
+    assert!(step > 130.);
+    d.click_at(control(d, egui::Id::unique("Scroll tabs right")), PointerButton::Primary);
+    d.frame(vec![]);
+    let midway = d.point("Room 2")?.x;
+    d.until("finished paging", |d| d.text("Local").is_none())?;
+    let end = d.point("Room 2")?.x;
+    assert!((x - end - step).abs() < 1.);
+    if !d.app.reduced_motion {
+        assert!(end < midway && midway < x);
+    }
+    assert_eq!(d.app.library.profiles().selected, 0);
+    d.drag(d.point("Room 1")?, d.point("Room 3")?);
+    d.frame(vec![]);
+    assert_eq!(d.app.library.profiles().tabs, [0, 2, 3, 1, 4, 5, 6, 7]);
+    d.app.begin_playlist_edit(None, "Must not cross sources".into());
+    d.frame(vec![]);
+    assert!(d.app.playlist_draft.is_some());
+    d.click("Room 3")?;
+    d.until("selected offline tab", |d| d.text("Room 3 is disconnected").is_some())?;
+    assert_eq!(d.app.library.profiles().selected, 3);
+    assert!(d.app.playlist_draft.is_none());
+    assert!(
+        d.text("Sources").is_none() && d.text("Genres").is_none() && d.text("Reconnect").is_some()
+    );
+    d.click("Reconnect")?;
+    d.until("retry reports offline", |d| d.text("Room 3 is disconnected").is_some())?;
+    let close = egui::Id::unique(("tab", 2_u64)).with("close");
+    d.click_at(control(d, close), PointerButton::Primary);
+    d.frame(vec![]);
+    assert!(d.text("Close connection?").is_some());
+    d.click("Cancel")?;
+    d.frame(vec![]);
+    assert!(d.app.library.profiles().tabs.contains(&2));
+    d.click_at(d.point("Room 2")?, PointerButton::Middle);
+    d.frame(vec![]);
+    d.click("Disconnect")?;
+    d.frame(vec![]);
+    assert!(!d.app.library.profiles().tabs.contains(&2));
+    assert!(d.app.library.profiles().get(2).is_some());
+    assert_eq!(d.app.library.profiles().selected, 3);
+    let open_manager = |d: &mut Driver| -> Result<()> {
+        d.click_at(control(d, egui::Id::unique("new-tab")), PointerButton::Primary);
+        d.until("centered connection form", |d| {
+            let Ok(top) = d.point("Connections") else {
+                return false;
+            };
+            let Ok(bottom) = d.point("Apply") else {
+                return false;
+            };
+            ((top.y + bottom.y) / 2. - d.ctx.content_rect().center().y).abs() < 6.
+        })
+    };
+    let remove = |d: &mut Driver| -> Result<()> {
+        d.click("Remove…")?;
+        d.frame(vec![]);
+        assert!(d.text("Remove “Room 3”?").is_some(), "Missing removal confirmation");
+        assert!(d.text("WebSocket").is_some(), "Removal replaced the connection form");
+        Ok(())
+    };
+    open_manager(d)?;
+    remove(d)?;
+    d.key(egui::Key::Enter);
+    assert!(d.text("Remove “Room 3”?").is_some(), "Enter bypassed confirmation");
+    d.key(egui::Key::Escape);
+    d.until("back to the draft", |d| d.text("Remove").is_none() && d.text("WebSocket").is_some())?;
+    for finish in ["Cancel", "Apply"] {
+        remove(d)?;
+        d.click("Remove")?;
+        d.until("confirmation dismissed", |d| {
+            d.text("Remove").is_none() && d.text("Apply").is_some()
+        })?;
+        assert!(d.app.library.profiles().tabs.contains(&3));
+        d.click(finish)?;
+        d.until("connections closed", |d| d.text("Connections").is_none())?;
+        if finish == "Cancel" {
+            assert!(d.app.library.profiles().get(3).is_some());
+            assert_eq!(d.app.library.profiles().selected, 3);
+            open_manager(d)?;
+        }
+    }
+    assert!(d.app.library.profiles().get(3).is_none());
+    assert!(!d.app.library.profiles().tabs.contains(&3));
+    assert_eq!(d.app.library.profiles().selected, 0);
+    println!(
+        "ok: removal keeps the form visible, Escape preserves the draft and only Apply removes the profile"
+    );
+    d.app.library.apply_profiles(Profiles::default(), false)?;
+    d.frame(vec![]);
+    assert!(d.text("Local").is_some() && d.text("Sources").is_some());
+    println!(
+        "ok: animated paging, drag reorder, offline selection, retry, scoped editor dismissal and confirmed close"
+    );
     Ok(())
 }

@@ -10,10 +10,14 @@ impl Browser {
         self.reveal_startup_track = false;
         let view = std::env::var("MUSIKCUBE_CAPTURE_VIEW").unwrap_or_else(|_| "library".into());
         if view.starts_with("remote") {
-            let server = crate::settings::Server::load()?.ok_or("No saved remote for capture")?;
-            self.library.connect(&server)?;
+            let id =
+                self.library.profiles().servers.first().ok_or("No saved remote for capture")?.id;
+            let mut profiles = self.library.profiles().clone();
+            profiles.set_open(id, true);
+            profiles.selected = id;
+            self.library.apply_profiles(profiles, true)?;
             self.capture_wait(ctx, |c| {
-                c.using_remote
+                c.using_remote()
                     && !c.browse.searching
                     && !c.categories_loading()
                     && c.row(0).is_some()
@@ -58,9 +62,20 @@ impl Browser {
             }
             "folders" => self.dialogs.folders(),
             "equalizer" => self.dialogs.equalizer(self.library.core())?,
-            "visualizers" => self.dialogs.visualizers(self.library.core())?,
+            "visualizers" => {
+                let names = self.library.core().visualizers().list().map_err(|e| e.to_string())?;
+                self.dialogs.visualizers(names);
+            }
             "settings" => self.dialogs.settings(self.library.core())?,
-            "server" => self.dialogs.remote(),
+            "server" => self.dialogs.local_server(&mut self.library),
+            "connections" | "remove-connection" => {
+                self.dialogs.connections(&self.library);
+                if view == "remove-connection"
+                    && let Some(Editor::Connections(manager)) = &mut self.dialogs.open
+                {
+                    manager.request_removal();
+                }
+            }
             "smart-playlist" => {
                 let target = self
                     .library

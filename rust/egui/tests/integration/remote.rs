@@ -3,7 +3,7 @@ settings are loaded through the same path as the app. */
 use crate::{
     library::Library,
     musikcore::{Result, Wake},
-    settings::Server,
+    profiles::Profiles,
 };
 use eframe::egui;
 use std::{
@@ -36,9 +36,14 @@ fn until(
 }
 /* use the saved connection without exposing credentials or modifying remote playlists. */
 pub fn run(plugins: &Path) -> Result<()> {
-    let server =
-        Server::load()?.ok_or("No saved preview connection. Connect once in the app first.")?;
-    server.validate()?;
+    let mut profiles = Profiles::load()?;
+    let id = profiles
+        .get(profiles.selected)
+        .or(profiles.servers.first())
+        .ok_or("No saved connections.")?
+        .id;
+    profiles.tabs = vec![0, id];
+    profiles.selected = id;
     let ui = egui::Context::default();
     let runtime =
         crate::musikcore::Runtime::library(plugins, Wake::Thread(std::thread::current()))?;
@@ -46,9 +51,9 @@ pub fn run(plugins: &Path) -> Result<()> {
         runtime.core().playback().map_err(|e| e.to_string())?,
     ));
     let mut c = Library::new(runtime, &playback)?;
-    c.connect(&server)?;
+    c.apply_profiles(profiles, true)?;
     until(&mut c, &ui, "remote connection and library", |c| {
-        c.using_remote
+        c.using_remote()
             && !c.browse.searching
             && c.count() > 0
             && c.browse.categories.iter().all(|f| !f.choices.is_empty())
@@ -147,18 +152,18 @@ pub fn run(plugins: &Path) -> Result<()> {
     })?;
     assert_eq!(c.browse.categories[1].selected.first().unwrap().id, artist.id);
     assert!(c.browse.categories[1].position(artist.id).is_some());
-    c.select(false)?;
+    c.select_tab(0)?;
     until(&mut c, &ui, "return to local while remote stays reusable", |c| {
-        !c.using_remote && !c.browse.searching
+        !c.using_remote() && !c.browse.searching
     })?;
     c.browse.filter = artist.name.clone();
-    c.select(true)?;
+    c.select_tab(id)?;
     until(&mut c, &ui, "remote reselect with retained search", |c| {
-        c.using_remote && !c.browse.searching && c.count() > 0 && !c.categories_loading()
+        c.using_remote() && !c.browse.searching && c.count() > 0 && !c.categories_loading()
     })?;
-    c.disconnect()?;
+    c.close_tab(id)?;
     until(&mut c, &ui, "explicit disconnect leaves local usable", |c| {
-        !c.using_remote && !c.browse.searching
+        !c.using_remote() && !c.browse.searching
     })?;
     println!("ok: remote checks completed without playlist mutations");
     Ok(())
