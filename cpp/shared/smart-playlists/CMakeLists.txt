@@ -1,0 +1,8 @@
+add_library(smart-rules STATIC smart-rules.cpp)
+target_compile_features(smart-rules PUBLIC cxx_std_17)
+target_include_directories(smart-rules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${MUSIKCORE_SDK}/include")
+if(BUILD_TESTING OR MUSIKCUBE_WTL_TESTS)
+    add_executable(smart-rules-test tests/rules.cpp)
+    target_link_libraries(smart-rules-test PRIVATE smart-rules)
+    add_test(NAME smart-playlists.rules COMMAND smart-rules-test)
+endif()

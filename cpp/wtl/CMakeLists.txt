@@ -64,6 +64,7 @@ if(NOT EXISTS "${MUSIKCORE_SDK}/include/musikcore/musikcore.hpp"
     message(FATAL_ERROR "Set MUSIKCORE_SDK to an installed Windows musikcore SDK")
 endif()
 
+add_subdirectory(../shared/smart-playlists smart-playlists)
 add_executable(musikcube-wtl WIN32
     app/appearance.cpp
     app/button-icons.cpp
@@ -76,7 +77,6 @@ add_executable(musikcube-wtl WIN32
     app/dialogs/smart-rule-rows.cpp
     app/dialogs/smart-rule-input.cpp
     app/dialogs/smart-rule-paint.cpp
-    app/dialogs/smart-rules.cpp
     app/layout/dock-controller.cpp
     app/layout/dock-tree.cpp
     app/layout/docking.cpp
@@ -116,7 +116,7 @@ add_executable(musikcube-wtl WIN32
     resources/app.rc
 )
 target_include_directories(musikcube-wtl PRIVATE . resources "${MUSIKCORE_SDK}/include")
-target_link_libraries(musikcube-wtl PRIVATE wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib"
+target_link_libraries(musikcube-wtl PRIVATE smart-rules wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib"
     shlwapi crypt32 windowscodecs)
 target_link_options(musikcube-wtl PRIVATE /MANIFEST:NO)
 
@@ -134,11 +134,11 @@ if(MUSIKCUBE_WTL_TESTS)
         "$<TARGET_FILE:musikcube-wtl-connections-test>" "$<TARGET_FILE_DIR:musikcube-wtl>/plugins")
     set_tests_properties(wtl-connections PROPERTIES TIMEOUT 60)
 
-    add_executable(musikcube-wtl-smart-rules-test tests/app/smart-rules.cpp app/dialogs/smart-rules.cpp
+    add_executable(musikcube-wtl-smart-rules-test tests/app/smart-rules.cpp
         app/dialogs/smart-rule-rows.cpp app/dialogs/smart-rule-input.cpp app/dialogs/smart-rule-paint.cpp
         app/settings/localization.cpp resources/app.rc)
     target_include_directories(musikcube-wtl-smart-rules-test PRIVATE . resources "${MUSIKCORE_SDK}/include")
-    target_link_libraries(musikcube-wtl-smart-rules-test PRIVATE wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib")
+    target_link_libraries(musikcube-wtl-smart-rules-test PRIVATE smart-rules wtl-shared "${MUSIKCORE_SDK}/lib/musikcore.lib")
     target_link_options(musikcube-wtl-smart-rules-test PRIVATE /MANIFEST:NO)
     add_test(NAME wtl-smart-rules COMMAND musikcube-wtl-smart-rules-test)
 
