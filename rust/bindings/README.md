@@ -153,9 +153,10 @@ Use `library.status()?.uuid` to recognize a database across restarts. A lazy
 read-only view has no UUID. Use `same_library` for live IDs, since two open
 connections to the same database still have independent lifetimes.
 
-Changing the selected view keeps playback running. A populated play queue
-rejects insertions from a different library with `ErrorKind::LibraryMismatch`.
-Play now replaces the queue and adopts the new source. Keep the remote
+Changing the selected view keeps playback running. A local queue can mix
+libraries. Use `queue.len()` for size and `queue.tracks()?.copy_rows(&[2, 1])`
+to preserve each row’s library. Mixed queues expose no bulk IDs. Playlists
+and remote commands still require one compatible library. Keep the remote
 session alive while streaming from a server.
 
 Use `library.status()?.capabilities.contains(LibraryCapabilities::PLAYLIST_EVENTS)`

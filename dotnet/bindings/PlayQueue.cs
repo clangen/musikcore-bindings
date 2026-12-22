@@ -33,7 +33,10 @@ public sealed unsafe class PlayQueue : SafeHandleZeroOrMinusOneIsInvalid
     /// <summary>Whether the captured queue is shuffled.</summary>
     public bool IsShuffled => mc_play_queue_is_shuffled(this) != 0;
 
-    /// <summary>Copies the queue IDs in order, including duplicates.</summary>
+    /// <summary>
+    /// Copies IDs if all rows belong to one library. Mixed and display-only queues return an empty array.
+    /// Use Count for the queue size and OpenTracks to access individual rows.
+    /// </summary>
     public long[] GetIds()
     {
         bool retained = false;
@@ -59,7 +62,7 @@ public sealed unsafe class PlayQueue : SafeHandleZeroOrMinusOneIsInvalid
         return mc_play_queue_same_entries(this, other) != 0;
     }
 
-    /// <summary>Opens the captured tracks through the library associated with this snapshot.</summary>
+    /// <summary>Opens the captured tracks with each row's originating library.</summary>
     public TrackList OpenTracks()
     {
         nint result = 0;

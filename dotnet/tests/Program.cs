@@ -406,13 +406,26 @@ static void Run(string runtime, string profile)
         {
             using var other = Library.OpenLocal(Path.Combine(folder, "other-library"), LibraryAccess.ReadWrite);
             using var sameIds = musikcore.CreateTrackList(retained.GetIds(), other);
-            RequireStatus(Status.LibraryMismatch, () => playback.InsertTracks(sameIds, QueueInsertion.Append));
-            using var unchanged = playback.GetQueue();
-            Require(unchanged.HasSameEntries(oldQueue), "A rejected insert must preserve queue identity.");
+            playback.InsertTracks(sameIds, QueueInsertion.Append);
             playback.InsertTracks(retained, QueueInsertion.Append);
             using var newQueue = playback.GetQueue();
-            Require(newQueue.Count == 2 && newQueue.GetIds().Length == 2 && newQueue.Revision != oldQueue.Revision && !newQueue.HasSameEntries(oldQueue),
-                "A changed queue must preserve duplicates and advance its row revision.");
+            Require(newQueue.Count == 3 && newQueue.GetIds().Length == 0 && newQueue.Revision != oldQueue.Revision && !newQueue.HasSameEntries(oldQueue),
+                "A mixed queue must retain all rows without exposing ambiguous IDs.");
+            TrackList selection;
+            using (var mixed = newQueue.OpenTracks())
+            {
+                selection = mixed.CopyRows([2, 1, 2]);
+                RequireStatus(Status.NotFound, () => mixed.CopyRows([0, 3]));
+            }
+            using (selection)
+            {
+                for (int row = 0; row < 3; ++row)
+                {
+                    using var track = selection.OpenTrack(row);
+                    using var origin = track.OpenLibrary();
+                    Require(origin.SameLibrary(other) == (row == 1), "Selections must retain each row's library independently.");
+                }
+            }
             RequireStatus(Status.StaleSnapshot, () => playback.RemoveQueueRow(oldQueue, 0));
             playback.RemoveQueueRow(newQueue, 0);
         }

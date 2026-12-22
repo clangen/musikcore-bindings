@@ -1597,6 +1597,18 @@ impl TrackList {
         }
     }
 
+    /// Copy rows in the supplied order, keeping duplicates and each track's library.
+    /// An empty selection, an invalid row or a row without a library fails the whole call.
+    pub fn copy_rows(&self, rows: &[usize]) -> Result<Self> {
+        let mut raw = ptr::null_mut();
+        check("copy track rows", unsafe {
+            ffi::mc_track_list_copy_rows(self.raw, rows.as_ptr(), rows.len(), &mut raw)
+        })?;
+        let mut tracks = unsafe { Self::adopt(raw)? };
+        tracks.scope.clone_from(&self.scope);
+        Ok(tracks)
+    }
+
     /// Number of tracks, including repeated IDs.
     pub fn len(&self) -> usize {
         unsafe { ffi::mc_track_list_get_count(self.raw) }
@@ -1605,7 +1617,8 @@ impl TrackList {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// Track ID at a row, or None if the row is out of bounds.
+    /// ID in this row's library, zero for an unresolved or display-only row,
+    /// or None if the row is out of bounds. Use track_id for library operations.
     pub fn id(&self, row: usize) -> Option<i64> {
         (row < self.len()).then(|| unsafe { ffi::mc_track_list_get_id(self.raw, row) })
     }

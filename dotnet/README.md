@@ -78,9 +78,10 @@ Track metadata pages likewise expose the originating result's `TotalCount`.
 
 Use `library.GetStatus().Uuid` to recognize a database across restarts.
 Lazy read-only views return `null`. Use `SameLibrary` for live IDs. Switching
-views keeps playback running. Inserting tracks from a different library into
-a populated queue fails with `Status.LibraryMismatch`. Play now replaces the
-queue and adopts the new source. Keep the remote session alive while streaming.
+views keeps playback running. A local queue can mix libraries. Use
+`PlayQueue.Count` for size and `TrackList.CopyRows([2, 1])` on the list
+returned by `OpenTracks()` to preserve each row’s library. Mixed queues
+expose no bulk IDs. Keep the remote session alive while streaming.
 
 Use `library.GetStatus().Capabilities` to check whether a view supports
 `LibraryCapabilities.PlaylistEvents`. Call

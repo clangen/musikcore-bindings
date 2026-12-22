@@ -208,6 +208,9 @@ internal static unsafe partial class Interop
     internal static extern nuint mc_track_list_get_count(TrackList result);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern Status mc_track_list_copy_rows(TrackList result, nuint* rows, nuint count, ref nint selected);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern long mc_track_list_get_id(TrackList result, nuint row);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]

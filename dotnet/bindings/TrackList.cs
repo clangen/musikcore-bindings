@@ -64,7 +64,37 @@ public sealed class TrackList : SafeHandleZeroOrMinusOneIsInvalid
         return mc_track_list_get_id(this, (nuint)index);
     }
 
-    /// <summary>Copies all retained IDs in order.</summary>
+    /// <summary>
+    /// Copies one or more rows in order, retaining duplicates and each track's library.
+    /// The returned list is independent of this list. If a row is unavailable or out of range,
+    /// the whole selection fails.
+    /// </summary>
+    public unsafe TrackList CopyRows(ReadOnlySpan<int> rows)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(rows.Length);
+        var positions = new nuint[rows.Length];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(rows[i]);
+            positions[i] = (nuint)rows[i];
+        }
+
+        nint selected = 0;
+        try
+        {
+            fixed (nuint* indices = positions)
+            {
+                ThrowIfFailed(mc_track_list_copy_rows(this, indices, (nuint)positions.Length, ref selected));
+            }
+            return DangerousAdopt(ref selected);
+        }
+        finally
+        {
+            mc_track_list_destroy(ref selected);
+        }
+    }
+
+    /// <summary>Copies row IDs in order. IDs are local to each row's library and can be zero for inaccessible tracks.</summary>
     public long[] GetIds()
     {
         var ids = new long[Count];

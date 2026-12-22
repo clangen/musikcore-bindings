@@ -175,6 +175,9 @@ fn ordered_results_keep_duplicates_and_retain_origin_after_parent_drop() {
     let tracks = fixture.library().make_tracks(&[2, 1, 2, 999]).unwrap();
     assert_eq!(tracks.ids().collect::<Vec<_>>(), [2, 1, 2, 999]);
     assert_eq!(tracks.id(4), None);
+    let selected = tracks.copy_rows(&[1, 2, 1]).unwrap();
+    assert!(tracks.copy_rows(&[]).is_err());
+    assert!(tracks.copy_rows(&[1, 4]).is_err());
     let track = tracks.track(1).unwrap();
     assert_eq!(track.id(), 1);
     let page = Rc::new(RefCell::new(None));
@@ -190,6 +193,8 @@ fn ordered_results_keep_duplicates_and_retain_origin_after_parent_drop() {
         )
         .unwrap();
     drop(tracks);
+    assert_eq!(selected.ids().collect::<Vec<_>>(), [1, 2, 1]);
+    assert_eq!(selected.track_id(0), Some(track.track_id().unwrap()));
     until(&context, || request.is_finished());
     let page = page.borrow_mut().take().unwrap();
     assert_eq!(page.rows().map(|r| r.id()).collect::<Vec<_>>(), [2, 1, 2, 999]);

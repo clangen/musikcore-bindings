@@ -537,6 +537,46 @@ impl Playback {
             ffi::mc_playback_queue_remove(self.handle.raw, queue.raw, row)
         })
     }
+    /// Remove selected positions in increasing order from a current snapshot.
+    /// Local edits take effect individually. Server queues must acknowledge each
+    /// edit before the next one, so only one row can be submitted at a time.
+    pub fn remove_rows(&mut self, queue: &PlayQueue, rows: &[usize]) -> Result<()> {
+        let Some((&last, rest)) = rows.split_last() else {
+            return Ok(());
+        };
+        if last >= queue.len() || rows.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(Error::binding(
+                ErrorKind::InvalidArgument,
+                "remove rows",
+                "Select distinct queue positions in increasing order.",
+            ));
+        }
+        if !rest.is_empty() && self.status()?.remote {
+            return Err(Error::binding(
+                ErrorKind::Unsupported,
+                "remove rows",
+                "Remove one track at a time from a server queue.",
+            ));
+        }
+
+        // Removing from the end preserves earlier positions, even with duplicates.
+        self.remove_row(queue, last)?;
+        let mut count = queue.len();
+        for &row in rest.iter().rev() {
+            count -= 1;
+            let current = self.queue()?;
+            if current.len() != count {
+                return Err(Error::binding(
+                    ErrorKind::StaleSnapshot,
+                    "remove rows",
+                    "The queue changed. Select tracks again.",
+                ));
+            }
+            self.remove_row(&current, row)?;
+        }
+        Ok(())
+    }
+
     /// Empty the queue.
     pub fn clear_queue(&mut self) -> Result<()> {
         check("clear queue", unsafe { ffi::mc_playback_queue_clear(self.handle.raw) })
@@ -569,7 +609,8 @@ impl PlayQueue {
         unsafe { ffi::mc_play_queue_get_revision(self.raw) }
     }
 
-    /// View IDs in queue order without copying. Duplicates are preserved.
+    /// Borrow IDs when every row belongs to one library. Mixed and display-only
+    /// queues return an empty slice. Use len for size and tracks for row access.
     pub fn ids(&self) -> &[i64] {
         let mut count = 0;
         let raw = unsafe { ffi::mc_play_queue_get_ids(self.raw, &mut count) };
@@ -580,7 +621,7 @@ impl PlayQueue {
     pub fn same_rows(&self, previous: &Self) -> bool {
         unsafe { ffi::mc_play_queue_same_entries(self.raw, previous.raw) }
     }
-    /// Retain this snapshot's ordered selection and library.
+    /// Retain this snapshot's ordered selection and each row's library.
     pub fn tracks(&self) -> Result<TrackList> {
         let mut raw = ptr::null_mut();
         check("read queue tracks", unsafe { ffi::mc_play_queue_get_tracks(self.raw, &mut raw) })?;
