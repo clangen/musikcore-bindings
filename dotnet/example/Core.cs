@@ -8,7 +8,8 @@ internal record Choice(long Id, string Name)
 {
     public override string ToString() => Name;
 }
-internal sealed record Track(int Row, long Id, string Title, string Artist, string Album, string Duration);
+internal sealed record Track(int Row, long Id, string Title, string Artist, string Album, string Duration,
+    bool Unavailable, string LibraryName, bool InSelectedLibrary);
 internal sealed record NowPlaying(long Id, string Title, string Artist, string Album, string Genre,
     bool InSelectedLibrary, Guid? LibraryUuid, long ThumbnailId);
 internal sealed record OutputDevice(string Id, string Name)
@@ -288,14 +289,42 @@ internal sealed class Core : IDisposable
 
     internal TrackList MakeResult(long[] ids) => musikcore.CreateTrackList(ids);
 
-    internal async Task<Track[]> Read(TrackList result, int offset, int limit, CancellationToken cancellationToken = default)
+    private (string Name, bool Selected) QueueLibrary(TrackList tracks, int index)
+    {
+        // Server-controlled queues may expose display metadata without a library handle.
+        if (tracks.GetId(index) == 0)
+        {
+            return ("", false);
+        }
+        try
+        {
+            using var track = tracks.OpenTrack(index);
+            using var library = track.OpenLibrary();
+            var status = library.GetStatus();
+            var name = status.Kind == LibraryKind.Local ? "Local" :
+                string.IsNullOrEmpty(status.Endpoint) ? "Remote" : status.Endpoint;
+            return (name, IsSelected(library));
+        }
+        catch (MusikcoreException error) when (error.Status == Status.NotFound)
+        {
+            return ("", false);
+        }
+    }
+
+    internal async Task<Track[]> Read(TrackList result, int offset, int limit, bool queueRows, CancellationToken cancellationToken)
     {
         var page = await musikcore.ReadTracksAsync(result,
             new[] { TrackFields.Title, TrackFields.Artist, TrackFields.Album, TrackFields.Duration },
             offset, limit, cancellationToken);
-        return page.Rows.Select((row, index) => new Track(offset + index, row.Id,
-            First(page, index, TrackFields.Title), First(page, index, TrackFields.Artist),
-            First(page, index, TrackFields.Album), First(page, index, TrackFields.Duration))).ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
+        return page.Rows.Select((row, index) =>
+        {
+            var (name, selected) = queueRows ? QueueLibrary(result, offset + index) : ("", true);
+            return new Track(offset + index, row.Id,
+                First(page, index, TrackFields.Title), First(page, index, TrackFields.Artist),
+                First(page, index, TrackFields.Album), First(page, index, TrackFields.Duration),
+                queueRows && row.Values.All(field => field.Count == 0), name, selected);
+        }).ToArray();
     }
 
     internal PlayQueue Queue() => playbackSession!.GetQueue();
@@ -313,10 +342,34 @@ internal sealed class Core : IDisposable
     internal void MoveQueueTrack(PlayQueue queue, int from, int to) =>
         playbackSession!.MoveQueueRow(queue, from, to);
 
-    internal void PlayNext(TrackList result, int row)
+    internal void Enqueue(TrackList result, int row, TrackAction action)
     {
         using var track = result.OpenTrack(row);
-        playbackSession!.UseTrack(track, TrackAction.Next);
+        playbackSession!.UseTrack(track, action);
+    }
+
+    internal void ClearQueue() => playbackSession!.ClearQueue();
+
+    internal void RemoveQueueRows(PlayQueue displayed, int[] positions)
+    {
+        if (positions.Length > 1 && playbackSession!.GetStatus().Destination == PlaybackDestination.Remote)
+        {
+            throw new MusikcoreException(Status.InvalidArgument, "Remove one track at a time from a server queue.");
+        }
+
+        // Each removal changes the revision. Removing from the end keeps the
+        // positions of all earlier entries valid, even when tracks repeat.
+        var count = displayed.Count;
+        foreach (var row in positions.OrderDescending())
+        {
+            using var current = Queue();
+            if (current.Count != count || (count == displayed.Count && !displayed.HasSameEntries(current)))
+            {
+                throw new MusikcoreException(Status.StaleSnapshot, "The queue changed. Select the tracks again.");
+            }
+            playbackSession!.RemoveQueueRow(current, row);
+            count--;
+        }
     }
 
     internal void ReloadOutput() => musikcore.ReloadOutput();

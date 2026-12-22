@@ -127,9 +127,33 @@ public sealed partial class MainWindow
         }
     }
 
+    private bool CanAppendToQueue(DraggedTrack drag) =>
+        drag.Page != Page.Queue && drag.Result == shown && drag.LibraryKey == core?.LibraryKey;
+
+    private void QueueDragOver(object sender, DragEventArgs args)
+    {
+        if (draggedTrack is { } drag && CanAppendToQueue(drag))
+        {
+            args.AcceptedOperation = DataPackageOperation.Copy;
+            args.DragUIOverride.Caption = "Add to play queue";
+            args.Handled = true;
+        }
+    }
+
+    private void QueueDrop(object sender, DragEventArgs args)
+    {
+        if (draggedTrack is { } drag && CanAppendToQueue(drag))
+        {
+            draggedTrack = null;
+            args.AcceptedOperation = DataPackageOperation.Copy;
+            args.Handled = true;
+            Try(() => core!.Enqueue(drag.Result, drag.Track.Row, TrackAction.Append));
+        }
+    }
+
     private void PlaylistDragOver(object sender, DragEventArgs args)
     {
-        if (draggedTrack is { } drag && drag.LibraryKey == core?.LibraryKey &&
+        if (draggedTrack is { Track.InSelectedLibrary: true, Track.Unavailable: false } drag && drag.LibraryKey == core?.LibraryKey &&
             sender is Grid { DataContext: LibraryEntry { Kind: PlaylistKind.Manual } } row)
         {
             if (highlightedPlaylist != row)
@@ -158,7 +182,7 @@ public sealed partial class MainWindow
     private void PlaylistDrop(object sender, DragEventArgs args)
     {
         ClearPlaylistHighlight();
-        if (draggedTrack is { } drag && drag.LibraryKey == core?.LibraryKey &&
+        if (draggedTrack is { Track.InSelectedLibrary: true, Track.Unavailable: false } drag && drag.LibraryKey == core?.LibraryKey &&
             (sender as FrameworkElement)?.DataContext is LibraryEntry { Kind: PlaylistKind.Manual } target)
         {
             if (playlistNoticeTimer.IsRunning)
@@ -242,7 +266,6 @@ public sealed partial class MainWindow
         args.Handled = true;
         var from = drag.Track.Row;
         var to = target.Position;
-        var ids = drag.Result.GetIds();
         await Run(async () =>
         {
             if (drag.Page == Page.Queue)
@@ -264,6 +287,10 @@ public sealed partial class MainWindow
                         shownQueue = snapshot;
                         shown = candidate;
                         drag.Result.Dispose();
+                        foreach (var row in realizedTracks.Values)
+                        {
+                            row.SetPlaying(PlayingId, shownQueue);
+                        }
                         foreach (var row in realizedTracks.Values.Where(row => !row.IsLoaded).ToArray())
                         {
                             await items.Load(row, () => shown == row.Result && realizedTracks.ContainsValue(row));
@@ -278,6 +305,7 @@ public sealed partial class MainWindow
             }
             else if (drag.Playlist is { } targetPlaylist)
             {
+                var ids = drag.Result.GetIds();
                 using var current = await core!.OpenPlaylist(targetPlaylist.Id);
                 if (!current.GetIds().SequenceEqual(ids))
                 {

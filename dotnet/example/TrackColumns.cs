@@ -44,6 +44,7 @@ public sealed partial class MainWindow
 
     private void UpdateColumnHeaders()
     {
+        ApplyTrackColumnOrder(HeaderCells);
         foreach (var header in HeaderCells.Children.OfType<Button>())
         {
             var label = (string)header.Tag;
@@ -54,6 +55,8 @@ public sealed partial class MainWindow
 
     private void ApplyTrackColumnOrder(Grid cells)
     {
+        cells.ColumnDefinitions[5].Width = page == Page.Queue
+            ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         foreach (var child in cells.Children.OfType<FrameworkElement>())
         {
             if (child.Tag is string label && columnOrder.IndexOf(label) is var index && index >= 0)

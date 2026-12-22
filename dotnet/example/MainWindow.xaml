@@ -175,7 +175,13 @@
                         <Button x:Name="LibraryButton" Click="ShowLibrary" AutomationProperties.Name="Library" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
                             <StackPanel Orientation="Horizontal" Spacing="10"><BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/view-media-track.ico" Width="16" Height="16"/><TextBlock Text="Library"/></StackPanel>
                         </Button>
-                        <Button Click="ShowQueue" AutomationProperties.Name="Play queue" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                        <Button Click="ShowQueue" AutomationProperties.Name="Play queue" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                AllowDrop="True" DragOver="QueueDragOver" Drop="QueueDrop">
+                            <Button.ContextFlyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="Clear play queue" Click="ClearQueue"/>
+                                </MenuFlyout>
+                            </Button.ContextFlyout>
                             <StackPanel Orientation="Horizontal" Spacing="10"><BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/view-media-queue.ico" Width="16" Height="16"/><TextBlock Text="Play queue"/></StackPanel>
                         </Button>
                         <Button Click="RemoteDialog" AutomationProperties.Name="Configure remote server" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
@@ -290,7 +296,7 @@
                       VerticalAlignment="Center" AutomationProperties.Name="Frequency spectrum"/>
                 <Grid Grid.Row="5" RowDefinitions="Auto,*">
                         <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,1" Padding="8,0">
-                            <Grid x:Name="HeaderCells" ColumnDefinitions="38,2*,1.2*,1.2*,64" ColumnSpacing="10">
+                            <Grid x:Name="HeaderCells" ColumnDefinitions="38,2*,1.2*,1.2*,64,0" ColumnSpacing="10">
                                 <Grid.Resources>
                                     <Style TargetType="Button" x:Key="TrackColumnHeader">
                                         <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -341,6 +347,7 @@
                                 <Button Grid.Column="3" Tag="Album" Content="Album ↑" Style="{StaticResource TrackColumnHeader}"
                                         Click="SortColumn" CanDrag="True" DragStarting="ColumnDragStarting" DropCompleted="ColumnDragCompleted"
                                         AllowDrop="True" DragOver="ColumnDragOver" Drop="ColumnDrop"/>
+                                <TextBlock Grid.Column="5" Text="Library" VerticalAlignment="Center" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
                                 <Button Grid.Column="4" Tag="Time" Content="Time" Style="{StaticResource TrackColumnHeader}"
                                         Click="SortColumn" CanDrag="True" DragStarting="ColumnDragStarting" DropCompleted="ColumnDragCompleted"
                                         AllowDrop="True" DragOver="ColumnDragOver" Drop="ColumnDrop"/>
@@ -355,9 +362,9 @@
                         </ListView.ItemContainerTransitions>
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Grid Tag="TrackCells" Loaded="TrackCellsLoaded" ColumnDefinitions="38,2*,1.2*,1.2*,64" ColumnSpacing="10" Background="Transparent"
+                                <Grid Tag="TrackCells" Loaded="TrackCellsLoaded" ColumnDefinitions="38,2*,1.2*,1.2*,64,0" ColumnSpacing="10" Background="Transparent"
                                       AllowDrop="True" DragOver="TrackDragOver" DragLeave="TrackDragLeave" Drop="TrackDrop">
-                                    <Grid Grid.ColumnSpan="5" Tag="RowSurface" Margin="-8,-3" IsHitTestVisible="False">
+                                    <Grid Grid.ColumnSpan="6" Tag="RowSurface" Margin="-8,-3" IsHitTestVisible="False">
                                         <Border Background="#06EBDBB2" Opacity="{Binding StripeOpacity}"/>
                                         <Border Tag="SelectionFill" Background="#58B8BB26" CornerRadius="4" Visibility="Collapsed"/>
                                         <Border Tag="PlayingFill" Background="{Binding PlayingBrush}" CornerRadius="4"/>
@@ -375,6 +382,7 @@
                                         <TextBlock Text="{Binding Album}" Foreground="{Binding MutedForeground}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                         <Border Width="{Binding AlbumSkeletonWidth}" Height="5" CornerRadius="2" Background="#45BDAE93" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="{Binding SkeletonVisibility}" IsHitTestVisible="False"/>
                                     </Grid>
+                                    <TextBlock Grid.Column="5" Text="{Binding LibraryName}" Foreground="{Binding MutedForeground}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Grid.Column="4" Tag="Time" Text="{Binding Time}" Foreground="{Binding MutedForeground}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                                 </Grid>
                             </DataTemplate>

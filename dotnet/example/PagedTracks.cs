@@ -20,14 +20,13 @@ public sealed partial class MainWindow
         realizedTracks.Clear();
     }
 
-    private sealed class PagedTracks(Core runtime, TrackList initialResult, SemaphoreSlim readSlots, bool remote)
+    private sealed class PagedTracks(Core runtime, TrackList initialResult, SemaphoreSlim readSlots, bool remote, bool queueRows)
         : IList, INotifyCollectionChanged
     {
         private static readonly TimeSpan RemoteSettleTime = TimeSpan.FromMilliseconds(350);
         private readonly int pageSize = remote ? 48 : 128;
         private TrackList result = initialResult;
         private CancellationTokenSource? pageLifetime = new();
-        private readonly Dictionary<long, Track> reorderedCache = [];
         private long lastViewportChange;
         private bool retired;
         private const int CachedPages = 7;
@@ -84,10 +83,6 @@ public sealed partial class MainWindow
                 {
                     row.SetTrack(cached[index - start]);
                 }
-                else if (!retired && reorderedCache.Count != 0 && reorderedCache.TryGetValue(result.GetId(index), out var track))
-                {
-                    row.SetTrack(track with { Row = index });
-                }
                 return row;
             }
             set => throw new NotSupportedException();
@@ -96,18 +91,7 @@ public sealed partial class MainWindow
         internal void AdoptOrder(TrackList updated, IEnumerable<TrackRow> realized)
         {
             var rows = realized.Distinct().ToArray();
-            reorderedCache.Clear();
-            foreach (var batch in pages.Values)
-            {
-                foreach (var track in batch)
-                {
-                    reorderedCache[track.Id] = track;
-                }
-            }
-            foreach (var row in rows.Where(row => row.IsLoaded))
-            {
-                reorderedCache[row.Track.Id] = row.Track;
-            }
+            // IDs can collide across queue origins. Reload visible rows from the new snapshot.
             result = updated;
             CancelPageReads();
             pageLifetime = new CancellationTokenSource();
@@ -126,11 +110,10 @@ public sealed partial class MainWindow
             {
                 return;
             }
-            var id = result.GetId(row.Index);
             var start = row.Index / pageSize * pageSize;
             var value = pages.TryGetValue(start, out var page) && row.Index - start < page.Length
                 ? page[row.Index - start]
-                : reorderedCache.TryGetValue(id, out var track) ? track with { Row = row.Index } : null;
+                : null;
             row.AdoptResult(result, value);
         }
 
@@ -194,7 +177,7 @@ public sealed partial class MainWindow
                 {
                     try
                     {
-                        var batch = await runtime.Read(source, start, Math.Min(pageSize, Count - start), token);
+                        var batch = await runtime.Read(source, start, Math.Min(pageSize, Count - start), queueRows, token);
                         if (token.IsCancellationRequested)
                         {
                             return null;
@@ -266,13 +249,14 @@ public sealed partial class MainWindow
     {
         private Track? track;
         private long playingId;
+        private int? playingRow;
         private bool failed;
         internal int Index => index;
         internal PagedTracks Owner { get; } = owner;
         internal bool IsLoaded => track is not null;
         internal Track Track => track!;
         internal TrackList Result { get; private set; } = result;
-        private bool Playing => playingId != 0 && track?.Id == playingId;
+        private bool Playing => playingRow is { } row ? row == index : playingId != 0 && track?.Id == playingId;
         public Microsoft.UI.Xaml.Media.Brush? PlayingBrush => Playing ? PlayingRowBrush : null;
         public Microsoft.UI.Xaml.Media.Brush Foreground => Playing ? PlayingTextBrush : RowTextBrush;
         public Microsoft.UI.Xaml.Media.Brush MutedForeground => Playing ? PlayingTextBrush : RowMutedTextBrush;
@@ -283,18 +267,20 @@ public sealed partial class MainWindow
         public double TitleSkeletonWidth => 48 + index % 7 * 9;
         public double ArtistSkeletonWidth => 26 + (index + 2) % 5 * 8;
         public double AlbumSkeletonWidth => 30 + (index + 4) % 5 * 9;
-        public string Title => track?.Title ?? (failed ? "Could not load track" : "");
+        public string Title => track?.Unavailable == true ? "Unavailable" : track?.Title ?? (failed ? "Could not load track" : "");
         public string Artist => track?.Artist ?? "";
         public string Album => track?.Album ?? "";
+        public string LibraryName => track?.LibraryName ?? "";
         public string Time => double.TryParse(track?.Duration, CultureInfo.InvariantCulture, out var seconds)
             ? MainWindow.Time(seconds) : "—";
         public override string ToString() => Title;
         public event PropertyChangedEventHandler? PropertyChanged;
 
-        internal void SetPlaying(long id)
+        internal void SetPlaying(long id, PlayQueue? queue)
         {
             bool wasPlaying = Playing;
-            playingId = id;
+            playingRow = queue?.CurrentRow;
+            playingId = queue is null ? id : 0;
             if (wasPlaying != Playing)
             {
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
@@ -351,7 +337,7 @@ public sealed partial class MainWindow
             }
             items.RebindRow(row);
             realizedTracks[container] = row;
-            row.SetPlaying(PlayingId);
+            row.SetPlaying(PlayingId, shownQueue);
             items.ViewportChanged();
             bool Visible() => row.Result == shown && realizedTracks.TryGetValue(container, out var current) &&
                 ReferenceEquals(current, row);

@@ -77,7 +77,7 @@ public sealed partial class MainWindow
         LocalSourceButton.Background = core!.IsRemote ? clear : selected;
         RemoteSourceButton.Background = core.IsRemote ? selected : clear;
         DismissFeedback();
-        SetPage(Page.Library);
+        SetPage(page == Page.Queue ? Page.Queue : Page.Library);
         ResetCategoryPages();
         if (!core.IsRemote && !string.IsNullOrWhiteSpace(SearchBox.Text))
         {
@@ -298,7 +298,10 @@ public sealed partial class MainWindow
         {
             return;
         }
-        TrackList.SelectedItem = row;
+        if (page != Page.Queue || !SelectedQueueRows().Contains(row.Index))
+        {
+            TrackList.SelectedIndex = row.Index;
+        }
         var menu = new MenuFlyout();
         void Add(string title, Func<Task> action)
         {
@@ -312,9 +315,24 @@ public sealed partial class MainWindow
             };
             menu.Items.Add(item);
         }
-        Add("Play", () => { PlaySelected(); return Task.CompletedTask; });
-        Add("Play next", () => { core.PlayNext(row.Result, row.Track.Row); return Task.CompletedTask; });
-        Add("Add to playlist", () => ChoosePlaylist(row.Result, row.Track.Row));
+        var single = page != Page.Queue || SelectedQueueRows().Length == 1;
+        if (single && !row.Track.Unavailable)
+        {
+            Add("Play", () => { PlayRow(row); return Task.CompletedTask; });
+            if (page != Page.Queue)
+            {
+                Add("Play next", () => { core.Enqueue(row.Result, row.Index, TrackAction.Next); return Task.CompletedTask; });
+                Add("Add to play queue", () => { core.Enqueue(row.Result, row.Index, TrackAction.Append); return Task.CompletedTask; });
+            }
+            if (row.Track.InSelectedLibrary)
+            {
+                Add("Add to playlist", () => ChoosePlaylist(row.Result, row.Index));
+            }
+        }
+        if (page == Page.Queue)
+        {
+            Add("Remove from play queue", () => { RemoveQueueSelection(); return Task.CompletedTask; });
+        }
         if (page == Page.Playlist && playlist is { Kind: PlaylistKind.Manual })
         {
             var id = playlist.Id;

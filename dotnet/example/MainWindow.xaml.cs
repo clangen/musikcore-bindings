@@ -74,6 +74,11 @@ public sealed partial class MainWindow : Window
                 args.Handled = true;
                 PlaySelected();
             }
+            else if (args.Key == Windows.System.VirtualKey.Delete && page == Page.Queue)
+            {
+                args.Handled = true;
+                RemoveQueueSelection();
+            }
         };
         Shell.Loaded += Start;
         AppWindow.Closing += (_, _) => AppWindow.Hide();
@@ -377,7 +382,7 @@ public sealed partial class MainWindow : Window
     private static Choice? Selected(ListView list) =>
         list.SelectedItem is CategoryItem { Choice.Id: not All } item ? item.Choice : null;
 
-    private long PlayingId => page == Page.Queue || nowPlaying?.InSelectedLibrary == true ? nowPlaying?.Id ?? 0 : 0;
+    private long PlayingId => nowPlaying?.InSelectedLibrary == true ? nowPlaying?.Id ?? 0 : 0;
 
     private string PlayingCategory(ListView list) =>
         nowPlaying?.InSelectedLibrary != true ? "" :
@@ -544,7 +549,7 @@ public sealed partial class MainWindow : Window
         nowPlaying = now;
         foreach (var row in realizedTracks.Values)
         {
-            row.SetPlaying(PlayingId);
+            row.SetPlaying(PlayingId, shownQueue);
         }
         foreach (var list in new[] { Genres, Artists, Albums })
         {
@@ -682,6 +687,13 @@ public sealed partial class MainWindow : Window
             }
             if (snapshot is not null && shownQueue is not null && snapshot.HasSameEntries(shownQueue))
             {
+                shownQueue.Dispose();
+                shownQueue = snapshot;
+                snapshot = null;
+                foreach (var row in realizedTracks.Values)
+                {
+                    row.SetPlaying(PlayingId, shownQueue);
+                }
                 return;
             }
             RetireTrackItems();
@@ -692,7 +704,7 @@ public sealed partial class MainWindow : Window
             shown = candidate;
             candidate = null;
             previous?.Dispose();
-            trackItems = new PagedTracks(runtime, shown, pageReads, runtime.IsRemote);
+            trackItems = new PagedTracks(runtime, shown, pageReads, runtime.IsRemote, page == Page.Queue);
             TrackList.ItemsSource = trackItems;
         }
         catch (MusikcoreException exception) when (selectedPage == Page.Queue && exception.Status == Status.NotFound)
@@ -859,6 +871,7 @@ public sealed partial class MainWindow : Window
         shownQueue?.Dispose();
         shownQueue = null;
         page = next;
+        TrackList.SelectionMode = page == Page.Queue ? ListViewSelectionMode.Extended : ListViewSelectionMode.Single;
         UpdateColumnHeaders();
         PageTitle.Text = next switch { Page.Queue => "Play queue", Page.Playlist => playlist?.Name ?? "Playlist", _ => "Library" };
         CategorySplitter.Visibility = Categories.Visibility = SearchChrome.Visibility = next == Page.Library ? Visibility.Visible : Visibility.Collapsed;
@@ -875,6 +888,19 @@ public sealed partial class MainWindow : Window
         {
             SetPage(Page.Library);
             await Run(RefreshTracks);
+        }
+    }
+
+    private void ClearQueue(object sender, RoutedEventArgs args) => Try(() => core?.ClearQueue());
+
+    private int[] SelectedQueueRows() => TrackList.SelectedRanges
+        .SelectMany(range => Enumerable.Range(range.FirstIndex, (int)range.Length)).ToArray();
+
+    private void RemoveQueueSelection()
+    {
+        if (shownQueue is { } snapshot && SelectedQueueRows() is { Length: > 0 } positions)
+        {
+            Try(() => core?.RemoveQueueRows(snapshot, positions));
         }
     }
 
@@ -906,7 +932,7 @@ public sealed partial class MainWindow : Window
 
     private void PlayRow(TrackRow row)
     {
-        if (core is null || !row.IsLoaded || row.Result != shown)
+        if (core is null || !row.IsLoaded || row.Track.Unavailable || row.Result != shown)
         {
             return;
         }
