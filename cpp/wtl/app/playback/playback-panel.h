@@ -26,6 +26,7 @@ public:
     CTrackBarCtrl position, volume;
     ButtonIcons toolIcons;
     int64_t playingId = 0;
+    bool hasMetadata = false;
     std::string playingArtist, playingAlbum, playingGenre;
     bool isPlaying = false, hasActiveTrack = false, loadingTrack = false, spectrumActive = false;
     bool shuffleActive = false, repeatActive = false, muteActive = false;

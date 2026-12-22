@@ -33,6 +33,21 @@ bool Connections::IsConnecting(ServerId id) const {
     return tab != tabs.end() && tab->second.status == Status::Connecting;
 }
 
+std::wstring Connections::ServerTitle(const api::Library& trackLibrary) {
+    // A restored queue can refer to a background session before its first visit.
+    for (auto& [id, tab] : tabs) {
+        if (!tab.library && tab.status == Status::Connected) {
+            tab.library = tab.session->OpenLibrary();
+        }
+        if (tab.library && tab.library->SameLibrary(trackLibrary)) {
+            if (const auto* profile = FindServer(profiles, id)) {
+                return profile->Title();
+            }
+        }
+    }
+    return {};
+}
+
 void Connections::Restore(const std::wstring& host) {
     auto saved = LoadConnections();
     profiles = std::move(saved.profiles);
@@ -124,7 +139,10 @@ void Connections::Apply(Servers updated) {
         }
 
         const auto* next = FindServer(updated, prior.id);
-        if (!next || !next->open || !prior.SameConnection(*next)) {
+        if (next && !next->open && pending == prior.id) {
+            pending = LocalLibrary;
+        }
+        if (!next || !prior.SameConnection(*next)) {
             Remove(prior.id);
         }
         else if (!prior.SameStreaming(*next)) {
@@ -136,7 +154,9 @@ void Connections::Apply(Servers updated) {
 
             Remove(prior.id);
         }
-        else if (active == prior.id && Ready() && prior.controlPlaybackOnServer != next->controlPlaybackOnServer) {
+        else if (next->open && active == prior.id && Ready() &&
+            prior.controlPlaybackOnServer != next->controlPlaybackOnServer)
+        {
             refreshDestination = true;
         }
     }
@@ -175,7 +195,7 @@ void Connections::Select(ServerId id) {
     if (id == LocalLibrary) {
         if (active != LocalLibrary) {
             // Browsing Local leaves a remote queue attached until local
-            // playback starts or its controlling server is closed.
+            // playback starts or its controlling profile is removed.
             Check(context.SelectLibrary(MC_LIBRARY_LOCAL));
             active = LocalLibrary;
             libraryChanged();
@@ -278,7 +298,7 @@ void Connections::Open(const Server& profile, Selection selection) {
 
         // The profile may be closed, edited and reopened before dispatch.
         // A weak reference distinguishes the attempt from its replacement
-        // and lets closing the tab release the session immediately.
+        // and lets removing the profile release the session immediately.
         std::weak_ptr<api::RemoteSession> attempt = tab.session;
         tab.session->Connect(context, [this, id, attempt](mc_result result, mc_remote_state, std::string_view detail) {
             const auto session = attempt.lock();
@@ -318,6 +338,7 @@ void Connections::Activate(ServerId id) {
                       : context.ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL));
         playbackServer = control ? id : LocalLibrary;
         context.SetLibrary(view);
+        tabs.at(id).library = std::move(view);
         active = id;
         RememberSelection();
         libraryChanged();
@@ -386,8 +407,9 @@ void Connections::Close(ServerId id) {
     if (id == active) {
         Select(LocalLibrary);
     }
-    if (tabs.find(id) != tabs.end()) {
-        Remove(id);
+    // A queue on another destination can still hold this connection.
+    if (pending == id) {
+        pending = LocalLibrary;
     }
 
     for (auto& profile : profiles) {

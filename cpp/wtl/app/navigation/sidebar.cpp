@@ -226,6 +226,33 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
             return 0;
         }
 
+        if (const int index = self.navigation.PlaylistIndex(row);
+            message == WM_LBUTTONDOWN && index >= 0 && self.CanQueueSelection())
+        {
+            // A drag should leave the current view and its selection alone.
+            const auto id = self.navigation.playlists[index].id;
+            const auto ticket = self.collectionTicket;
+            ::ClientToScreen(hwnd, &pointer);
+            const bool drag = ::DragDetect(hwnd, pointer) != FALSE;
+            if (self.closing || self.collectionTicket != ticket || self.navigation.PlaylistIndex(row) != index ||
+                self.navigation.playlists[index].id != id)
+            {
+                return 0;
+            }
+            if (drag) {
+                self.draggedPlaylist = id;
+                self.dragRow = row;
+                self.dragVersion = self.trackList.generation;
+                self.SetCapture();
+            }
+            else {
+                self.navigation.sidebar.SetFocus();
+                self.navigation.sidebar.SetCurSel(row);
+                self.SelectSidebar();
+            }
+            return 0;
+        }
+
         if (row == 1 && self.navigation.sidebar.GetCurSel() == row && self.navigation.search.GetWindowTextLength() > 0)
         {
             self.navigation.sidebar.SetFocus();
@@ -337,6 +364,7 @@ LRESULT CALLBACK MainWindow::SearchInput(HWND hwnd, UINT message, WPARAM w, LPAR
 }
 
 void MainWindow::LayoutBrowse() {
+    trackList.ShowLibraryColumn(navigation.showQueue);
     Relayout();
 }
 
@@ -373,7 +401,7 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
         visibleQueue.reset();
         trackList.manualColumn = -1;
 
-        if (row == 2) {
+        if (row == Navigation::NowPlayingRow) {
             navigation.selectedPlaylist = 0;
             navigation.showQueue = true;
             selectCurrentQueueRow = true;

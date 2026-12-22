@@ -122,30 +122,39 @@ namespace {
         const wchar_t* labelKey;
         int width;
         mc_track_search_order order;
+        size_t placeholderWidth = 0;
     };
 
-    constexpr Column columns[] = { { L"track_number_column", 6, MC_TRACK_SEARCH_ALBUM },
+    constexpr Column columns[] = { { L"track_number_column", 6, MC_TRACK_SEARCH_ALBUM, 2 },
         { L"title", 30, MC_TRACK_SEARCH_TITLE }, { L"artist", 19, MC_TRACK_SEARCH_ARTIST },
         { L"album", 19, MC_TRACK_SEARCH_ALBUM }, { L"genre", 10, MC_TRACK_SEARCH_GENRE },
-        { L"time", 7, MC_TRACK_SEARCH_DURATION }, { L"rating", 9, MC_TRACK_SEARCH_RATING_ASC } };
+        { L"time", 7, MC_TRACK_SEARCH_DURATION, 5 }, { L"rating", 9, MC_TRACK_SEARCH_RATING_ASC, 5 } };
 }
 
-TrackList::View TrackList::SaveView() const {
+TrackList::View TrackList::SaveView(bool queue) const {
+    if (queue) {
+        return { {}, order, reverseOrder, sortColumn };
+    }
+
     // The result can still be in flight when the user switches tabs again.
     const auto position = pendingPosition ? *pendingPosition : wtl::ListPosition::Capture(control);
     return { position, order, reverseOrder, sortColumn, manualColumn, manualDescending };
 }
 
-void TrackList::RestoreView(const View& view) {
+void TrackList::RestoreView(const View& view, bool queue) {
     order = view.order;
     reverseOrder = view.reverseOrder;
     sortColumn = view.sortColumn;
-    manualColumn = view.manualColumn;
-    manualDescending = view.manualDescending;
-    pendingPosition = view.position;
+    // The displayed queue keeps its own sort and scroll position across tabs.
+    if (!queue) {
+        manualColumn = view.manualColumn;
+        manualDescending = view.manualDescending;
+        pendingPosition = view.position;
+    }
 }
 
 void TrackList::InsertColumns() {
+    static_assert(std::size(columns) == TrackSortRows::LibraryColumn);
     for (int i = 0; i < std::size(columns); ++i) {
         control.InsertColumn(i, Localize(columns[i].labelKey).c_str(), LVCFMT_LEFT, columns[i].width);
     }
@@ -185,11 +194,16 @@ RECT TrackList::Gutter() const {
 LRESULT CALLBACK TrackList::PaintInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
     if (message == WM_PAINT && GetCapture() != ListView_GetHeader(window)) {
         auto& self = *reinterpret_cast<TrackList*>(data);
-        RECT gutter = self.Gutter();
-
-        if (!IsRectEmpty(&gutter)) {
-            // Include the unoccupied strip in the listview's double-buffered paint.
-            InvalidateRect(window, &gutter, FALSE);
+        RECT dirty {};
+        if (GetUpdateRect(window, &dirty, FALSE)) {
+            // Extend only the damaged rows into the unoccupied strip. Invalidating
+            // the full height turns a one-row scroll into a full list repaint.
+            RECT gutter = self.Gutter();
+            gutter.top = std::max(gutter.top, dirty.top);
+            gutter.bottom = std::min(gutter.bottom, dirty.bottom);
+            if (!IsRectEmpty(&gutter)) {
+                InvalidateRect(window, &gutter, FALSE);
+            }
         }
     }
 
@@ -230,8 +244,8 @@ void PaintEmptyListArea(HWND window, HDC dc, int contentTop) {
     }
 }
 
-void TrackList::PaintGutter(
-    HDC dc, int dropRow, bool dropAfter, int markerThickness, const std::function<bool(int)>& isPlaying) const {
+void TrackList::PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness,
+    const std::function<COLORREF(int, bool)>& rowColor) const {
     RECT gutter = Gutter();
     PaintEmptyListArea(control, dc, gutter.top);
 
@@ -251,17 +265,14 @@ void TrackList::PaintGutter(
             continue;
         }
 
+        const RECT strip { gutter.left, line.top, gutter.right, line.bottom };
+        if (!RectVisible(dc, &strip)) {
+            continue;
+        }
         line.left = 0;
         line.right = gutter.right;
         const bool selected = (control.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
-        COLORREF highlight = wtl::Theme::IsDark() ? wtl::Theme::Current().selection : GetSysColor(COLOR_HIGHLIGHT);
-        const COLORREF playing = TrackList::PlayingColor(highlight);
-
-        SetDCBrushColor(dc,
-            isPlaying(row) ? playing
-                : selected ? highlight
-                : row % 2  ? wtl::Theme::Current().surfaceAlt
-                           : wtl::Theme::Current().surface);
+        SetDCBrushColor(dc, rowColor(row, selected));
         FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
 
         if (selected && ::GetFocus() == control && control.GetItemState(row, LVIS_FOCUSED) &&
@@ -288,25 +299,48 @@ void TrackList::PaintGutter(
     RestoreDC(dc, saved);
 }
 
-void TrackList::FitColumns(int available) {
-    if (previousWidth == available) {
+void TrackList::ShowLibraryColumn(bool show) {
+    constexpr int column = TrackSortRows::LibraryColumn;
+    if (show == (control.GetHeader().GetItemCount() > column)) {
         return;
     }
 
-    std::array<int, std::size(columns)> current {};
-    int total = 0;
-
-    for (int i = 0; i < std::size(columns); ++i) {
-        current[i] = previousWidth ? control.GetColumnWidth(i) : columns[i].width;
+    if (show) {
+        control.InsertColumn(column, Localize(L"library").c_str(), LVCFMT_LEFT, appliedWidths[column]);
+    }
+    else {
+        control.DeleteColumn(column);
     }
 
+    // Refit the new set of columns while keeping the user's relative widths.
+    if (previousWidth) {
+        FitColumns(previousWidth, true);
+    }
+}
+
+void TrackList::FitColumns(int available, bool columnsChanged) {
+    if (!columnsChanged && previousWidth == available) {
+        return;
+    }
+
+    auto current = appliedWidths;
+    const int count = control.GetHeader().GetItemCount();
+    constexpr int library = TrackSortRows::LibraryColumn;
+    int total = 0;
+
+    for (int i = 0; i < count; ++i) {
+        current[i] = previousWidth ? control.GetColumnWidth(i) : (i == library ? 15 : columns[i].width);
+    }
     // Rebase only after a user edit. Repeated resizes must not accumulate pixel rounding.
     if (!previousWidth || current != appliedWidths) {
+        if (count == library && !current[library]) {
+            current[library] = previousWidth ? std::max(1, previousWidth / 7) : 15;
+        }
         proportions = current;
     }
 
-    for (int width : proportions) {
-        total += width;
+    for (int i = 0; i < count; ++i) {
+        total += proportions[i];
     }
 
     if (total <= 0) {
@@ -315,7 +349,7 @@ void TrackList::FitColumns(int available) {
 
     control.SetRedraw(FALSE);
 
-    for (int i = 0; i < std::size(columns); ++i) {
+    for (int i = 0; i < count; ++i) {
         appliedWidths[i] = MulDiv(proportions[i], available, total);
         control.SetColumnWidth(i, appliedWidths[i]);
     }
@@ -358,8 +392,13 @@ void TrackList::UpdateSortHeader(int column, bool descending) {
     }
 }
 
-std::wstring TrackList::CellText(int index, int column) const {
-    auto row = DisplayRow(index);
+std::wstring TrackList::CellText(int index, int column, const std::optional<api::Track>& row) const {
+    if (column == TrackSortRows::LibraryColumn) {
+        return libraryLabel(SourceRow(index));
+    }
+    if (column < 0 || size_t(column) >= std::size(columns)) {
+        return {};
+    }
     std::wstring text;
 
     if (row) {
@@ -405,7 +444,8 @@ std::wstring TrackList::CellText(int index, int column) const {
     else {
         static constexpr size_t lengths[] = { 8, 5, 11, 7, 4 };
         const auto slot = size_t(index) + size_t(column);
-        text.assign(lengths[slot % std::size(lengths)], L'-');
+        const auto width = columns[column].placeholderWidth;
+        text.assign(width ? width : lengths[slot % std::size(lengths)], L'-');
     }
 
     return text;
@@ -431,8 +471,15 @@ void TrackList::Install(api::Context& context, api::TrackList found, std::functi
             MC_TRACK_FIELD_ALBUM, MC_TRACK_FIELD_GENRE, MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING,
             MC_TRACK_FIELD_SOURCE_ID },
         [this, report](size_t offset, size_t count, mc_result statusCode) {
-            if (count) {
-                control.RedrawItems((int) offset, (int) (offset + count - 1));
+            // Read-ahead can finish after a scroll. Only repaint rows that are
+            // still visible, including a partially visible last row.
+            if (count && !sortedRows.Size()) {
+                const auto top = size_t(std::max(0, control.GetTopIndex()));
+                const auto first = std::max(top, offset);
+                const auto end = std::min(top + std::max(0, control.GetCountPerPage()) + 1, offset + count);
+                if (first < end) {
+                    control.RedrawItems(static_cast<int>(first), static_cast<int>(end - 1));
+                }
             }
 
             if (statusCode != MC_OK && statusCode != MC_ERROR_CANCELLED) {
@@ -489,7 +536,7 @@ void TrackList::ReadSortPage(api::Context& context, bool manual, size_t version,
                 return;
             }
 
-            rows.Append(page, column);
+            rows.Append(page, column, libraryLabel);
 
             try {
                 ReadSortPage(context, manual, version, column, descending, std::move(rows), done, report, complete);
@@ -517,7 +564,7 @@ void TrackList::ApplySort(
 }
 
 bool TrackList::SelectSort(int column, bool manual) {
-    if (column < 0 || column >= std::size(columns)) {
+    if (column < 0 || column >= control.GetHeader().GetItemCount()) {
         return false;
     }
 
@@ -542,7 +589,24 @@ void TrackList::ResetLibrarySort() {
     UpdateSortHeader(-1, false);
 }
 
-COLORREF TrackList::PlayingColor(COLORREF selection) {
+COLORREF TrackList::RowColor(int row, bool playing, bool selected, bool unavailable) {
+    const auto& palette = wtl::Theme::Current();
+    const COLORREF selection = wtl::Theme::IsDark() ? palette.selection : GetSysColor(COLOR_HIGHLIGHT);
+    if (!playing) {
+        if (selected) {
+            return selection;
+        }
+        const auto surface = row % 2 ? palette.surfaceAlt : palette.surface;
+        if (!unavailable) {
+            return surface;
+        }
+
+        // Tint the theme's own stripe so adjacent offline rows stay distinct.
+        const auto warning = wtl::Theme::IsDark() ? RGB(255, 115, 80) : RGB(208, 56, 16);
+        return RGB((5 * GetRValue(surface) + GetRValue(warning)) / 6, (5 * GetGValue(surface) + GetGValue(warning)) / 6,
+            (5 * GetBValue(surface) + GetBValue(warning)) / 6);
+    }
+
     if (wtl::Theme::IsDark()) {
         return wtl::Theme::Current().activeRow;
     }

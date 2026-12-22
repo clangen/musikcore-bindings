@@ -394,7 +394,7 @@ namespace wtl {
         const bool layoutChanged = message == WM_SIZE || message == TCM_SETITEMSIZE || message == TCM_SETCURSEL ||
             (message == WM_SETREDRAW && w);
         if (layoutChanged || message == WM_MOUSELEAVE || message == WM_THEMECHANGED || message == WM_SETFONT ||
-            message == WM_ENABLE || message == WM_SETFOCUS || message == WM_KILLFOCUS)
+            message == WM_ENABLE)
         {
             if (layoutChanged || message == WM_THEMECHANGED) {
                 self.StopPaging();
@@ -608,14 +608,6 @@ namespace wtl {
                     }
 
                     DrawTextW(dc, label, -1, &textRect, textFlags);
-
-                    if (i == selected && GetFocus() == hwnd &&
-                        !(SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
-                    {
-                        RECT focus = rect;
-                        InflateRect(&focus, -3, -3);
-                        DrawFocusRect(dc, &focus);
-                    }
                 }
 
                 RECT destination {};

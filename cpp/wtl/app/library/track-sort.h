@@ -1,11 +1,14 @@
 #pragma once
 #include <musikcore/library.hpp>
+#include <functional>
 #include <string>
 #include <vector>
 
 class TrackSortRows {
 public:
-    void Append(const musik::core::api::TrackPage& page, int column);
+    static constexpr int LibraryColumn = 7;
+    using LibraryLabel = std::function<std::wstring(size_t)>;
+    void Append(const musik::core::api::TrackPage& page, int column, const LibraryLabel& libraryLabel);
     void Sort(int column, bool descending);
     std::vector<int64_t> TrackIds() const;
     size_t Size() const { return rows.size(); }

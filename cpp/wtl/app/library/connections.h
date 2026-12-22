@@ -29,11 +29,13 @@ public:
     bool Ready() const { return active == LocalLibrary || (IsOpen(active) && !IsConnecting(active)); }
     bool IsOpen(ServerId id) const;
     bool IsConnecting(ServerId id) const;
+    std::wstring ServerTitle(const musik::core::api::Library& trackLibrary);
 
 private:
     enum class Status { Offline, Connecting, Connected };
     struct Tab {
         std::shared_ptr<musik::core::api::RemoteSession> session;
+        std::optional<musik::core::api::Library> library;
         musik::core::api::Listener listener;
         Status status = Status::Offline;
     };

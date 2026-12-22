@@ -212,10 +212,10 @@ void MainWindow::UpdatePlayback() {
     try {
         auto previousId = transport.playingId;
         auto hadActiveTrack = transport.hasActiveTrack;
-        const bool hadTrackLine = previousId || transport.loadingTrack;
+        const bool hadTrackLine = transport.hasMetadata || transport.loadingTrack;
         transport.Update(*session.musikcore, *session.playback, m_hWnd, status);
 
-        if ((transport.playingId || transport.loadingTrack) != hadTrackLine) {
+        if ((transport.hasMetadata || transport.loadingTrack) != hadTrackLine) {
             Relayout();
         }
 
@@ -259,7 +259,13 @@ void MainWindow::PlaySelection() {
 
     if (navigation.showQueue) {
         if (visibleQueue) {
-            Report(session.playback->PlayQueueEntry(*visibleQueue, trackList.SourceRow(row)));
+            const auto result = session.playback->PlayQueueEntry(*visibleQueue, trackList.SourceRow(row));
+            if (result == MC_ERROR_NOT_FOUND) {
+                session.activityLog.Append(Localize(L"queue_track_unavailable"));
+            }
+            else {
+                Report(result);
+            }
         }
     }
     else {

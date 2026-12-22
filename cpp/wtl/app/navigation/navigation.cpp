@@ -57,7 +57,7 @@ bool Navigation::CanEditPlaylistRows() const {
 
 int Navigation::ActiveRow() const {
     if (showQueue) {
-        return 2;
+        return NowPlayingRow;
     }
 
     for (size_t i = 0; i < sidebarRows.size(); ++i) {
@@ -268,6 +268,24 @@ void Navigation::Rebuild() {
     }
 
     sidebar.InvalidateRect(&changed, FALSE);
+}
+
+void Navigation::RememberTabView() {
+    if (showQueue) {
+        tabView = TabView::NowPlaying;
+    }
+    else {
+        tabView = selectedPlaylist || SelectedSource() ? TabView::LibrarySpecific : TabView::AllTracks;
+    }
+}
+
+void Navigation::RestoreTabView(int64_t playlist) {
+    // Only the two built-in rows can follow the user to another library.
+    showQueue = tabView == TabView::NowPlaying;
+    selectedPlaylist = tabView == TabView::LibrarySpecific ? playlist : 0;
+    if (tabView == TabView::AllTracks) {
+        SelectSource(std::nullopt);
+    }
 }
 
 std::optional<int32_t> Navigation::SelectedSource() const {

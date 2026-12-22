@@ -33,33 +33,41 @@ void MainWindow::SaveLibraryView() {
     // identifies the outgoing one. Skip offline tabs so a failed retry
     // cannot overwrite the last connected view with empty lists.
     if (library) {
+        navigation.RememberTabView();
         auto& view = savedViews[navigation.BrowsedLibrary()];
         view.categories = categories.TakeView();
-        view.tracks = trackList.SaveView();
+        view.tracks = trackList.SaveView(navigation.showQueue);
         view.playlist = navigation.selectedPlaylist;
-        view.queue = navigation.showQueue;
         view.search = navigation.SearchText();
     }
 }
 
 void MainWindow::RestoreLibraryView() {
     auto saved = savedViews.extract(navigation.BrowsedLibrary());
-    if (saved) {
-        auto& view = saved.mapped();
-        categories.RestoreView(std::move(view.categories));
-        trackList.RestoreView(view.tracks);
+    if (!saved) {
+        navigation.RestoreTabView(0);
+        trackList.RestoreView({}, navigation.showQueue);
+        return;
+    }
 
-        // LoadCollection issues the queries immediately. Cancel any
-        // debounced search from changing the edit control programmatically.
-        navigation.search.SetWindowText(view.search.c_str());
-        KillTimer(SearchTimer);
-        searchRefreshPending = false;
-        navigation.selectedPlaylist = view.playlist;
-        navigation.showQueue = view.queue;
+    // Restore the search before selecting a row. Editing a search while
+    // Now Playing is active normally switches the sidebar to All Tracks.
+    auto& view = saved.mapped();
+    navigation.search.SetWindowText(view.search.c_str());
+    KillTimer(SearchTimer);
+    searchRefreshPending = false;
+
+    const auto source = navigation.SelectedSource();
+    navigation.RestoreTabView(view.playlist);
+    const bool sameSource = source == navigation.SelectedSource();
+    if (sameSource) {
+        categories.RestoreView(std::move(view.categories));
     }
-    else {
-        trackList.RestoreView({});
+    if (!sameSource || view.playlist != navigation.selectedPlaylist) {
+        view.tracks.position = {};
+        view.tracks.manualColumn = -1;
     }
+    trackList.RestoreView(view.tracks, navigation.showQueue);
 }
 
 void MainWindow::LoadCollection() {
@@ -73,9 +81,15 @@ void MainWindow::LoadCollection() {
     ResetTrackSearch();
     categories.Reset();
     categorySelectionChanges = {};
-    ClearDisplayedResult();
-    visibleQueue.reset();
-    selectCurrentQueueRow = false;
+
+    // RefreshQueue checks whether the playback destination still has the
+    // same entries. Keep the list and its selection intact when it does.
+    if (!navigation.showQueue || !connections->Ready()) {
+        ClearDisplayedResult();
+        visibleQueue.reset();
+        selectCurrentQueueRow = false;
+    }
+    queueRemoval = {};
     library.reset();
 
     if (navigation.playlistEditor) {
@@ -110,6 +124,7 @@ void MainWindow::LoadCollection() {
     navigation.writable = (capabilities & MC_LIBRARY_CAPABILITY_WRITE) != 0;
     navigation.smartPlaylists = (capabilities & MC_LIBRARY_CAPABILITY_SMART_PLAYLISTS) != 0;
     EnableLibraryControls(true);
+    RestoreLibraryView();
     if (const auto desired = navigation.SelectedSource()) {
         library->SelectSources({ *desired });
     }
@@ -117,7 +132,6 @@ void MainWindow::LoadCollection() {
         library->ClearScope();
     }
 
-    RestoreLibraryView();
     RebuildSidebar();
     LayoutBrowse();
     UpdatePlayback();
@@ -144,7 +158,7 @@ void MainWindow::LoadCollection() {
     RefreshCategories();
 
     if (navigation.showQueue) {
-        RefreshQueue();
+        RefreshQueue(QueueRefresh::TabChange);
     }
     else if (navigation.selectedPlaylist) {
         OpenSelectedPlaylist();

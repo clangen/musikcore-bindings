@@ -17,6 +17,7 @@ struct SidebarRow {
 // IDs here so a row can be resolved against the current library snapshot.
 class Navigation {
 public:
+    static constexpr int NowPlayingRow = 2;
     bool IsSidebarHeading(int row) const;
     int PlaylistIndex(int row) const;
     bool CanAddPlaylist(int row) const;
@@ -32,6 +33,8 @@ public:
     void SelectSource(std::optional<int32_t> source);
 
     void Browse(ServerId id) { sourceOwner = id; }
+    void RememberTabView();
+    void RestoreTabView(int64_t playlist);
     ServerId BrowsedLibrary() const { return sourceOwner; }
     bool BrowsingRemote() const { return sourceOwner != LocalLibrary; }
     void ForgetSource(ServerId id) { selectedSources.erase(id); }
@@ -58,6 +61,9 @@ public:
     std::optional<int32_t> playlistEditSource;
 
 private:
+    enum class TabView { AllTracks, NowPlaying, LibrarySpecific };
+    TabView tabView = TabView::AllTracks;
+
     // Source IDs are scoped to a library. Two servers can both have source 1.
     ServerId sourceOwner = LocalLibrary;
     std::unordered_map<ServerId, int32_t> selectedSources;

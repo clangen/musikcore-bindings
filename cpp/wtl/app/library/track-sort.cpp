@@ -3,7 +3,7 @@
 #include <shlwapi.h>
 #include <algorithm>
 
-void TrackSortRows::Append(const musik::core::api::TrackPage& page, int column) {
+void TrackSortRows::Append(const musik::core::api::TrackPage& page, int column, const LibraryLabel& libraryLabel) {
     for (size_t i = 0; i < page.Size(); ++i) {
         auto track = page.Track(i);
         Row row { rows.size(), track, {}, -1 };
@@ -32,6 +32,9 @@ void TrackSortRows::Append(const musik::core::api::TrackPage& page, int column) 
             case 6:
                 row.number = track.Rating().value_or(-1);
                 break;
+            case LibraryColumn:
+                row.text = libraryLabel(row.source);
+                break;
         }
 
         rows.push_back(std::move(row));
@@ -40,7 +43,7 @@ void TrackSortRows::Append(const musik::core::api::TrackPage& page, int column) 
 
 void TrackSortRows::Sort(int column, bool descending) {
     std::stable_sort(rows.begin(), rows.end(), [=](const Row& a, const Row& b) {
-        if (column >= 1 && column <= 4) {
+        if ((column >= 1 && column <= 4) || column == LibraryColumn) {
             int comparison = StrCmpLogicalW(a.text.c_str(), b.text.c_str());
 
             return descending ? comparison > 0 : comparison < 0;

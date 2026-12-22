@@ -30,6 +30,10 @@ if(MUSIKCUBE_WTL_TESTS)
     target_link_libraries(wtl-list-position-test PRIVATE wtl-shared)
     add_test(NAME wtl-list-position COMMAND wtl-list-position-test)
 
+    add_executable(wtl-activity-log-test tests/shared/activity-log.cpp)
+    target_link_libraries(wtl-activity-log-test PRIVATE wtl-shared)
+    add_test(NAME wtl-activity-log COMMAND wtl-activity-log-test)
+
     add_executable(wtl-child-layout-test tests/shared/child-layout.cpp)
     target_link_libraries(wtl-child-layout-test PRIVATE wtl-shared)
     add_test(NAME wtl-child-layout COMMAND wtl-child-layout-test)

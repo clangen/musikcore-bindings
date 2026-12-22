@@ -15,6 +15,38 @@ namespace {
         }
     }
 
+    void CheckTabView() {
+        Navigation navigation;
+        navigation.Browse(1);
+        navigation.SelectSource(12);
+        navigation.selectedPlaylist = 5;
+        navigation.RememberTabView();
+        navigation.Browse(2);
+        navigation.RestoreTabView(9);
+        Check(navigation.selectedPlaylist == 9 && !navigation.showQueue, "playlist IDs stay local to each tab");
+
+        navigation.selectedPlaylist = 0;
+        navigation.showQueue = true;
+        navigation.RememberTabView();
+        navigation.Browse(1);
+        navigation.RestoreTabView(5);
+        Check(navigation.ActiveRow() == Navigation::NowPlayingRow && !navigation.selectedPlaylist,
+            "Now Playing overrides the previous playlist");
+        Check(navigation.SelectedSource() == 12, "Now Playing leaves the library scope alone");
+
+        navigation.RememberTabView();
+        navigation.Browse(2);
+        navigation.RestoreTabView(0);
+        Check(navigation.showQueue, "Now Playing follows the user to a new tab");
+
+        navigation.showQueue = false;
+        navigation.RememberTabView();
+        navigation.Browse(1);
+        navigation.RestoreTabView(5);
+        Check(navigation.ActiveRow() == 1 && !navigation.SelectedSource() && !navigation.selectedPlaylist,
+            "All tracks follows the user back to a scoped tab");
+    }
+
     void CheckPlaylistOrder() {
         Navigation navigation;
         navigation.sidebar.Attach(CreateWindowW(L"LISTBOX", L"", WS_POPUP | LBS_HASSTRINGS, 0, 0, 240, 600, nullptr,
@@ -165,6 +197,7 @@ namespace {
 }
 
 int main() {
+    CheckTabView();
     CheckPlaylistOrder();
     CheckScrolling(smart::test::Schema());
 

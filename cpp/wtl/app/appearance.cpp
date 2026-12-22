@@ -305,7 +305,7 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     if (row == 1) {
         kind = L"view-media-track";
     }
-    else if (row == 2) {
+    else if (row == Navigation::NowPlayingRow) {
         kind = L"view-media-queue";
     }
     else if (row == 3) {

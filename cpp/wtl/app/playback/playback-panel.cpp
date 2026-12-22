@@ -119,7 +119,8 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
     // A restored session can be ready to resume before the SDK exposes its metadata.
     const bool loading = buffering || (playing && !metadata);
     const bool loadingChanged = loading != this->loadingTrack;
-    const bool titlePresenceChanged = metadata.has_value() != (this->playingId != 0);
+    const bool titlePresenceChanged = metadata.has_value() != this->hasMetadata;
+    this->hasMetadata = metadata.has_value();
     this->loadingTrack = loading;
     auto label = metadata ? wtl::Wide(metadata->Title()) : loading ? L"Loading\u2026" : L"nothing playing";
     auto trimCredit = [](std::wstring name) {
@@ -140,13 +141,17 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
     auto artist = metadata ? trimCredit(wtl::Wide(metadata->Artist())) : std::wstring {};
     auto album = metadata ? trimCredit(wtl::Wide(metadata->Album())) : std::wstring {};
 
-    if (metadata && playingId != metadata->Id()) {
-        playingId = metadata->Id();
+    // Only a track in the selected library can highlight a browser row.
+    // The transport can still show display-only metadata or a foreign track.
+    const auto track = metadata ? playback.CurrentTrack() : std::nullopt;
+    const auto selected = track ? context.GetLibrary() : std::nullopt;
+    if (metadata && track && selected && track->GetLibrary().SameLibrary(*selected)) {
+        playingId = track->Id();
         playingArtist = metadata->Artist();
         playingAlbum = metadata->Album();
         playingGenre = metadata->Genre();
     }
-    else if (!metadata && playingId) {
+    else if (playingId) {
         playingId = 0;
         playingArtist.clear();
         playingAlbum.clear();
@@ -238,7 +243,7 @@ void PlaybackPanel::DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFO
         };
 
         if (item.hwndItem == this->nowPlaying.m_hWnd) {
-            if (this->playingId) {
+            if (this->hasMetadata) {
                 draw(this->loadingTrack ? L"loading " : L"now playing ", regular);
                 draw(this->songLabel, bold);
             }

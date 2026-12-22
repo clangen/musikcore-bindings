@@ -3,7 +3,8 @@
 #include "shared/theme/menu.h"
 
 LRESULT MainWindow::OnLog(WORD, WORD, HWND, BOOL&) {
-    session.activityLog.Open(m_hWnd, Localize(L"activity_log").c_str());
+    session.activityLog.Open(
+        m_hWnd, Localize(L"activity_log").c_str(), { Localize(L"copy_action"), Localize(L"select_all") });
     return 0;
 }
 
@@ -218,184 +219,219 @@ LRESULT MainWindow::OnContextMenu(UINT, WPARAM control, LPARAM coordinates, BOOL
     }
 
     POINT point { GET_X_LPARAM(coordinates), GET_Y_LPARAM(coordinates) };
-    bool keyboard = point.x == -1 && point.y == -1;
-
-    if ((HWND) control == navigation.sidebar) {
-        int row = navigation.sidebar.GetCurSel();
-
-        if (keyboard) {
-            RECT r {};
-            navigation.sidebar.GetItemRect(row, &r);
-            point = { r.left + 12, r.bottom };
-            navigation.sidebar.ClientToScreen(&point);
-        }
-        else {
-            POINT local = point;
-            navigation.sidebar.ScreenToClient(&local);
-            auto hit = navigation.sidebar.SendMessage(LB_ITEMFROMPOINT, 0, MAKELPARAM(local.x, local.y));
-            row = HIWORD(hit) ? -1 : LOWORD(hit);
-            RECT r {};
-
-            if (row >= 0 && (navigation.sidebar.GetItemRect(row, &r) == LB_ERR || !PtInRect(&r, local))) {
-                row = -1;
-            }
-        }
-
-        int index = navigation.PlaylistIndex(row);
-        int64_t target =
-            index >= 0 && (size_t) index < navigation.playlists.size() ? navigation.playlists[index].id : 0;
-        if (!navigation.writable) {
-            return 0;
-        }
-
-        HMENU popup = CreatePopupMenu();
-        AddPlaylistMenu(popup);
-
-        if (target) {
-            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-            if (navigation.playlists[index].kind == MC_PLAYLIST_SMART) {
-                if (navigation.CanEditSmartPlaylists()) {
-                    AppendMenuW(popup, MF_STRING, IDM_EDIT_SMART_PLAYLIST, Localize(L"edit_rules_action").c_str());
-                }
-                if (target == navigation.selectedPlaylist && trackList.window) {
-                    AppendMenuW(popup, MF_STRING, IDM_COPY_PLAYLIST, Localize(L"copy_playlist_action").c_str());
-                }
-            }
-            AppendMenuW(popup, MF_STRING, IDM_RENAME_PLAYLIST, Localize(L"rename_playlist_action").c_str());
-            AppendMenuW(popup, MF_STRING, IDM_DELETE_PLAYLIST, Localize(L"delete_playlist_action").c_str());
-        }
-
-        auto ticket = collectionTicket;
-        int command = wtl::Theme::TrackMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd);
-        DestroyMenu(popup);
-
-        if (command && ticket == collectionTicket) {
-            PlaylistCommand(command, target);
-        }
-
-        return 0;
-    }
-
-    if ((HWND) control != trackList.control.m_hWnd || !trackList.window || !session.playback) {
-        return 0;
-    }
-
-    int row = trackList.control.GetNextItem(-1, LVNI_SELECTED);
-
-    if (!keyboard) {
-        LVHITTESTINFO hit {};
-        hit.pt = point;
-        trackList.control.ScreenToClient(&hit.pt);
-        row = trackList.control.HitTest(&hit);
-    }
-
-    if (row < 0 || (size_t) row >= trackList.window->Result().Size()) {
-        return 0;
-    }
-
-    if (keyboard) {
-        RECT r {};
-        trackList.control.GetItemRect(row, &r, LVIR_BOUNDS);
-        point = { r.left + 12, r.bottom };
-        trackList.control.ClientToScreen(&point);
-    }
-
-    auto revision = trackList.generation;
-    HMENU menu = CreatePopupMenu();
-
-    enum TrackAction { PlayTrack = 1, PlayNext, Enqueue, RemoveTrack, MoveUp, MoveDown, FirstPlaylist = 1000 };
-
-    AppendMenuW(menu, MF_STRING, PlayTrack, Localize(L"play").c_str());
-    {
-        AppendMenuW(menu, MF_STRING, PlayNext, Localize(L"play_next").c_str());
-        AppendMenuW(menu, MF_STRING, Enqueue, Localize(L"add_to_queue").c_str());
-    }
-
-    if (navigation.showQueue || navigation.CanEditPlaylistRows()) {
-        AppendMenuW(
-            menu, MF_STRING, RemoveTrack, navigation.showQueue ? L"Remove from queue" : L"Remove from playlist");
-
-        if (row > 0) {
-            AppendMenuW(menu, MF_STRING, MoveUp, Localize(L"move_up").c_str());
-        }
-
-        if ((size_t) (row + 1) < trackList.window->Result().Size()) {
-            AppendMenuW(menu, MF_STRING, MoveDown, Localize(L"move_down").c_str());
-        }
-    }
-
-    auto targets = navigation.playlists;
-    PlaylistSelection selection;
-
-    targets.erase(std::remove_if(targets.begin(), targets.end(),
-                      [](const auto& entry) {
-                          return entry.kind != MC_PLAYLIST_MANUAL;
-                      }),
-        targets.end());
-
-    if (navigation.writable && !navigation.showQueue && !targets.empty()) {
-        selection = CollectSelection(row);
-        auto submenu = CreatePopupMenu();
-
-        for (size_t i = 0; i < targets.size(); ++i) {
-            AppendMenuW(submenu, MF_STRING | (selection.Accepts(targets[i]) ? MF_ENABLED : MF_GRAYED),
-                FirstPlaylist + i, wtl::Wide(targets[i].name).c_str());
-        }
-
-        AppendMenuW(menu, MF_POPUP, (UINT_PTR) submenu, Localize(L"add_to_playlist").c_str());
-    }
-
-    auto action = wtl::Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd);
-    DestroyMenu(menu);
-
-    if (revision != trackList.generation || !trackList.window) {
-        return 0;
-    }
-
+    const bool keyboard = point.x == -1 && point.y == -1;
     try {
-        if (action >= FirstPlaylist && (size_t) (action - FirstPlaylist) < targets.size()) {
-            AppendSelection(selection, targets[action - FirstPlaylist]);
+        if ((HWND) control == navigation.sidebar) {
+            ShowSidebarMenu(point, keyboard);
         }
-
-        if (action == PlayTrack) {
-            if (navigation.showQueue && visibleQueue) {
-                Report(session.playback->PlayQueueEntry(*visibleQueue, trackList.SourceRow(row)));
-            }
-            else {
-                PlayLibraryTracks(trackList.window->Result(), trackList.SourceRow(row));
-            }
-        }
-
-        if (action == PlayNext || action == Enqueue) {
-            auto track = trackList.window->Result().Ref(trackList.SourceRow(row));
-            Report(session.playback->UseTrack(
-                track, action == PlayNext ? MC_PLAYBACK_TRACK_PLAY_NEXT : MC_PLAYBACK_TRACK_APPEND));
-        }
-
-        if (action == RemoveTrack) {
-            if (navigation.showQueue) {
-                if (visibleQueue && !writePending) {
-                    Report(session.playback->Remove(*visibleQueue, trackList.SourceRow(row)));
-                }
-            }
-            else {
-                RemovePlaylistRows(row);
-            }
-        }
-
-        if (action == MoveUp) {
-            MoveRow(row, row - 1);
-        }
-
-        if (action == MoveDown) {
-            MoveRow(row, row + 1);
+        else if ((HWND) control == trackList.control.m_hWnd && trackList.window && session.playback) {
+            ShowTrackMenu(point, keyboard);
         }
     }
     catch (const api::Error& error) {
         Report(error.Result());
     }
-
     return 0;
+}
+
+void MainWindow::ShowSidebarMenu(POINT point, bool keyboard) {
+    int row = navigation.sidebar.GetCurSel();
+    if (keyboard) {
+        RECT r {};
+        if (row < 0 || navigation.sidebar.GetItemRect(row, &r) == LB_ERR) {
+            return;
+        }
+        point = { r.left + 12, r.bottom };
+        navigation.sidebar.ClientToScreen(&point);
+    }
+    else {
+        POINT local = point;
+        navigation.sidebar.ScreenToClient(&local);
+        row = SidebarRowAt(local);
+    }
+    if (row < 0 || size_t(row) >= navigation.sidebarRows.size()) {
+        return;
+    }
+
+    const auto ticket = collectionTicket;
+    if (row == Navigation::NowPlayingRow) {
+        if (!session.playback || queueRemoval.Pending()) {
+            return;
+        }
+        auto queue = session.playback->Queue();
+        if (!queue || !queue->Size()) {
+            return;
+        }
+        HMENU popup = CreatePopupMenu();
+        constexpr int ClearQueue = 1;
+        AppendMenuW(popup, MF_STRING, ClearQueue, Localize(L"clear_queue").c_str());
+        const auto command = wtl::Theme::TrackMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd);
+        DestroyMenu(popup);
+        if (command == ClearQueue && ticket == collectionTicket && !closing) {
+            auto current = session.playback->Queue();
+            Report(current && current->SameEntries(*queue) ? session.playback->ClearQueue() : MC_ERROR_STALE_SNAPSHOT);
+        }
+        return;
+    }
+
+    const int index = navigation.PlaylistIndex(row);
+    const bool edit = navigation.writable && !writePending;
+    const bool enqueue = index >= 0 && CanQueueSelection();
+    if (!enqueue && (!edit || (index < 0 && !navigation.CanAddPlaylist(row)))) {
+        return;
+    }
+
+    const auto source = row == navigation.globalPlaylistRow ? std::nullopt : navigation.SelectedSource();
+    const auto target = index < 0 ? 0 : navigation.playlists[index].id;
+    HMENU popup = CreatePopupMenu();
+    if (index < 0) {
+        AddPlaylistMenu(popup);
+    }
+    else if (enqueue) {
+        AppendMenuW(popup, MF_STRING, IDM_QUEUE_PLAYLIST, Localize(L"add_to_queue").c_str());
+    }
+    if (index >= 0 && edit) {
+        if (enqueue) {
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        }
+        if (navigation.playlists[index].kind == MC_PLAYLIST_SMART) {
+            if (navigation.CanEditSmartPlaylists()) {
+                AppendMenuW(popup, MF_STRING, IDM_EDIT_SMART_PLAYLIST, Localize(L"edit_rules_action").c_str());
+            }
+            if (target == navigation.selectedPlaylist && trackList.window) {
+                AppendMenuW(popup, MF_STRING, IDM_COPY_PLAYLIST, Localize(L"copy_playlist_action").c_str());
+            }
+        }
+        AppendMenuW(popup, MF_STRING, IDM_RENAME_PLAYLIST, Localize(L"rename_playlist_action").c_str());
+        AppendMenuW(popup, MF_STRING, IDM_DELETE_PLAYLIST, Localize(L"delete_playlist_action").c_str());
+    }
+
+    const auto command = wtl::Theme::TrackMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd);
+    DestroyMenu(popup);
+    if (!command || closing || ticket != collectionTicket || (target && !navigation.FindPlaylist(target))) {
+        return;
+    }
+    if (command == IDM_QUEUE_PLAYLIST) {
+        QueuePlaylist(target);
+    }
+    else if (command == IDM_CREATE_PLAYLIST) {
+        BeginPlaylistEdit(-1, 0, source);
+    }
+    else if (command == IDM_CREATE_SMART_PLAYLIST) {
+        EditSmartPlaylist(0, source);
+    }
+    else {
+        PlaylistCommand(command, target);
+    }
+}
+
+void MainWindow::ShowTrackMenu(POINT point, bool keyboard) {
+    int row = trackList.control.GetNextItem(-1, LVNI_FOCUSED | LVNI_SELECTED);
+    if (keyboard) {
+        if (row < 0) {
+            row = trackList.control.GetNextItem(-1, LVNI_SELECTED);
+        }
+        RECT r {};
+        if (row < 0 || !trackList.control.GetItemRect(row, &r, LVIR_BOUNDS)) {
+            return;
+        }
+        point = { r.left + 12, r.bottom };
+        trackList.control.ClientToScreen(&point);
+    }
+    else {
+        LVHITTESTINFO hit {};
+        hit.pt = point;
+        trackList.control.ScreenToClient(&hit.pt);
+        row = trackList.control.SubItemHitTest(&hit);
+    }
+
+    const auto& tracks = trackList.window->Result();
+    if (row < 0 || size_t(row) >= tracks.Size()) {
+        return;
+    }
+    if (!trackList.control.GetItemState(row, LVIS_SELECTED)) {
+        trackList.control.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+        trackList.control.SetItemState(row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        trackList.control.SetSelectionMark(row);
+    }
+
+    const auto revision = trackList.generation;
+    const auto selection = CollectSelection(row);
+    const bool single = selection.rows.size() == 1;
+    const bool queue = navigation.showQueue;
+    if (queue && !visibleQueue) {
+        return;
+    }
+    const bool editable = queue ? !queueRemoval.Pending() : navigation.CanEditPlaylistRows() && !writePending;
+    const auto index = trackList.SourceRow(row);
+    const bool playable = !queue || session.playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE ||
+        (tracks.Id(index) && tracks.Ref(index).GetLibrary().GetStatus().state == MC_LIBRARY_CONNECTED);
+
+    std::vector<api::PlaylistEntry> targets;
+    if (navigation.writable && !writePending) {
+        for (const auto& entry : navigation.playlists) {
+            if (selection.Accepts(entry)) {
+                targets.push_back(entry);
+            }
+        }
+    }
+
+    HMENU menu = CreatePopupMenu();
+    enum TrackAction { PlayTrack = 1, PlayNext, Enqueue, RemoveTrack, MoveUp, MoveDown, FirstPlaylist = 1000 };
+    if (single && playable) {
+        AppendMenuW(menu, MF_STRING, PlayTrack, Localize(L"play").c_str());
+    }
+    if (!queue && CanQueueSelection()) {
+        AppendMenuW(menu, MF_STRING, PlayNext, Localize(L"play_next").c_str());
+        AppendMenuW(menu, MF_STRING, Enqueue, Localize(L"add_to_queue").c_str());
+    }
+    if (!targets.empty()) {
+        HMENU submenu = CreatePopupMenu();
+        for (size_t i = 0; i < targets.size(); ++i) {
+            AppendMenuW(submenu, MF_STRING, FirstPlaylist + i, wtl::Wide(targets[i].name).c_str());
+        }
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR) submenu, Localize(L"add_to_playlist").c_str());
+    }
+
+    if (editable) {
+        if (GetMenuItemCount(menu)) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        }
+        if (single && trackList.manualColumn < 0) {
+            if (row > 0) {
+                AppendMenuW(menu, MF_STRING, MoveUp, Localize(L"move_up").c_str());
+            }
+            if (size_t(row + 1) < tracks.Size()) {
+                AppendMenuW(menu, MF_STRING, MoveDown, Localize(L"move_down").c_str());
+            }
+        }
+        AppendMenuW(
+            menu, MF_STRING, RemoveTrack, Localize(queue ? L"remove_from_queue" : L"remove_from_playlist").c_str());
+    }
+
+    const auto action = GetMenuItemCount(menu)
+        ? wtl::Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hWnd)
+        : 0;
+    DestroyMenu(menu);
+    if (!action || closing || revision != trackList.generation || !trackList.window) {
+        return;
+    }
+
+    if (action >= FirstPlaylist && size_t(action - FirstPlaylist) < targets.size()) {
+        AppendSelection(selection, targets[action - FirstPlaylist]);
+    }
+    else if (action == PlayTrack) {
+        PlaySelection();
+    }
+    else if (action == PlayNext || action == Enqueue) {
+        QueueSelection(selection, action == PlayNext ? MC_PLAYBACK_TRACK_PLAY_NEXT : MC_PLAYBACK_TRACK_APPEND);
+    }
+    else if (action == RemoveTrack) {
+        RemoveSelectedRows(row);
+    }
+    else if (action == MoveUp || action == MoveDown) {
+        MoveRow(row, action == MoveUp ? row - 1 : row + 1);
+    }
 }
 
 LRESULT MainWindow::OnFolders(WORD, WORD, HWND, BOOL&) {

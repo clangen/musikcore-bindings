@@ -36,7 +36,7 @@ void PlayerSession::Open(HWND target, UINT wake) {
             std::wstring text;
 
             if (tag.length) {
-                text = wtl::Wide({ tag.data, tag.length }) + L" ? ";
+                text = wtl::Wide({ tag.data, tag.length }) + L" \u2014 ";
             }
 
             if (message.length) {

@@ -142,12 +142,14 @@ void MainWindow::OpenSelectedPlaylist() {
     }
 }
 
-void MainWindow::RefreshQueue(bool reloadMetadata) {
+void MainWindow::RefreshQueue(QueueRefresh reason) {
     try {
         auto queue = session.playback->Queue();
 
         if (queue) {
-            if (!reloadMetadata && visibleQueue && trackList.window && visibleQueue->SameEntries(*queue)) {
+            if (reason != QueueRefresh::Metadata && visibleQueue && trackList.window &&
+                visibleQueue->SameEntries(*queue))
+            {
                 const bool currentChanged = visibleQueue->CurrentIndex() != queue->CurrentIndex();
                 visibleQueue = std::move(queue);
 
@@ -159,6 +161,12 @@ void MainWindow::RefreshQueue(bool reloadMetadata) {
                 return;
             }
 
+            if (reason == QueueRefresh::TabChange) {
+                // A server can control its own queue. Never carry selected
+                // row numbers over to a different playback destination.
+                ClearDisplayedResult();
+                selectCurrentQueueRow = true;
+            }
             ++trackList.generation;
             visibleQueue = std::move(queue);
             SetResult(visibleQueue->Tracks());
@@ -175,6 +183,10 @@ void MainWindow::RefreshQueue(bool reloadMetadata) {
         }
     }
     catch (const api::Error& error) {
+        if (reason == QueueRefresh::TabChange) {
+            ClearDisplayedResult();
+            visibleQueue.reset();
+        }
         Report(error.Result());
     }
 }

@@ -1,4 +1,5 @@
 #include "app/library/connections.h"
+#include "app/library/queue-removal.h"
 #include <wincrypt.h>
 #include <cstdio>
 #include <cstdlib>
@@ -105,6 +106,41 @@ namespace {
         return profile;
     }
 
+    void CheckQueueEdits(api::Context& context, api::Playback& playback) {
+        const auto waitForSize = [&](size_t size) {
+            for (;;) {
+                auto queue = playback.Queue();
+                if (queue && queue->Size() == size) {
+                    return std::move(*queue);
+                }
+                Check(context.WaitAndDispatch() == MC_OK, "wait for the queue revision");
+            }
+        };
+        const int64_t ids[] { 10, 11, 10, 12, 13, 14 };
+        const auto tracks = context.GetLibrary()->MakeTrackList(ids, std::size(ids));
+        Check(playback.InsertResult(tracks, MC_PLAYBACK_TRACK_APPEND) == MC_OK, "append a block to Now Playing");
+        auto before = waitForSize(std::size(ids));
+
+        QueueRemoval removal;
+        Check(removal.Start(playback, before, { 1, 1 }) == MC_ERROR_INVALID_ARGUMENT, "reject repeated positions");
+        // A sorted view can map selected rows to nonadjacent positions in any order.
+        Check(removal.Start(playback, before, { 4, 1, 2 }) == MC_OK, "remove selected queue occurrences");
+        while (removal.Pending()) {
+            Check(context.WaitAndDispatch() == MC_OK && removal.Continue(playback) == MC_OK, "advance queue edits");
+        }
+        auto after = waitForSize(3);
+        const auto kept = after.Tracks();
+        Check(kept.Id(0) == 10 && kept.Id(1) == 12 && kept.Id(2) == 14, "keep the first duplicate and original order");
+        Check(removal.Start(playback, before, { 0 }) == MC_ERROR_STALE_SNAPSHOT, "reject an outdated queue selection");
+        if (playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL) {
+            Check(removal.Start(playback, after, { 0, 1, 2 }) == MC_OK, "delete all selected local rows");
+        }
+        else {
+            Check(playback.ClearQueue() == MC_OK, "clear Now Playing");
+        }
+        waitForSize(0);
+    }
+
     void Exercise(api::Context& context, std::wstring_view mode, UINT firstPort, UINT secondPort) {
         auto playback = context.GetPlayback();
         std::wstring failure;
@@ -158,6 +194,7 @@ namespace {
             const auto beforeRename = reloads;
             Check(manager.Active() == Studio && !manager.IsOpen(Home), "only checked profiles open");
             Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE, "control the first server");
+            CheckQueueEdits(context, playback);
 
             studio.name = L"Office";
             manager.Apply({ studio, home });
@@ -167,6 +204,7 @@ namespace {
             manager.Apply({ studio, home });
             Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
                 "apply a playback change to the active tab without reconnecting");
+            CheckQueueEdits(context, playback);
 
             studio.controlPlaybackOnServer = true;
             manager.Apply({ studio, home });
@@ -330,9 +368,13 @@ namespace {
                 Check(manager.Active() == Home, "retry the corrected connection");
 
                 manager.Select(Studio);
+                auto origin = context.GetLibrary();
+                Check(origin && manager.ServerTitle(*origin) == L"Office", "label a visible source");
                 manager.Select(LocalLibrary);
                 manager.Close(Studio);
-                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL, "detach closing server");
+                Check(manager.ServerTitle(*origin) == L"Office", "retain the closed tab's source label");
+                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+                    "closing a tab keeps its playback destination connected");
                 Check(manager.IsOpen(Home), "closing a background tab keeps its neighbor");
                 manager.Select(Home);
                 manager.Close(Home);

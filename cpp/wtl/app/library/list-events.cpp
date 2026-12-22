@@ -61,6 +61,34 @@ void MainWindow::CreateLibraryControls() {
     trackList.InsertColumns();
     int columnOrder[] = { 0, 1, 3, 2, 4, 6, 5 };
     trackList.control.SetColumnOrderArray(7, columnOrder);
+    trackList.libraryLabel = [this](size_t row) -> std::wstring {
+        if (!trackList.window || row >= trackList.window->Result().Size()) {
+            return {};
+        }
+        try {
+            if (!trackList.window->Result().Id(row)) {
+                // Restored local entries have no library handle until the server connects.
+                return session.playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL
+                    ? Localize(L"track_library_offline")
+                    : std::wstring {};
+            }
+            const auto trackLibrary = trackList.window->Result().Ref(row).GetLibrary();
+            if (connections) {
+                auto label = connections->ServerTitle(trackLibrary);
+                if (!label.empty()) {
+                    return label;
+                }
+            }
+            const auto status = trackLibrary.GetStatus();
+            if (status.kind == MC_LIBRARY_LOCAL) {
+                return Localize(L"local");
+            }
+            return Localize(status.state == MC_LIBRARY_CONNECTED ? L"remote" : L"track_library_offline");
+        }
+        catch (const api::Error&) {
+            return Localize(L"track_library_offline");
+        }
+    };
 }
 
 bool MainWindow::IsActiveTrack(int row) const {
@@ -75,6 +103,34 @@ bool MainWindow::IsActiveTrack(int row) const {
     return transport.playingId && trackList.window->Result().Id(trackList.SourceRow(row)) == transport.playingId;
 }
 
+bool MainWindow::IsUnavailable(int row, const std::optional<api::Track>& track) const {
+    if (!navigation.showQueue || !trackList.window) {
+        return false;
+    }
+
+    // A completed read with no fields means this queue entry couldn't be resolved.
+    if (track && !track->Title().data() && !track->Artist().data() && !track->Album().data() && !track->Duration() &&
+        !track->Value(MC_TRACK_FIELD_SOURCE_ID).data())
+    {
+        return true;
+    }
+
+    // Reconnecting replaces the page cache. Keep the offline tint while the
+    // replacement page loads, even when the old metadata is still cached.
+    const auto& tracks = trackList.window->Result();
+    const auto index = trackList.SourceRow(row);
+    try {
+        if (!tracks.Id(index)) {
+            // Server-controlled queues can include display-only tracks.
+            return !track && session.playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL;
+        }
+        return tracks.Ref(index).GetLibrary().GetStatus().state != MC_LIBRARY_CONNECTED;
+    }
+    catch (const api::Error&) {
+        return true;
+    }
+}
+
 LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
     auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(hdr);
 
@@ -84,9 +140,11 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
 
     if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
         if (hdr->idFrom == Tracks) {
-            trackList.PaintGutter(draw->nmcd.hdc, this->dropTrackRow, this->dropAfter, this->Scale(2), [this](int row) {
-                return this->IsActiveTrack(row);
-            });
+            trackList.PaintGutter(
+                draw->nmcd.hdc, this->dropTrackRow, this->dropAfter, this->Scale(2), [this](int row, bool selected) {
+                    return TrackList::RowColor(
+                        row, IsActiveTrack(row), selected, IsUnavailable(row, trackList.DisplayRow(row)));
+                });
         }
         else {
             PaintEmptyListArea(hdr->hwndFrom, draw->nmcd.hdc);
@@ -109,9 +167,21 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
         line.right = client.right;
         bool selected = (list.GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
         bool playing = false;
+        bool unavailable = false;
+        std::optional<api::Track> track;
 
         if (hdr->idFrom == Tracks) {
             playing = IsActiveTrack(row);
+            if (trackList.window) {
+                track = trackList.DisplayRow(row);
+                if (!track) {
+                    RequestVisible();
+                }
+                unavailable = IsUnavailable(row, track);
+                if (unavailable) {
+                    track.reset();
+                }
+            }
         }
         else if (row > 0) {
             auto& name = hdr->idFrom == Artists ? transport.playingArtist
@@ -126,13 +196,7 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
 
         HDC dc = draw->nmcd.hdc;
         const auto& palette = wtl::Theme::Current();
-        COLORREF highlight = wtl::Theme::IsDark() ? palette.selection : GetSysColor(COLOR_HIGHLIGHT);
-        const COLORREF playingColor = TrackList::PlayingColor(highlight);
-
-        auto bg = playing                      ? playingColor
-            : selected                         ? highlight
-            : hdr->idFrom == Tracks && row % 2 ? palette.surfaceAlt
-                                               : palette.surface;
+        const auto bg = TrackList::RowColor(hdr->idFrom == Tracks ? row : 0, playing, selected, unavailable);
         SetDCBrushColor(dc, bg);
         FillRect(dc, &line, (HBRUSH) GetStockObject(DC_BRUSH));
         SetBkMode(dc, TRANSPARENT);
@@ -150,26 +214,25 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
             cell.bottom = line.bottom;
             InsetCell(cell, scale);
 
-            if (hdr->idFrom == Tracks && column == RatingColumn && trackList.window) {
-                if (auto track = trackList.DisplayRow(row)) {
-                    const auto rating = track->Rating().value_or(0);
-                    const int width = this->RatingSlotPixels(cell.right - cell.left);
+            if (track && column == RatingColumn) {
+                const auto rating = track->Rating().value_or(0);
+                const int width = this->RatingSlotPixels(cell.right - cell.left);
 
-                    for (int star = 0; star < 5 && width > 0; ++star) {
-                        RECT slot { cell.left, cell.top, cell.left + width, cell.bottom };
-                        DrawTextW(dc, star < rating ? L"\u2605" : L"\u00b7", 1, &slot,
-                            DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-                        cell.left += width;
-                    }
-
-                    continue;
+                for (int star = 0; star < 5 && width > 0; ++star) {
+                    RECT slot { cell.left, cell.top, cell.left + width, cell.bottom };
+                    DrawTextW(dc, star < rating ? L"\u2605" : L"\u00b7", 1, &slot,
+                        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+                    cell.left += width;
                 }
+
+                continue;
             }
 
             wchar_t label[1024] {};
 
             if (hdr->idFrom == Tracks) {
-                list.GetItemText(row, column, label, _countof(label));
+                const auto text = trackList.CellText(row, column, track);
+                wcsncpy_s(label, text.c_str(), _TRUNCATE);
             }
             else {
                 NMLVDISPINFOW info {};
@@ -254,10 +317,14 @@ LRESULT MainWindow::OnDisplayInfo(int, LPNMHDR header, BOOL&) {
         return 0;
     }
 
-    auto text = trackList.CellText(info->item.iItem, info->item.iSubItem);
+    const auto track = trackList.DisplayRow(info->item.iItem);
+    // Keep the unavailable status readable by assistive technology.
+    const auto text = info->item.iSubItem == 1 && IsUnavailable(info->item.iItem, track)
+        ? Localize(L"track_unavailable")
+        : trackList.CellText(info->item.iItem, info->item.iSubItem, track);
     wcsncpy_s(info->item.pszText, info->item.cchTextMax, text.c_str(), _TRUNCATE);
 
-    if (!trackList.DisplayRow(info->item.iItem)) {
+    if (!track) {
         RequestVisible();
     }
 
@@ -316,7 +383,7 @@ LRESULT MainWindow::OnTrackClick(int, LPNMHDR header, BOOL&) {
 
     const auto row = trackList.DisplayRow(click.iItem);
 
-    if (!row) {
+    if (!row || IsUnavailable(click.iItem, row)) {
         return 0;
     }
 
@@ -350,7 +417,7 @@ LRESULT MainWindow::OnTrackClick(int, LPNMHDR header, BOOL&) {
                 this->Report(result);
             }
             else if (navigation.showQueue) {
-                this->RefreshQueue(true);
+                this->RefreshQueue(QueueRefresh::Metadata);
             }
             else if (navigation.selectedPlaylist) {
                 this->OpenSelectedPlaylist();
@@ -379,9 +446,9 @@ LRESULT MainWindow::OnActivate(int, LPNMHDR header, BOOL&) {
 LRESULT MainWindow::OnKeyDown(int, LPNMHDR header, BOOL&) {
     const auto key = reinterpret_cast<NMLVKEYDOWN*>(header)->wVKey;
 
-    if (header->idFrom == Tracks && key == VK_DELETE && navigation.CanEditPlaylistRows()) {
+    if (header->idFrom == Tracks && key == VK_DELETE && (navigation.showQueue || navigation.CanEditPlaylistRows())) {
         try {
-            RemovePlaylistRows(trackList.control.GetNextItem(-1, LVNI_SELECTED));
+            RemoveSelectedRows(trackList.control.GetNextItem(-1, LVNI_SELECTED));
         }
         catch (const api::Error& error) {
             Report(error.Result());
@@ -398,7 +465,13 @@ LRESULT MainWindow::OnKeyDown(int, LPNMHDR header, BOOL&) {
 LRESULT MainWindow::OnColumnClick(int, LPNMHDR header, BOOL&) {
     int column = reinterpret_cast<NMLISTVIEW*>(header)->iSubItem;
 
-    if (!trackList.SelectSort(column, navigation.showQueue || navigation.selectedPlaylist)) {
+    if ((navigation.showQueue || navigation.selectedPlaylist) && trackList.manualColumn == column &&
+        trackList.manualDescending)
+    {
+        trackList.manualColumn = -1;
+        trackList.manualDescending = false;
+    }
+    else if (!trackList.SelectSort(column, navigation.showQueue || navigation.selectedPlaylist)) {
         return 0;
     }
 

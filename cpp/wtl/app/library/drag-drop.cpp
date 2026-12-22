@@ -3,27 +3,34 @@
 MainWindow::DropTarget MainWindow::FindDropTarget(POINT point) {
     DropTarget target;
 
-    if (dragRow < 0 || dragVersion != trackList.generation || !trackList.window || writePending) {
+    if (dragRow < 0 || dragVersion != trackList.generation ||
+        (!categoryTrackDrag && !draggedPlaylist && !trackList.window))
+    {
         return target;
     }
 
     ClientToScreen(&point);
     auto child = WindowFromPoint(point);
 
-    if (child == navigation.sidebar && !navigation.showQueue && navigation.writable) {
+    if (child == navigation.sidebar) {
         navigation.sidebar.ScreenToClient(&point);
         int row = SidebarRowAt(point);
         int index = navigation.PlaylistIndex(row);
 
-        if (index >= 0 && size_t(index) < navigation.playlists.size() &&
+        if (row == Navigation::NowPlayingRow && (draggedPlaylist || !navigation.showQueue) && CanQueueSelection()) {
+            target.sidebarRow = row;
+        }
+        else if (!draggedPlaylist && navigation.writable && !writePending && index >= 0 &&
+            size_t(index) < navigation.playlists.size() &&
             (categoryTrackDrag ? CategoryDropCompatible(navigation.playlists[index])
                                : dragSelection.Accepts(navigation.playlists[index])))
         {
-            target.playlistRow = row;
+            target.sidebarRow = row;
         }
     }
-    else if (child == trackList.control && !categoryTrackDrag &&
-        (navigation.CanEditPlaylistRows() || (navigation.showQueue && dragSelection.ids.size() == 1)))
+    else if (child == trackList.control && !categoryTrackDrag && !draggedPlaylist && trackList.manualColumn < 0 &&
+        ((!writePending && navigation.CanEditPlaylistRows()) ||
+            (navigation.showQueue && !queueRemoval.Pending() && dragSelection.rows.size() == 1)))
     {
         trackList.control.ScreenToClient(&point);
         LVHITTESTINFO hit {};
@@ -41,7 +48,7 @@ MainWindow::DropTarget MainWindow::FindDropTarget(POINT point) {
 }
 
 void MainWindow::ShowDropTarget(DropTarget target) {
-    ChangeSidebarHighlight(navigation.dropPlaylistRow, target.playlistRow);
+    ChangeSidebarHighlight(navigation.dropPlaylistRow, target.sidebarRow);
 
     if (target.trackRow != dropTrackRow || target.after != dropAfter) {
         int previous = dropTrackRow;
@@ -61,8 +68,56 @@ void MainWindow::ShowDropTarget(DropTarget target) {
 PlaylistSelection MainWindow::CollectSelection(int anchor) const {
     const auto scope = navigation.SelectedSource();
 
-    return PlaylistSelection::Collect(
+    auto selection = PlaylistSelection::Collect(
         trackList, anchor, navigation.selectedPlaylist || navigation.showQueue ? std::nullopt : scope);
+    if (navigation.showQueue) {
+        for (auto row : selection.rows) {
+            const auto& tracks = trackList.window->Result();
+            if (!library || !tracks.Id(row) || !tracks.Ref(row).GetLibrary().SameLibrary(*library)) {
+                selection.compatible = false;
+                break;
+            }
+        }
+    }
+    return selection;
+}
+
+bool MainWindow::CanQueueSelection() const {
+    if (!session.playback || !library || queueRemoval.Pending()) {
+        return false;
+    }
+    try {
+        const auto status = session.playback->Status();
+        return status.availability == MC_PLAYBACK_READY &&
+            (status.destination == MC_PLAYBACK_DESTINATION_LOCAL || navigation.BrowsingRemote());
+    }
+    catch (const api::Error&) {
+        return false;
+    }
+}
+
+void MainWindow::QueueSelection(const PlaylistSelection& selection, mc_playback_track_action action) {
+    if (!trackList.window || selection.rows.empty() || !CanQueueSelection()) {
+        return;
+    }
+    auto tracks = trackList.window->Result().CopyRows(selection.rows.data(), selection.rows.size());
+    Report(session.playback->InsertResult(tracks, action));
+}
+
+void MainWindow::QueuePlaylist(int64_t playlist) {
+    const auto ticket = collectionTicket;
+    library->OpenPlaylist(
+        *session.musikcore, playlist, [this, ticket](mc_result result, api::TrackList tracks, std::string_view) {
+            if (closing || collectionTicket != ticket) {
+                return;
+            }
+            if (result != MC_OK) {
+                Report(result);
+            }
+            else if (tracks.Size() && CanQueueSelection()) {
+                Report(session.playback->InsertResult(tracks, MC_PLAYBACK_TRACK_APPEND));
+            }
+        });
 }
 
 bool MainWindow::CategoryDropCompatible(const api::PlaylistEntry& target) const {
@@ -198,13 +253,36 @@ LRESULT MainWindow::OnTrackDrag(int, LPNMHDR header, BOOL&) {
         }
     }
 
-    if (!dragSelection.ids.empty()) {
+    if (!dragSelection.rows.empty()) {
         dragRow = row;
         dragVersion = trackList.generation;
         SetCapture();
     }
 
     return 0;
+}
+
+void MainWindow::RemoveSelectedRows(int anchor) {
+    if (!trackList.window || anchor < 0) {
+        return;
+    }
+    if (!navigation.showQueue) {
+        RemovePlaylistRows(anchor);
+        return;
+    }
+    if (!visibleQueue || !session.playback || queueRemoval.Pending()) {
+        return;
+    }
+
+    std::vector<size_t> positions;
+    for (const int row : trackList.SelectedRows(anchor)) {
+        positions.push_back(trackList.SourceRow(row));
+    }
+    const auto result = queueRemoval.Start(*session.playback, *visibleQueue, std::move(positions));
+    if (result == MC_OK) {
+        trackList.control.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    }
+    Report(result);
 }
 
 void MainWindow::RemovePlaylistRows(int anchor) {
@@ -289,8 +367,9 @@ void MainWindow::AppendSelection(const PlaylistSelection& selection, const api::
         return;
     }
 
-    library->AppendPlaylistByIds(
-        *session.musikcore, playlist.id, selection.ids, [this](mc_result status, int64_t, std::string_view) {
+    auto tracks = trackList.window->Result().CopyRows(selection.rows.data(), selection.rows.size());
+    library->AppendTracksToPlaylist(
+        *session.musikcore, playlist.id, tracks, [this](mc_result status, int64_t, std::string_view) {
             writePending = false;
             PlaylistWritten(status);
         });

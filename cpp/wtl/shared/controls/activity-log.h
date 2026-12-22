@@ -4,6 +4,7 @@
 #include <atlwin.h>
 #include <atlctrls.h>
 #include <atlgdi.h>
+#include <deque>
 #include <string>
 
 namespace wtl {
@@ -15,23 +16,41 @@ namespace wtl {
         MESSAGE_HANDLER(WM_SIZE, OnSize)
         MESSAGE_HANDLER(WM_DPICHANGED, OnDpi)
         MESSAGE_HANDLER(WM_CLOSE, OnClose)
-        MESSAGE_HANDLER(WM_CTLCOLORSTATIC, OnTextColor)
-        MESSAGE_HANDLER(WM_CTLCOLOREDIT, OnTextColor)
+        MESSAGE_HANDLER(WM_SETFOCUS, OnFocus)
+        MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
+        NOTIFY_HANDLER(ListId, LVN_GETDISPINFO, OnDisplayInfo)
+        NOTIFY_HANDLER(ListId, LVN_KEYDOWN, OnKeyDown)
         END_MSG_MAP()
 
         void Append(const std::wstring& message);
-        void Open(HWND owner, const wchar_t* title);
+        struct Actions {
+            std::wstring copy, selectAll;
+        };
+        void Open(HWND owner, const wchar_t* title, Actions actions);
         void ApplyTheme();
 
     private:
         LRESULT OnCreate(UINT, WPARAM, LPARAM, BOOL&);
         LRESULT OnSize(UINT, WPARAM, LPARAM, BOOL&);
         LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&);
-        LRESULT OnTextColor(UINT, WPARAM, LPARAM, BOOL&);
+        LRESULT OnFocus(UINT, WPARAM, LPARAM, BOOL&);
+        LRESULT OnContextMenu(UINT, WPARAM, LPARAM, BOOL&);
+        LRESULT OnDisplayInfo(int, LPNMHDR, BOOL&);
+        LRESULT OnKeyDown(int, LPNMHDR, BOOL&);
         LRESULT OnDpi(UINT, WPARAM, LPARAM, BOOL&);
         void UpdateFont();
+        void FitColumns();
+        void CopySelection();
+
+        struct Entry {
+            std::wstring time, message;
+            size_t Size() const { return time.size() + message.size() + 3; }
+        };
+        static constexpr int ListId = 1;
         CFont font;
-        CEdit view;
-        std::wstring history;
+        CListViewCtrl view;
+        Actions actions;
+        std::deque<Entry> entries;
+        size_t characters = 0;
     };
 }

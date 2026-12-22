@@ -78,6 +78,9 @@ void MainWindow::SyncLibraryTabs() {
     }
 
     tabs.SetItems(std::move(items), selected);
+    if (navigation.showQueue && trackList.control.IsWindow()) {
+        trackList.control.Invalidate(FALSE);
+    }
 
     // A background tab can open or close without changing the active library.
     if (resize) {

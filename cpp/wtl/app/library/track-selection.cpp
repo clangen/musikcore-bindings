@@ -28,11 +28,11 @@ PlaylistSelection PlaylistSelection::Collect(const TrackList& trackList, int anc
 
     // Preserve the displayed order even for sorted views and nonadjacent selections.
     for (int row : trackList.SelectedRows(anchor)) {
-        if (!scope && (selection.ids.empty() || !selection.commonSource.empty())) {
+        if (!scope && (selection.rows.empty() || !selection.commonSource.empty())) {
             auto view = trackList.DisplayRow(row);
             auto source = view ? view->Value(MC_TRACK_FIELD_SOURCE_ID) : std::string();
 
-            if (selection.ids.empty()) {
+            if (selection.rows.empty()) {
                 selection.commonSource = source;
             }
             else if (source != selection.commonSource) {
@@ -40,7 +40,7 @@ PlaylistSelection PlaylistSelection::Collect(const TrackList& trackList, int anc
             }
         }
 
-        selection.ids.push_back(trackList.window->Result().Id(trackList.SourceRow(row)));
+        selection.rows.push_back(trackList.SourceRow(row));
     }
 
     return selection;

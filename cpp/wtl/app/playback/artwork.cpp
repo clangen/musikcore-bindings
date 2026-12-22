@@ -336,6 +336,7 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner) {
     auto track = playback.CurrentTrack();
 
     if (!track) {
+        this->SetImage(owner, {});
         return;
     }
 
@@ -346,10 +347,10 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner) {
     }
 
     this->FadeCover(owner);
-    auto origin = std::make_shared<api::Library>(track->Origin());
-    const auto source = origin->GetStatus().uuid;
+    auto library = std::make_shared<api::Library>(track->GetLibrary());
+    const auto source = library->GetStatus().uuid;
     track->Read(context, { MC_TRACK_FIELD_THUMBNAIL_ID, MC_TRACK_FIELD_ALBUM, MC_TRACK_FIELD_ALBUM_ARTIST },
-        [this, &context, owner, version, origin, source](mc_result result, api::TrackPage page, std::string_view) {
+        [this, &context, owner, version, library, source](mc_result result, api::TrackPage page, std::string_view) {
             if (version != revision || result != MC_OK || !page.Size()) {
                 return;
             }
@@ -367,7 +368,7 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner) {
 
             auto file = CacheFile(source + "\n" + std::to_string(cover) + "\n" + std::string(row.Album()) + "\n" +
                 std::string(row.AlbumArtist()));
-            Decode(GetAncestor(owner, GA_ROOTOWNER), file, {}, [this, &context, owner, origin, version, file, cover] {
+            Decode(GetAncestor(owner, GA_ROOTOWNER), file, {}, [this, &context, owner, library, version, file, cover] {
                 struct Request {
                     Artwork& target;
                     HWND owner;
@@ -378,7 +379,7 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner) {
                 auto state = std::make_unique<Request>(Request { *this, owner, version, file });
                 mc_request_id request = 0;
                 auto r = mc_library_read_thumbnail_async(
-                    context.Get(), origin->Get(), cover,
+                    context.Get(), library->Get(), cover,
                     [](mc_result r, mc_byte_view data, const mc_error*, void* user) {
                         std::unique_ptr<Request> state(static_cast<Request*>(user));
 

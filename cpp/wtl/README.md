@@ -2,7 +2,15 @@
 
 The Windows example uses the public musikcore C++ SDK, WTL, and native Windows controls. Switch between Local and connected servers using the tabs above the library. Click an artist or album to narrow the track list, or use Ctrl+F to search. Double-click a track to play it.
 
-Use **New playlist...** at the bottom of the sidebar, or right-click the sidebar. Drag a track onto a playlist to append it. In a playlist or Now Playing, drag between rows to reorder or right-click a row for playback and editing commands. The gear opens settings, the sliders open the equalizer, and the spectrum icon opens visualizers. Drag the divider beside the sidebar or below the category panes to resize them.
+Right-click the **Playlists** heading to create a playlist. Drag tracks onto a manual playlist to append them. Right-click a playlist for actions such as rename or delete.
+
+Drag selected tracks, an artist, an album, a genre or a playlist onto **Now Playing** to add it to the end of the queue. Select rows with Ctrl or Shift and press Delete to remove them. Right-click **Now Playing** in the sidebar and choose **Clear queue** to remove everything.
+
+Drag between rows to reorder a manual playlist or the queue. If you sorted the list by a column, click that heading until the sort arrow disappears to return to the original order.
+
+The gear opens settings, the sliders open the equalizer, and the spectrum icon opens visualizers. Drag the divider beside the sidebar or below the category panes to resize them.
+
+Open **Settings → Activity log** to see playback errors. Press Ctrl+C to copy selected messages. The log follows new messages until you scroll up.
 
 Open **Settings → Advanced settings** to change queue restore, automatic playback, crossfade duration, track lookup timeout, local scans, or the AudD lyrics token. Select **Apply** to save changes to this computer's musikcore profile. The token is masked in the editor and stored as plain text in the profile.
 
@@ -22,7 +30,9 @@ Open **Connections** with the **+** after the last visible tab, the settings men
 
 Each checked server has a tab. A connection started from the manager opens in the background until it succeeds. A failed connection keeps its tab, marked with a red slash. Select that tab to retry immediately. While it is selected, the server name and error replace the library panes, with **Reconnect** below the error. Playback and transport controls remain available while the selected library is connecting or offline. Right-click any server tab to edit its profile.
 
-Each open tab remembers its category and track list scroll positions, filters and sort order while the app is running. Closing a tab clears its saved view.
+Each open tab remembers its category and track list scroll positions, filters and sort order while the app is running. Closing a tab clears its saved view and leaves the session connected for playback. Reopening the tab reuses that connection. Removing the profile or quitting closes it.
+
+A local playback queue can include tracks from several libraries. The **Library** column in Now Playing shows where each track comes from. Tinted rows with dashes are unavailable. Playback skips them until the library reconnects. To add tracks to a playlist, open the queue in the playlist's library tab and select only tracks from that library.
 
 Drag any tab, including Local, to reorder it. The player restores tab order, checked connections and the selected library on startup. Use × or Ctrl+W to close a tab and uncheck its server. **Remove** in Connections deletes the saved profile when you apply the changes.
 

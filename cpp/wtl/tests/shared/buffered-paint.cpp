@@ -1,6 +1,8 @@
 #include "drawing/buffered-paint.h"
 #include "drawing/bitmap-slide.h"
 #include "layout/child-layout.h"
+#include "controls/sidebar.h"
+#include "theme/theme.h"
 #undef NDEBUG
 #include <cassert>
 
@@ -163,6 +165,21 @@ int main() {
     assert(GetPixel(target, 21, 19) == RGB(10, 20, 30));
 
     CheckBitmapSlide(target);
+
+    // A drag target has a solid themed border even when the row has keyboard focus.
+    DRAWITEMSTRUCT row {};
+    row.hwndItem =
+        CreateWindowW(L"LISTBOX", L"", WS_POPUP, 0, 0, 32, 24, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    assert(row.hwndItem);
+    row.hDC = target;
+    row.rcItem = whole;
+    row.itemState = ODS_FOCUS;
+    assert(wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, true, true, false, 0, false, false, true));
+    for (int x = whole.left; x < whole.right; ++x) {
+        assert(GetPixel(target, x, whole.top) == wtl::Theme::Current().dropBorder);
+    }
+    DestroyWindow(row.hwndItem);
+
     SelectObject(target, previous);
     DeleteObject(bitmap);
     DeleteDC(target);

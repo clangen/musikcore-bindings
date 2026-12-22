@@ -83,6 +83,15 @@ void MainWindow::ListenForUpdates() {
     });
 
     session.queueListener = session.playback->RegisterQueueListener([this](const mc_play_queue_event&) {
+        if (queueRemoval.Pending()) {
+            try {
+                Report(queueRemoval.Continue(*session.playback));
+            }
+            catch (const api::Error& error) {
+                queueRemoval = {};
+                Report(error.Result());
+            }
+        }
         if (navigation.showQueue) {
             this->RefreshQueue();
         }
@@ -157,6 +166,7 @@ LRESULT MainWindow::OnDestroy(UINT, WPARAM, LPARAM, BOOL&) {
     ++trackList.generation;
     ResetSummary();
     trackList.window.reset();
+    queueRemoval = {};
     visibleQueue.reset();
     library.reset();
     if (connections) {
@@ -221,11 +231,7 @@ LRESULT MainWindow::OnTimer(UINT, WPARAM id, LPARAM, BOOL&) {
 
 void MainWindow::Report(mc_result result) {
     if (result != MC_OK) {
-        auto message = L"musikcore error " + std::to_wstring(result);
-        session.activityLog.Append(message);
-        if (library) {
-            status.SetWindowText(message.c_str());
-        }
+        session.activityLog.Append(L"musikcore error " + std::to_wstring(result));
     }
 }
 

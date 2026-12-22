@@ -8,6 +8,7 @@
 #include "session.h"
 #include "app/navigation/navigation.h"
 #include "app/library/track-selection.h"
+#include "app/library/queue-removal.h"
 #include "app/layout/dock-controller.h"
 #include "app/library/category-browser.h"
 #include "shared/controls/pane-host.h"
@@ -176,7 +177,7 @@ public:
 
 private:
     struct DropTarget {
-        int playlistRow = -1;
+        int sidebarRow = -1;
         int trackRow = -1;
         bool after = false;
     };
@@ -244,6 +245,10 @@ private:
     DropTarget FindDropTarget(POINT point);
     void ShowDropTarget(DropTarget target);
     PlaylistSelection CollectSelection(int anchor) const;
+    bool CanQueueSelection() const;
+    void QueueSelection(const PlaylistSelection& selection, mc_playback_track_action action);
+    void QueuePlaylist(int64_t playlist);
+    void RemoveSelectedRows(int anchor);
     bool CategoryDropCompatible(const api::PlaylistEntry& target) const;
     bool PrepareCategoryAction(LPNMHDR header, int row);
     void QueryCategoryTracks(std::function<void(api::TrackList)> complete);
@@ -316,6 +321,8 @@ private:
     LRESULT OnScan(WORD, WORD, HWND, BOOL&);
     LRESULT OnCancelScan(WORD, WORD, HWND, BOOL&);
     LRESULT OnContextMenu(UINT, WPARAM control, LPARAM coordinates, BOOL&);
+    void ShowSidebarMenu(POINT point, bool keyboard);
+    void ShowTrackMenu(POINT point, bool keyboard);
     LRESULT OnFolders(WORD, WORD, HWND, BOOL&);
 
     // Playlist editing
@@ -360,6 +367,7 @@ private:
 
     // Virtual lists
     bool IsActiveTrack(int row) const;
+    bool IsUnavailable(int row, const std::optional<musik::core::api::Track>& track) const;
     LRESULT OnStripe(int, LPNMHDR hdr, BOOL&);
     LRESULT OnCategoryDisplayInfo(int, LPNMHDR header, BOOL&);
     LRESULT OnDisplayInfo(int, LPNMHDR header, BOOL&);
@@ -388,7 +396,8 @@ private:
     void Refresh(int64_t revealTrack = 0);
     void RefreshPlaylists();
     void OpenSelectedPlaylist();
-    void RefreshQueue(bool reloadMetadata = false);
+    enum class QueueRefresh { Update, Metadata, TabChange };
+    void RefreshQueue(QueueRefresh reason = QueueRefresh::Update);
     void ClearDisplayedResult();
     void ResetSummary();
     void ReadSummaryPage();
@@ -419,7 +428,6 @@ private:
         TrackList::View tracks;
         std::wstring search;
         int64_t playlist = 0;
-        bool queue = false;
     };
 
     std::unordered_map<ServerId, LibraryView> savedViews;
@@ -429,12 +437,14 @@ private:
     std::unordered_map<ServerId, std::wstring> connectionErrors;
     unsigned collectionTicket = 0;
     std::optional<api::PlayQueue> visibleQueue;
+    QueueRemoval queueRemoval;
     bool writePending = false;
     std::array<std::optional<int>, 3> categorySelectionChanges;
     bool closing = false;
     std::optional<api::Library> library;
 
     bool categoryTrackDrag = false;
+    int64_t draggedPlaylist = 0;
     std::optional<std::vector<int64_t>> pendingPlaylistSelection;
     int64_t pendingSelectionPlaylist = 0;
     PlaylistSelection dragSelection;
