@@ -233,7 +233,9 @@ fn schema_editor_displays_choices_and_masks_passwords() {
         text("format", "FLAC", vec!["FLAC".into(), "MP3".into()]),
     ];
     let ctx = egui::Context::default();
-    let output = ctx.run_ui(Default::default(), |ui| fields(ui, &mut rows));
+    let mut output = ctx.run_ui(Default::default(), |ui| fields(ui, &mut rows));
+    /* This headless test inspects text without a renderer to upload textures. */
+    output.textures_delta.clear();
     let painted: Vec<_> = output
         .shapes
         .iter()
