@@ -50,6 +50,11 @@ The app opens in the artist browser. Moving the category selection updates the
 track pane. The track view filters as you type and groups album-sorted tracks
 under selectable album headers.
 
+Press **n** to see the play queue. For local playback you can append tracks from
+different libraries. Each row shows its library beside the title. Mark entries
+with **z** and press **Delete** to remove them together. When controlling a
+server queue, remove one entry at a time.
+
 | Key | Action |
 | --- | --- |
 | b / f / t / n / s | Browse, filter, tracks, play queue, settings |

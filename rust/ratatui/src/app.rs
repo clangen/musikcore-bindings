@@ -321,11 +321,25 @@ impl App {
     }
 
     fn refresh_now_playing(&mut self) {
+        let in_library =
+            self.playback.current_track().and_then(|track| track.library()).is_ok_and(|origin| {
+                self.library.as_ref().is_some_and(|selected| selected.same_library(&origin))
+            });
         self.now_playing = self.playback.current_metadata().ok().and_then(|page| {
             let row = page.row(0)?;
             Some(PlayingTrack {
-                id: row.id(),
-                category_keys: CATEGORY_FIELDS.map(|(_, _, field)| cell(row, field).parse().ok()),
+                id: if in_library {
+                    row.id()
+                } else {
+                    0
+                },
+                category_keys: CATEGORY_FIELDS.map(|(_, _, field)| {
+                    if in_library {
+                        cell(row, field).parse().ok()
+                    } else {
+                        None
+                    }
+                }),
                 title: cell(row, fields::TITLE).to_owned(),
                 artist: cell(row, fields::ARTIST).to_owned(),
                 album: cell(row, fields::ALBUM).to_owned(),
@@ -386,6 +400,19 @@ impl App {
     fn refresh_queue(&mut self) -> Result<()> {
         let queue = self.playback.queue()?;
         if !queue.same_rows(&self.queue) || self.queue_rows.is_none() {
+            if self.view == View::Queue
+                && !queue.same_rows(&self.queue)
+                && matches!(
+                    self.overlay,
+                    Some(Overlay::Input {
+                        prompt: Prompt::SaveQueue | Prompt::AppendPlaylist { .. },
+                        ..
+                    })
+                )
+            {
+                self.overlay = None;
+                self.message = "The queue changed. Select tracks again.".into();
+            }
             let mut rows = Self::queue_window(&queue)?;
             if let (Some(next), Some(previous)) = (&mut rows, &self.queue_rows) {
                 next.keep_position(previous, self.height);
@@ -524,7 +551,10 @@ impl App {
                         self.playlist_request = None;
                         self.append_request = None;
                         match available(self.context.library()) {
-                            Ok(library) => self.library = library,
+                            Ok(library) => {
+                                self.library = library;
+                                self.refresh_now_playing();
+                            }
                             Err(error) => {
                                 self.message = error.to_string();
                                 continue;
@@ -603,6 +633,7 @@ impl App {
                     );
                     if let Some(previous) = &self.tracks {
                         next.keep_position(previous, self.height);
+                        next.retain_library_rows(previous, self.height);
                     }
                     self.tracks = Some(next);
                     if std::mem::take(&mut self.play_on_load) {
@@ -1620,6 +1651,14 @@ impl App {
                 let Some(metadata) = rows.row(rows.cursor.index) else {
                     return Ok(());
                 };
+                if self.view == View::Queue {
+                    let origin = rows.tracks.track(rows.cursor.index)?.library()?;
+                    if !self.library.as_ref().is_some_and(|library| origin.same_library(library)) {
+                        self.message =
+                            "Switch to the track’s library before jumping to its category.".into();
+                        return Ok(());
+                    }
+                }
                 let (field, id_field) = match index {
                     0 => (1, fields::ALBUM_ID),
                     1 => (0, fields::VISUAL_ARTIST_ID),
@@ -1673,12 +1712,11 @@ impl App {
                     }
                     return Ok(());
                 }
-                let origin = rows.tracks.track(index)?.library()?;
                 let selected;
                 let selection = if matches!(menu, Menu::ContainerActions) {
                     &rows.tracks
                 } else {
-                    selected = origin.make_tracks(&rows.selected_ids())?;
+                    selected = rows.tracks.copy_rows(&rows.selected_rows())?;
                     &selected
                 };
                 match action {
@@ -1755,7 +1793,13 @@ impl App {
         }
         if (key, alt) == (K::Char('s'), true) {
             if self.view == View::Queue {
-                self.confirm(Prompt::SaveQueue, "Save queue as playlist");
+                if self.queue.is_empty() {
+                    self.message = "The queue is empty".into();
+                } else if self.queue.ids().is_empty() {
+                    self.message = "Save only tracks from one accessible library.".into();
+                } else {
+                    self.confirm(Prompt::SaveQueue, "Save queue as playlist");
+                }
             } else {
                 self.open_menu(Menu::Sort);
             }
@@ -1770,7 +1814,7 @@ impl App {
                     return self.playback.play_row(&self.queue, row);
                 }
                 (K::Delete, false, false) if !self.queue.is_empty() => {
-                    return self.playback.remove_row(&self.queue, row);
+                    return self.playback.remove_rows(&self.queue, &rows.selected_rows());
                 }
                 (K::Up | K::Down, true, false) if !self.queue.is_empty() => {
                     let mut to = row;
@@ -1841,16 +1885,14 @@ impl App {
                 });
             }
             (K::Enter, false, false) if rows.cursor.kind == RowKind::Album => {
-                let origin = rows.tracks.track(row)?.library()?;
-                let selection = origin.make_tracks(&rows.album_ids(row))?;
+                let selection = rows.tracks.copy_rows(&rows.album_rows(row))?;
                 self.playback.play(&selection, 0)?;
             }
             (K::Enter, false, false) => {
                 self.playback.play(&rows.tracks, row)?;
             }
             (K::Char('a' | 'A'), false, false) => {
-                let library = rows.tracks.track(row)?.library()?;
-                let selection = library.make_tracks(&rows.selected_ids())?;
+                let selection = rows.tracks.copy_rows(&rows.selected_rows())?;
                 let position = if key == K::Char('a') {
                     InsertPosition::Append
                 } else {
@@ -1947,8 +1989,12 @@ impl App {
                     return Ok(());
                 }
                 let origin = rows.track(0)?.library()?;
-                let tracks =
-                    (0..rows.len()).filter_map(|row| rows.track_id(row)).collect::<Vec<_>>();
+                let Some(tracks) =
+                    (0..rows.len()).map(|row| rows.track_id(row)).collect::<Option<Vec<_>>>()
+                else {
+                    self.message = "The queue contains inaccessible tracks.".into();
+                    return Ok(());
+                };
                 Pending::start(|done| {
                     origin.create_playlist(context, value, &tracks, move |result| {
                         done(result.map(|_| ()))
@@ -1976,13 +2022,18 @@ impl App {
                 if rows.tracks.is_empty() {
                     return Ok(());
                 }
-                let origin = rows.tracks.track(rows.cursor.index)?.library()?;
-                let ids = if whole_container {
-                    rows.tracks.ids().collect::<Vec<_>>()
+                let positions = if whole_container {
+                    (0..rows.tracks.len()).collect()
                 } else {
-                    rows.selected_ids()
+                    rows.selected_rows()
                 };
-                let tracks = origin.make_tracks(&ids)?;
+                let tracks = rows.tracks.copy_rows(&positions)?;
+                for row in 0..tracks.len() {
+                    if !tracks.track(row)?.library()?.same_library(library) {
+                        self.message = "Choose only tracks from the playlist’s library.".into();
+                        return Ok(());
+                    }
+                }
                 self.append_request = Some(PlaylistAppend {
                     name: value.to_owned(),
                     tracks,

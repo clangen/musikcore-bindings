@@ -382,13 +382,35 @@ fn draw_tracks(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
         } else {
             ' '
         };
-        let title = if metadata.is_some() {
-            text(fields::TITLE)
-        } else {
-            "..."
+        let title = match metadata {
+            None => "...",
+            Some(track)
+                if app.view == View::Queue
+                    && [fields::TITLE, fields::ARTIST, fields::ALBUM, fields::DURATION]
+                        .iter()
+                        .all(|field| matches!(track.get_named(*field), Ok(None))) =>
+            {
+                "Unavailable"
+            }
+            Some(_) => text(fields::TITLE),
         };
         let rating = text(fields::RATING).parse::<usize>().unwrap_or(0).min(5);
-        let rating = if focused && app.view != View::Queue {
+        let detail = if app.view == View::Queue {
+            // The queue can span libraries with identical track IDs.
+            rows.tracks
+                .track(index)
+                .and_then(|track| track.library())
+                .and_then(|library| library.status())
+                .map(|status| match status.kind {
+                    musikcore::SelectedLibrary::Local => "Local".into(),
+                    musikcore::SelectedLibrary::Remote if !status.endpoint.is_empty() => {
+                        status.endpoint
+                    }
+                    musikcore::SelectedLibrary::Remote => "Remote".into(),
+                    _ => String::new(),
+                })
+                .unwrap_or_default()
+        } else if focused {
             format!("{}{}", "★".repeat(rating), "·".repeat(5 - rating))
         } else {
             String::new()
@@ -399,7 +421,7 @@ fn draw_tracks(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
             Row::new([
                 format!("{mark}{number:>3}"),
                 title.to_owned(),
-                rating,
+                detail,
                 duration,
                 text(fields::ARTIST).to_owned(),
             ])
@@ -409,7 +431,11 @@ fn draw_tracks(frame: &mut Frame, area: Rect, app: &App, mouse: &mut Mouse) {
     let widths = [
         Constraint::Length(5),
         Constraint::Fill(4),
-        Constraint::Length(5),
+        if app.view == View::Queue {
+            Constraint::Length((area.width / 6).clamp(6, 24))
+        } else {
+            Constraint::Length(5)
+        },
         Constraint::Length(7),
         Constraint::Fill(1),
     ];

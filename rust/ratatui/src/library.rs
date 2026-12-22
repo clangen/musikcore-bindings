@@ -118,7 +118,14 @@ impl TrackWindow {
         self.cursor = self.valid_position(previous.cursor);
         self.top = self.valid_position(previous.top);
         self.fit_cursor(height);
+    }
 
+    pub fn retain_library_rows(&mut self, previous: &Self, height: usize) {
+        let origin = |list: &TrackList| list.track(0).and_then(|track| track.library()).ok();
+        if !matches!((origin(&self.tracks), origin(&previous.tracks)), (Some(a), Some(b)) if a.same_library(&b))
+        {
+            return;
+        }
         // edits can move a track to a different page. preserve the visible
         // metadata by track ID while the new row ranges are being read.
         let mut cached = previous.retained.clone();
@@ -291,20 +298,20 @@ impl TrackWindow {
         Ok(())
     }
 
-    pub fn album_ids(&self, start: usize) -> Vec<i64> {
+    pub fn album_rows(&self, start: usize) -> Vec<usize> {
         let end = (start + 1..self.tracks.len())
             .find(|index| self.tracks.starts_album(*index))
             .unwrap_or(self.tracks.len());
-        (start..end).filter_map(|index| self.tracks.id(index)).collect()
+        (start..end).collect()
     }
 
-    pub fn selected_ids(&self) -> Vec<i64> {
+    pub fn selected_rows(&self) -> Vec<usize> {
         if !self.marked.is_empty() {
-            self.marked.iter().filter_map(|row| self.tracks.id(*row)).collect()
+            self.marked.iter().copied().collect()
         } else if self.cursor.kind == RowKind::Album {
-            self.album_ids(self.cursor.index)
+            self.album_rows(self.cursor.index)
         } else {
-            self.tracks.id(self.cursor.index).into_iter().collect()
+            vec![self.cursor.index]
         }
     }
 }
