@@ -67,6 +67,7 @@ impl Browser {
                 self.dialogs.visualizers(names);
             }
             "settings" => self.dialogs.settings(self.library.core())?,
+            "advanced" => self.dialogs.advanced(self.library.core())?,
             "server" => self.dialogs.local_server(&mut self.library),
             "connections" | "remove-connection" => {
                 self.dialogs.connections(&self.library);

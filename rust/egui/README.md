@@ -138,6 +138,10 @@ default.
 - Track details appear beside the artwork, with volume on the right and
   playback position below. Hover over the details to read long titles and credits.
 - The toolbar contains Equalizer and Settings. Equalizer changes apply live.
+- Open **Settings → Advanced settings** to change queue restore, automatic
+  playback, crossfade duration, track lookup timeout, local scans, or the AudD
+  lyrics token. Select **Apply** to save changes to this computer's musikcore
+  profile. The token is masked in the editor and stored as plain text in the profile.
 - Open **Settings → Music folders** to manage local folders. Stop scan keeps
   updates already processed. Changing the output driver in Audio settings
   applies immediately so its devices can be enumerated.

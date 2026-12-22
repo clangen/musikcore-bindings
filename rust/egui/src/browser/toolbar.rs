@@ -46,6 +46,10 @@ impl Browser {
                     if ui.button("Server settings…").clicked() {
                         self.dialogs.local_server(&mut self.library);
                     }
+                    if ui.button("Advanced settings…").clicked() {
+                        let result = self.dialogs.advanced(self.library.core());
+                        self.library.action(result);
+                    }
                     if ui.button("Plugins…").clicked() {
                         let result = self.dialogs.plugins_editor(self.library.core());
                         self.library.action(result);

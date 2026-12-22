@@ -84,7 +84,8 @@ impl LocalServer {
     }
     pub fn apply(&mut self, context: &::musikcore::Context) -> Result<()> {
         for (key, label) in NUMBERS {
-            self.field(key).parse_number(label)?;
+            let field = self.field(key);
+            field.value = field.parsed_value(label)?;
         }
         if LISTENERS.iter().all(|key| self.field(key).value == Value::Boolean(true))
             && self.field(PORTS[0]).value.clone() == self.field(PORTS[1]).value

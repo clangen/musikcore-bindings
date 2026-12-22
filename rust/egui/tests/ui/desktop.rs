@@ -466,6 +466,30 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.until("music folders editor", |d| d.text("Music folders").is_some())?;
     d.key(egui::Key::Escape);
     d.until("return from folders", |d| d.app.dialogs.open.is_none())?;
+    for (initial, edited, button) in
+        [("1500", "1600", "Cancel"), ("1500", "1600", "Apply"), ("1600", "1500", "Apply")]
+    {
+        d.click_at(settings.center(), PointerButton::Primary);
+        d.until("advanced menu item", |d| d.text("Advanced settings…").is_some())?;
+        d.click("Advanced settings…")?;
+        d.until("advanced editor", |d| d.text("Crossfade duration (ms)").is_some())?;
+        d.frame(vec![]);
+        d.click(initial)?;
+        d.command(egui::Key::A);
+        d.frame(vec![Event::Text(edited.into())]);
+        if button == "Cancel" {
+            d.click("300")?;
+            d.command(egui::Key::A);
+            d.frame(vec![Event::Text("1025".into())]);
+            d.click("Apply")?;
+            d.until("invalid scan interval", |d| {
+                d.text("Files per database update must be a whole number from 1 to 1024.").is_some()
+            })?;
+        }
+        d.click(button)?;
+        d.until("return from advanced settings", |d| d.app.dialogs.open.is_none())?;
+    }
+    println!("ok: advanced settings validate the whole draft, cancel and persist on Apply");
     d.click_at(add, PointerButton::Primary);
     d.frame(vec![]);
     assert!(d.text("Connections").is_some());
@@ -729,11 +753,14 @@ pub fn run(plugins: &Path) -> Result<()> {
         assert!(d.text(label).ok_or("Missing source label")?.0.height() <= 20.0);
     }
     /* every editor must keep its actions reachable at the supported minimum. */
-    for name in ["folders", "equalizer", "settings", "server", "connections", "visualizers"] {
+    for name in
+        ["folders", "equalizer", "settings", "advanced", "server", "connections", "visualizers"]
+    {
         match name {
             "folders" => d.app.dialogs.folders(),
             "equalizer" => d.app.dialogs.equalizer(d.app.library.core())?,
             "settings" => d.app.dialogs.settings(d.app.library.core())?,
+            "advanced" => d.app.dialogs.advanced(d.app.library.core())?,
             "server" => d.app.dialogs.local_server(&mut d.app.library),
             "connections" => d.app.dialogs.connections(&d.app.library),
             _ => d.app.dialogs.visualizers(vec!["First".into(), "Second".into()]),
@@ -741,7 +768,11 @@ pub fn run(plugins: &Path) -> Result<()> {
         for _ in 0..5 {
             d.frame(vec![]);
         }
-        let action = if matches!(name, "server" | "connections" | "visualizers") {
+        if name == "advanced" {
+            let token = d.text("AudD API token for lyrics").ok_or("Missing lyrics token field")?.0;
+            assert!(token.bottom() < d.point("Apply")?.y - 30.);
+        }
+        let action = if matches!(name, "advanced" | "server" | "connections" | "visualizers") {
             "Cancel"
         } else {
             "Close"

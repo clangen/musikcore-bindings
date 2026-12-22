@@ -4,6 +4,8 @@ The Windows example uses the public musikcore C++ SDK, WTL, and native Windows c
 
 Use **New playlist...** at the bottom of the sidebar, or right-click the sidebar. Drag a track onto a playlist to append it. In a playlist or Now Playing, drag between rows to reorder or right-click a row for playback and editing commands. The gear opens settings, the sliders open the equalizer, and the spectrum icon opens visualizers. Drag the divider beside the sidebar or below the category panes to resize them.
 
+Open **Settings → Advanced settings** to change queue restore, automatic playback, crossfade duration, track lookup timeout, local scans, or the AudD lyrics token. Select **Apply** to save changes to this computer's musikcore profile. The token is masked in the editor and stored as plain text in the profile.
+
 ### Smart playlists
 
 Click **+** beside **Playlists** or right-click the sidebar and choose **New smart playlist...**. Name it and choose **All sources** or a single source. You can change the name and source later under **Edit rules...**. Saving updates the same playlist. A global playlist can match tracks outside the current browsing scope.

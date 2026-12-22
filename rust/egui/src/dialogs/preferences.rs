@@ -143,37 +143,7 @@ impl Dialogs {
             );
         }
         ui.add_space(8.0);
-        for setting in &mut settings.settings {
-            ui.push_id(&setting.key, |ui| {
-                ui.label(setting.key.replace('_', " "));
-                match &mut setting.value {
-                    Value::Boolean(value) => {
-                        ui.checkbox(value, "On");
-                    }
-                    Value::Integer(_) | Value::Number(_) => {
-                        ui.add(egui::TextEdit::singleline(&mut setting.number).desired_width(160.));
-                    }
-                    Value::Text(value) => {
-                        if setting.choices.is_empty() {
-                            ui.add(
-                                egui::TextEdit::singleline(value)
-                                    .password(setting.key == "password")
-                                    .desired_width(f32::INFINITY),
-                            );
-                        } else {
-                            egui::ComboBox::from_id_salt("choice")
-                                .selected_text(value.as_str())
-                                .show_ui(ui, |ui| {
-                                    for choice in &setting.choices {
-                                        ui.selectable_value(value, choice.clone(), choice);
-                                    }
-                                });
-                        }
-                    }
-                }
-            });
-            ui.add_space(8.0);
-        }
+        fields(ui, &mut settings.settings);
         if settings.settings.is_empty() {
             ui.label("This plugin exposes no settings schema.");
         }
@@ -195,4 +165,84 @@ impl Dialogs {
             });
         }
     }
+}
+
+pub(super) fn fields(ui: &mut egui::Ui, fields: &mut [Setting]) {
+    let width = ui.available_width() * 0.48;
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 24.;
+        ui.spacing_mut().item_spacing.y = 4.;
+        for i in 0..fields.len() {
+            let (previous, rest) = fields.split_at_mut(i);
+            let field = &mut rest[0];
+            let enabled = field.enabled_by.as_ref().is_none_or(|key| {
+                previous.iter().any(|f| f.key == *key && f.value == Value::Boolean(true))
+            });
+            ui.push_id(&field.key, |ui| {
+                ui.add_enabled_ui(enabled, |ui| match &mut field.value {
+                    Value::Boolean(checked) => {
+                        ui.checkbox(checked, &field.label);
+                    }
+                    Value::Integer(_) | Value::Number(_) => {
+                        connections::row(ui, width, &field.label, |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut field.number)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        });
+                    }
+                    Value::Text(text) => connections::row(ui, width, &field.label, |ui| {
+                        if field.choices.is_empty() {
+                            ui.add(
+                                egui::TextEdit::singleline(text)
+                                    .password(field.masked)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        } else {
+                            egui::ComboBox::from_id_salt("choice")
+                                .selected_text(text.as_str())
+                                .show_ui(ui, |ui| {
+                                    for choice in &field.choices {
+                                        ui.selectable_value(text, choice.clone(), choice);
+                                    }
+                                });
+                        }
+                    }),
+                });
+            });
+        }
+    });
+}
+
+#[test]
+fn schema_editor_displays_choices_and_masks_passwords() {
+    use ::musikcore::PluginSetting;
+    let text = |key: &str, value: &str, choices| {
+        Setting::from(PluginSetting {
+            key: key.into(),
+            value: Value::Text(value.into()),
+            minimum: 0.,
+            maximum: 0.,
+            precision: 0,
+            choices,
+            allow_empty: true,
+        })
+    };
+    let mut rows = [
+        text("password", "sample-secret", vec![]),
+        text("format", "FLAC", vec!["FLAC".into(), "MP3".into()]),
+    ];
+    let ctx = egui::Context::default();
+    let output = ctx.run_ui(Default::default(), |ui| fields(ui, &mut rows));
+    let painted: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(painted.contains(&"FLAC"));
+    assert!(painted.contains(&"password"));
+    assert!(!painted.contains(&"sample-secret"));
 }

@@ -1,4 +1,6 @@
+mod advanced;
 use crate::musikcore::Result;
+pub use advanced::{advanced_settings, apply_advanced};
 
 pub const SERVER_ID: &str = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
 
@@ -44,6 +46,9 @@ pub fn plugins(musikcore: &::musikcore::Context) -> Result<Vec<Plugin>> {
 #[derive(Clone)]
 pub struct Setting {
     pub key: String,
+    pub label: String,
+    pub enabled_by: Option<String>,
+    pub masked: bool,
     pub value: Value,
     pub applied: Value,
     pub minimum: f64,
@@ -52,12 +57,44 @@ pub struct Setting {
     pub choices: Vec<String>,
     pub allow_empty: bool,
 }
+impl From<::musikcore::PluginSetting> for Setting {
+    fn from(field: ::musikcore::PluginSetting) -> Self {
+        Self {
+            label: field.key.replace('_', " "),
+            masked: field.key == "password",
+            enabled_by: None,
+            key: field.key,
+            applied: field.value.clone(),
+            number: match field.value {
+                Value::Number(n) => n.to_string(),
+                Value::Integer(n) => n.to_string(),
+                _ => String::new(),
+            },
+            value: field.value,
+            minimum: field.minimum,
+            maximum: field.maximum,
+            choices: field.choices,
+            allow_empty: field.allow_empty,
+        }
+    }
+}
 impl Setting {
+    fn validate(&mut self) -> Result<()> {
+        if let Value::Text(text) = &self.value
+            && text.is_empty()
+            && !self.allow_empty
+        {
+            return Err(format!("{} requires a value.", self.label));
+        }
+        self.value = self.parsed_value(&self.label)?;
+        Ok(())
+    }
+
     /* keep unfinished edits (including an empty field) until Apply. */
-    pub fn parse_number(&mut self, label: &str) -> Result<()> {
+    pub fn parsed_value(&self, label: &str) -> Result<Value> {
         let text = self.number.trim();
         let valid = |n: f64| (self.minimum..=self.maximum).contains(&n) && n.is_finite();
-        self.value = match self.value {
+        Ok(match self.value {
             Value::Integer(_) => Value::Integer(
                 text.parse::<i32>().ok().filter(|&n| valid(n.into())).ok_or_else(|| {
                     format!(
@@ -71,9 +108,8 @@ impl Setting {
                     format!("{label} must be between {} and {}.", self.minimum, self.maximum)
                 })?)
             }
-            _ => return Ok(()),
-        };
-        Ok(())
+            _ => self.value.clone(),
+        })
     }
 }
 pub fn plugin_settings(musikcore: &::musikcore::Context, id: &str) -> Result<Vec<Setting>> {
@@ -81,24 +117,7 @@ pub fn plugin_settings(musikcore: &::musikcore::Context, id: &str) -> Result<Vec
         return Ok(Vec::new());
     }
     match musikcore.plugins().settings(id) {
-        Ok(values) => Ok(values
-            .into_iter()
-            .map(|s| Setting {
-                key: s.key,
-                applied: s.value.clone(),
-                number: match s.value {
-                    Value::Number(n) => n.to_string(),
-                    Value::Integer(n) => n.to_string(),
-                    _ => String::new(),
-                },
-                value: s.value,
-                minimum: s.minimum,
-                maximum: s.maximum,
-
-                choices: s.choices,
-                allow_empty: s.allow_empty,
-            })
-            .collect()),
+        Ok(values) => Ok(values.into_iter().map(Setting::from).collect()),
         Err(error) if error.kind == ::musikcore::ErrorKind::Unsupported => Ok(Vec::new()),
         Err(error) => Err(error.to_string()),
     }
@@ -110,13 +129,7 @@ pub fn apply_plugin(
     enabled: bool,
 ) -> Result<()> {
     for setting in settings.iter_mut() {
-        setting.parse_number(&setting.key.replace('_', " "))?;
-        if let Value::Text(text) = &setting.value
-            && text.is_empty()
-            && !setting.allow_empty
-        {
-            return Err(format!("{} requires a value.", setting.key));
-        }
+        setting.validate()?;
     }
     for setting in settings {
         if setting.applied != setting.value {

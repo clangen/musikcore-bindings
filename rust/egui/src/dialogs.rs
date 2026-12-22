@@ -15,6 +15,7 @@ use eframe::egui::{self, RichText, vec2};
 use std::sync::mpsc;
 
 pub enum Editor {
+    Advanced(Vec<Setting>),
     Connections(Box<connections::Manager>),
     LocalServer(server::LocalServer),
     CloseTab(u64),
@@ -104,6 +105,10 @@ impl Dialogs {
             Ok(server) => self.open(Editor::LocalServer(server)),
             Err(e) => library.report(e, true, false),
         }
+    }
+    pub fn advanced(&mut self, context: &::musikcore::Context) -> Result<()> {
+        self.open(Editor::Advanced(settings::advanced_settings(context)?));
+        Ok(())
     }
     pub fn folders(&mut self) {
         self.open(Editor::Folders {
@@ -205,6 +210,7 @@ impl Dialogs {
             Editor::Connections(_) => "Connections",
             Editor::CloseTab(_) => "Close connection?",
             Editor::LocalServer(_) => "Local server",
+            Editor::Advanced(_) => "Advanced settings",
             Editor::Delete(..) => "Delete playlist?",
             Editor::AddToPlaylist {
                 ..
@@ -229,7 +235,7 @@ impl Dialogs {
                 ..
             } => 312.0,
             Editor::Connections(_) => 650.,
-            Editor::LocalServer(_) => 420.,
+            Editor::LocalServer(_) | Editor::Advanced(_) => 420.,
             Editor::CloseTab(_) => 320.,
             _ => 270.0,
         };
@@ -251,6 +257,7 @@ impl Dialogs {
                         match &mut editor {
                             Editor::Connections(manager) => manager.show(ui, library.profiles()),
                             Editor::LocalServer(server) => server.show(ui),
+                            Editor::Advanced(fields) => preferences::fields(ui, fields),
                             Editor::CloseTab(id) => {
                                 ui.label(format!(
                                     "Disconnect from “{}”? Playback may stop. The connection will stay saved.",
@@ -553,13 +560,13 @@ impl Dialogs {
                         }
                         if let Some(status) = &self.status {
                             ui.add_space(8.0);
-                            ui.colored_label(if matches!(&editor,Editor::LocalServer(_) | Editor::Connections(_)) {RED} else {MUTED}, status);
+                            ui.colored_label(if matches!(&editor, Editor::LocalServer(_) | Editor::Connections(_) | Editor::Advanced(_)) {RED} else {MUTED}, status);
                         }
                     });
                 footer(ui, |ui| {
                     let pair = (ui.available_width() - 8.0) / 2.0;
                     match &mut editor {
-                        Editor::Connections(_) | Editor::LocalServer(_) | Editor::CloseTab(_) => {
+                        Editor::Connections(_) | Editor::LocalServer(_) | Editor::Advanced(_) | Editor::CloseTab(_) => {
                             let label = if matches!(editor, Editor::CloseTab(_)) {
                                 "Disconnect"
                             } else {
@@ -574,6 +581,7 @@ impl Dialogs {
                                 let result = match &mut editor {
                                     Editor::Connections(manager) => manager.apply(library),
                                     Editor::LocalServer(server) => server.apply(library.core()),
+                                    Editor::Advanced(fields) => settings::apply_advanced(library.core(), fields),
                                     Editor::CloseTab(id) => library.close_tab(*id),
                                     _ => unreachable!(),
                                 };
