@@ -26,6 +26,7 @@ impl Runtime {
     pub fn library(plugins: &Path, wake: Wake) -> Result<Self> {
         let core = ::musikcore::Context::builder()
             .start_local(true)
+            .logging(true)
             .plugin_directory(plugins)
             .wake(wake)
             .build()

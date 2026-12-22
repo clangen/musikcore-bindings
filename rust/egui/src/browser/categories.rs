@@ -60,7 +60,7 @@ impl Browser {
                         .library
                         .category_query()
                         .and_then(|query| self.library.run_category(query, CategoryAction::Play));
-                    self.library.action(result);
+                    self.library.playback_action(result);
                 }
                 _ => {}
             }
@@ -249,25 +249,29 @@ impl Browser {
                                                 response.context_menu(|ui| {
                                                     ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                                                     for (label, action) in [("Play", CategoryAction::Play), ("Play next", CategoryAction::Queue(::musikcore::InsertPosition::PlayNext)), ("Add to queue", CategoryAction::Queue(::musikcore::InsertPosition::Append))] {
+                                                        if matches!(action, CategoryAction::Queue(_)) && !self.library.can_queue() {
+                                                            continue;
+                                                        }
                                                         if ui.button(label).clicked() {
                                                             if index != 0 && !active { self.library.select_category(i, Some(choice.clone())); changed = true; }
                                                             let result = self.library.category_query().and_then(|query| self.library.run_category(query, action));
-                                                            self.library.action(result); ui.close();
+                                                            self.library.playback_action(result); ui.close();
                                                         }
                                                     }
                                                 });
                                                 if response.double_clicked() {
                                                     let query = self.library.category_query();
                                                     let result = query.and_then(|query| self.library.run_category(query, CategoryAction::Play));
-                                                    self.library.action(result);
+                                                    self.library.playback_action(result);
                                                 }
                                                 if response.drag_started() && let Ok(query) = self.library.category_query() {
                                                     response.dnd_set_drag_payload(DraggedTrack {
                                                         source: self.library.source_revision(),
                                                         source_id: self.library.browse.source.as_ref().map(|source| source.as_raw()),
+                                                        playlist_compatible: true,
                                                         revision: self.library.browse.revision,
                                                         page: Page::Library,
-                                                        row: 0, rows: Vec::new(), ids: Vec::new(),
+                                                        row: 0, rows: Vec::new(),
                                                         category: Some(query),
                                                         title: label.to_owned(),
                                                     });

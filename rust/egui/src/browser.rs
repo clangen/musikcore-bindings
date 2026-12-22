@@ -38,13 +38,17 @@ pub enum Screen {
 struct DraggedTrack {
     source: u64,
     source_id: Option<i32>,
+    playlist_compatible: bool,
     revision: u64,
     page: Page,
     row: usize,
     rows: Vec<usize>,
-    ids: Vec<i64>,
     category: Option<CategoryQuery>,
     title: String,
+}
+struct DraggedPlaylist {
+    source: u64,
+    id: i64,
 }
 #[derive(Clone)]
 struct DraggedColumn(Column);
@@ -58,6 +62,7 @@ struct PlaylistDraft {
 }
 
 pub struct Browser {
+    queue_menu: Option<::musikcore::PlayQueue>,
     pub(crate) playback: Rc<RefCell<::musikcore::Playback>>,
     pub(crate) library: Library,
     dialogs: Dialogs,
@@ -148,6 +153,7 @@ impl Browser {
         library.apply_profiles(profiles, true)?;
         let eq_enabled = library.core().equalizer().state().is_ok_and(|eq| eq.enabled);
         let app = Self {
+            queue_menu: None,
             playback,
             library,
             dialogs,
@@ -442,7 +448,7 @@ impl Browser {
             && row < self.library.count()
         {
             let result = self.library.play(row, self.library.ids()[row]);
-            self.library.action(result);
+            self.library.playback_action(result);
         }
         #[cfg(feature = "ui-tests")]
         self.apply_capture_fixture();
@@ -564,8 +570,13 @@ fn track_placeholder(ui: &Ui, index: usize, column: Column, cell: Rect) {
     let width = match column {
         Column::Title => 48.0 + (index % 7) as f32 * 9.0,
         Column::Artist => 26.0 + ((index + 2) % 5) as f32 * 8.0,
-        Column::Album => 30.0 + ((index + 4) % 5) as f32 * 9.0,
-        Column::Number | Column::Time => return,
+        Column::Album | Column::Library => 30.0 + ((index + 4) % 5) as f32 * 9.0,
+        Column::Number => 14.0,
+        Column::Time => {
+            let width = 35.0_f32.min(cell.width());
+            placeholder(ui, cell.with_min_x(cell.right() - width), width);
+            return;
+        }
     };
     placeholder(ui, cell, width);
 }

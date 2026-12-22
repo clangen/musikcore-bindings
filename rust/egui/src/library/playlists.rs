@@ -112,6 +112,11 @@ impl Library {
         Ok(())
     }
     pub fn append_tracks(&mut self, playlist: i64, ids: &[i64], notify: bool) -> Result<()> {
+        let tracks = self.make_result(ids)?;
+        self.append_selection(playlist, &tracks, notify)
+    }
+
+    pub fn append_selection(&mut self, playlist: i64, tracks: &Tracks, notify: bool) -> Result<()> {
         if self.writing() {
             return Err("Wait for the current playlist edit to finish.".into());
         }
@@ -124,10 +129,9 @@ impl Library {
             String::new()
         };
         let playlist = self.playlist_id(playlist)?;
-        let tracks = self.track_ids_for_edit(ids)?;
         self.request(
             Kind::Write(message),
-            |c, done| c.library().append_playlist(c.core(), &playlist, &tracks, done),
+            |c, done| c.library().append_tracks_to_playlist(c.core(), &playlist, tracks, done),
             |_| Payload::Written,
         )?;
         Ok(())

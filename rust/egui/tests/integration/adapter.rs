@@ -1,6 +1,12 @@
 /* these checks live beneath Library so they can hold the replacement-result
 boundary precisely. real SDK requests still supply every metadata completion. */
 use super::*;
+
+// Let the renderer exercise an offline row without a second network fixture.
+pub(crate) fn cached_row(c: &mut Library, index: usize) -> &mut Row {
+    c.window.rows.get_mut(&index).unwrap()
+}
+
 /* drain owner-thread delivery with a bound, including cancelled request cleanup. */
 fn until(c: &mut Library, ui: &egui::Context, predicate: impl Fn(&Library) -> bool) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);

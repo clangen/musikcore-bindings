@@ -1,7 +1,38 @@
 use super::*;
 
 impl Library {
-    pub(super) fn queue(&self) -> Result<Queue> {
+    // The queue snapshot knows which library owns a track before its metadata
+    // page arrives. Use it to keep offline rows recognizable while scrolling.
+    pub fn queue_library(&self, index: usize) -> (Option<&str>, bool) {
+        if self.browse.page != View::Queue {
+            return (None, false);
+        }
+        if self.window.ids[index] == 0 {
+            // Server queues can have display-only entries with no local ID.
+            return (None, self.connections.controller.is_none());
+        }
+        let Some(library) = self
+            .window
+            .tracks
+            .as_ref()
+            .and_then(|tracks| tracks.track(index).ok())
+            .and_then(|track| track.library().ok())
+        else {
+            return (None, true);
+        };
+        if library.same_library(&self.local) {
+            return (Some("Local"), false);
+        }
+        let name = self.connections.sessions.iter().find_map(|(id, remote)| {
+            remote.as_ref().ok()?.view()?.same_library(&library).then(|| self.profiles().title(*id))
+        });
+        let connected = library
+            .status()
+            .is_ok_and(|status| status.connection == ::musikcore::LibraryConnection::Connected);
+        (name.or(connected.then_some("Remote")), !connected)
+    }
+
+    pub fn queue(&self) -> Result<Queue> {
         self.playback()?.borrow().queue().map_err(|e| e.to_string())
     }
 
@@ -33,7 +64,13 @@ impl Library {
         if self.browse.page == View::Queue {
             let queue = self.queue()?;
             self.validate_queue(&queue)?;
-            self.playback()?.borrow_mut().play_row(&queue, row).map_err(|e| e.to_string())?;
+            self.playback()?.borrow_mut().play_row(&queue, row).map_err(|e| {
+                if e.kind == ::musikcore::ErrorKind::NotFound {
+                    "Could not play the selected track because it is unavailable.".to_owned()
+                } else {
+                    e.to_string()
+                }
+            })?;
         } else {
             self.playback()?
                 .borrow_mut()
@@ -54,7 +91,8 @@ impl Library {
         self.playback()?.borrow_mut().play(tracks, 0).map_err(|e| e.to_string())?;
         Ok(())
     }
-    pub(super) fn selection_origin(&self) -> Result<::musikcore::Library> {
+
+    fn selection(&self, rows: &[usize]) -> Result<Tracks> {
         if self.browse.page == View::Queue {
             self.validate_queue(&self.queue()?)?;
         }
@@ -62,28 +100,57 @@ impl Library {
             .tracks
             .as_ref()
             .ok_or("No track selection")?
-            .track(0)
-            .and_then(|track| track.library())
+            .copy_rows(rows)
             .map_err(|error| error.to_string())
     }
 
-    pub fn check_playlist_selection(&self) -> Result<()> {
-        if !self.selection_origin()?.same_library(self.library()) {
-            return Err("Choose a playlist in the tracks’ own library.".into());
+    pub fn playlist_compatible(&self, mut rows: impl Iterator<Item = usize>) -> bool {
+        self.browse.page != View::Queue
+            || self.window.tracks.as_ref().is_some_and(|tracks| {
+                rows.all(|row| {
+                    tracks
+                        .track(row)
+                        .and_then(|track| track.library())
+                        .is_ok_and(|library| library.same_library(self.library()))
+                })
+            })
+    }
+
+    pub fn playlist_selection(&self, rows: &[usize]) -> Result<Tracks> {
+        if !self.playlist_compatible(rows.iter().copied()) {
+            return Err("Choose tracks from the playlist’s library only.".into());
         }
-        Ok(())
+        self.selection(rows)
     }
 
-    pub(super) fn selection(&self, ids: &[i64]) -> Result<Tracks> {
-        self.selection_origin()?.make_tracks(ids).map_err(|error| error.to_string())
-    }
-
-    pub fn play_ids(&mut self, ids: &[i64]) -> Result<()> {
-        let tracks = self.selection(ids)?;
+    pub fn play_rows(&mut self, rows: &[usize]) -> Result<()> {
+        let tracks = self.selection(rows)?;
         self.play_result(&tracks)
     }
-    pub fn queue_ids(&mut self, ids: &[i64], position: ::musikcore::InsertPosition) -> Result<()> {
-        let result = self.selection(ids)?;
+    pub fn can_queue(&self) -> bool {
+        self.playback().is_ok_and(|playback| {
+            playback.borrow().status().is_ok_and(|status| {
+                status.availability == ::musikcore::PlaybackAvailability::Ready
+                    && (!status.remote
+                        || self.connections.controller == Some(self.connections.bound))
+            })
+        })
+    }
+    pub fn queue_playlist(&mut self, id: i64) -> Result<()> {
+        let playlist = self.playlist_id(id)?;
+        self.request(
+            Kind::QueuePlaylist,
+            |c, done| c.library().playlist(c.core(), &playlist, done),
+            Payload::Tracks,
+        )?;
+        Ok(())
+    }
+    pub fn queue_rows(
+        &mut self,
+        rows: &[usize],
+        position: ::musikcore::InsertPosition,
+    ) -> Result<()> {
+        let result = self.selection(rows)?;
         self.insert(&result, position)
     }
     pub(super) fn insert(
@@ -94,22 +161,22 @@ impl Library {
         self.playback()?.borrow_mut().insert(tracks, position).map_err(|e| e.to_string())?;
         Ok(())
     }
+    pub fn clear_queue(&mut self, shown: &Queue) -> Result<()> {
+        if !shown.same_rows(&self.queue()?) {
+            return Err("The queue changed. Try the action again.".into());
+        }
+        self.playback()?.borrow_mut().clear_queue().map_err(|e| e.to_string())
+    }
+
     pub fn remove_rows(&mut self, rows: &[usize]) -> Result<()> {
         self.validate_rows(rows)?;
         match self.browse.page {
             View::Queue => {
-                let queue = self.queue()?;
-                self.validate_queue(&queue)?;
-                /* each removal changes the queue revision. refresh the snapshot
-                for the next position; remove backwards to keep positions valid. */
-                for row in rows.iter().rev() {
-                    let queue = self.queue()?;
-                    self.playback()?
-                        .borrow_mut()
-                        .remove_row(&queue, *row)
-                        .map_err(|e| e.to_string())?;
-                }
-                Ok(())
+                let queue = self
+                    .queue_snapshot
+                    .as_ref()
+                    .ok_or("The queue changed. Select tracks again.")?;
+                self.playback()?.borrow_mut().remove_rows(queue, rows).map_err(|e| e.to_string())
             }
             View::Playlist(id) => {
                 if self.writing() {
@@ -210,6 +277,8 @@ impl Library {
                 let text = |key| row.get_named(key).ok().flatten().unwrap_or_default().to_owned();
                 Some(Row {
                     id: row.id(),
+                    library_name: None,
+                    unavailable: false,
                     source_id: text(track_fields::SOURCE_ID).parse().ok(),
                     title: text(track_fields::TITLE),
                     artist: text(track_fields::ARTIST),
@@ -224,15 +293,15 @@ impl Library {
             .current_track()
             .and_then(|track| track.library())
             .ok()
-            .and_then(|origin| {
-                if origin.same_library(&self.local) {
+            .and_then(|library| {
+                if library.same_library(&self.local) {
                     Some(Self::local_key())
                 } else {
                     self.connections
                         .sessions
                         .values()
                         .flatten()
-                        .find(|remote| remote.view().is_some_and(|view| origin.same_library(view)))
+                        .find(|remote| remote.view().is_some_and(|view| library.same_library(view)))
                         .map(|remote| remote.key.clone())
                 }
             });

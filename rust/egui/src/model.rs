@@ -28,6 +28,8 @@ pub fn category_label(value: &str) -> &str {
 
 #[derive(Clone, Debug, Default)]
 pub struct Row {
+    pub library_name: Option<String>,
+    pub unavailable: bool,
     pub id: i64,
     pub source_id: Option<i32>,
     pub title: String,
@@ -52,6 +54,7 @@ pub enum Column {
     Artist,
     Album,
     Time,
+    Library,
 }
 impl Column {
     pub fn label(self) -> &'static str {
@@ -61,11 +64,12 @@ impl Column {
             Self::Artist => "Artist",
             Self::Album => "Album",
             Self::Time => "Time",
+            Self::Library => "Library",
         }
     }
     pub fn order(self) -> Option<::musikcore::Sort> {
         Some(match self {
-            Self::Number => return None,
+            Self::Number | Self::Library => return None,
             Self::Title => ::musikcore::Sort::Title,
             Self::Artist => ::musikcore::Sort::Artist,
             Self::Album => ::musikcore::Sort::Album,
@@ -83,6 +87,12 @@ pub struct RowSelection {
     anchor: Option<usize>,
 }
 impl RowSelection {
+    pub fn discard_prefix(&mut self, count: usize) {
+        self.rows = self.rows.range(count..).map(|row| row - count).collect();
+        self.focus = self.focus.and_then(|row| row.checked_sub(count));
+        self.anchor = self.anchor.and_then(|row| row.checked_sub(count));
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

@@ -1,8 +1,8 @@
 use super::*;
 
 impl Browser {
-    pub(super) fn selection_ids(&self) -> Vec<i64> {
-        self.selected.rows.iter().filter_map(|row| self.library.ids().get(*row).copied()).collect()
+    fn selection_rows(&self) -> Vec<usize> {
+        self.selected.rows.iter().copied().collect()
     }
     pub(super) fn selection_source(&self, rows: &[usize]) -> Option<i32> {
         if self.library.browse.page == Page::Library && self.library.browse.source.is_some() {
@@ -14,13 +14,21 @@ impl Browser {
         sources.all(|other| other == Some(source)).then_some(source)
     }
     pub(super) fn cell_rects(&self, rect: Rect) -> Vec<(Column, Rect)> {
-        let available = (rect.width() - 56.0).max(0.0);
+        // Reserve a trailing library label in the queue without changing the
+        // order and width preferences shared by the five browse columns.
+        let library_width = if self.library.browse.page == Page::Queue {
+            (rect.width() * 0.18).min(180.0)
+        } else {
+            0.0
+        };
+        let available = (rect.width() - 56.0 - library_width).max(0.0);
         let minimum = 28.0_f32.min(available / 5.0);
         let number = 38.0_f32.min(available - 4.0 * minimum);
         let time = 64.0_f32.min(available - number - 3.0 * minimum);
         let extra = available - number - time - 3.0 * minimum;
         let mut x = rect.left() + 8.0;
-        self.columns
+        let mut cells: Vec<_> = self
+            .columns
             .iter()
             .map(|column| {
                 let width = match self.column_shares {
@@ -32,13 +40,21 @@ impl Browser {
                         Column::Title => minimum + extra * 2.0 / 4.4,
                         Column::Artist | Column::Album => minimum + extra * 1.2 / 4.4,
                         Column::Time => time,
+                        Column::Library => unreachable!("queue-only column"),
                     },
                 };
                 let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height()));
                 x += width + 10.0;
                 (*column, cell)
             })
-            .collect()
+            .collect();
+        if library_width > 10.0 {
+            cells.push((
+                Column::Library,
+                Rect::from_min_size(pos2(x, rect.top()), vec2(library_width - 10.0, rect.height())),
+            ));
+        }
+        cells
     }
     pub(super) fn tracks(&mut self, ui: &mut Ui, loading: bool) {
         let width = ui.available_width();
@@ -46,6 +62,10 @@ impl Browser {
         ui.painter().rect_filled(header, 0, TILE);
 
         let cells = self.cell_rects(header);
+        if let Some((Column::Library, cell)) = cells.last() {
+            clipped_text(ui.painter(), *cell, Column::Library.label(), MUTED, 12.0, false);
+        }
+        let cells = &cells[..self.columns.len()];
         for (index, &(column, rect)) in cells.iter().enumerate() {
             /* grow the control around the label to preserve alignment with
             track cells while leaving breathing room inside the hover fill. */
@@ -74,7 +94,7 @@ impl Browser {
                         );
                         // Store the flexible width by column so it follows the heading when moved.
                         let mut shares = [0.0; 5];
-                        for &(key, cell) in &cells {
+                        for &(key, cell) in cells {
                             shares[key as usize] = (cell.width() - minimum).max(0.0) / flexible;
                         }
                         shares[column as usize] += delta / flexible;
@@ -208,7 +228,9 @@ impl Browser {
         let mut reorder = None;
         let mut remove = None;
         let mut jump = std::mem::take(&mut self.jump_revealed_track);
-        let scroll_id = ("tracks", self.library.profiles().selected, self.library.browse.page);
+        let page = self.library.browse.page;
+        let tab = (page != Page::Queue).then_some(self.library.profiles().selected);
+        let scroll_id = ("tracks", tab, page);
         let state_id = ui.make_persistent_id(scroll_id);
         let mut scroll =
             egui::ScrollArea::vertical().id_salt(scroll_id).auto_shrink([false, false]);
@@ -293,11 +315,18 @@ impl Browser {
                         } else {
                             self.library.playing.id == id
                         };
-                    let row = self
-                        .library
-                        .row(index)
-                        .or_else(|| playing.then_some(&self.library.playing));
-                    let title = row.as_ref().map_or("Loading track", |row| row.title.as_str());
+                    let cached = self.library.row(index);
+                    let row = cached.or_else(|| playing.then_some(&self.library.playing));
+                    let (library_name, unavailable) = match cached {
+                        Some(row) => (row.library_name.as_deref(), row.unavailable),
+                        None => self.library.queue_library(index),
+                    };
+                    let title = match row {
+                        _ if unavailable => "Unavailable",
+                        None => "Loading track",
+                        Some(row) if row.title.is_empty() => "Untitled track",
+                        Some(row) => &row.title,
+                    };
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::Role::ListBoxOption,
@@ -306,6 +335,13 @@ impl Browser {
                             title,
                         )
                     });
+                    if unavailable && !selected && !playing {
+                        ui.painter().rect_filled(
+                            rect,
+                            0,
+                            Color32::from_rgba_unmultiplied(251, 73, 52, 36),
+                        );
+                    }
                     row_surface(ui, rect, index, selected, playing, response.hovered());
                     let color = if playing {
                         BASE
@@ -318,66 +354,54 @@ impl Browser {
                         MUTED
                     };
                     for (column, cell) in self.cell_rects(rect) {
-                        if let Some(row) = &row {
-                            let value = match column {
-                                Column::Number => Cow::Owned((index + 1).to_string()),
-                                Column::Title => {
-                                    if row.title.is_empty() {
-                                        Cow::Borrowed("Untitled track")
-                                    } else {
-                                        Cow::Borrowed(row.title.as_str())
-                                    }
+                        let value = match (column, row) {
+                            (Column::Library, _) if unavailable || library_name.is_some() => {
+                                Cow::Borrowed(library_name.unwrap_or("offline"))
+                            }
+                            _ if unavailable => {
+                                track_placeholder(ui, index, column, cell);
+                                continue;
+                            }
+                            (Column::Number, _) => Cow::Owned((index + 1).to_string()),
+                            (Column::Title, Some(_)) => Cow::Borrowed(title),
+                            (Column::Library, Some(_)) => continue,
+                            (Column::Artist, Some(row)) => Cow::Borrowed(row.artist.as_str()),
+                            (Column::Album, Some(row)) => Cow::Borrowed(row.album.as_str()),
+                            (Column::Time, Some(row)) => Cow::Owned(model::time(row.duration)),
+                            (_, None) if self.library.failed(index) => {
+                                if column != Column::Title {
+                                    continue;
                                 }
-                                Column::Artist => Cow::Borrowed(row.artist.as_str()),
-                                Column::Album => Cow::Borrowed(row.album.as_str()),
-                                Column::Time => Cow::Owned(model::time(row.duration)),
-                            };
-                            let elided = clipped_text_font(
-                                ui.painter(),
-                                cell,
-                                &value,
-                                if column == Column::Title {
-                                    color
-                                } else {
-                                    muted
-                                },
-                                if column == Column::Title {
-                                    widgets::bold(13.0)
-                                } else {
-                                    FontId::proportional(13.0)
-                                },
-                                column == Column::Time,
-                            );
-                            if elided {
-                                ui.interact(
-                                    cell,
-                                    ui.scope_id().with(("cell-tooltip", column.label())),
-                                    Sense::hover(),
-                                )
-                                .on_hover_text(value.as_ref());
+                                Cow::Borrowed("Could not load track")
                             }
-                        } else if column == Column::Number {
-                            clipped_text(
-                                ui.painter(),
-                                cell,
-                                &(index + 1).to_string(),
-                                muted,
-                                13.0,
-                                false,
-                            );
-                        } else if self.library.failed(index) {
+                            (_, None) => {
+                                track_placeholder(ui, index, column, cell);
+                                continue;
+                            }
+                        };
+                        let elided = clipped_text_font(
+                            ui.painter(),
+                            cell,
+                            &value,
                             if column == Column::Title {
-                                clipped_text(
-                                    ui.painter(),
-                                    cell,
-                                    "Could not load track",
-                                    MUTED,
-                                    13.0,
-                                    false,
-                                );
-                            }
-                        } else {
-                            track_placeholder(ui, index, column, cell);
+                                color
+                            } else {
+                                muted
+                            },
+                            if column == Column::Title {
+                                widgets::bold(13.0)
+                            } else {
+                                FontId::proportional(13.0)
+                            },
+                            column == Column::Time,
+                        );
+                        if elided {
+                            ui.interact(
+                                cell,
+                                ui.scope_id().with(("cell-tooltip", column.label())),
+                                Sense::hover(),
+                            )
+                            .on_hover_text(value.as_ref());
                         }
                     }
                     if response.clicked() || response.secondary_clicked() || response.drag_started()
@@ -416,66 +440,76 @@ impl Browser {
                             play = Some((index, id));
                         }
                     }
-                    if let Some(row) = &row {
+                    if row.is_some() || unavailable {
                         if response.drag_started() {
                             let rows: Vec<_> = self.selected.rows.iter().copied().collect();
-                            let ids = rows.iter().map(|row| self.library.ids()[*row]).collect();
                             response.dnd_set_drag_payload(DraggedTrack {
                                 source: self.library.source_revision(),
                                 source_id: self.selection_source(&rows),
+                                playlist_compatible: self
+                                    .library
+                                    .playlist_compatible(rows.iter().copied()),
                                 revision: self.library.browse.revision,
                                 page: self.library.browse.page,
                                 row: index,
                                 rows,
-                                ids,
                                 category: None,
                                 title: if self.selected.rows.len() > 1 {
                                     format!("{} tracks", self.selected.rows.len())
                                 } else {
-                                    row.title.clone()
+                                    title.to_owned()
                                 },
                             });
                         }
+                        let available = !unavailable;
                         response.context_menu(|ui| {
+                            let queue = self.library.browse.page == Page::Queue;
+                            let can_queue = !queue && self.library.can_queue();
                             ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
-                            if ui.button("Play").clicked() {
+                            if available
+                                && (!queue || self.selected.rows.len() == 1)
+                                && ui.button("Play").clicked()
+                            {
                                 if self.selected.rows.len() > 1 {
-                                    let result = self.library.play_ids(&self.selection_ids());
-                                    self.library.action(result);
+                                    let result = self.library.play_rows(&self.selection_rows());
+                                    self.library.playback_action(result);
                                 } else {
                                     play = Some((index, id));
                                 }
                                 ui.close();
                             }
-                            if ui.button("Play next").clicked() {
-                                let ids = self.selection_ids();
+                            if can_queue && ui.button("Play next").clicked() {
+                                let rows = self.selection_rows();
                                 let result = self
                                     .library
-                                    .queue_ids(&ids, ::musikcore::InsertPosition::PlayNext);
-                                self.library.action(result);
+                                    .queue_rows(&rows, ::musikcore::InsertPosition::PlayNext);
+                                self.library.playback_action(result);
                                 ui.close();
                             }
-                            if ui.button("Add to queue").clicked() {
-                                let ids = self.selection_ids();
+                            if can_queue && ui.button("Add to queue").clicked() {
+                                let rows = self.selection_rows();
                                 let result = self
                                     .library
-                                    .queue_ids(&ids, ::musikcore::InsertPosition::Append);
-                                self.library.action(result);
+                                    .queue_rows(&rows, ::musikcore::InsertPosition::Append);
+                                self.library.playback_action(result);
                                 ui.close();
                             }
-                            if ui.button("Add to playlist").clicked() {
-                                if let Err(error) = self.library.check_playlist_selection() {
-                                    self.library.action(Err(error));
-                                    ui.close();
-                                    return;
+                            if available
+                                && !self.library.writing()
+                                && self
+                                    .library
+                                    .playlist_compatible(self.selected.rows.iter().copied())
+                                && ui.button("Add to playlist").clicked()
+                            {
+                                let rows = self.selection_rows();
+                                match self.library.playlist_selection(&rows) {
+                                    Ok(tracks) => self.dialogs.open(Editor::AddToPlaylist {
+                                        tracks,
+                                        source: self.selection_source(&rows),
+                                        selected: None,
+                                    }),
+                                    Err(error) => self.library.action(Err(error)),
                                 }
-                                self.dialogs.open(Editor::AddToPlaylist {
-                                    tracks: self.selection_ids(),
-                                    source: self.selection_source(
-                                        &self.selected.rows.iter().copied().collect::<Vec<_>>(),
-                                    ),
-                                    selected: None,
-                                });
                                 ui.close();
                             }
                             if self.library.mutable_rows() {
@@ -490,22 +524,18 @@ impl Browser {
                                     remove = Some(index);
                                     ui.close();
                                 }
-                                if index > 0 && ui.button("Move up").clicked() {
-                                    let rows: Vec<_> = self.selected.rows.iter().copied().collect();
-                                    if let Some(first) =
-                                        rows.first().copied().filter(|row| *row > 0)
-                                    {
-                                        reorder = Some((rows, first - 1));
-                                    }
+                                if let Some(&first) = self.selected.rows.first()
+                                    && first > 0
+                                    && ui.button("Move up").clicked()
+                                {
+                                    reorder = Some((self.selection_rows(), first - 1));
                                     ui.close();
                                 }
-                                if index + 1 < count && ui.button("Move down").clicked() {
-                                    let rows: Vec<_> = self.selected.rows.iter().copied().collect();
-                                    if let Some(last) =
-                                        rows.last().copied().filter(|row| *row + 1 < count)
-                                    {
-                                        reorder = Some((rows, last + 2));
-                                    }
+                                if let Some(&last) = self.selected.rows.last()
+                                    && last + 1 < count
+                                    && ui.button("Move down").clicked()
+                                {
+                                    reorder = Some((self.selection_rows(), last + 2));
                                     ui.close();
                                 }
                             }
@@ -544,17 +574,7 @@ impl Browser {
                         let after = ui.input(|i| {
                             i.pointer.hover_pos().is_some_and(|p| p.y >= rect.center().y)
                         });
-                        let result =
-                            self.library.reorder_rows(&drag.rows, index + usize::from(after));
-                        match result {
-                            Ok(rows) => {
-                                self.selected.clear();
-                                for row in rows {
-                                    self.selected.select(row, false, true);
-                                }
-                            }
-                            Err(error) => self.library.report(error, true, false),
-                        }
+                        reorder = Some((drag.rows.clone(), index + usize::from(after)));
                     }
                 });
             }
@@ -620,6 +640,7 @@ impl Browser {
                         self.selected.select(row, false, true);
                     }
                 }
+                Err(error) if page == Page::Queue => self.library.activity.append(&error),
                 Err(error) => self.library.report(error, true, false),
             }
         }
@@ -636,11 +657,15 @@ impl Browser {
             if result.is_ok() {
                 self.selected.clear();
             }
-            self.library.action(result);
+            if page == Page::Queue {
+                self.library.playback_action(result);
+            } else {
+                self.library.action(result);
+            }
         }
         if let Some((row, id)) = play {
             let result = self.library.play(row, id);
-            self.library.action(result);
+            self.library.playback_action(result);
         }
         if let Some(drag) = egui::DragAndDrop::payload::<DraggedTrack>(ui.ctx())
             && let Some(pointer) = ui.input(|i| i.pointer.hover_pos())

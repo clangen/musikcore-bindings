@@ -322,9 +322,10 @@ pub fn run(
         c.select_tab(0)?;
         assert!(!c.playing_in_view());
         c.navigate(crate::model::Page::Queue)?;
-        let selection = c.ids()[..2].to_vec();
-        assert!(c.check_playlist_selection().is_err());
-        c.play_ids(&selection)?;
+        let selection = [0, 0];
+        let shared_id = c.ids()[0];
+        assert!(c.playlist_selection(&selection).is_err());
+        c.play_rows(&selection)?;
         let queue = playback.borrow().queue().map_err(|error| error.to_string())?;
         let replayed = queue
             .tracks()
@@ -332,21 +333,82 @@ pub fn run(
             .and_then(|track| track.library())
             .map_err(|error| error.to_string())?;
         assert!(origin.same_library(&replayed));
-        assert!(c.play_ids(&selection).is_err());
+        assert!(c.play_rows(&selection).is_err());
         println!("ok: multi-row playback preserves the queue origin and rejects stale selections");
         playback
             .borrow_mut()
             .control(::musikcore::PlaybackCommand::Stop)
             .map_err(|e| e.to_string())?;
         c.select_tab(1)?;
+        assert_eq!(c.browse.page, Page::Queue);
+        c.navigate(Page::Library)?;
         until(c, ui, "stop fixture stream", |c| {
             c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
         })?;
         c.close_tab(1)?;
+        assert!(c.ready(1), "a closed tab must retain its queue connection");
         until(c, ui, "restore fixture local", |c| {
             !c.using_remote() && !c.browse.searching && c.count() == 72
         })?;
         assert!(c.browse.source.is_none());
+        let local_row =
+            c.ids().iter().position(|&id| id == shared_id).ok_or("Missing shared ID")?;
+        c.queue_rows(&[local_row], ::musikcore::InsertPosition::Append)?;
+        c.navigate(crate::model::Page::Queue)?;
+        let mixed = playback.borrow().queue().map_err(|e| e.to_string())?;
+        assert_eq!(mixed.len(), 3);
+        assert!(mixed.ids().is_empty());
+        assert!(c.playlist_selection(&[0, 2]).is_err());
+        assert!(c.playlist_selection(&[2]).is_ok());
+        assert_eq!(c.ids(), &[shared_id; 3]);
+        until(c, ui, "mixed origins before reorder", |c| {
+            c.row(2).is_some_and(|row| row.library_name.as_deref() == Some("Local"))
+                && c.row(1)
+                    .is_some_and(|row| row.library_name.as_deref() == Some(c.profiles().title(1)))
+        })?;
+        // The ID vector and first origin stay unchanged across this reorder.
+        c.reorder_rows(&[2], 1)?;
+        assert_eq!(c.ids(), &[shared_id; 3]);
+        assert!(c.playlist_selection(&[1]).is_ok());
+        assert!(c.playlist_selection(&[2]).is_err());
+        until(c, ui, "mixed queue metadata", |c| {
+            c.row(1).is_some_and(|row| row.library_name.as_deref() == Some("Local"))
+                && c.row(2)
+                    .is_some_and(|row| row.library_name.as_deref() == Some(c.profiles().title(1)))
+        })?;
+        let mut reopened = c.profiles().clone();
+        reopened.set_open(1, true);
+        c.apply_profiles(reopened, false)?;
+        assert!(origin.same_library(c.library()), "reopening must reuse the session");
+        c.disconnect(1)?;
+        assert_eq!(c.browse.page, Page::Queue);
+        until(c, ui, "disconnected remote rows remain visible", |c| {
+            c.row(0).is_some_and(|row| row.unavailable)
+                && c.row(1).is_some_and(|row| !row.unavailable)
+                && c.row(2).is_some_and(|row| row.unavailable)
+        })?;
+        assert!(c.queue_library(0).1);
+        assert!(!c.queue_library(1).1);
+        c.report("Keep this status", false, false);
+        let result = c.play(0, c.ids()[0]);
+        c.playback_action(result);
+        assert_eq!(c.notice.as_ref().unwrap().text, "Keep this status");
+        assert!(c.activity.messages().any(
+            |message| message == "Could not play the selected track because it is unavailable."
+        ));
+        let old_queue = c.queue()?;
+        c.remove_rows(&[0, 2])?;
+        until(c, ui, "remove only offline occurrences", |c| {
+            c.count() == 1
+                && c.row(0).is_some_and(|row| row.library_name.as_deref() == Some("Local"))
+        })?;
+        assert!(c.clear_queue(&old_queue).is_err());
+        c.clear_queue(&c.queue()?)?;
+        until(c, ui, "clear queue", |c| c.count() == 0)?;
+        c.navigate(Page::Library)?;
+        println!(
+            "ok: mixed queue selection, same-ID reorder, unavailable rows, removal and remote tab lifetime"
+        );
         assert!(c.ready(2));
         c.close_tab(2)?;
         let local = Server {

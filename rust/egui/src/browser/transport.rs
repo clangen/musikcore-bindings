@@ -250,7 +250,7 @@ impl Browser {
 
     fn control(&mut self, command: Command) {
         let result = self.playback.borrow_mut().control(command).map_err(|e| e.to_string());
-        self.library.action(result);
+        self.library.playback_action(result);
     }
 
     fn click_visualizer(&mut self) -> Result<()> {
@@ -286,7 +286,7 @@ impl Browser {
             if widgets::slider(ui, rail.width(), &mut value, 1.0, true, "Volume").changed() {
                 match ::musikcore::Volume::new(value) {
                     Ok(volume) => self.control(Command::SetVolume(volume)),
-                    Err(error) => self.library.action(Err(error.to_string())),
+                    Err(error) => self.library.playback_action(Err(error.to_string())),
                 }
             }
         });
@@ -318,7 +318,7 @@ impl Browser {
             {
                 match Duration::try_from_secs_f64(position) {
                     Ok(time) => self.control(Command::SeekTo(time)),
-                    Err(error) => self.library.action(Err(error.to_string())),
+                    Err(error) => self.library.playback_action(Err(error.to_string())),
                 }
             }
         });

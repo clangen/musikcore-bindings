@@ -120,38 +120,55 @@ impl Browser {
             !loading && self.library.browse.page == Page::Queue,
         );
         let source = self.library.source_revision();
-        let allowed = |drag: &DraggedTrack| {
-            !loading
-                && drag.source == source
-                && (drag.category.is_some()
-                    || (drag.page == self.library.browse.page
-                        && drag.revision == self.library.browse.revision))
-        };
-        if let Some(drag) = queue.dnd_hover_payload::<DraggedTrack>() {
-            if allowed(&drag) {
-                ui.painter().rect_stroke(
-                    queue.rect.shrink(0.5),
-                    4,
-                    Stroke::new(2.0, DROP_TARGET),
-                    egui::StrokeKind::Inside,
-                );
+        let tracks = queue.dnd_hover_payload::<DraggedTrack>();
+        let playlist = queue.dnd_hover_payload::<DraggedPlaylist>();
+        if tracks.is_some() || playlist.is_some() {
+            let valid = playlist.as_ref().is_some_and(|p| p.source == source)
+                || tracks.as_ref().is_some_and(|drag| {
+                    drag.source == source
+                        && (drag.category.is_some()
+                            || (drag.page != Page::Queue
+                                && drag.page == self.library.browse.page
+                                && drag.revision == self.library.browse.revision))
+                });
+            if !loading && valid && self.library.can_queue() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+                ui.painter().rect_filled(queue.rect, 4, DROP_TARGET.gamma_multiply(0.15));
+                if playlist.is_some() {
+                    if let Some(drag) = queue.dnd_release_payload::<DraggedPlaylist>() {
+                        let result = self.library.queue_playlist(drag.id);
+                        self.library.playback_action(result);
+                    }
+                } else if let Some(drag) = queue.dnd_release_payload::<DraggedTrack>() {
+                    let result = if let Some(query) = &drag.category {
+                        self.library.run_category(
+                            query.clone(),
+                            CategoryAction::Queue(::musikcore::InsertPosition::Append),
+                        )
+                    } else {
+                        self.library.queue_rows(&drag.rows, ::musikcore::InsertPosition::Append)
+                    };
+                    self.library.playback_action(result);
+                }
             } else {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
             }
         }
-        if let Some(drag) = queue.dnd_release_payload::<DraggedTrack>()
-            && allowed(&drag)
-        {
-            self.library.notice = None;
-            let result = if let Some(query) = &drag.category {
-                self.library.run_category(
-                    query.clone(),
-                    CategoryAction::Queue(::musikcore::InsertPosition::Append),
-                )
-            } else {
-                self.library.queue_ids(&drag.ids, ::musikcore::InsertPosition::Append)
-            };
-            self.library.action(result);
+        if queue.secondary_clicked() {
+            self.queue_menu = self.library.queue().ok().filter(|queue| !queue.is_empty());
+        }
+        if let Some(shown) = &self.queue_menu {
+            queue.context_menu(|ui| {
+                ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
+                if ui.button("Clear play queue").clicked() {
+                    let result = self.library.clear_queue(shown);
+                    self.library.playback_action(result);
+                    ui.close();
+                }
+            });
+            if !queue.context_menu_opened() {
+                self.queue_menu = None;
+            }
         }
         if queue.clicked() && !loading {
             self.navigate(Page::Queue);
@@ -206,8 +223,10 @@ impl Browser {
                         continue;
                     }
                     let selected = self.library.browse.page == Page::Playlist(playlist.id.as_raw());
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), 34.0),
+                        Sense::click_and_drag(),
+                    );
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::Role::ListBoxOption,
@@ -217,13 +236,20 @@ impl Browser {
                         )
                     });
                     let library_revision = self.library.source_revision();
+                    if response.drag_started() {
+                        response.dnd_set_drag_payload(DraggedPlaylist {
+                            source: library_revision,
+                            id: playlist.id.as_raw(),
+                        });
+                    }
                     let revision = self.library.browse.revision;
                     let page = self.library.browse.page;
                     let smart = playlist.kind == ::musikcore::PlaylistKind::Smart;
                     let writable = !smart && !self.library.writing();
                     let owner = playlist.source.as_ref().map(|source| source.as_raw());
                     let allowed = |drag: &DraggedTrack| {
-                        drag.source == library_revision
+                        drag.playlist_compatible
+                            && drag.source == library_revision
                             && (drag.category.is_some()
                                 || (drag.page == page && drag.revision == revision))
                             && writable
@@ -273,6 +299,11 @@ impl Browser {
                     }
                     response.context_menu(|ui| {
                         ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
+                        if self.library.can_queue() && ui.button("Add to queue").clicked() {
+                            let result = self.library.queue_playlist(playlist.id.as_raw());
+                            self.library.playback_action(result);
+                            ui.close();
+                        }
                         if smart_enabled && smart {
                             if ui.button("Edit rules…").clicked() {
                                 self.playlist_draft = None;
@@ -318,8 +349,8 @@ impl Browser {
                                 CategoryAction::Append(playlist.id.as_raw()),
                             )
                         } else {
-                            self.library.check_playlist_selection().and_then(|()| {
-                                self.library.append_tracks(playlist.id.as_raw(), &drag.ids, false)
+                            self.library.playlist_selection(&drag.rows).and_then(|tracks| {
+                                self.library.append_selection(playlist.id.as_raw(), &tracks, false)
                             })
                         };
                         self.library.action(result);

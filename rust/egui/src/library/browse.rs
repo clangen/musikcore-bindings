@@ -456,10 +456,17 @@ impl Library {
                 let _ = id.cancel();
             }
         }
-        let same_source = self.window.tracks.as_ref().is_some_and(|old| {
-            let origin = |list: &Tracks| list.track(0).and_then(|track| track.library()).ok();
-            matches!((origin(old), origin(&tracks)), (Some(a), Some(b)) if a.same_library(&b))
-        });
+        // refresh_queue already filters out position-only changes. A new revision
+        // can have identical IDs but different libraries or availability.
+        if self.browse.page == View::Queue {
+            self.window.failed_pages.clear();
+            self.window.dirty_rows.clear();
+        }
+        let same_source = self.browse.page != View::Queue
+            && self.window.tracks.as_ref().is_some_and(|old| {
+                let origin = |list: &Tracks| list.track(0).and_then(|track| track.library()).ok();
+                matches!((origin(old), origin(&tracks)), (Some(a), Some(b)) if a.same_library(&b))
+            });
         if !same_source {
             self.window.rows.clear();
         }

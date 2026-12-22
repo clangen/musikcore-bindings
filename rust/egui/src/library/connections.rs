@@ -39,22 +39,8 @@ impl Remote {
                 events.borrow_mut().push(Event::Remote(id, ticket, None));
             })
             .map_err(|e| e.to_string())?;
-        let events = owner.requests.inbox.clone();
-        let opening = session
-            .connect(owner.core(), move |result| {
-                events.borrow_mut().push(Event::Remote(
-                    id,
-                    ticket,
-                    result.err().map(|e| {
-                        if e.kind == ::musikcore::ErrorKind::Io {
-                            "Could not reach the server. Check the host and port.".to_owned()
-                        } else {
-                            e.message
-                        }
-                    }),
-                ));
-            })
-            .map_err(|e| e.to_string())?;
+        let opening =
+            Self::connect(&mut session, owner.core(), owner.requests.inbox.clone(), id, ticket)?;
         Ok(Self {
             ticket,
             _subscription: subscription,
@@ -64,6 +50,27 @@ impl Remote {
             failure: None,
             key: format!("remote:{id}:{}:{}", endpoint.identity(), endpoint.allow_untrusted),
         })
+    }
+
+    fn connect(
+        session: &mut RemoteSession,
+        context: &::musikcore::Context,
+        events: Inbox,
+        id: u64,
+        ticket: u64,
+    ) -> Result<::musikcore::Request> {
+        session
+            .connect(context, move |result| {
+                let error = result.err().map(|e| {
+                    if e.kind == ::musikcore::ErrorKind::Io {
+                        "Could not reach the server. Check the host and port.".to_owned()
+                    } else {
+                        e.message
+                    }
+                });
+                events.borrow_mut().push(Event::Remote(id, ticket, error));
+            })
+            .map_err(|e| e.to_string())
     }
 
     pub(super) fn view(&self) -> Option<&::musikcore::Library> {
@@ -78,7 +85,7 @@ pub(super) struct Connections {
     /* the selected tab may still be offline. only bind the browser to
     a view once the server accepts the connection. */
     pub(super) bound: u64,
-    controller: Option<u64>,
+    pub(super) controller: Option<u64>,
     pending: Option<u64>,
     dirty: bool,
 }
@@ -122,10 +129,22 @@ impl Library {
     }
 
     pub fn close_tab(&mut self, id: u64) -> Result<()> {
-        self.retire(id)?;
+        // A hidden local queue can still need this session while the user
+        // controls another destination. Keep it until explicit disconnect.
+        if self.connections.bound == id {
+            self.bind_tab(LOCAL)?;
+        }
+        if self.connections.pending == Some(id) {
+            self.connections.pending = None;
+        }
         self.connections.profiles.set_open(id, false);
         self.connections.dirty = true;
         Ok(())
+    }
+
+    pub fn disconnect(&mut self, id: u64) -> Result<()> {
+        self.retire(id)?;
+        self.close_tab(id)
     }
 
     fn retire(&mut self, id: u64) -> Result<()> {
@@ -145,32 +164,52 @@ impl Library {
         Ok(())
     }
 
+    fn open_session(&mut self, server: &Server) -> Result<()> {
+        let id = server.id;
+        if let Some(Ok(remote)) = self.connections.sessions.get_mut(&id) {
+            // Retry on the original session so queued references can recover.
+            if remote.failure.is_some() && remote.opening.is_finished() {
+                remote.opening = Remote::connect(
+                    &mut remote.session,
+                    self.musikcore.core(),
+                    self.requests.inbox.clone(),
+                    id,
+                    remote.ticket,
+                )?;
+                remote.failure = None;
+            }
+        } else {
+            let started = Remote::start(self, server);
+            self.connections.sessions.insert(id, started);
+        }
+        Ok(())
+    }
+
     pub fn apply_profiles(&mut self, profiles: Profiles, startup: bool) -> Result<()> {
         profiles.validate()?;
         let old = self.profiles().clone();
         let mut focus = None;
-        for &id in &old.tabs {
-            if id == LOCAL {
-                continue;
-            }
-            if !profiles.tabs.contains(&id)
-                || !old.get(id).zip(profiles.get(id)).is_some_and(|(a, b)| a.same_session(b))
-            {
+        for server in &old.servers {
+            let id = server.id;
+            if !profiles.get(id).is_some_and(|updated| server.same_session(updated)) {
                 self.retire(id)?;
+            } else if old.tabs.contains(&id) && !profiles.tabs.contains(&id) {
+                self.close_tab(id)?;
             }
         }
         for &id in &profiles.tabs {
             if id == LOCAL {
                 continue;
             }
-            if !self.connections.sessions.contains_key(&id) || self.offline_reason(id).is_some() {
-                self.retire(id)?;
-                let result = Remote::start(self, profiles.get(id).unwrap());
-                self.connections.sessions.insert(id, result);
-                if !startup && !old.tabs.contains(&id) {
-                    focus = Some(id);
-                }
+            self.open_session(profiles.get(id).unwrap())?;
+            if !startup && !old.tabs.contains(&id) {
+                focus = Some(id);
             }
+        }
+        let mut profiles = profiles;
+        if let Some(id) = focus.filter(|id| self.ready(*id)) {
+            profiles.selected = id;
+            focus = None;
         }
         let selected = profiles.selected;
         let playback_changed = old
@@ -192,10 +231,8 @@ impl Library {
         }
         self.connections.pending = None;
         if self.offline_reason(id).is_some() {
-            self.retire(id)?;
             let server = self.profiles().get(id).unwrap().clone();
-            let started = Remote::start(self, &server);
-            self.connections.sessions.insert(id, started);
+            self.open_session(&server)?;
         }
         let bound = if self.ready(id) {
             id
@@ -257,6 +294,9 @@ impl Library {
                     .or_else(|| Some("The server disconnected.".into()));
             }
         }
+        if let Some(error) = remote.failure.clone() {
+            self.activity.append(&format!("{}: {error}", self.profiles().title(id)));
+        }
         if self.connections.bound == id {
             self.bind_tab(LOCAL)?;
         }
@@ -285,6 +325,11 @@ impl Library {
         self.connections.bound = id;
         self.requests.source_revision += 1;
         self.browse = Browsing {
+            page: if self.browse.page == View::Queue {
+                View::Queue
+            } else {
+                View::Library
+            },
             revision: self.browse.revision + 1,
             source: self.library().scope().map_err(|e| e.to_string())?.sources.and_then(
                 |mut ids| {

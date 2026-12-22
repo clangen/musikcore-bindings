@@ -21,7 +21,7 @@ pub enum Editor {
     CloseTab(u64),
     Delete(i64, String),
     AddToPlaylist {
-        tracks: Vec<i64>,
+        tracks: ::musikcore::TrackList,
         source: Option<i32>,
         selected: Option<i64>,
     },
@@ -177,6 +177,7 @@ impl Dialogs {
         }
     }
     pub fn show(&mut self, ctx: &egui::Context, library: &mut Library) {
+        library.activity.show(ctx);
         self.draw(ctx, library);
         if library.take_profiles_changed() {
             self.writer
@@ -236,7 +237,7 @@ impl Dialogs {
             } => 312.0,
             Editor::Connections(_) => 650.,
             Editor::LocalServer(_) | Editor::Advanced(_) => 420.,
-            Editor::CloseTab(_) => 320.,
+            Editor::CloseTab(_) => 368.,
             _ => 270.0,
         };
         let mut close = false;
@@ -260,7 +261,7 @@ impl Dialogs {
                             Editor::Advanced(fields) => preferences::fields(ui, fields),
                             Editor::CloseTab(id) => {
                                 ui.label(format!(
-                                    "Disconnect from “{}”? Playback may stop. The connection will stay saved.",
+                                    "Close the “{}” tab to keep playback connected. Disconnect to stop using this server and make its queued tracks unavailable.",
                                     library.profiles().title(*id)
                                 ));
                             }
@@ -566,12 +567,24 @@ impl Dialogs {
                 footer(ui, |ui| {
                     let pair = (ui.available_width() - 8.0) / 2.0;
                     match &mut editor {
-                        Editor::Connections(_) | Editor::LocalServer(_) | Editor::Advanced(_) | Editor::CloseTab(_) => {
-                            let label = if matches!(editor, Editor::CloseTab(_)) {
-                                "Disconnect"
+                        Editor::CloseTab(id) => {
+                            let width = (ui.available_width() - 16.) / 3.;
+                            let result = if action(ui, "Close tab", true, true, width) || enter {
+                                library.close_tab(*id)
+                            } else if action(ui, "Disconnect", false, true, width) {
+                                library.disconnect(*id)
+                            } else if action(ui, "Cancel", false, true, width) {
+                                Ok(())
                             } else {
-                                "Apply"
+                                return;
                             };
+                            match result {
+                                Ok(()) => close = true,
+                                Err(error) => self.status = Some(error),
+                            }
+                        }
+                        Editor::Connections(_) | Editor::LocalServer(_) | Editor::Advanced(_) => {
+                            let label = "Apply";
                             let w = pair.min(118.);
                             if pair > w {
                                 ui.add_space(2. * (pair - w));
@@ -582,7 +595,6 @@ impl Dialogs {
                                     Editor::Connections(manager) => manager.apply(library),
                                     Editor::LocalServer(server) => server.apply(library.core()),
                                     Editor::Advanced(fields) => settings::apply_advanced(library.core(), fields),
-                                    Editor::CloseTab(id) => library.close_tab(*id),
                                     _ => unreachable!(),
                                 };
                                 match result {
@@ -611,7 +623,7 @@ impl Dialogs {
                             if (action(ui, "Add", true, enabled, pair) || enter && enabled)
                                 && let Some(id) = selected
                             {
-                                match library.append_tracks(*id, tracks, true) {
+                                match library.append_selection(*id, tracks, true) {
                                     Ok(()) => close = true,
                                     Err(error) => self.status = Some(error),
                                 }

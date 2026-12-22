@@ -85,7 +85,9 @@ default.
   on launch. Command/Ctrl+K still reveals the playing track.
 - Drag tabs to reorder them. Use the arrows or scroll over the strip to reach
   hidden tabs. Click **×** or middle-click a remote tab and confirm to close
-  it. Its saved connection stays available. Disconnected tabs show a reason
+  it. **Close tab** keeps the session connected for queued tracks. Reopen the
+  tab to reuse the session or choose **Disconnect** to end it. Closed tabs
+  remain listed in Connections. Disconnected tabs show a reason
   and a **Reconnect** button.
 - Search is at the top of the sidebar. The source selector below it defaults
   to All sources. Each library keeps its own source during the session.
@@ -121,8 +123,14 @@ default.
   Backspace edits the filter and Escape clears it. Double-click a category or
   press Enter to play its matching tracks. Drag categories onto playlists to
   append their matching tracks, respecting the active search and category filters.
-- Drag tracks or categories onto **Play queue** in the sidebar to append them.
-  Track drags keep the selected order; category drags use the active search and
+- Drag tracks, categories or entire playlists onto **Play queue** in the sidebar
+  to append them. You can also right-click a playlist and choose **Add to queue**.
+  Local playback can mix tracks from several libraries. The **Library** column
+  shows where each track comes from. Switching library tabs keeps the queue open.
+  Rows from disconnected libraries are shaded. If the library name is unknown,
+  the column says **offline**. You can still move or remove these rows.
+  Right-click **Play queue** to clear it.
+  Track drags keep the selected order. Category drags use the active search and
   category filters. Playback continues without switching the displayed page.
 - Track menus provide Play, Play next, Add to queue, and Add to playlist.
   Drag selected queue or manual playlist rows to move them together. Delete removes
@@ -132,6 +140,9 @@ default.
   Press Enter to save. Escape, clicking away, or switching sources or libraries
   cancels the edit. Playlist menus also provide Delete.
   Accepted drag-and-drop changes are quiet; errors stay visible.
+- Open **Settings → Activity log** to review playback errors and warnings from
+  this session. Scroll up to pause automatic scrolling. Select messages and
+  press Command/Ctrl+C to copy them, or use Command/Ctrl+A to select all.
 - The top row of the player contains Shuffle, Repeat, Mute and Visualizers.
   The bottom row contains Previous, Play/Pause, Stop and Next. The monitor
   button toggles a single visualizer or opens the chooser when several are available.

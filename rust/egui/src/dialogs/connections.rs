@@ -65,7 +65,7 @@ impl Manager {
                                     ui.add_space(6.);
                                     let toggle = ui
                                         .checkbox(&mut checked, "")
-                                        .on_hover_text(format!("Connect to {title}"));
+                                        .on_hover_text(format!("Show the {title} tab"));
                                     let (rect, response) = ui.allocate_exact_size(
                                         vec2(ui.available_width(), 28.),
                                         egui::Sense::click(),

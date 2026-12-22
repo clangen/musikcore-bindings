@@ -57,6 +57,9 @@ impl Browser {
                     if ui.button("Connections…").clicked() {
                         self.dialogs.connections(&self.library);
                     }
+                    if ui.button("Activity log…").clicked() {
+                        self.library.activity.open();
+                    }
                     ui.separator();
                     if ui.button("Music folders…").clicked() {
                         self.dialogs.folders();

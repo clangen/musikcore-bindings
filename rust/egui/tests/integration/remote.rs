@@ -161,7 +161,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     until(&mut c, &ui, "remote reselect with retained search", |c| {
         c.using_remote() && !c.browse.searching && c.count() > 0 && !c.categories_loading()
     })?;
-    c.close_tab(id)?;
+    c.disconnect(id)?;
     until(&mut c, &ui, "explicit disconnect leaves local usable", |c| {
         !c.using_remote() && !c.browse.searching
     })?;

@@ -3,6 +3,7 @@ use super::*;
 impl Library {
     pub fn dispatch(&mut self, ui: &egui::Context) -> Result<()> {
         self.musikcore.dispatch()?;
+        self.activity.collect(self.core().take_logs());
         let mut notifications = Vec::new();
         for event in self.events.take_events() {
             notifications.push(match event {
@@ -141,7 +142,16 @@ impl Library {
                                 }
                                 _ => {}
                             }
-                            if !matches!(c.kind, Kind::Thumbnail(..) | Kind::CoverId(_)) {
+                            if matches!(
+                                c.kind,
+                                Kind::QueuePlaylist
+                                    | Kind::CategoryAction(
+                                        CategoryAction::Play | CategoryAction::Queue(_),
+                                        _
+                                    )
+                            ) {
+                                self.activity.append(&error);
+                            } else if !matches!(c.kind, Kind::Thumbnail(..) | Kind::CoverId(_)) {
                                 /* native completion errors identify the action;
                                 adding another prefix hides the useful failure detail. */
                                 self.report(error, true, false);
@@ -187,26 +197,32 @@ impl Library {
                                 self.refresh()?;
                             }
                         }
+                        (Kind::QueuePlaylist, Payload::Tracks(tracks)) => {
+                            if !tracks.is_empty() && self.can_queue() {
+                                let result =
+                                    self.insert(&tracks, ::musikcore::InsertPosition::Append);
+                                self.playback_action(result);
+                            }
+                        }
                         (Kind::CategoryAction(action, descending), Payload::Tracks(tracks)) => {
                             let mut ids: Vec<_> = tracks.ids().collect();
                             if descending {
                                 ids.reverse();
                             }
                             if !ids.is_empty() {
-                                let result = match action {
-                                    CategoryAction::Play => {
-                                        let result = self.make_result(&ids)?;
-                                        self.play_result(&result)
-                                    }
-                                    CategoryAction::Queue(position) => {
-                                        let result = self.make_result(&ids)?;
-                                        self.insert(&result, position)
-                                    }
-                                    CategoryAction::Append(playlist) => {
-                                        self.append_tracks(playlist, &ids, false)
-                                    }
-                                };
-                                self.action(result);
+                                if let CategoryAction::Append(playlist) = action {
+                                    let result = self.append_tracks(playlist, &ids, false);
+                                    self.action(result);
+                                } else {
+                                    let result = self.make_result(&ids).and_then(|tracks| {
+                                        if let CategoryAction::Queue(position) = action {
+                                            self.insert(&tracks, position)
+                                        } else {
+                                            self.play_result(&tracks)
+                                        }
+                                    });
+                                    self.playback_action(result);
+                                }
                             }
                         }
                         (Kind::RevealCategoryName(field), Payload::Choices(page)) => {
@@ -290,13 +306,20 @@ impl Library {
                             if self.window.pending_pages.remove(&offset) != Some(c.ticket) {
                                 continue;
                             }
+                            let queue = self.browse.page == View::Queue;
                             for (i, row) in page.rows().enumerate() {
                                 let text = |field| {
                                     row.get(field)
                                         .map(|s| s.unwrap_or_default().to_owned())
                                         .map_err(|e| e.to_string())
                                 };
+                                let (name, offline) = self.queue_library(offset + i);
+                                let unavailable = offline
+                                    || queue
+                                        && (0..5).all(|field| matches!(row.get(field), Ok(None)));
                                 let value = Row {
+                                    library_name: name.map(str::to_owned),
+                                    unavailable,
                                     id: row.id(),
                                     source_id: text(4)?.parse::<i32>().ok().filter(|id| *id >= 0),
                                     title: text(0)?,

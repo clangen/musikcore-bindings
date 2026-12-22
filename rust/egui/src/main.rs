@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 
+mod activity_log;
 mod app_icon;
 mod artwork;
 mod browser;

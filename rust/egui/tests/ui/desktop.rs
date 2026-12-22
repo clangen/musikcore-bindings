@@ -407,6 +407,40 @@ pub fn run(plugins: &Path) -> Result<()> {
     })?;
     assert!(d.text("Genres").is_none());
     println!("ok: context menu actions and queue layout");
+    let cached = crate::library::adapter_checks::cached_row(&mut d.app.library, 2);
+    let saved = cached.clone();
+    cached.unavailable = true;
+    cached.library_name = None;
+    d.frame(vec![Event::PointerGone]);
+    let offline = d.point("offline")?;
+    let stripe = fill_at(&d, offline, Color32::from_rgba_unmultiplied(251, 73, 52, 36))
+        .ok_or("Missing offline queue tint")?;
+    assert!(d.text("Unavailable").is_none() && d.text(&saved.title).is_none());
+    let bars: Vec<_> = d
+        .output
+        .shapes
+        .iter()
+        .filter_map(|s| {
+            if let Shape::Rect(r) = &s.shape
+                && r.fill == Color32::from_rgba_unmultiplied(189, 174, 147, 69)
+                && stripe.contains(r.rect.center())
+            {
+                return Some(r.rect.width());
+            }
+            None
+        })
+        .collect();
+    assert_eq!(bars.len(), 5);
+    assert!(bars.contains(&14.) && bars.contains(&35.));
+    d.click_at(offline, PointerButton::Secondary);
+    d.frame(vec![]);
+    assert!(d.text("Remove from queue").is_some() && d.text("Add to playlist").is_none());
+    assert!(d.text("Play next").is_none() && d.text("Add to queue").is_none());
+    d.key(egui::Key::Escape);
+    *crate::library::adapter_checks::cached_row(&mut d.app.library, 2) = saved;
+    d.frame(vec![]);
+    assert!(d.text("offline").is_none());
+    println!("ok: shaded offline queue rows use placeholders and keep removal available");
     hidden_playback_checks(&mut d)?;
     let before = d.app.library.ids().to_vec();
     let first_title = d.app.library.row(0).unwrap().title.clone();
@@ -835,6 +869,28 @@ pub fn run(plugins: &Path) -> Result<()> {
             >= Duration::from_secs(1)
     })?;
     println!("ok: stopped UI returns to event-driven idle");
+    for index in 0..250 {
+        d.app.library.activity.append(&format!("Diagnostic {index}"));
+    }
+    d.app
+        .library
+        .core()
+        .log(::musikcore::LogLevel::Warning, "Player", "Check output")
+        .map_err(|e| e.to_string())?;
+    d.click_icon(crate::icons::Icon::Settings)?;
+    d.until("activity menu", |d| d.text("Activity log…").is_some())?;
+    d.click("Activity log…")?;
+    d.until("latest warning", |d| d.text("Player — Check output").is_some())?;
+    assert!(d.text("Diagnostic 0").is_none());
+    d.click("Diagnostic 249")?;
+    d.frame(vec![Event::Copy]);
+    assert!(d.output.platform_output.commands.iter().any(|command|
+        matches!(command, egui::OutputCommand::CopyText(text) if text.ends_with("] Diagnostic 249"))));
+    d.command(egui::Key::A);
+    d.frame(vec![Event::Copy]);
+    assert!(d.output.platform_output.commands.iter().any(|command|
+        matches!(command, egui::OutputCommand::CopyText(text) if text.contains("] Diagnostic 0\n") && text.contains("Player — Check output"))));
+    println!("ok: virtual activity log follows warnings and copies selected or all entries");
     Ok(())
 }
 
@@ -1037,6 +1093,32 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
             && d.app.library.ids() == expected
     })?;
     d.until("batch playlist rows", |d| d.app.library.row(1).is_some())?;
+    let before = d.app.library.queue()?.len();
+    let target = d.point("Play queue")?;
+    d.begin_drag(d.point("Inline actions")?, target);
+    d.frame(vec![Event::PointerMoved(target)]);
+    assert_eq!(d.output.platform_output.cursor_icon, egui::CursorIcon::Copy);
+    d.release_drag(target);
+    d.until("whole playlist drop", |d| {
+        d.app
+            .library
+            .queue()
+            .is_ok_and(|queue| queue.len() == before + 2 && queue.ids().ends_with(&expected))
+    })?;
+    d.click_at(d.point("Inline actions")?, PointerButton::Secondary);
+    d.frame(vec![]);
+    d.click("Add to queue")?;
+    d.until("queue playlist from menu", |d| {
+        d.app.library.queue().is_ok_and(|queue| queue.len() == before + 4)
+    })?;
+    d.click_at(target, PointerButton::Secondary);
+    d.frame(vec![]);
+    d.click("Clear play queue")?;
+    d.until("clear queue from playlist", |d| {
+        d.app.library.queue().is_ok_and(|queue| queue.is_empty())
+    })?;
+    assert_eq!(d.app.library.browse.page, Page::Playlist(playlist));
+    println!("ok: drag and menu append whole playlists and clear without leaving the playlist");
     d.click(&first)?;
     d.modified_click(&third, command)?;
     d.key(egui::Key::Delete);

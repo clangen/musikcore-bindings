@@ -52,6 +52,7 @@ enum Kind {
     RevealCategoryName(usize),
     RevealCategoryAnchor(usize, Choice),
     CategoryAction(CategoryAction, bool),
+    QueuePlaylist,
     Playlists,
     Sources,
     Page(usize),
@@ -193,6 +194,7 @@ pub struct Library {
     playback_key: Option<String>,
     queue_snapshot: Option<Queue>,
     pub notice: Option<Notice>,
+    pub activity: crate::activity_log::ActivityLog,
     pub paths: Vec<String>,
     pub index_state: ::musikcore::IndexerState,
     pub index_updates: i32,
@@ -223,6 +225,7 @@ impl Library {
             playback_key: None,
             queue_snapshot: None,
             notice: None,
+            activity: Default::default(),
             paths: Vec::new(),
             index_state: ::musikcore::IndexerState::Idle,
             index_updates: 0,
@@ -242,11 +245,20 @@ impl Library {
         Ok(c)
     }
     pub fn report(&mut self, text: impl Into<String>, error: bool, timed: bool) {
+        let text = text.into();
+        if error {
+            self.activity.append(&text);
+        }
         self.notice = Some(Notice {
-            text: text.into(),
+            text,
             error,
             expires: timed.then(|| Instant::now() + Duration::from_secs(4)),
         });
+    }
+    pub fn playback_action(&mut self, result: Result<()>) {
+        if let Err(error) = result {
+            self.activity.append(&error);
+        }
     }
     pub fn action(&mut self, result: Result<()>) {
         if let Err(error) = result {
@@ -351,7 +363,7 @@ impl Library {
                 || self.playback_key.as_ref().is_some_and(|key| *key == self.selected_key()))
     }
     pub fn has_active_track(&self) -> bool {
-        self.playing.id > 0
+        (self.playing.id > 0 || !self.playing.title.is_empty() || !self.playing.artist.is_empty())
             && matches!(
                 self.playback_state.transport_state,
                 ::musikcore::PlaybackTransportState::Playing
