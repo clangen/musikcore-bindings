@@ -29,13 +29,7 @@ void MainWindow::ArrangeToolbar(wtl::ChildLayout& layout) {
     // bottom and inter-button gaps identical even at fractional DPI.
     const int side = TabPaneEdge() - 2 * gap;
     const int stride = side + gap;
-    const bool foldersEnabled = !navigation.BrowsingRemote();
-
-    if (bool(folders.IsWindowEnabled()) != foldersEnabled) {
-        folders.EnableWindow(foldersEnabled);
-    }
-
-    HWND tools[] { settingsButton, eqButton, folders };
+    HWND tools[] { settingsButton, eqButton };
     constexpr int count = _countof(tools);
 
     tabs.Arrange(layout, connectionsButton, client.right - count * stride - rightInset, topHeight);

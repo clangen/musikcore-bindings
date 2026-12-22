@@ -76,7 +76,6 @@ public sealed partial class MainWindow
         var clear = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         LocalSourceButton.Background = core!.IsRemote ? clear : selected;
         RemoteSourceButton.Background = core.IsRemote ? selected : clear;
-        FoldersButton.Visibility = core.IsRemote ? Visibility.Collapsed : Visibility.Visible;
         DismissFeedback();
         SetPage(Page.Library);
         ResetCategoryPages();
@@ -533,6 +532,10 @@ public sealed partial class MainWindow
             var tabs = new Pivot { MinWidth = 330 };
             tabs.Items.Add(new PivotItem { Header = "Output", Content = panel });
             tabs.Items.Add(new PivotItem { Header = "Plugins", Content = pluginPanel });
+            if (!core.IsRemote)
+            {
+                tabs.Items.Add(new PivotItem { Header = "Music folders", Content = BuildIndexerPanel(core) });
+            }
             await Dialog("Settings", tabs);
         });
     }

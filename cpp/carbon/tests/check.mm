@@ -1152,6 +1152,8 @@ static void checkTheme(Browser *app) {
 static void checkSettingsMenu(Browser *app) {
     NSMenu *menu = [app settingsMenu];
     [menu update];
+    check([menu itemWithTitle:@"Music Folders…"].action == @selector(folders:),
+          "Settings opens the music folder editor");
     for (NSString *name in @[ @"Music Folders…", @"Scan Library", @"Stop Scan" ]) {
         NSMenuItem *entry = [menu itemWithTitle:name];
         check(entry && entry.enabled == ![app browsingRemote], "library commands follow the selected library");
@@ -1892,6 +1894,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             if ([tool isKindOfClass:NSButton.class]) {
                 check(((NSButton *)tool).action != app->visualizerButton.action,
                       "toolbar does not duplicate the transport visualizer");
+                check(((NSButton *)tool).action != @selector(folders:),
+                      "toolbar does not duplicate Music Folders in Settings");
                 NSRect frame = tool.frame;
                 check(NSEqualSizes(frame.size, NSMakeSize(24, 24)),
                       "toolbar buttons draw in equal 24-point squares");

@@ -15,7 +15,6 @@ public:
         PlayPause,
         Stop,
         Next,
-        Folders,
         Connections,
         Count
     };
@@ -30,6 +29,6 @@ private:
     std::array<int, Count> pixels {};
     std::array<const wchar_t*, Count> symbols { L"configure", L"equalizer", L"view-media-visualization",
         L"media-playlist-shuffle", L"media-playlist-repeat", L"audio-volume-high", L"media-skip-backward",
-        L"media-playback-start", L"media-playback-stop", L"media-skip-forward", L"folder-music", nullptr };
+        L"media-playback-start", L"media-playback-stop", L"media-skip-forward", nullptr };
     void Draw(size_t i);
 };

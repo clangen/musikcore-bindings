@@ -7,7 +7,7 @@ void ButtonIcons::Attach(HWND parent, std::array<HWND, Count> handles) {
     HWND tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP, CW_USEDEFAULT,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
     const wchar_t* labels[] { L"Settings", L"Equalizer", L"Visualizers", L"Shuffle", L"Repeat", L"Mute / unmute",
-        L"Previous track", L"Play / pause", L"Stop", L"Next track", L"Music folders", L"Connections (Ctrl+Shift+K)" };
+        L"Previous track", L"Play / pause", L"Stop", L"Next track", L"Connections (Ctrl+Shift+K)" };
     for (size_t i = 0; i < buttons.size(); ++i) {
         TOOLINFOW tool { sizeof(tool) };
         tool.hwnd = parent;
@@ -22,7 +22,7 @@ void ButtonIcons::Resize(int size, int toolbarSize) {
     std::array<int, Count> next;
     next.fill(size);
     next[Settings] = next[Equalizer] = toolbarSize;
-    next[Folders] = next[Connections] = toolbarSize;
+    next[Connections] = toolbarSize;
 
     if (pixels != next) {
         pixels = next;

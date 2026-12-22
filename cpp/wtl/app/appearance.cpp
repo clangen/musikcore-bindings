@@ -135,11 +135,11 @@ void MainWindow::SetFonts() {
              libraryChoice.m_hWnd, transport.elapsed.m_hWnd, transport.durationLabel.m_hWnd,
              transport.volumeLabel.m_hWnd, transport.volumePercent.m_hWnd, navigation.sidebar.m_hWnd,
              navigation.search.m_hWnd, trackList.control.m_hWnd, transport.previous.m_hWnd, transport.playPause.m_hWnd,
-             transport.stop.m_hWnd, transport.next.m_hWnd, folders.m_hWnd, scan.m_hWnd, cancelScan.m_hWnd,
-             transport.shuffle.m_hWnd, transport.repeat.m_hWnd, transport.mute.m_hWnd, transport.nowPlaying.m_hWnd,
-             transport.credits.m_hWnd, reconnect.m_hWnd, categories.genres.m_hWnd, categories.genreHeading.m_hWnd,
-             equalizerHeading.m_hWnd, categories.artists.m_hWnd, categories.albums.m_hWnd,
-             categories.artistHeading.m_hWnd, categories.albumHeading.m_hWnd })
+             transport.stop.m_hWnd, transport.next.m_hWnd, scan.m_hWnd, cancelScan.m_hWnd, transport.shuffle.m_hWnd,
+             transport.repeat.m_hWnd, transport.mute.m_hWnd, transport.nowPlaying.m_hWnd, transport.credits.m_hWnd,
+             reconnect.m_hWnd, categories.genres.m_hWnd, categories.genreHeading.m_hWnd, equalizerHeading.m_hWnd,
+             categories.artists.m_hWnd, categories.albums.m_hWnd, categories.artistHeading.m_hWnd,
+             categories.albumHeading.m_hWnd })
     {
         const auto font = FontFor(control);
         if (reinterpret_cast<HFONT>(::SendMessageW(control, WM_GETFONT, 0, 0)) != font) {
@@ -252,8 +252,8 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         return TRUE;
     }
 
-    if (id == Folders || (id >= IDC_SETTINGS && id <= IDC_VISUALIZERS) || (id >= Previous && id <= Next) ||
-        id == Shuffle || id == Repeat || id == Mute)
+    if ((id >= IDC_SETTINGS && id <= IDC_VISUALIZERS) || (id >= Previous && id <= Next) || id == Shuffle ||
+        id == Repeat || id == Mute)
     {
         this->DrawToolbarButton(item->hwndItem, item->hDC, item->rcItem, item->itemState);
 

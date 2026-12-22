@@ -18,7 +18,7 @@ If a sibling `milkdrop2-musikcube` checkout is present, the native build include
 
 ## Demo
 
-- **Music folders** lists the indexed local paths, adds or removes folders, and shows scan progress. Start with a seeded or existing library for a populated browser.
+- Open **Settings → Music folders** in the local library to add or remove folders and see scan progress. The folder editor opens automatically on startup if no folders are configured.
 - **Local** and **Remote** switch libraries. **Remote** asks for a server on first use, and **Server settings** changes the connection. Enter the metadata WebSocket and HTTP audio ports and password. The default ports are 7905 and 7906. The last successful connection is saved using Windows user encryption. Remote reconnects to that server after a restart.
 - Pick a genre, then optionally an artist and album. Search combines with the selected categories. Double-click a track or press Enter to play it. Scroll the full result, click a header to sort the library, or drag a header to move its column. Right-click for playback and playlist actions.
 - Use **+** beside Playlists to create a manual playlist. Drag tracks onto it or choose **Add to playlist**. Drag rows to reorder manual playlists and the play queue. Right-click a playlist to rename or delete it.

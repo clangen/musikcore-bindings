@@ -401,10 +401,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     equalizerTool.identifier = @"equalizerButton";
     return [[LibraryBar alloc]
         initWithTarget:self
-               buttons:@[
-                   button(self, @"folder-music", @"Music folders", @selector(folders:)), equalizerTool,
-                   button(self, @"configure", @"Settings", @selector(settingsMenu:))
-               ]];
+               buttons:@[ equalizerTool, button(self, @"configure", @"Settings", @selector(settingsMenu:)) ]];
 }
 - (NSMenu *)settingsMenu {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Settings"];

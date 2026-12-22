@@ -157,7 +157,7 @@ public sealed partial class MainWindow : Window
             await RefreshLibrary();
             if (core is { IsRemote: false } runtime && runtime.IndexPaths().Count == 0)
             {
-                await OpenIndexerDialog();
+                await Dialog("Music folders", BuildIndexerPanel(runtime));
             }
         });
     }

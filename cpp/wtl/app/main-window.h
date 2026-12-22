@@ -458,7 +458,7 @@ private:
     CButton settingsButton, eqButton, visualsButton, connectionsButton;
     std::vector<std::string> availableLocales;
     CTabCtrl libraryChoice;
-    CButton folders, scan, cancelScan;
+    CButton scan, cancelScan;
     CStatic status;
     CButton reconnect;
     ConnectionMessage connectionMessage;

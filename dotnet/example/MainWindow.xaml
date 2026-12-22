@@ -136,10 +136,6 @@
                 </Grid>
             </Border>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                <Button x:Name="FoldersButton" Style="{StaticResource TopBarButton}" Click="IndexerDialog"
-                        AutomationProperties.Name="Music folders" ToolTipService.ToolTip="Music folders">
-                    <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/folder-music.ico" Width="16" Height="16"/>
-                </Button>
                 <Button x:Name="VisualizerButton" Style="{StaticResource TopBarButton}" Click="VisualizerDialog"
                         AutomationProperties.Name="Visualizers" ToolTipService.ToolTip="Visualizers">
                     <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/view-media-visualization.ico" Width="16" Height="16"/>

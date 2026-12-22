@@ -34,7 +34,7 @@ LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
 
     transport.toolIcons.Attach(m_hWnd,
         { settingsButton, eqButton, visualsButton, transport.shuffle, transport.repeat, transport.mute,
-            transport.previous, transport.playPause, transport.stop, transport.next, folders, connectionsButton });
+            transport.previous, transport.playPause, transport.stop, transport.next, connectionsButton });
     SetFonts();
     ApplyTheme();
 
