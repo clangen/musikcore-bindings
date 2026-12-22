@@ -195,67 +195,83 @@ impl Renderer {
             },
         );
 
+        let background = |cell: &ratatui::buffer::Cell| {
+            if cell.modifier.contains(Modifier::REVERSED) {
+                color(cell.fg, default_fg)
+            } else {
+                color(cell.bg, default_bg)
+            }
+        };
         let mut text = Vec::new();
+        let mut draw_text = |on_default: bool| -> windows::core::Result<()> {
+            if let Bitmap::DirectWrite(bitmap) = &surface.bitmap {
+                bitmap.set_transparent_background(glass && on_default)?;
+            }
+            for y in 0..buffer.area.height {
+                for x in 0..buffer.area.width {
+                    let cell = &buffer[(x, y)];
+                    if cell.symbol().trim().is_empty() || cell.modifier.contains(Modifier::HIDDEN) {
+                        continue;
+                    }
+                    if (background(cell) == default_bg) != on_default {
+                        continue;
+                    }
+                    let reversed = cell.modifier.contains(Modifier::REVERSED);
+                    let fg = if reversed {
+                        color(cell.bg, default_bg)
+                    } else {
+                        color(cell.fg, default_fg)
+                    };
+                    let cell_rect = bounds(x, y, 1.0, scale);
+                    if draw_box_border(surface, &cell_rect, cell.symbol(), fg, scale) {
+                        continue;
+                    }
+                    if let (Some(text), Bitmap::DirectWrite(bitmap)) =
+                        (&mut self.text, &surface.bitmap)
+                    {
+                        text.draw(
+                            bitmap,
+                            x,
+                            y,
+                            cell.symbol(),
+                            cell.modifier.contains(Modifier::BOLD),
+                            colorref(fg),
+                        )?;
+                        continue;
+                    }
+                    let rect = bounds(x, y, Span::raw(cell.symbol()).width().max(1) as f32, scale);
+                    text.clear();
+                    text.extend(cell.symbol().encode_utf16());
+                    unsafe {
+                        SetTextColor(dc, colorref(fg));
+                        ExtTextOutW(
+                            dc,
+                            rect.left,
+                            rect.top,
+                            ETO_CLIPPED,
+                            &rect,
+                            text.as_ptr(),
+                            text.len() as u32,
+                            ptr::null(),
+                        );
+                    }
+                }
+            }
+            Ok(())
+        };
+
+        // DirectWrite glyphs can extend a pixel past their cells. Paint solid
+        // backgrounds over that fringe before drawing the highlighted text.
+        draw_text(true)?;
         for y in 0..buffer.area.height {
             for x in 0..buffer.area.width {
-                let cell = &buffer[(x, y)];
-                let reversed = cell.modifier.contains(Modifier::REVERSED);
-                let bg = if reversed {
-                    color(cell.fg, default_fg)
-                } else {
-                    color(cell.bg, default_bg)
-                };
+                let bg = background(&buffer[(x, y)]);
                 if bg != default_bg {
                     surface.fill(&bounds(x, y, 1.0, scale), bg);
                 }
             }
         }
-        for y in 0..buffer.area.height {
-            for x in 0..buffer.area.width {
-                let cell = &buffer[(x, y)];
-                if cell.symbol().trim().is_empty() || cell.modifier.contains(Modifier::HIDDEN) {
-                    continue;
-                }
-                let reversed = cell.modifier.contains(Modifier::REVERSED);
-                let fg = if reversed {
-                    color(cell.bg, default_bg)
-                } else {
-                    color(cell.fg, default_fg)
-                };
-                let cell_rect = bounds(x, y, 1.0, scale);
-                if draw_box_border(surface, &cell_rect, cell.symbol(), fg, scale) {
-                    continue;
-                }
-                if let (Some(text), Bitmap::DirectWrite(bitmap)) = (&mut self.text, &surface.bitmap)
-                {
-                    text.draw(
-                        bitmap,
-                        x,
-                        y,
-                        cell.symbol(),
-                        cell.modifier.contains(Modifier::BOLD),
-                        colorref(fg),
-                    )?;
-                    continue;
-                }
-                let rect = bounds(x, y, Span::raw(cell.symbol()).width().max(1) as f32, scale);
-                text.clear();
-                text.extend(cell.symbol().encode_utf16());
-                unsafe {
-                    SetTextColor(dc, colorref(fg));
-                    ExtTextOutW(
-                        dc,
-                        rect.left,
-                        rect.top,
-                        ETO_CLIPPED,
-                        &rect,
-                        text.as_ptr(),
-                        text.len() as u32,
-                        ptr::null(),
-                    );
-                }
-            }
-        }
+        draw_text(false)?;
         if let Some(caret) = caret {
             let mut rect = bounds(caret.x, caret.y, 1.0, scale);
             rect.top = rect.bottom - (2.0 * scale).round() as i32;
@@ -397,8 +413,69 @@ fn colorref(color: D2D1_COLOR_F) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::layout::Rect;
+    use ratatui::{layout::Rect, style::Color};
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+    fn test_window(pixels: D2D_SIZE_U) -> HWND {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                w!("STATIC"),
+                ptr::null(),
+                0,
+                0,
+                0,
+                pixels.width as i32,
+                pixels.height as i32,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        hwnd
+    }
+
+    #[test]
+    fn selection_keeps_opaque_text_when_glass_changes() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 1));
+        for x in 0..3 {
+            buffer[(x, 0)].set_char('A');
+        }
+        let selected = &mut buffer[(1, 0)];
+        selected.set_fg(Color::Rgb(166, 226, 46));
+        selected.set_bg(Color::Rgb(24, 24, 20));
+        selected.modifier = Modifier::REVERSED;
+        let pixels = D2D_SIZE_U {
+            width: 27,
+            height: 20,
+        };
+        let hwnd = test_window(pixels);
+        let mut renderer = Renderer::directwrite().unwrap();
+        let mut draw = |glass| {
+            renderer.draw(hwnd, pixels, 96.0, &buffer, None, glass).unwrap();
+            let dc = renderer.surface.as_ref().unwrap().bitmap.dc();
+            let bounds = bounds(1, 0, 1.0, 1.0);
+            let mut row = Vec::new();
+            for y in bounds.top..bounds.bottom {
+                for x in bounds.left..bounds.right {
+                    row.push(unsafe { GetPixel(dc, x, y) });
+                }
+            }
+            row
+        };
+        let opaque = draw(false);
+        let acrylic = draw(true);
+        let restored = draw(false);
+        unsafe { DestroyWindow(hwnd) };
+
+        let green = colorref(rgb(166, 226, 46));
+        assert!(opaque.contains(&green));
+        assert!(opaque.iter().any(|&pixel| pixel != green));
+        assert_eq!(acrylic, opaque);
+        assert_eq!(restored, opaque);
+    }
 
     #[test]
     fn box_borders_join_on_the_pixel_grid() {
@@ -415,23 +492,7 @@ mod tests {
                 width: last_cell.right as u32,
                 height: last_cell.bottom as u32,
             };
-            let hwnd = unsafe {
-                CreateWindowExW(
-                    0,
-                    w!("STATIC"),
-                    ptr::null(),
-                    0,
-                    0,
-                    0,
-                    pixels.width as i32,
-                    pixels.height as i32,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null(),
-                )
-            };
-            assert!(!hwnd.is_null());
+            let hwnd = test_window(pixels);
             let mut renderers = [Renderer::default(), Renderer::directwrite().unwrap()];
             let result = renderers
                 .iter_mut()

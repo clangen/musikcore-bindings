@@ -31,8 +31,9 @@ The shared `bin/` directory receives `musikcube-ratatui`
 
 On Windows, launch `bin/musikcube-ratatui-desktop.exe` to try the experimental
 desktop window. It draws the fixed-width grid into a double-buffered GDI
-bitmap, with DirectWrite for text, and
-supports keyboard navigation, mouse input, and resizing. The desktop executable
+bitmap and supports keyboard navigation, mouse input, and resizing.
+DirectWrite draws text at gamma 1.0. Opaque cells use ClearType, including
+highlighted rows. Text over Acrylic uses grayscale antialiasing. The desktop executable
 opens without a console. Enable **transparent background** in Settings to
 use dark Acrylic on supported Windows 11 systems. The setting applies
 immediately. Pass `--opaque` to force a solid desktop background. Use

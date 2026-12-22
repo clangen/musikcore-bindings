@@ -6,9 +6,38 @@ use windows::{
         Foundation::COLORREF,
         Graphics::{DirectWrite::*, Gdi},
     },
-    core::{BOOL, IUnknown, Ref, Result, implement, w},
+    core::{BOOL, IUnknown, Interface, Ref, Result, implement, w},
 };
 use windows_sys::Win32::Graphics::Gdi::HDC;
+
+pub(super) fn rendering_params(factory: &IDWriteFactory) -> Result<IDWriteRenderingParams> {
+    unsafe {
+        let defaults = factory.CreateRenderingParams()?;
+        // Keep dark text legible when a selection reverses the foreground and background.
+        factory.CreateCustomRenderingParams(
+            1.0,
+            defaults.GetEnhancedContrast(),
+            defaults.GetClearTypeLevel(),
+            defaults.GetPixelGeometry(),
+            defaults.GetRenderingMode(),
+        )
+    }
+}
+
+#[test]
+fn selection_gamma_preserves_display_settings() -> Result<()> {
+    unsafe {
+        let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let defaults = factory.CreateRenderingParams()?;
+        let params = rendering_params(&factory)?;
+        assert_eq!(params.GetGamma(), 1.0);
+        assert_eq!(params.GetClearTypeLevel(), defaults.GetClearTypeLevel());
+        assert_eq!(params.GetPixelGeometry(), defaults.GetPixelGeometry());
+        assert_eq!(params.GetEnhancedContrast(), defaults.GetEnhancedContrast());
+        assert_eq!(params.GetRenderingMode(), defaults.GetRenderingMode());
+    }
+    Ok(())
+}
 
 pub struct Text {
     factory: IDWriteFactory,
@@ -39,7 +68,7 @@ impl Text {
             let formats = [font(DWRITE_FONT_WEIGHT_NORMAL)?, font(DWRITE_FONT_WEIGHT_BOLD)?];
             Ok(Self {
                 interop: factory.GetGdiInterop()?,
-                params: factory.CreateRenderingParams()?,
+                params: rendering_params(&factory)?,
                 factory,
                 formats,
                 layouts: Default::default(),
@@ -53,6 +82,7 @@ impl Text {
                 self.interop.CreateBitmapRenderTarget(Some(Gdi::HDC(reference)), width, height)?;
             target.SetPixelsPerDip(scale)?;
             let dc = target.GetMemoryDC().0;
+            let antialias = target.cast::<IDWriteBitmapRenderTarget1>().ok();
             let renderer = Glyphs {
                 target,
                 params: self.params.clone(),
@@ -61,6 +91,7 @@ impl Text {
             Ok(Surface {
                 dc,
                 renderer,
+                antialias,
             })
         }
     }
@@ -105,6 +136,26 @@ impl Text {
 pub struct Surface {
     pub dc: HDC,
     renderer: IDWriteTextRenderer,
+    antialias: Option<IDWriteBitmapRenderTarget1>,
+}
+
+impl Surface {
+    pub fn set_transparent_background(&self, transparent: bool) -> Result<()> {
+        let Some(target) = &self.antialias else {
+            return Ok(());
+        };
+        let mode = if transparent {
+            DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE
+        } else {
+            DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE
+        };
+        unsafe {
+            if target.GetTextAntialiasMode() != mode {
+                target.SetTextAntialiasMode(mode)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[implement(IDWriteTextRenderer)]

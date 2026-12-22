@@ -26,6 +26,7 @@ pub struct Renderer {
     target_type: D2D1_RENDER_TARGET_TYPE,
     regular: IDWriteTextFormat,
     bold: IDWriteTextFormat,
+    params: IDWriteRenderingParams,
     surface: Option<(ID2D1HwndRenderTarget, ID2D1SolidColorBrush)>,
 }
 
@@ -57,6 +58,7 @@ impl Renderer {
                 },
                 regular: font(DWRITE_FONT_WEIGHT_NORMAL)?,
                 bold: font(DWRITE_FONT_WEIGHT_BOLD)?,
+                params: super::dwrite::rendering_params(&fonts)?,
                 surface: None,
             })
         }
@@ -103,6 +105,7 @@ impl Renderer {
                         ..Default::default()
                     },
                 )?;
+                target.SetTextRenderingParams(&self.params);
                 let brush = target.CreateSolidColorBrush(&default_bg, None)?;
                 self.surface = Some((target, brush));
             }
