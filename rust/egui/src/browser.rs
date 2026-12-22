@@ -27,7 +27,7 @@ use std::{
 };
 
 const HEADER_HORIZONTAL_PADDING: f32 = 4.0;
-const MENU_HORIZONTAL_PADDING: f32 = 10.0;
+const MENU_HORIZONTAL_PADDING: f32 = 12.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Screen {
@@ -449,7 +449,7 @@ impl Browser {
         let available = ui.available_rect_before_wrap();
         egui::Panel::bottom("transport")
             .exact_size(crate::geometry::TRANSPORT_HEIGHT)
-            .frame(Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(14, 6)))
+            .frame(Frame::new().fill(PANEL))
             .show(ui, |ui| self.transport(ui));
         egui::Panel::top("library-tabs")
             .exact_size(tabs::BAR_HEIGHT)

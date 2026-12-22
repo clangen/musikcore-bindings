@@ -1,63 +1,49 @@
 /* shared logical geometry keeps layout and hit targets aligned across scaling,
 long metadata and narrow windows. no text measurement may expand these budgets. */
 use eframe::egui::{Rect, pos2, vec2};
-pub const TRANSPORT_HEIGHT: f32 = 84.0;
-pub const CONTROL_GROUP_WIDTH: f32 = 238.0;
+pub const TRANSPORT_HEIGHT: f32 = 64.0;
+pub const BUTTON_GAP: f32 = 2.0;
+
 pub struct Transport {
-    pub status: Rect,
+    pub buttons: Rect,
     pub artwork: Rect,
     pub metadata: Rect,
-    pub center: Rect,
-    pub buttons: Rect,
     pub seek: Rect,
     pub volume: Rect,
 }
+
 impl Transport {
-    pub fn new(rect: Rect, artwork: bool) -> Self {
-        let gap = 12.0;
-        let available = (rect.width() - 2.0 * gap).max(CONTROL_GROUP_WIDTH);
-        let side_budget = (available - CONTROL_GROUP_WIDTH).max(0.0);
-        let volume_width = 200.0_f32.min((side_budget * 0.37).max(120.0));
-        let status_width = 350.0_f32.min((side_budget - volume_width).max(100.0));
-        let status = Rect::from_min_size(rect.min, vec2(status_width, rect.height()));
-        let volume = Rect::from_min_size(
-            pos2(rect.right() - volume_width, rect.top()),
-            vec2(volume_width, rect.height()),
-        );
-        let center = Rect::from_min_max(
-            pos2(status.right() + gap, rect.top()),
-            pos2(volume.left() - gap, rect.bottom()),
-        );
-        let buttons = Rect::from_center_size(
-            pos2(center.center().x, rect.top() + 20.0),
-            vec2(CONTROL_GROUP_WIDTH, 28.0),
-        );
-        let seek =
-            Rect::from_min_size(pos2(center.left(), rect.top() + 38.0), vec2(center.width(), 24.0));
-        let artwork_rect =
-            Rect::from_center_size(pos2(status.left() + 27.0, status.center().y), vec2(54.0, 54.0));
-        let metadata = Rect::from_min_max(
-            pos2(
-                if artwork {
-                    artwork_rect.right() + 8.0
-                } else {
-                    status.left()
-                },
-                status.top(),
-            ),
-            status.max,
-        );
+    pub fn new(rect: Rect, cover_reveal: f32) -> Self {
+        let left = rect.left() + 12.0;
+        let right = rect.right() - 12.0;
+        let top = rect.center().y - 25.0;
+        let buttons =
+            Rect::from_min_size(pos2(left, top), vec2((rect.width() / 3.0).min(160.0), 50.0));
+        let artwork =
+            Rect::from_min_size(pos2(buttons.right() + 12.0, top), vec2(50.0 * cover_reveal, 50.0));
+        let info = artwork.right() + 10.0 * cover_reveal;
+        let volume_width = ((right - info) / 3.0).clamp(100.0, 160.0);
+        let volume =
+            Rect::from_min_size(pos2(right - volume_width, top + 2.0), vec2(volume_width, 24.0));
+        let metadata =
+            Rect::from_min_max(pos2(info, top - 2.0), pos2(volume.left() - 8.0, top + 28.0));
+        let seek = Rect::from_min_max(pos2(info, top + 28.0), pos2(right, top + 52.0));
         Self {
-            status,
-            artwork: artwork_rect,
-            metadata,
-            center,
             buttons,
+            artwork,
+            metadata,
             seek,
             volume,
         }
     }
+
+    pub fn button(&self, row: usize, column: usize) -> Rect {
+        let size = (self.buttons.size() - vec2(3.0, 1.0) * BUTTON_GAP) / vec2(4.0, 2.0);
+        let offset = vec2(column as f32, row as f32) * (size + vec2(BUTTON_GAP, BUTTON_GAP));
+        Rect::from_min_size(self.buttons.min + offset, size)
+    }
 }
+
 pub struct SearchField {
     pub search: Rect,
     pub input: Rect,

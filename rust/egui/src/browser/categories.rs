@@ -247,6 +247,7 @@ impl Browser {
                                                     }
                                                 }
                                                 response.context_menu(|ui| {
+                                                    ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                                                     for (label, action) in [("Play", CategoryAction::Play), ("Play next", CategoryAction::Queue(::musikcore::InsertPosition::PlayNext)), ("Add to queue", CategoryAction::Queue(::musikcore::InsertPosition::Append))] {
                                                         if ui.button(label).clicked() {
                                                             if index != 0 && !active { self.library.select_category(i, Some(choice.clone())); changed = true; }

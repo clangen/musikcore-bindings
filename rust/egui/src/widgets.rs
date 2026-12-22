@@ -19,16 +19,6 @@ pub use crate::icons::{Icon, glyph};
 
 /* custom-painted controls still publish widget metadata for keyboard focus and
 accessibility. geometry is shared with rows to avoid mismatched hit targets. */
-pub fn icon_button(
-    ui: &mut Ui,
-    icon: Icon,
-    name: &str,
-    active: bool,
-    primary: bool,
-    width: f32,
-) -> Response {
-    icon_button_size(ui, icon, name, active, primary, vec2(width, 28.0))
-}
 pub fn icon_button_size(
     ui: &mut Ui,
     icon: Icon,

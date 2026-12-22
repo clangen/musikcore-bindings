@@ -95,7 +95,17 @@ impl Browser {
     /* stress metadata wrapping without mutating files or an actual playback session. */
     pub(super) fn apply_capture_fixture(&mut self) {
         if std::env::var("MUSIKCUBE_CAPTURE_VIEW").as_deref() == Ok("long-metadata") {
-            self.library.playing=crate::model::Row {id:1,title:"An exceptionally long track title — with words and anunbrokenidentifierthatmustneverpushtransportcontrolsaway".repeat(2),artist:"Artist with an exceptionally long name".into(),album:"A long album title that should wrap and truncate gracefully".into(),duration:3601.0,..Default::default()};
+            self.library.playing = crate::model::Row {
+                id: 1,
+                title: "An exceptionally long track title — with words and anunbrokenidentifierthatmustneverpushtransportcontrolsaway".repeat(2),
+                artist: "Artist with an exceptionally long name".into(),
+                album: "A long album title that should truncate gracefully".into(),
+                duration: 3601.0,
+                ..Default::default()
+            };
+            self.library.playback_state.stream = ::musikcore::StreamState::Playing;
+            self.library.playback_state.transport_state =
+                ::musikcore::PlaybackTransportState::Playing;
             self.library.playback_state.duration = Some(3601.0);
             self.library.playback_state.position = 75.0;
         }

@@ -397,7 +397,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.frame(vec![Event::PointerMoved(menu_point)]);
     let (label, _) = d.text("Add to playlist").ok_or("Menu label missing")?;
     let hover = fill_at(&d, menu_point, crate::widgets::LINE).ok_or("Menu hover missing")?;
-    assert!(label.left() - hover.left() >= 9.0 && hover.right() - label.right() >= 9.0);
+    assert!(label.left() - hover.left() >= 11.0 && hover.right() - label.right() >= 11.0);
     d.key(egui::Key::Escape);
     d.click("Play queue")?;
     d.until("queue view", |d| {
@@ -433,17 +433,18 @@ pub fn run(plugins: &Path) -> Result<()> {
         assert!((y - center_y).abs() < 1., "Toolbar center {y}, tab bar center {center_y}");
     }
     let step = egui::vec2(settings.width() + 5., 0.);
-    let visualizer = settings.center() - 2. * step;
+    assert!(fill_at(&d, settings.center() - step, crate::widgets::TILE).is_some());
+    assert!(fill_at(&d, settings.center() - 2. * step, crate::widgets::TILE).is_none());
     /* a native visualizer can take focus. opt in on a desktop with a display. */
     if std::env::var_os("MUSIKCUBE_TEST_VISUALIZER").is_some() {
         let names = d.app.library.core().visualizers().list().map_err(|e| e.to_string())?;
         assert_eq!(names.len(), 1, "The toggle check requires one visualizer");
         for (index, expected) in [true, true, false].into_iter().enumerate() {
             if index == 1 {
-                /* close outside the toolbar while its indicator is still active. */
+                /* close outside the transport while its indicator is still active. */
                 d.app.library.core().visualizers().hide().map_err(|e| e.to_string())?;
             }
-            d.click_at(visualizer, PointerButton::Primary);
+            d.click_icon(crate::icons::Icon::Monitor)?;
             assert!(d.app.dialogs.open.is_none(), "Single visualizer opened a dialog");
             assert_eq!(
                 d.app.library.core().visualizers().is_visible().map_err(|e| e.to_string())?,
@@ -451,11 +452,16 @@ pub fn run(plugins: &Path) -> Result<()> {
             );
             assert_eq!(d.app.visualizer_active, expected);
         }
-        println!("ok: toolbar toggles {} directly", names[0]);
+        println!("ok: transport toggles {} directly", names[0]);
     }
-    assert!(fill_at(&d, visualizer - step, crate::widgets::TILE).is_none());
     d.click_at(settings.center(), PointerButton::Primary);
     d.until("settings menu", |d| d.text("Music folders…").is_some())?;
+    let folders = d.point("Music folders…")?;
+    d.frame(vec![Event::PointerMoved(folders)]);
+    d.frame(vec![Event::PointerMoved(folders)]);
+    let label = d.text("Music folders…").unwrap().0;
+    let hover = fill_at(&d, folders, crate::widgets::LINE).ok_or("Settings hover missing")?;
+    assert!(label.left() - hover.left() >= 11.0 && hover.right() - label.right() >= 11.0);
     d.click("Music folders…")?;
     d.until("music folders editor", |d| d.text("Music folders").is_some())?;
     d.key(egui::Key::Escape);
@@ -711,13 +717,10 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.app.library.browse.categories[1] = actual;
     println!("ok: clearing search can reveal an unrealized selected category");
 
-    d.app
-        .playback
-        .borrow_mut()
-        .control(::musikcore::PlaybackCommand::Stop)
-        .map_err(|e| e.to_string())?;
+    d.click_icon(crate::icons::Icon::Stop)?;
     d.until("stop before layout checks", |d| {
         d.app.library.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
+            && d.text("nothing playing").is_some()
     })?;
     d.size = egui::vec2(800.0, 490.0);
     d.frame(vec![]);
@@ -759,8 +762,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
 
-    /* long and unbroken metadata remains within its own clipped transport region
-    across the old collision breakpoint, including when artwork is absent. */
+    /* A long title must leave the credits and volume controls visible. */
     for width in [800.0, 819.0, 820.0, 832.0, 1222.0] {
         d.size = egui::vec2(width, 780.0);
         d.app.library.playing = crate::model::Row {
@@ -770,22 +772,29 @@ pub fn run(plugins: &Path) -> Result<()> {
             album: "A long album".into(),
             ..Default::default()
         };
+        d.app.library.playback_state.transport_state = ::musikcore::PlaybackTransportState::Playing;
         d.app.player_at = Instant::now();
         d.frame(vec![]);
+        let volume = d.text("vol:").ok_or("Volume label missing")?.0;
+        let credits = d
+            .text("by An artist with a long name  from the album A long album")
+            .ok_or("Artist and album credits missing")?
+            .0;
         let mut found = false;
         for shape in &d.output.shapes {
             if let Shape::Text(text) = &shape.shape
                 && text.galley.job.text.contains("LongTitleWithNoSpaces")
             {
                 found = true;
-                assert!(text.galley.rows.len() <= 2);
+                assert_eq!(text.galley.rows.len(), 1);
                 assert!(text.pos.x + text.galley.size().x <= shape.clip_rect.right() + 1.0);
-                assert!(shape.clip_rect.right() < width / 2.0);
+                assert!(shape.clip_rect.right() < volume.left());
+                assert!(text.pos.y < credits.top());
             }
         }
         assert!(found, "Long metadata was not rendered");
     }
-    println!("ok: long metadata wraps within two clipped lines without control overlap");
+    println!("ok: long titles leave room for credits and volume");
     d.app.library.update_player();
     d.frame(vec![Event::PointerGone]);
     /* worker callbacks can request another frame after shutdown/source changes.
@@ -1064,11 +1073,7 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
             && d.app.library.playback_state.transport_state
                 == ::musikcore::PlaybackTransportState::Playing
     })?;
-    d.app
-        .playback
-        .borrow_mut()
-        .control(::musikcore::PlaybackCommand::Pause)
-        .map_err(|e| e.to_string())?;
+    d.click_icon(crate::icons::Icon::Pause)?;
     d.until("pause before revealing the current track", |d| {
         d.app.library.playback_state.transport_state == ::musikcore::PlaybackTransportState::Paused
     })?;
@@ -1080,6 +1085,12 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
             && library.count() == 72
             && d.app.selected.focus.and_then(|row| library.ids().get(row)) == Some(&playing)
             && library.browse.categories.iter().all(|category| !category.active())
+    })?;
+    d.click_icon(crate::icons::Icon::Play)?;
+    d.until("resume the same track from the transport", |d| {
+        d.app.library.playing.id == playing
+            && d.app.library.playback_state.transport_state
+                == ::musikcore::PlaybackTransportState::Playing
     })?;
     let last = d.app.library.count() - 1;
     let playing = d.app.library.ids()[last];

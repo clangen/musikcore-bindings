@@ -306,27 +306,41 @@ fn artwork_cache_survives_restart_and_recovers_from_corrupt_files() {
 }
 
 #[test]
-fn transport_budgets_do_not_collide_at_compact_breakpoints() {
-    /* the old 820px breakpoint left 226px for a 238px button group. verify all
-    regions, including artwork and long-metadata space, at the boundary widths. */
+fn transport_separates_controls_metadata_and_sliders_during_cover_reveal() {
+    use crate::geometry::{TRANSPORT_HEIGHT, Transport};
     use eframe::egui::{Rect, pos2, vec2};
-    for width in [800.0, 819.0, 820.0, 831.0, 832.0, 1000.0, 1222.0, 1600.0] {
-        for artwork in [false, true] {
-            let bounds = Rect::from_min_size(pos2(14.0, 6.0), vec2(width - 28.0, 72.0));
-            let layout = crate::geometry::Transport::new(bounds, artwork);
-            assert!(layout.status.right() < layout.center.left());
-            assert!(layout.center.right() < layout.volume.left());
-            assert!(layout.center.width() >= crate::geometry::CONTROL_GROUP_WIDTH - 0.01);
-            assert!(layout.center.contains_rect(layout.buttons));
-            assert!(layout.center.contains_rect(layout.seek));
-            assert!(layout.status.contains_rect(layout.metadata));
-            assert!(layout.metadata.width() > 100.0);
-            if artwork {
-                assert!(layout.artwork.right() < layout.metadata.left());
+    for width in [400.0, 640.0, 800.0, 1000.0, 1222.0, 1600.0] {
+        let bounds = Rect::from_min_size(pos2(0.0, 10.0), vec2(width, TRANSPORT_HEIGHT));
+        for reveal in [0.0, 0.5, 1.0] {
+            let layout = Transport::new(bounds, reveal);
+            for rect in
+                [layout.buttons, layout.artwork, layout.metadata, layout.volume, layout.seek]
+            {
+                assert!(bounds.contains_rect(rect));
+                assert!(!rect.is_negative());
+            }
+            assert!(layout.buttons.right() < layout.artwork.left());
+            assert!(layout.artwork.right() <= layout.metadata.left());
+            assert!(layout.metadata.right() < layout.volume.left());
+            assert!(layout.metadata.bottom() <= layout.seek.top());
+            assert!(layout.volume.bottom() <= layout.seek.top());
+            assert_eq!(layout.seek.left(), layout.metadata.left());
+            assert_eq!(layout.seek.right(), layout.volume.right());
+            assert!(layout.seek.width() >= 140.0);
+            for column in 0..4 {
+                let upper = layout.button(0, column);
+                let lower = layout.button(1, column);
+                assert_eq!(upper.left(), lower.left());
+                assert_eq!(upper.size(), lower.size());
+                assert!(upper.bottom() < lower.top());
+                if column > 0 {
+                    assert!(layout.button(0, column - 1).right() < upper.left());
+                }
             }
         }
     }
 }
+
 #[test]
 fn header_search_and_clear_share_the_vertical_center() {
     /* text and its clear button must remain centered when search becomes active. */

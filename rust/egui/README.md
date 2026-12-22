@@ -132,11 +132,12 @@ default.
   Press Enter to save. Escape, clicking away, or switching sources or libraries
   cancels the edit. Playlist menus also provide Delete.
   Accepted drag-and-drop changes are quiet; errors stay visible.
-- The transport includes artwork, independent shuffle/repeat states, seek,
-  volume, and clickable mute. Long metadata wraps within its own space.
-- The toolbar contains Visualizers, Equalizer and Settings. With one visualizer,
-  the monitor button shows or hides it immediately. With several, the button
-  opens the chooser. Equalizer changes apply live.
+- The top row of the player contains Shuffle, Repeat, Mute and Visualizers.
+  The bottom row contains Previous, Play/Pause, Stop and Next. The monitor
+  button toggles a single visualizer or opens the chooser when several are available.
+- Track details appear beside the artwork, with volume on the right and
+  playback position below. Hover over the details to read long titles and credits.
+- The toolbar contains Equalizer and Settings. Equalizer changes apply live.
 - Open **Settings → Music folders** to manage local folders. Stop scan keeps
   updates already processed. Changing the output driver in Audio settings
   applies immediately so its devices can be enumerated.
@@ -210,12 +211,12 @@ playback through Null output, authenticated loopback HTTP playback/artwork,
 and pointer/keyboard UI checks. Tests cover
 stale completions, row continuity, contextual categories, playlist duplicates and
 mutation serialization, source-bound dialogs, selection/playing visuals,
-minimum-size dialogs, transport wrapping, artwork caching, and idle repaint
+minimum-size dialogs, playback controls, artwork caching, and idle repaint
 behavior. Sources are grouped under `tests/unit`, `tests/integration`, and
 `tests/ui`; scripts and generated data live under `tests/scripts` and the shared workspace `../build`.
 The `checks` feature adds test CLI entry points to a development binary.
 On a desktop with one visualizer installed, set `MUSIKCUBE_TEST_VISUALIZER=1`
-to exercise the toolbar toggle and external window closure during UI checks.
+to exercise the visualizer button and external window closure during UI checks.
 The native window can briefly take focus.
 
 To capture settled GPU-rendered reference states, first run the checks and

@@ -12,7 +12,7 @@ impl Browser {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.add_space(MARGIN);
-            let width = ui.available_width() - 3. * (TOOL + GAP) - MARGIN;
+            let width = ui.available_width() - 2. * (TOOL + GAP) - MARGIN;
             if let Some(action) =
                 self.tabs.show(ui, &self.library, self.reduced_motion, width, strip)
             {
@@ -37,6 +37,7 @@ impl Browser {
                     vec2(TOOL, TOOL),
                 );
                 egui::Popup::menu(&settings).show(|ui| {
+                    ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                     ui.set_min_width(182.);
                     if ui.button("Audio settings…").clicked() {
                         let result = self.dialogs.settings(self.library.core());
@@ -78,44 +79,7 @@ impl Browser {
                     let result = self.dialogs.equalizer(self.library.core());
                     self.library.action(result);
                 }
-                if icon_button_size(
-                    ui,
-                    Icon::Monitor,
-                    "Visualizers",
-                    self.visualizer_active,
-                    false,
-                    vec2(TOOL, TOOL),
-                )
-                .clicked()
-                {
-                    let result = self.click_visualizer();
-                    self.library.action(result);
-                    ui.ctx().request_repaint();
-                }
             });
         });
-    }
-
-    fn click_visualizer(&mut self) -> Result<()> {
-        let mut visualizers = self.library.core().visualizers();
-        let names = visualizers.list().map_err(|e| e.to_string())?;
-        if names.len() != 1 {
-            self.dialogs.visualizers(names);
-            return Ok(());
-        }
-
-        /* the native window can close independently between toolbar repaints. */
-        let visible = visualizers.is_visible().map_err(|e| e.to_string())?;
-        if visible {
-            if let Err(error) = visualizers.hide()
-                && error.kind != ::musikcore::ErrorKind::NotFound
-            {
-                return Err(error.to_string());
-            }
-        } else {
-            visualizers.show(0).map_err(|e| e.to_string())?;
-        }
-        self.visualizer_active = !visible;
-        Ok(())
     }
 }
