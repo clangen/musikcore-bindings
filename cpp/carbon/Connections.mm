@@ -445,6 +445,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
 @implementation Browser (Connections)
 - (void)restoreConnections {
     remoteTabs = [NSMutableArray array];
+    hiddenRemotes = [NSMutableArray array];
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     NSString *host = [prefs stringForKey:@"ServerHost"];
     if (host.length && ![prefs objectForKey:profilesKey]) {
@@ -490,6 +491,10 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [tab close];
     }
     [remoteTabs removeAllObjects];
+    for (RemoteTab *tab in hiddenRemotes) {
+        [tab close];
+    }
+    [hiddenRemotes removeAllObjects];
 }
 - (RemoteTab *)tabForProfile:(NSDictionary *)profile {
     for (RemoteTab *tab in remoteTabs) {
@@ -596,16 +601,38 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         }];
 }
 - (void)applyConnections:(NSArray<NSDictionary *> *)profiles checked:(NSSet<NSString *> *)checked {
+    /* Closing a tab hides the session. A different playback destination may
+       still have a queued stream that needs this connection. */
+    NSMutableSet *reopened = [NSMutableSet set];
+    for (RemoteTab *tab in [hiddenRemotes copy]) {
+        NSString *key = tab->profile[@"id"];
+        NSDictionary *updated = profileWithID(profiles, key);
+        if (!updated || !sameEndpoint(tab->profile, updated) ||
+            ![tab->profile[@"password"] isEqual:updated[@"password"]] ||
+            !sameTranscoder(tab->profile, updated)) {
+            if (tab == playbackRemote && ![self useLocalPlayback]) {
+                return;
+            }
+            [hiddenRemotes removeObjectIdenticalTo:tab];
+            [tab close];
+        } else if ([checked containsObject:key]) {
+            [hiddenRemotes removeObjectIdenticalTo:tab];
+            [remoteTabs addObject:tab];
+            [reopened addObject:key];
+        }
+    }
     /* changed credentials or endpoints need a fresh connection. */
     for (RemoteTab *tab in [remoteTabs copy]) {
         NSString *key = tab->profile[@"id"];
         NSDictionary *updated = profileWithID(profiles, key);
-        if (![checked containsObject:key] || !sameEndpoint(tab->profile, updated) ||
+        if (!updated || !sameEndpoint(tab->profile, updated) ||
             ![tab->profile[@"password"] isEqual:updated[@"password"]]) {
             [self removeTab:tab];
             if ([remoteTabs containsObject:tab]) {
                 return;
             }
+        } else if (![checked containsObject:key]) {
+            [self hideTab:tab];
         }
     }
 
@@ -648,7 +675,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     for (NSDictionary *profile in profiles) {
         if ([checked containsObject:profile[@"id"]]) {
             RemoteTab *tab = [self tabForProfile:profile];
-            if (!tab || (!tab->connecting && ![tab connected])) {
+            if (!tab || [reopened containsObject:profile[@"id"]] || (!tab->connecting && ![tab connected])) {
                 [self openConnection:profile selection:TabSelection::WhenConnected];
             }
         }
@@ -744,6 +771,21 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [self report:error.Result()];
     }
 }
+- (void)hideTab:(RemoteTab *)tab {
+    if (tab == activeRemote) {
+        [self localLibrary:nil];
+        if (activeRemote) {
+            return;
+        }
+    }
+    if (tab == pendingRemote) {
+        pendingRemote = nil;
+        status.stringValue = @"";
+    }
+    [remoteTabs removeObjectIdenticalTo:tab];
+    [hiddenRemotes addObject:tab];
+    [self syncTabs];
+}
 - (void)removeTab:(RemoteTab *)tab {
     if (tab == activeRemote) {
         [self localLibrary:nil];
@@ -770,13 +812,13 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     NSAlert *alert = [NSAlert new];
     alert.messageText = [NSString stringWithFormat:@"Close “%@”?", tab->profile[@"name"]];
     alert.informativeText = @"This server will stay saved but won’t reconnect at startup. "
-                            @"Disconnecting may interrupt playback.";
+                            @"Playback stays connected until you remove the server or exit.";
     Confirm(window, alert, @"Close", ^{
         if (closing) {
             return;
         }
         if ([remoteTabs containsObject:tab]) {
-            [self removeTab:tab];
+            [self hideTab:tab];
             if ([remoteTabs containsObject:tab]) {
                 return;
             }
@@ -878,7 +920,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [self syncTabs];
         /* a later click chooses which connection takes focus, regardless of reply order. */
         tab->session->Connect(*core, [self, tab](mc_result result, mc_remote_state, std::string_view detail) {
-            if (closing || ![remoteTabs containsObject:tab]) {
+            if (closing || (![remoteTabs containsObject:tab] && ![hiddenRemotes containsObject:tab])) {
                 return;
             }
             /* The socket can drop or recover before the first result reaches the main thread. */

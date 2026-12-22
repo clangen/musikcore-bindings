@@ -406,19 +406,29 @@ static NSArray<NSNumber *> *categoryOrder() {
         return;
     }
     auto positions = [self selectedPositions];
-    if (sender.tag == MC_PLAYBACK_TRACK_PLAY_NEXT) {
-        std::reverse(positions.begin(), positions.end());
+    if (positions.empty()) {
+        return;
     }
-    for (auto i : positions) {
-        auto r = playback->UseTrack(rows.list->Ref(i), (mc_playback_track_action)sender.tag);
-        if (r != MC_OK) {
-            [self report:r];
-            break;
+    try {
+        if (showingQueue) {
+            auto latest = playback->Queue();
+            if (!queue || !latest || !queue->SameEntries(*latest)) {
+                [self report:MC_ERROR_STALE_SNAPSHOT];
+                return;
+            }
         }
+        auto selected = rows.list->CopyRows(positions.data(), positions.size());
+        [self report:playback->InsertResult(selected, (mc_playback_track_action)sender.tag)];
+    } catch (const api::Error &error) {
+        [self report:error.Result()];
     }
 }
 - (void)setRating:(NSInteger)value sourceRow:(size_t)index {
     if (![self canWritePlaylists]) {
+        return;
+    }
+    if (!rows.list->Id(index)) {
+        [self report:MC_ERROR_NOT_FOUND];
         return;
     }
     rows.list->Ref(index).SetRating(*core, value, [self](mc_result r, std::string_view) {
@@ -476,6 +486,11 @@ static NSArray<NSNumber *> *categoryOrder() {
         library->RemovePlaylistRows(*core, playlist, positions,
                                 [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
     } else if (showingQueue && queue) {
+        auto shown = playback->Queue();
+        if (!shown || !shown->SameEntries(*queue)) {
+            [self report:MC_ERROR_STALE_SNAPSHOT];
+            return;
+        }
         std::sort(positions.rbegin(), positions.rend());
         for (auto i : positions) {
             auto latest = playback->Queue();
@@ -496,7 +511,7 @@ static NSArray<NSNumber *> *categoryOrder() {
         return NO;
     }
     for (auto i : positions) {
-        if (i >= rows.count) {
+        if (i >= rows.count || !rows.list->Id(i) || !rows.list->Ref(i).GetLibrary().SameLibrary(*library)) {
             return NO;
         }
         if (target.sourceId && ![rows sourceRow:i belongsTo:*target.sourceId]) {
@@ -509,15 +524,15 @@ static NSArray<NSNumber *> *categoryOrder() {
     if (![self accepts:target positions:positions]) {
         return;
     }
-    std::vector<int64_t> ids;
-    for (auto i : positions) {
-        ids.push_back(rows.list->Id(i));
+    try {
+        auto selected = rows.list->CopyRows(positions.data(), positions.size());
+        library->AppendTracksToPlaylist(
+            *core, target.id, selected,
+            [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
+        editing = YES;
+    } catch (const api::Error &error) {
+        [self report:error.Result()];
     }
-    auto origin = rows.list->Ref(positions.front()).Origin();
-    auto selected = origin.MakeTrackList(ids.data(), ids.size());
-    editing = YES;
-    library->AppendTracksToPlaylist(*core, target.id, selected,
-                                [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
 }
 - (void)addSelection:(NSMenuItem *)sender {
     for (auto &p : playlists) {

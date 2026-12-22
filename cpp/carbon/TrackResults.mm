@@ -46,6 +46,8 @@ struct SortRead {
     std::string field;
     bool descending;
     std::vector<SortKey> keys;
+    std::vector<api::Track> displayRows;
+    bool displayOnly = false;
 };
 
 } // namespace
@@ -57,6 +59,7 @@ struct SortRead {
     NSTextField *status;
     std::unique_ptr<api::TrackListWindow> rows, sortedWindow;
     std::vector<size_t> displayOrder;
+    std::vector<api::Track> displayRows;
     mc_request_id searchRequest, summaryRequest, sortRequest;
     uint64_t searchGeneration, summaryGeneration, sortGeneration;
 }
@@ -114,6 +117,7 @@ struct SortRead {
         core->Cancel(std::exchange(summaryRequest, 0));
     }
     displayOrder.clear();
+    displayRows.clear();
     sortedWindow.reset();
     rows.reset();
     _reversed = NO;
@@ -198,6 +202,9 @@ struct SortRead {
     if (row < 0 || (size_t)row >= self.count) {
         return std::nullopt;
     }
+    if (!displayRows.empty()) {
+        return displayRows.at([self sourceRow:row]);
+    }
     return sortedWindow ? sortedWindow->CachedTrack(row) : rows->CachedTrack([self sourceRow:row]);
 }
 
@@ -213,7 +220,7 @@ struct SortRead {
     return _reversed ? (NSInteger)rows->Result().Size() - 1 - row : row;
 }
 - (void)updateViewport {
-    if (!rows) {
+    if (!rows || !displayRows.empty()) {
         return;
     }
     NSRange visible = [table rowsInRect:table.visibleRect];
@@ -296,12 +303,24 @@ struct SortRead {
     sort->generation = sortGeneration;
     sort->descending = !descriptor.ascending;
     sort->field = key.UTF8String;
+    // Display-only and unresolved rows cannot be copied into an actionable selection.
+    for (size_t i = 0; i < rows->Result().Size(); ++i) {
+        if (!rows->Result().Id(i)) {
+            sort->displayOnly = true;
+            break;
+        }
+    }
     [self readSort:sort];
 }
 - (void)readSort:(std::shared_ptr<SortRead>)sort {
     size_t offset = sort->keys.size(), count = rows->Result().Size();
     if (offset < count) {
         api::TrackRange range{offset, batchSize, {sort->field}};
+        if (sort->displayOnly) {
+            range.fields = {MC_TRACK_FIELD_TITLE,     MC_TRACK_FIELD_ARTIST,   MC_TRACK_FIELD_ALBUM,
+                            MC_TRACK_FIELD_GENRE,     MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING,
+                            MC_TRACK_FIELD_SOURCE_ID, MC_TRACK_FIELD_TRACK};
+        }
         sortRequest = rows->Result().Read(
             *core, range, [self, sort, offset](mc_result r, api::TrackPage page, std::string_view) {
                 if (sort->generation != sortGeneration) {
@@ -314,6 +333,9 @@ struct SortRead {
                 }
                 for (size_t i = 0; i < page.Size(); ++i) {
                     auto track = page.Track(i);
+                    if (sort->displayOnly) {
+                        sort->displayRows.push_back(track);
+                    }
                     auto value = Text(track.Value(sort->field));
                     bool numeric = sort->field == MC_TRACK_FIELD_TRACK ||
                                    sort->field == MC_TRACK_FIELD_DURATION ||
@@ -331,17 +353,23 @@ struct SortRead {
         }
         return sort->descending ? a.number > b.number : a.number < b.number;
     });
-    displayOrder.clear();
-    std::vector<int64_t> ids;
+    std::vector<size_t> order;
     for (const auto &key : sort->keys) {
-        displayOrder.push_back(key.index);
-        ids.push_back(rows->Result().Id(key.index));
+        order.push_back(key.index);
     }
-    if (count) {
-        auto origin = rows->Result().Ref(0).Origin();
-        auto ordered = origin.MakeTrackList(ids.data(), ids.size());
-        sortedWindow = [self windowFor:std::move(ordered)];
+    if (sort->displayOnly) {
+        sortedWindow.reset();
+    } else if (count) {
+        try {
+            auto ordered = rows->Result().CopyRows(order.data(), order.size());
+            sortedWindow = [self windowFor:std::move(ordered)];
+        } catch (const api::Error &error) {
+            [owner report:error.Result()];
+            return;
+        }
     }
+    displayOrder = std::move(order);
+    displayRows = std::move(sort->displayRows);
     [owner trackOrderChanged];
 }
 @end

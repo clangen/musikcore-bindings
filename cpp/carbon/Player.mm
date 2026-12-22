@@ -641,11 +641,12 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     try {
         auto ref = playback->CurrentTrack();
         if (!ref) {
+            [self displayArtwork:nil];
             return;
         }
-        auto origin = std::make_shared<api::Library>(ref->Origin());
+        auto trackLibrary = std::make_shared<api::Library>(ref->GetLibrary());
         ref->Read(*core, {MC_TRACK_FIELD_THUMBNAIL_ID},
-                  [self, origin, token](mc_result r, api::TrackPage page, std::string_view) {
+                  [self, trackLibrary, token](mc_result r, api::TrackPage page, std::string_view) {
                       if (closing || token != artVersion || r != MC_OK || !page.Size()) {
                           return;
                       }
@@ -664,7 +665,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
                       auto state = std::make_unique<Read>(Read{self, token});
                       mc_request_id request = 0;
                       r = mc_library_read_thumbnail_async(
-                          core->Get(), origin->Get(), id,
+                          core->Get(), trackLibrary->Get(), id,
                           [](mc_result result, mc_byte_view bytes, const mc_error *, void *user) {
                               std::unique_ptr<Read> read(static_cast<Read *>(user));
                               if (read->owner->artVersion != read->token ||

@@ -1725,8 +1725,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     closeTab(1);
     respond(app->window, NSAlertFirstButtonReturn);
     check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
-    check(!app->remoteTabs.count && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
-          "closing the controlling server from Local restores the local transport");
+    check(!app->remoteTabs.count && app->playbackRemote == session &&
+              app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+          "closing a tab leaves its playback destination connected");
     checkTabPaging(app);
 }
 

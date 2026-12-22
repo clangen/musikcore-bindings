@@ -129,7 +129,7 @@ struct LibraryScrollPositions {
     NSTextField *connectionMessage;
     NSButton *reconnectButton;
     LibraryScrollPositions localScroll;
-    NSMutableArray<RemoteTab *> *remoteTabs;
+    NSMutableArray<RemoteTab *> *remoteTabs, *hiddenRemotes;
     /* browsing Local can leave a server playing while another connection opens. */
     RemoteTab *activeRemote, *pendingRemote, *playbackRemote;
 

@@ -130,7 +130,9 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         playbackListener = playback->RegisterListener(
             [owner](const mc_playback_event& notification) {
                 [host(owner) updateTransport];
-                if (notification.type == MC_PLAYBACK_CHANGED_TRACK) {
+                if (notification.type == MC_PLAYBACK_CHANGED_TRACK ||
+                    notification.type == MC_PLAYBACK_CHANGED_TARGET) {
+                    host(owner)->tracks.needsDisplay = YES;
                     [host(owner) updateArt];
                 }
             });
@@ -856,7 +858,11 @@ the keys for every matching value, including those outside the visible page. */
         if (showingQueue) {
             return queue && index == queue->CurrentIndex();
         }
-        return activeTrack->Id() && rows.list->Id(index) == activeTrack->Id();
+        if (!activeTrack->Id() || rows.list->Id(index) != activeTrack->Id()) {
+            return NO;
+        }
+        auto ref = playback->CurrentTrack();
+        return ref && library && ref->GetLibrary().SameLibrary(*library);
     }
 
     NSUInteger pane = [panes indexOfObjectIdenticalTo:table];
@@ -943,6 +949,10 @@ the keys for every matching value, including those outside the visible page. */
         NSUInteger rating = std::clamp<int64_t>(item->Rating().value_or(0), 0, MC_TRACK_RATING_MAX);
         return
             [[@"★★★★★" substringToIndex:rating] stringByAppendingString:[@"•••••" substringFromIndex:rating]];
+    }
+    if (showingQueue && !item->Title().data() && !item->Artist().data() && !item->Album().data() &&
+        !item->Duration()) {
+        return @"Unavailable";
     }
     return Text(item->Title());
 }
