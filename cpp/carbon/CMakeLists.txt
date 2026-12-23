@@ -16,7 +16,7 @@ include(CTest)
 add_subdirectory(../shared/smart-playlists smart-playlists)
 set(carbon_sources
     main.mm Browser.mm Connections.mm LibraryBar.mm Player.mm PlaylistEditor.mm SmartRuleTable.mm SmartPlaylistEditor.mm
-    Drag.mm TrackResults.mm Extras.mm Theme.mm Equalizer.mm Settings.mm PluginSettings.mm)
+    Docking.mm Drag.mm TrackResults.mm Extras.mm Theme.mm Equalizer.mm Settings.mm PluginSettings.mm)
 add_executable(musikcube-carbon ${carbon_sources})
 add_dependencies(musikcube-carbon carbon-icon)
 set_target_properties(musikcube-carbon PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES

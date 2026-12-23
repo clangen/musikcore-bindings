@@ -25,8 +25,8 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
 @implementation Browser (Equalizer)
 - (void)showEqualizer:(id)sender {
     if (equalizer) {
-        [equalizer removeFromSuperview];
         equalizer = nil;
+        [self updateEqualizerPane];
         eqReadouts = nil;
         eqSliders = nil;
         eqEnabled = nil;
@@ -85,9 +85,8 @@ api::EqualizerGains gainsFor(const mc_equalizer_state &state, size_t preset) {
     equalizer.orientation = NSUserInterfaceLayoutOrientationVertical;
     equalizer.spacing = 3;
     equalizer.edgeInsets = NSEdgeInsetsMake(4, 8, 4, 8);
-    [root insertArrangedSubview:equalizer atIndex:[root.arrangedSubviews indexOfObject:horizontal] + 1];
-    [equalizer.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     [bands.widthAnchor constraintEqualToAnchor:equalizer.widthAnchor constant:-2 * bandInset].active = YES;
+    [self updateEqualizerPane];
     try {
         equalizerListener = api::RegisterEqualizerListener(*core, [owner = (__bridge void *)self](const mc_equalizer_event &) {
             [(__bridge Browser *)owner refreshEqualizer];

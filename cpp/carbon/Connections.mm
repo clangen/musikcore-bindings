@@ -520,8 +520,8 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
 }
 - (void)showConnectionMessage:(NSString *)title detail:(NSString *)detail {
     BOOL unavailable = title != nil;
-    if (horizontal.hidden != unavailable) {
-        horizontal.hidden = unavailable;
+    if (dockView.hidden != unavailable) {
+        dockView.hidden = unavailable;
         connectionMessage.hidden = !unavailable;
         for (NSString *part in floating) {
             if ([part isEqual:@"player"]) {

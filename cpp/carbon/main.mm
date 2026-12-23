@@ -16,72 +16,12 @@ constexpr CGFloat titleWidth = 232, albumWidth = 147, artistWidth = 146;
 constexpr CGFloat genreWidth = 78, ratingWidth = 67, durationWidth = 52;
 constexpr CGFloat zoomIncrement = 0.1;
 constexpr NSInteger minimumZoomStep = -3, maximumZoomStep = 5;
-constexpr CGFloat sidebarFraction = 0.17, categoryFraction = 0.19;
-constexpr CGFloat minimumCategoryHeight = 96;
 constexpr CGFloat summaryHeight = 26;
 constexpr CGFloat offlineMargin = 24, reconnectSpacing = 14;
 constexpr NSRect initialFrame = {{100, 100}, {1002, 650}};
 constexpr NSSize minimumWindowSize = {660, 400};
 constexpr NSSize initialTableSize = {220, 200};
 } // namespace
-
-@interface BrowserSplit : NSSplitView
-@end
-@implementation BrowserSplit
-- (NSView *)hitTest:(NSPoint)point {
-    NSPoint p = [self convertPoint:point fromView:self.superview];
-    if (NSPointInRect(p, self.bounds)) {
-        CGFloat coordinate = self.vertical ? p.x : p.y;
-        for (NSUInteger i = 0; i + 1 < self.arrangedSubviews.count; ++i) {
-            NSView *pane = self.arrangedSubviews[i];
-            CGFloat edge = self.vertical ? NSMaxX(pane.frame) : NSMaxY(pane.frame);
-            if (!pane.hidden && !self.arrangedSubviews[i + 1].hidden && coordinate >= edge &&
-                coordinate < edge + self.dividerThickness) {
-                return self;
-            }
-        }
-    }
-    return [super hitTest:point];
-}
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {
-    return YES;
-}
-- (void)mouseDown:(NSEvent *)event {
-    NSPoint start = [self convertPoint:event.locationInWindow fromView:nil];
-    CGFloat coord = self.vertical ? start.x : start.y;
-    for (NSUInteger i = 0; i + 1 < self.arrangedSubviews.count; ++i) {
-        NSView *before = self.arrangedSubviews[i], *after = self.arrangedSubviews[i + 1];
-        CGFloat edge = self.vertical ? NSMaxX(before.frame) : NSMaxY(before.frame);
-        if (before.hidden || after.hidden || coord < edge || coord > edge + self.dividerThickness) {
-            continue;
-        }
-        CGFloat offset = coord - edge;
-        while (true) {
-            NSEvent *next =
-                [self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp];
-            NSPoint point = [self convertPoint:next.locationInWindow fromView:nil];
-            CGFloat value = (self.vertical ? point.x : point.y) - offset;
-            CGFloat minimum = [self minPossiblePositionOfDividerAtIndex:i],
-                    maximum = [self maxPossiblePositionOfDividerAtIndex:i];
-            CGFloat position = std::clamp(value, minimum, maximum);
-            [self setPosition:position ofDividerAtIndex:i];
-            [self.window layoutIfNeeded];
-            if (next.type == NSEventTypeLeftMouseUp) {
-                break;
-            }
-        }
-        return;
-    }
-    [super mouseDown:event];
-}
-- (CGFloat)dividerThickness {
-    return 6;
-}
-- (void)drawDividerInRect:(NSRect)rect {
-    [ThemeColor(@"background") setFill];
-    NSRectFill(rect);
-}
-@end
 
 @interface FrameStack : NSStackView
 @end
@@ -589,18 +529,6 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
     }
     [NSUserDefaults.standardUserDefaults setInteger:content.zoomStep forKey:@"CarbonZoomStep"];
 }
-- (void)equalizeCategories {
-    [window layoutIfNeeded];
-    NSUInteger count = categories.arrangedSubviews.count;
-    for (NSUInteger i = 1; i < count; ++i) {
-        [categories setPosition:NSWidth(categories.bounds) * i / count ofDividerAtIndex:i - 1];
-    }
-}
-- (void)resetPaneSizes {
-    [window layoutIfNeeded];
-    [horizontal setPosition:round(NSWidth(root.bounds) * sidebarFraction) ofDividerAtIndex:0];
-    [vertical setPosition:round(NSHeight(root.bounds) * categoryFraction) ofDividerAtIndex:0];
-}
 - (void)buildWindow {
     window = [[NSWindow alloc] initWithContentRect:initialFrame
                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -642,14 +570,12 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
     [root addArrangedSubview:tabPane];
     [tabPane.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
 
-    horizontal = [BrowserSplit new];
-    horizontal.vertical = YES;
-    horizontal.dividerStyle = NSSplitViewDividerStyleThin;
-    [root addArrangedSubview:horizontal];
+    dockView = [DockView new];
+    [root addArrangedSubview:dockView];
     [root addArrangedSubview:transport];
     [transport.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
-    [horizontal setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
-    [horizontal.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
+    [dockView setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    [dockView.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     /* keep the message in the library's space as the transport moves or the window resizes. */
     connectionMessage = [NSTextField wrappingLabelWithString:@""];
     connectionMessage.selectable = NO;
@@ -664,9 +590,9 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
     reconnectButton.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:reconnectButton];
     [NSLayoutConstraint activateConstraints:@[
-        [connectionMessage.centerXAnchor constraintEqualToAnchor:horizontal.centerXAnchor],
-        [connectionMessage.centerYAnchor constraintEqualToAnchor:horizontal.centerYAnchor],
-        [connectionMessage.widthAnchor constraintEqualToAnchor:horizontal.widthAnchor
+        [connectionMessage.centerXAnchor constraintEqualToAnchor:dockView.centerXAnchor],
+        [connectionMessage.centerYAnchor constraintEqualToAnchor:dockView.centerYAnchor],
+        [connectionMessage.widthAnchor constraintEqualToAnchor:dockView.widthAnchor
                                                       constant:-2 * offlineMargin],
         [reconnectButton.centerXAnchor constraintEqualToAnchor:connectionMessage.centerXAnchor],
         [reconnectButton.topAnchor constraintEqualToAnchor:connectionMessage.bottomAnchor
@@ -706,29 +632,13 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
             globalPlaylistAdd = add;
         }
     }
-    [horizontal addArrangedSubview:sideView];
-    vertical = [BrowserSplit new];
-    vertical.vertical = NO;
-    vertical.dividerStyle = NSSplitViewDividerStyleThin;
-    [horizontal addArrangedSubview:vertical];
-    categories = [BrowserSplit new];
-    categories.vertical = YES;
-    categories.dividerStyle = NSSplitViewDividerStyleThin;
-    NSMutableArray *tables = [NSMutableArray array];
+    NSMutableArray *tables = [NSMutableArray array], *scrollViews = [NSMutableArray array];
     for (NSString *name in @[ @"Genre", @"Artist", @"Album" ]) {
         NSScrollView *view = tablePane(self, @[ name ], @[ @(initialCategoryWidth) ]);
-        [categories addArrangedSubview:view];
         [tables addObject:view.documentView];
+        [scrollViews addObject:view];
     }
     panes = tables;
-    [vertical addArrangedSubview:categories];
-    categoryMinimum = [categories.heightAnchor constraintGreaterThanOrEqualToConstant:minimumCategoryHeight];
-    categoryMinimum.active = YES;
-    NSLayoutConstraint *browseHeight = [categories.heightAnchor constraintEqualToAnchor:root.heightAnchor
-                                                                             multiplier:categoryFraction];
-    /* the initial height must yield to the split view's saved or dragged position. */
-    browseHeight.priority = NSLayoutPriorityDefaultLow - 1;
-    browseHeight.active = YES;
     NSScrollView *list =
         tablePane(self, @[ @"#", @"Title", @"Library", @"Album", @"Artist", @"Genre", @"Rating", @"Time" ], @[
             @(columnMinWidth), @(titleWidth), @(genreWidth), @(albumWidth), @(artistWidth), @(genreWidth),
@@ -773,17 +683,13 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
     [summaryPanel.widthAnchor constraintEqualToAnchor:trackPane.widthAnchor].active = YES;
     [trackPane addArrangedSubview:list];
     [list.widthAnchor constraintEqualToAnchor:trackPane.widthAnchor].active = YES;
-    [vertical addArrangedSubview:trackPane];
+    [dockView configureSources:sideView categories:scrollViews tracks:trackPane];
     list.contentView.postsBoundsChangedNotifications = YES;
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(viewportChanged:)
                                                  name:NSViewBoundsDidChangeNotification
                                                object:list.contentView];
     [self applyLiquidGlass];
-    [self resetPaneSizes];
-    vertical.autosaveName = @"CarbonBrowser";
-    categories.autosaveName = @"CarbonCategories";
-    [vertical setHoldingPriority:NSLayoutPriorityDragThatCannotResizeWindow - 1 forSubviewAtIndex:0];
     ShowWindow(window);
 }
 - (void)viewportChanged:(NSNotification *)note {

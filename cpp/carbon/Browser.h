@@ -124,6 +124,14 @@ struct TrackRow {
     id Value(NSString *column) const;
 };
 
+@interface DockView : NSView
+@property(nonatomic) BOOL showsCategories;
+@property(nonatomic) BOOL showsGenres;
+@property(nonatomic, readonly) BOOL sourcesRight;
+@property(nonatomic, readonly) CGFloat dividerThickness;
+- (void)configureSources:(NSView *)sources categories:(NSArray<NSScrollView *> *)tables tracks:(NSView *)tracks;
+@end
+
 @class RemoteTab;
 
 @interface Browser : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource,
@@ -140,14 +148,11 @@ struct TrackRow {
     bool closing;
 
     NSWindow *window;
-    NSSplitView *horizontal, *vertical, *categories;
+    DockView *dockView;
     NSStackView *root, *transportContent;
-    NSView *transport, *dockTitle, *sideView;
+    NSView *transport, *sideView;
     NSVisualEffectView *tabBackdrop, *sidebarBackdrop, *playbackBackdrop;
     NSMutableDictionary<NSString *, NSPanel *> *floating;
-    NSMutableDictionary<NSString *, NSView *> *homeSlots;
-    NSLayoutConstraint *categoryMinimum;
-
     LibraryBar *libraryBar;
     NSTextField *connectionMessage;
     NSButton *reconnectButton;
@@ -245,8 +250,6 @@ struct TrackRow {
 
 @interface Browser (Window)
 - (void)buildWindow;
-- (void)resetPaneSizes;
-- (void)equalizeCategories;
 - (void)zoomInterface:(NSMenuItem *)sender;
 @end
 
@@ -294,11 +297,17 @@ struct TrackRow {
 - (void)reconnect:(id)sender;
 @end
 
-@interface Browser (Drag)
-- (void)configureDragging;
+@interface Browser (Docking)
+- (void)configureDocking;
+- (void)updateEqualizerPane;
 - (void)toggleGenres:(id)sender;
 - (void)resetLayout:(id)sender;
-- (void)dock:(NSString *)item index:(NSInteger)index;
+- (void)dockSourcesOnRight:(BOOL)right;
+- (void)dockPlaybackAtTop:(BOOL)top;
+@end
+
+@interface Browser (Drag)
+- (void)configureDragging;
 - (std::vector<size_t>)selectedPositions;
 - (void)writeFinished:(mc_result)result;
 - (void)playSelection:(id)sender;

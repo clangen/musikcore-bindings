@@ -109,16 +109,21 @@ static bool centered(NSWindow *dialog, NSWindow *owner) {
     return true;
 }
 
-static NSControl *findControl(NSView *view, NSString *identifier) {
-    if ([view isKindOfClass:NSControl.class] && [view.identifier isEqual:identifier]) {
-        return (NSControl *)view;
+static NSView *findView(NSView *view, NSString *identifier) {
+    if ([view.identifier isEqual:identifier]) {
+        return view;
     }
     for (NSView *child in view.subviews) {
-        if (NSControl *found = findControl(child, identifier)) {
+        if (NSView *found = findView(child, identifier)) {
             return found;
         }
     }
     return nil;
+}
+
+static NSControl *findControl(NSView *view, NSString *identifier) {
+    NSView *found = findView(view, identifier);
+    return [found isKindOfClass:NSControl.class] ? (NSControl *)found : nil;
 }
 
 /* keep inspection of private application state in the native test target. */
@@ -1070,13 +1075,46 @@ static void dragLibraryTab(Browser *app, NSInteger from, NSInteger to) {
     [tabs.window sendEvent:mouseEvent(tabs, NSEventTypeLeftMouseDown, center(from))];
 }
 
-static void dragDivider(Browser *app, NSSplitView *split) {
-    NSView *first = split.arrangedSubviews.firstObject;
-    auto edge = [&] { return split.vertical ? NSMaxX(first.frame) : NSMaxY(first.frame); };
+static void dragPane(Browser *app, NSView *handle, NSPoint target, bool cancel = false, bool title = false) {
+    [app->window layoutIfNeeded];
+    NSWindow *source = handle.window;
+    [source layoutIfNeeded];
+    NSPoint screen = [app->window convertPointToScreen:[app->dockView convertPoint:target toView:nil]];
+    NSPoint end = [handle convertPoint:[source convertPointFromScreen:screen] fromView:nil];
+    NSPoint start = title ? [handle convertPoint:NSMakePoint(NSMidX(source.contentLayoutRect),
+                                                             NSMaxY(source.contentLayoutRect) + 12)
+                                        fromView:nil]
+                          : NSMakePoint(NSMidX(handle.bounds), NSMidY(handle.bounds));
+    NSEvent *finish = cancel ? [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                                      location:NSZeroPoint
+                                                 modifierFlags:0
+                                                     timestamp:0
+                                                  windowNumber:handle.window.windowNumber
+                                                       context:nil
+                                                    characters:@"\x1b"
+                                   charactersIgnoringModifiers:@"\x1b"
+                                                     isARepeat:NO
+                                                       keyCode:53]
+                             : mouseEvent(handle, NSEventTypeLeftMouseUp, end);
+    [mouseEvents addObject:mouseEvent(handle, NSEventTypeLeftMouseDragged, end)];
+    [mouseEvents addObject:finish];
+    [handle.window sendEvent:mouseEvent(handle, NSEventTypeLeftMouseDown, start)];
+    check(!mouseEvents.count, "pane heading tracks the drag through release or Escape");
+    [app->window layoutIfNeeded];
+}
+
+static void dragRightOf(Browser *app, NSUInteger from, NSUInteger to) {
+    NSRect target = app->panes[to].enclosingScrollView.frame;
+    dragPane(app, app->panes[from].headerView, NSMakePoint(NSMaxX(target) - 8, NSMidY(target)));
+}
+
+static void dragDivider(Browser *app, NSView *first, bool vertical = true) {
+    DockView *split = app->dockView;
+    auto edge = [&] { return vertical ? NSMaxX(first.frame) : NSMaxY(first.frame); };
     auto before = edge();
     check(split.dividerThickness >= 5, "splitter has a usable gutter");
-    NSPoint start = split.vertical ? NSMakePoint(before + split.dividerThickness / 2, NSMidY(split.bounds))
-                                   : NSMakePoint(NSMidX(split.bounds), before + split.dividerThickness / 2);
+    NSPoint start = vertical ? NSMakePoint(before + split.dividerThickness / 2, NSMidY(first.frame))
+                             : NSMakePoint(NSMidX(first.frame), before + split.dividerThickness / 2);
     NSRect sample = NSMakeRect(start.x - 2, start.y - 2, 4, 4);
     NSBitmapImageRep *gap = [split bitmapImageRepForCachingDisplayInRect:sample];
     [split cacheDisplayInRect:sample toBitmapImageRep:gap];
@@ -1087,7 +1125,7 @@ static void dragDivider(Browser *app, NSSplitView *split) {
         }
     }
     NSPoint finish = start;
-    if (split.vertical) {
+    if (vertical) {
         finish.x += 28;
     } else {
         finish.y += 28;
@@ -1099,12 +1137,64 @@ static void dragDivider(Browser *app, NSSplitView *split) {
     check(hit == split, "splitter owns divider hits");
     [hit mouseDown:down];
     [app->window layoutIfNeeded];
-    if (std::abs(edge() - before - 28) > 2) {
-        fprintf(stderr, "split %s before %.1f after %.1f min %.1f max %.1f\n", split.autosaveName.UTF8String,
-                before, edge(), [split minPossiblePositionOfDividerAtIndex:0],
-                [split maxPossiblePositionOfDividerAtIndex:0]);
-    }
     check(std::abs(edge() - before - 28) <= 2, "drag moves divider and retains new size");
+}
+
+static void checkDocking(Browser *app) {
+    NSView *tracks = app->summaryPanel.superview;
+    NSView *artist = app->panes[1].enclosingScrollView;
+    NSView *albums = app->panes[2].enclosingScrollView;
+    NSView *handle = app->panes[1].headerView;
+    NSRect original = artist.frame;
+    NSPoint center = NSMakePoint(NSMidX(tracks.frame), NSMidY(tracks.frame));
+    NSPoint right = NSMakePoint(center.x + 31, center.y);
+    dragPane(app, handle, right, true);
+    check(NSEqualRects(original, artist.frame) && !app->floating.count, "Escape cancels a targeted drop");
+    dragPane(app, handle, center);
+    check(NSEqualRects(original, artist.frame), "the empty center of the compass cancels the drop");
+    dragPane(app, handle, right);
+    check(NSMinX(artist.frame) > NSMaxX(tracks.frame) && NSMinY(artist.frame) == NSMinY(tracks.frame) &&
+              NSHeight(artist.frame) == NSHeight(tracks.frame) && NSMaxY(albums.frame) < NSMinY(artist.frame),
+          "the right arrow splits only Tracks, leaving Albums above");
+    dragDivider(app, tracks);
+
+    dragPane(app, handle, NSMakePoint(NSMidX(albums.frame), NSMaxY(albums.frame) - 8));
+    check(NSMinY(artist.frame) > NSMaxY(albums.frame) && NSWidth(artist.frame) == NSWidth(albums.frame) &&
+              NSMaxY(artist.frame) < NSMinY(tracks.frame),
+          "the bottom edge stacks Artists under Albums");
+    auto resizeAlbums = [&](CGFloat delta) {
+        NSPoint divider = NSMakePoint(NSMidX(albums.frame), NSMaxY(albums.frame) + 3);
+        NSPoint end = NSMakePoint(divider.x, divider.y + delta);
+        [mouseEvents addObject:mouseEvent(app->dockView, NSEventTypeLeftMouseDragged, end)];
+        [mouseEvents addObject:mouseEvent(app->dockView, NSEventTypeLeftMouseUp, end)];
+        [app->window sendEvent:mouseEvent(app->dockView, NSEventTypeLeftMouseDown, divider)];
+        [app->window layoutIfNeeded];
+    };
+    resizeAlbums(NSHeight(tracks.frame));
+    CGFloat minimum = NSHeight(artist.frame);
+    check(minimum >= 48, "resizing a nested split keeps the heading and a row accessible");
+    resizeAlbums(-6);
+    check(NSHeight(artist.frame) >= minimum + 5, "the divider moves immediately away from the size limit");
+    dragPane(app, handle, NSMakePoint(-40, 120), true);
+    check(!app->floating.count, "Escape outside the window does not float a pane");
+    dragPane(app, handle, NSMakePoint(-40, 120));
+    check(app->floating.count == 1 && handle.window != app->window, "dropping outside floats Artists");
+    NSPoint bottom = [app->dockView convertPoint:NSMakePoint(NSMidX(app->root.bounds), 22) fromView:app->root];
+    dragPane(app, handle, bottom, false, true);
+    check(!app->floating.count && NSWidth(artist.frame) == floor(NSWidth(app->dockView.bounds)) &&
+              NSMinY(artist.frame) > NSMaxY(app->sideView.frame),
+          "the floating title bar docks Artists along the entire bottom edge");
+    dragPane(app, app->song, NSMakePoint(100, -20));
+    check(app->root.arrangedSubviews[1] == app->transport && NSHeight(app->transport.frame) == 64,
+          "dragging the song to the top keeps playback at its fixed height");
+    NSRect album = albums.frame;
+    NSPoint library = NSMakePoint(NSMidX(app->sidebar.bounds), app->sidebar.rowHeight / 2);
+    NSView *heading = [app->sidebar hitTest:[app->sidebar convertPoint:library toView:app->sidebar.superview]];
+    dragPane(app, heading, NSMakePoint(NSMinX(album) + 8, NSMidY(album)));
+    check(NSMaxX(app->sideView.frame) < NSMinX(albums.frame) &&
+              NSHeight(app->sideView.frame) == NSHeight(albums.frame),
+          "the Library heading nests Sources inside a category split");
+    [app resetLayout:nil];
 }
 
 static NSString *sidebarTitle(Browser *app, NSInteger row) {
@@ -1447,32 +1537,36 @@ static void checkSettingsMenu(Browser *app) {
     };
     choose(@"Layout", @"Dock Sources on Right");
     choose(@"Layout", @"Dock Playback at Top");
-    [app dock:@"category0" index:1];
+    dragRightOf(app, 0, 1);
     choose(@"Layout", @"Genre Pane");
-    check(app->horizontal.arrangedSubviews.lastObject == app->sideView &&
-              app->root.arrangedSubviews[1] == app->transport && app->panes[0].enclosingScrollView.hidden &&
-              entry(@"Layout", @"Dock Sources on Right").state &&
+    check(app->dockView.sourcesRight && app->root.arrangedSubviews[1] == app->transport &&
+              app->panes[0].enclosingScrollView.hidden && entry(@"Layout", @"Dock Sources on Right").state &&
               entry(@"Layout", @"Dock Playback at Top").state && !entry(@"Layout", @"Genre Pane").state,
           "layout checkmarks reflect the current dock positions and genre visibility");
     NSScrollView *artists = app->panes[1].enclosingScrollView;
     NSScrollView *albums = app->panes[2].enclosingScrollView;
-    check(NSMinX(albums.frame) - NSMaxX(artists.frame) == app->categories.dividerThickness,
+    check(NSMinX(albums.frame) - NSMaxX(artists.frame) == app->dockView.dividerThickness,
           "hiding a reordered genre pane leaves one divider between artists and albums");
-    dragDivider(app, app->categories);
-    [app dock:@"category1" index:2];
+    dragDivider(app, artists);
+    dragRightOf(app, 1, 2);
     choose(@"Layout", @"Genre Pane");
-    check(app->categories.arrangedSubviews[1] == app->panes[0].enclosingScrollView &&
-              app->categories.arrangedSubviews.firstObject == albums,
+    check(NSMaxX(albums.frame) < NSMinX(app->panes[0].enclosingScrollView.frame) &&
+              NSMaxX(app->panes[0].enclosingScrollView.frame) < NSMinX(artists.frame),
           "restoring Genres preserves its slot and the new order of the other categories");
     check(NSWidth(app->panes[0].enclosingScrollView.frame) > 90, "restored genre pane has usable width");
     [app floatPane:@"category1" at:NSMakePoint(100, 500)];
+    [app floatPane:@"player" at:NSMakePoint(200, 500)];
+    choose(@"Layout", @"Dock Playback at Top");
+    check(app->panes[1].window == app->floating[@"category1"] && app->floating.count == 1,
+          "docking playback leaves the detached artist pane alone");
     choose(@"Layout", @"Reset Layout");
-    check(!app->floating.count && app->horizontal.arrangedSubviews.firstObject == app->sideView &&
+    check(!app->floating.count && !app->dockView.sourcesRight &&
               app->root.arrangedSubviews.lastObject == app->transport && entry(@"Layout", @"Genre Pane").state,
           "reset returns floating panes and restores the default dock positions");
     for (NSUInteger i = 0; i < app->panes.count; ++i) {
-        check(app->categories.arrangedSubviews[i] == app->panes[i].enclosingScrollView &&
-                  NSWidth(app->categories.arrangedSubviews[i].frame) > 90,
+        check((!i || NSMaxX(app->panes[i - 1].enclosingScrollView.frame) <
+                         NSMinX(app->panes[i].enclosingScrollView.frame)) &&
+                  NSWidth(app->panes[i].enclosingScrollView.frame) > 90,
               "reset restores the category order and widths");
     }
     choose(@"Appearance", @"Light");
@@ -1703,7 +1797,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(offline(1) && [[libraryTabs(app) labelForSegment:1] isEqual:@"127.0.0.1"],
           "an offline tab keeps its name and shows a distinct icon and retry hint");
     RemoteTab *failed = app->remoteTabs.firstObject;
-    check(!app->horizontal.hidden, "a background failure leaves the selected library visible");
+    check(!app->dockView.hidden, "a background failure leaves the selected library visible");
     click(libraryTabs(app), NSMakePoint(NSMaxX(libraryTabs(app).bounds) - 70, 13));
     check(app->pendingRemote == failed && !offline(1) && libraryTabs(app).selectedSegment == 1,
           "click selects the offline tab immediately while retrying");
@@ -1721,7 +1815,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     NSString *detail = [[libraryTabs(app) toolTipForSegment:1] componentsSeparatedByString:@"\n"].lastObject;
     check(message && !message.hiddenOrHasHiddenAncestor && [message.stringValue containsString:detail] &&
               app->sidebar.hiddenOrHasHiddenAncestor && app->tracks.hiddenOrHasHiddenAncestor &&
-              app->categories.hiddenOrHasHiddenAncestor,
+              app->panes[1].enclosingScrollView.hiddenOrHasHiddenAncestor,
           "the selected server's connection error replaces the library panes");
     NSRect messageFrame = [message convertRect:message.bounds toView:nil];
     NSRect bar = [app->libraryBar convertRect:app->libraryBar.bounds toView:nil];
@@ -1934,7 +2028,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         auto destination = controller ? MC_PLAYBACK_DESTINATION_REMOTE : MC_PLAYBACK_DESTINATION_LOCAL;
         waitFor(app, description, ^bool {
             auto status = app->playback->Status();
-            return app->showingQueue && !app->horizontal.hidden && app->playButton.enabled &&
+            return app->showingQueue && !app->dockView.hidden && app->playButton.enabled &&
                    app->playbackRemote == controller && status.destination == destination &&
                    status.availability == MC_PLAYBACK_READY && app->queue && app->queue->Size() == count &&
                    app->tracks.numberOfRows == (NSInteger)count &&
@@ -1971,7 +2065,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     expectQueue(home, 2, "returning to Home restores its server queue");
     check(app->muteButton.state, "returning to Home restores its mute state");
     [[app menuForLibraryTab:2] performActionForItemAtIndex:0];
-    check(app->horizontal.hidden && !app->reconnectButton.hidden && !app->playButton.enabled &&
+    check(app->dockView.hidden && !app->reconnectButton.hidden && !app->playButton.enabled &&
               !app->volume.enabled,
           "a disconnected controller cannot show or operate the local player");
     [[app menuForLibraryTab:2] performActionForItemAtIndex:0];
@@ -2196,7 +2290,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                 return libraryTabs(app).segmentCount == 3 && !app->pendingRemote &&
                        [[libraryTabs(app) toolTipForSegment:1] containsString:@"Offline"] &&
                        libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 2) &&
-                       app->horizontal.hidden == restoreRemote;
+                       app->dockView.hidden == restoreRemote;
             });
             if (restoreLocal) {
                 [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow]
@@ -2224,10 +2318,10 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             if (CarbonSupportsGlass()) {
                 checkGlassPanes(app);
             }
-            check(app->horizontal.arrangedSubviews.lastObject == app->sideView &&
-                      NSWidth(app->sideView.frame) < NSWidth(app->vertical.frame),
+            check(app->dockView.sourcesRight &&
+                      NSWidth(app->sideView.frame) < NSWidth(app->tracks.enclosingScrollView.frame),
                   "Sources restores on the right with its own width");
-            dragDivider(app, app->horizontal);
+            dragDivider(app, app->summaryPanel.superview);
             if (restoreLocal) {
                 waitFor(app, "Home resolves the restored entry without selecting its tab", ^bool {
                     return app->showingQueue && [trackCell(app, @"Library", 0) isEqual:@"Home"] &&
@@ -2248,6 +2342,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             waitFor(app, "Home has the tone fixture", ^bool {
                 return !app->rows.pending && app->rows.count == 1;
             });
+            [app->window layoutIfNeeded];
+            NSRect genres = app->panes[0].enclosingScrollView.frame;
+            NSRect albums = app->panes[2].enclosingScrollView.frame;
+            check(NSMinY(genres) > NSMaxY(albums) && NSWidth(genres) == NSWidth(albums),
+                  "the nested split under Albums survives restart and switching libraries");
             [app playSelection:nil];
             waitFor(app, "the remote track plays through local output", ^bool {
                 auto state = app->playback->State();
@@ -2397,6 +2496,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check([app->window.title isEqual:@"musikcube"] &&
                   [NSApp.mainMenu.itemArray.firstObject.submenu itemWithTitle:@"Quit musikcube"],
               "the main window and application menu use the musikcube name");
+        NSView *trackPane = app->summaryPanel.superview;
+        check(NSContainsRect(trackPane.bounds, trackPane.visibleRect) &&
+                  NSContainsRect(app->dockView.bounds, app->dockView.visibleRect),
+              "the track background and splitters cannot paint over adjacent panes or tabs");
+        checkDocking(app);
         checkConnections(test, interactive);
         [app showAppearance:nil];
         check(centered(app->settingsPanel, app->window), "settings open centered over the library");
@@ -2527,6 +2631,15 @@ static void checkConnections(TestBrowser *test, bool interactive) {
               "equalizer pane opens");
         check(!toolbarButton(app, @"equalizerButton").state,
               "the Equalizer toolbar button releases while the pane is open");
+        NSView *eqHeading = findView(app->dockView, @"equalizerHeading");
+        check(eqHeading && NSMaxY(app->summaryPanel.superview.frame) < NSMinY(eqHeading.superview.frame),
+              "the equalizer starts below Tracks");
+        check(NSWidth(app->equalizer.frame) == NSWidth(eqHeading.frame),
+              "equalizer bands span the available width");
+        dragPane(app, eqHeading, NSMakePoint(-40, 160));
+        check(app->equalizer.window == app->floating[@"equalizer"], "the equalizer floats with its controls");
+        [app->floating[@"equalizer"] close];
+        check(app->equalizer.window == app->window, "closing the equalizer panel returns its controls");
         [app->eqPreset selectItemAtIndex:2];
         [NSApp sendAction:app->eqPreset.action to:app from:app->eqPreset];
         check(api::ReadEqualizer(*app->core)->bands[0].gain > 4, "preset updates DSP");
@@ -2744,36 +2857,30 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check([accent isEqual:[stripe colorAtX:11 y:middle]] && ![accent isEqual:[stripe colorAtX:12 y:middle]],
               "the source selection band spans exactly 12 display pixels");
         captureWindow(app->window, getenv("CARBON_WINDOW_PNG"), interactive);
-        [app->horizontal setPosition:175 ofDividerAtIndex:0];
-        [app->vertical setPosition:120 ofDividerAtIndex:0];
-        [app->window layoutIfNeeded];
-        CGFloat categoryWidth = NSWidth(app->categories.bounds);
-        [app->categories setPosition:categoryWidth / 3 ofDividerAtIndex:0];
-        [app->categories setPosition:2 * categoryWidth / 3 ofDividerAtIndex:1];
+        [app resetLayout:nil];
         [app->window layoutIfNeeded];
         NSSize playSize = app->playButton.frame.size;
         NSSize shuffleSize = app->shuffleButton.frame.size;
         for (NSInteger dock : {0, 1, 0}) {
             CGFloat width = NSWidth(app->sideView.frame);
-            [app dock:@"sources" index:dock];
+            [app dockSourcesOnRight:dock];
             [app->window layoutIfNeeded];
-            check(app->horizontal.arrangedSubviews[dock] == app->sideView &&
-                      std::abs(NSWidth(app->sideView.frame) - width) <= 1,
+            check(app->dockView.sourcesRight == dock && std::abs(NSWidth(app->sideView.frame) - width) <= 1,
                   "moving Sources between docks preserves its width");
-            dragDivider(app, app->horizontal);
+            dragDivider(app, dock ? app->summaryPanel.superview : app->sideView);
             check(dock ? NSWidth(app->sideView.frame) < width : NSWidth(app->sideView.frame) > width,
                   "dragging the divider resizes Sources on either side");
-            NSRect field = [app->search convertRect:app->search.bounds toView:app->horizontal];
-            CGFloat leftEdge = dock ? NSMaxX(app->vertical.frame) : NSMinX(app->horizontal.bounds);
-            CGFloat rightEdge = dock ? NSMaxX(app->horizontal.bounds) : NSMinX(app->vertical.frame);
+            NSRect field = [app->search convertRect:app->search.bounds toView:app->dockView];
+            CGFloat leftEdge = dock ? NSMaxX(app->summaryPanel.superview.frame) : NSMinX(app->dockView.bounds);
+            CGFloat rightEdge = dock ? NSMaxX(app->dockView.bounds) : NSMinX(app->summaryPanel.superview.frame);
             check(std::abs((NSMinX(field) - leftEdge) - (rightEdge - NSMaxX(field))) <= 1,
                   "search margins include the blank splitter on either dock");
             check(NSEqualSizes(app->playButton.frame.size, playSize) &&
                       NSEqualSizes(app->shuffleButton.frame.size, shuffleSize),
                   "resizing Sources leaves both transport rows unchanged");
         }
-        dragDivider(app, app->vertical);
-        dragDivider(app, app->categories);
+        dragDivider(app, app->panes[0].enclosingScrollView, false);
+        dragDivider(app, app->panes[0].enclosingScrollView);
         NSScrollView *scroll = app->tracks.enclosingScrollView;
         check(scroll.autohidesScrollers, "tracks hide the horizontal scrollbar when columns fit");
         NSTableColumn *title = [app->tracks tableColumnWithIdentifier:@"Title"];
@@ -2827,7 +2934,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             check(size.width >= 100 && size.height >= 60 && table.headerView.visibleRect.size.height >= 12,
                   "visible category box with heading and rows");
         }
-        [app dock:@"sources" index:0];
+        [app dockSourcesOnRight:NO];
         [app->window layoutIfNeeded];
         auto frame = ^(NSView *v) {
             return [v convertRect:v.bounds toView:nil];
@@ -2835,7 +2942,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(std::abs(NSMinY(frame(app->transport)) - NSMinY(frame(app->root))) < 1,
               "transport starts at the bottom edge even with an old top docking preference");
         check(NSMaxX(frame(app->sidebar)) <= NSMinX(frame(app->tracks)) + 1, "sources left of tracks");
-        check(NSMinY(frame(app->categories)) >= NSMaxY(frame(app->summaryPanel)) - 1,
+        check(NSMinY(frame(app->panes[0].enclosingScrollView)) >= NSMaxY(frame(app->summaryPanel)) - 1,
               "categories above summary");
         check(NSMinY(frame(app->summaryPanel)) >= NSMaxY(frame(app->tracks.enclosingScrollView)) - 1,
               "summary above tracks");
@@ -3223,18 +3330,18 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         [app->sidebar scrollRowToVisible:carbon::searchRow];
         [app->window makeFirstResponder:app->tracks];
         click(app->search, NSMakePoint(NSMidX(app->search.bounds), NSMidY(app->search.bounds)));
-        check(!app->playlist && app->sidebar.selectedRow == carbon::allTracksRow && !app->categories.hidden &&
-                  app->search.currentEditor,
+        check(!app->playlist && app->sidebar.selectedRow == carbon::allTracksRow &&
+                  app->dockView.showsCategories && app->search.currentEditor,
               "clicking search leaves a playlist and focuses the library search");
         waitFor(app, "library search reapplies the entered query", ^bool {
             return !app->rows.pending && app->rows.count == 1 && [app->search.stringValue isEqual:@"Song 000"];
         });
         [app->window makeFirstResponder:app->sidebar];
         [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow] byExtendingSelection:NO];
-        check(app->showingQueue && app->categories.hidden, "queue selected before Find");
+        check(app->showingQueue && !app->dockView.showsCategories, "queue selected before Find");
         [app find:nil];
         check(!app->showingQueue && app->sidebar.selectedRow == carbon::allTracksRow &&
-                  !app->categories.hidden && app->search.currentEditor,
+                  app->dockView.showsCategories && app->search.currentEditor,
               "Find leaves Now Playing and focuses the library search");
         [app->window makeFirstResponder:app->sidebar];
         auto owner = app->sources.front().id;
@@ -3350,10 +3457,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(!visible(@"Inline source playlist"), "source draft retains ownership");
         selectSource(0);
         checkSmartPlaylists(app, interactive);
-        [app dock:@"sources" index:1];
-        check(app->horizontal.arrangedSubviews[1] == app->sideView, "sidebar dock");
-        [app dock:@"category0" index:2];
-        [app dock:@"player" index:1];
+        [app dockSourcesOnRight:YES];
+        check(app->dockView.sourcesRight, "sidebar dock");
+        NSRect albumPane = app->panes[2].enclosingScrollView.frame;
+        dragPane(app, app->panes[0].headerView, NSMakePoint(NSMidX(albumPane), NSMaxY(albumPane) - 8));
+        [app dockPlaybackAtTop:NO];
         check(app->root.arrangedSubviews.lastObject == app->transport, "playback dock");
         /* projectM opens a separate application that can take focus. */
         if (interactive) {

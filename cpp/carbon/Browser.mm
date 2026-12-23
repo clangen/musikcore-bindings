@@ -9,11 +9,6 @@ using carbon::categoryPageSize;
 constexpr size_t requestRadius = 4 * categoryPageSize;
 constexpr size_t cacheLeadingMargin = 2 * categoryPageSize;
 constexpr NSTimeInterval searchDelay = 0.14;
-constexpr CGFloat collapsedHeight = 80;
-constexpr CGFloat restoredHeight = 90;
-constexpr CGFloat restoredHeightFraction = 0.2;
-constexpr CGFloat minimumPaneWidth = 90;
-constexpr CGFloat maximumPaneFraction = 0.55;
 using carbon::searchHeight;
 using carbon::searchInset;
 constexpr CGFloat addButtonWidth = 22;
@@ -123,20 +118,6 @@ id TrackRow::Value(NSString *column) const {
     [self buildWindow];
     [self configureDragging];
     [window layoutIfNeeded];
-    /* restore a usable browser when AppKit saved a collapsed divider. */
-    if (NSHeight(categories.frame) < collapsedHeight) {
-        [vertical setPosition:std::max(restoredHeight, NSHeight(vertical.bounds) * restoredHeightFraction)
-             ofDividerAtIndex:0];
-    }
-    [window layoutIfNeeded];
-    CGFloat available = NSWidth(categories.bounds);
-    for (NSScrollView *pane in categories.arrangedSubviews) {
-        if (NSWidth(pane.frame) < minimumPaneWidth || NSWidth(pane.frame) > available * maximumPaneFraction) {
-            [self equalizeCategories];
-            break;
-        }
-    }
-
     if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
         [NSApp activateIgnoringOtherApps:YES];
     }
@@ -373,8 +354,7 @@ id TrackRow::Value(NSString *column) const {
     if (!library) {
         ++listVersion;
         /* an explicitly selected offline tab has no rows or actions from the previous library. */
-        categoryMinimum.active = NO;
-        categories.hidden = YES;
+        dockView.showsCategories = NO;
         for (NSUInteger i = 0; i < panes.count; ++i) {
             [self resetCategory:i];
         }
@@ -482,9 +462,10 @@ id TrackRow::Value(NSString *column) const {
     }
     /* the blank splitter visually extends the docked sidebar on its inner edge. */
     CGFloat left = searchInset;
-    if (!CarbonLiquidGlass() && sideView.superview == horizontal) {
-        left +=
-            (horizontal.arrangedSubviews.firstObject == sideView ? 1 : -1) * horizontal.dividerThickness / 2;
+    if (!CarbonLiquidGlass() && sideView.superview == dockView) {
+        bool atLeft = NSMinX(sideView.frame) == 0;
+        bool atRight = NSMaxX(sideView.frame) >= floor(NSWidth(dockView.bounds));
+        left += (atLeft - atRight) * dockView.dividerThickness / 2;
     }
     NSRect slot = [sidebar rectOfRow:carbon::searchRow];
     search.frame = NSMakeRect(left, floor(NSMidY(slot) - searchHeight / 2),
@@ -858,12 +839,11 @@ the keys for every matching value, including those outside the visible page. */
     }
     [tracks tableColumnWithIdentifier:@"Library"].hidden = !showingQueue;
     filterText = search.stringValue.UTF8String;
-    categoryMinimum.active = !(showingQueue || playlist);
-    categories.hidden = showingQueue || playlist;
+    dockView.showsCategories = !(showingQueue || playlist);
     for (auto &category : categoryStates) {
         [self cancelFilter:category];
     }
-    if (categories.hidden) {
+    if (!dockView.showsCategories) {
         [self refreshTracks];
         return;
     }

@@ -53,6 +53,23 @@ cargo run --locked --release -p musikcube-egui
 executables embed the SDK runtime path, so rebuild after relocating that SDK.
 SDK and build output are ignored; they are recreated locally rather than committed.
 
+### Arranging panes in Carbon
+
+Drag **Library**, **Genres**, **Artists**, **Albums**, or **Equalizer** by its
+heading. Drop on an arrow in the middle of another pane or near its edge to
+split that pane. The four outer arrows dock across the whole library area.
+The highlight shows where the pane will land. Drag the gap between panes to
+resize them. Tracks stays in the main window.
+
+Drag the song title to dock playback at the top or bottom. Drag a pane outside
+the window to float it. Drag its title bar back to a target to redock it, or
+close the floating window to return it to its previous position. Press Escape
+to cancel a drag.
+
+Carbon remembers the docked layout and divider positions. Use **Settings →
+Layout → Reset Layout** to bring back all floating panes and restore the default
+arrangement.
+
 ### Now Playing in Carbon
 
 Drag tracks, genres, artists, albums or playlists onto **Now Playing** in the

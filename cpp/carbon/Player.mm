@@ -301,8 +301,11 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 }
 - (void)positionPane:(id)sender {
     NSInteger tag = [sender tag];
-    BOOL sourcePane = tag == SourcesLeft || tag == SourcesRight;
-    [self dock:sourcePane ? @"sources" : @"player" index:tag == SourcesRight || tag == PlaybackBottom];
+    if (tag == SourcesLeft || tag == SourcesRight) {
+        [self dockSourcesOnRight:tag == SourcesRight];
+    } else {
+        [self dockPlaybackAtTop:tag == PlaybackTop];
+    }
 }
 - (void)buildTransport {
     /* reveal the cover at its natural size as the space beside the title opens. */
@@ -446,10 +449,9 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     [menu addItem:NSMenuItem.separatorItem];
 
     NSMenu *layout = submenu(menu, @"Layout");
-    item(layout, @"Genre Pane", self, @selector(toggleGenres:)).state = !panes[0].enclosingScrollView.hidden;
-    /* floating panels leave a placeholder at their dock position. */
-    BOOL right = horizontal.arrangedSubviews.lastObject == (homeSlots[@"sources"] ?: sideView);
-    BOOL top = root.arrangedSubviews[1] == (homeSlots[@"player"] ?: transport);
+    item(layout, @"Genre Pane", self, @selector(toggleGenres:)).state = dockView.showsGenres;
+    BOOL right = dockView.sourcesRight;
+    BOOL top = [NSUserDefaults.standardUserDefaults boolForKey:@"PlaybackAtTop"];
     item(layout, @"Dock Sources on Right", self, @selector(positionPane:), @"",
          right ? SourcesLeft : SourcesRight)
         .state = right;
