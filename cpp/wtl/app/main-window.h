@@ -8,7 +8,7 @@
 #include "session.h"
 #include "app/navigation/navigation.h"
 #include "app/library/track-selection.h"
-#include "app/library/queue-removal.h"
+#include "../../shared/queue-removal.h"
 #include "app/layout/dock-controller.h"
 #include "app/library/category-browser.h"
 #include "shared/controls/pane-host.h"

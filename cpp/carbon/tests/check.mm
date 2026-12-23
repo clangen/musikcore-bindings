@@ -22,6 +22,36 @@ constexpr int scrollPlaylistCount = 24;
 }
 @end
 
+/* posting to WindowServer can transform a synthetic mouse-up while the desktop
+is scaled. feed the tracking loop the same window coordinates as the mouse-down. */
+static NSMutableArray<NSEvent *> *mouseEvents;
+@interface TestApplication : NSApplication
+@end
+@implementation TestApplication
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask
+                         untilDate:(NSDate *)limit
+                            inMode:(NSRunLoopMode)mode
+                           dequeue:(BOOL)dequeue {
+    NSEvent *next = mouseEvents.firstObject;
+    if (next && (mask & NSEventMaskFromType(next.type))) {
+        if (dequeue) {
+            [mouseEvents removeObjectAtIndex:0];
+        }
+        return next;
+    }
+    return [super nextEventMatchingMask:mask untilDate:limit inMode:mode dequeue:dequeue];
+}
+@end
+
+@interface MiddleClick : NSObject
+@property(nonatomic) NSPoint locationInWindow;
+@end
+@implementation MiddleClick
+- (NSInteger)buttonNumber {
+    return kCGMouseButtonCenter;
+}
+@end
+
 @interface TestDrop : NSObject
 @property(nonatomic, strong) NSPasteboard *draggingPasteboard;
 @end
@@ -301,6 +331,46 @@ static void waitFor(Browser *app, const char *what, bool (^ready)(void)) {
         check(false, what);
     }
 }
+static bool dropRows(Browser *app, NSTableView *source, NSIndexSet *indexes, NSTableView *target,
+                     NSInteger row) {
+    auto writer = [app tableView:source pasteboardWriterForRow:indexes.firstIndex];
+    if (!writer) {
+        return false;
+    }
+    TestDrop *drop = [TestDrop new];
+    drop.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+    check([drop.draggingPasteboard writeObjects:@[ writer ]], "write drag payload");
+    [app tableView:source
+         draggingSession:(NSDraggingSession *)drop
+        willBeginAtPoint:NSZeroPoint
+           forRowIndexes:indexes];
+    BOOL accepted = [app tableView:target
+                        acceptDrop:(id<NSDraggingInfo>)drop
+                               row:row
+                     dropOperation:target == app->tracks ? NSTableViewDropAbove : NSTableViewDropOn];
+    [app tableView:source
+        draggingSession:(NSDraggingSession *)drop
+           endedAtPoint:NSZeroPoint
+              operation:NSDragOperationNone];
+    [drop.draggingPasteboard releaseGlobally];
+    return accepted;
+}
+
+static NSString *trackCell(Browser *app, NSString *column, NSInteger row) {
+    return [app tableView:app->tracks
+        objectValueForTableColumn:[app->tracks tableColumnWithIdentifier:column]
+                              row:row];
+}
+
+static void clearQueue(Browser *app) {
+    [app menuNeedsUpdate:app->sidebar.menu];
+    NSMenuItem *clear = [app->sidebar.menu itemWithTitle:@"Clear Queue"];
+    check(clear && [NSApp sendAction:clear.action to:clear.target from:clear], "clear queue from the sidebar");
+    waitFor(app, "clearing the queue empties the list", ^bool {
+        return !app->rows.count;
+    });
+}
+
 static void captureWindow(NSWindow *window, const char *path, bool interactive) {
     if (path && !interactive) {
         NSView *view = window.contentView;
@@ -810,7 +880,7 @@ static NSEvent *mouseEvent(NSView *view, NSEventType type, NSPoint point) {
 static void click(NSView *view, NSPoint point) {
     [view.window layoutIfNeeded];
     [view.window displayIfNeeded];
-    [NSApp postEvent:mouseEvent(view, NSEventTypeLeftMouseUp, point) atStart:YES];
+    [mouseEvents insertObject:mouseEvent(view, NSEventTypeLeftMouseUp, point) atIndex:0];
     [view.window sendEvent:mouseEvent(view, NSEventTypeLeftMouseDown, point)];
     if (NSEvent *up = [NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp
                                          untilDate:nil
@@ -827,8 +897,8 @@ static void dragLibraryTab(Browser *app, NSInteger from, NSInteger to) {
         CGFloat width = (NSWidth(tabs.bounds) - 8) / tabs.segmentCount;
         return NSMakePoint(4 + (index + 0.5) * width, NSMidY(tabs.bounds));
     };
-    [NSApp postEvent:mouseEvent(tabs, NSEventTypeLeftMouseUp, center(to)) atStart:YES];
-    [NSApp postEvent:mouseEvent(tabs, NSEventTypeLeftMouseDragged, center(to)) atStart:YES];
+    [mouseEvents insertObject:mouseEvent(tabs, NSEventTypeLeftMouseUp, center(to)) atIndex:0];
+    [mouseEvents insertObject:mouseEvent(tabs, NSEventTypeLeftMouseDragged, center(to)) atIndex:0];
     [tabs.window sendEvent:mouseEvent(tabs, NSEventTypeLeftMouseDown, center(from))];
 }
 
@@ -854,8 +924,8 @@ static void dragDivider(Browser *app, NSSplitView *split) {
     } else {
         finish.y += 28;
     }
-    [NSApp postEvent:mouseEvent(split, NSEventTypeLeftMouseUp, finish) atStart:YES];
-    [NSApp postEvent:mouseEvent(split, NSEventTypeLeftMouseDragged, finish) atStart:YES];
+    [mouseEvents insertObject:mouseEvent(split, NSEventTypeLeftMouseUp, finish) atIndex:0];
+    [mouseEvents insertObject:mouseEvent(split, NSEventTypeLeftMouseDragged, finish) atIndex:0];
     NSEvent *down = mouseEvent(split, NSEventTypeLeftMouseDown, start);
     NSView *hit = [app->root hitTest:[app->root.superview convertPoint:down.locationInWindow fromView:nil]];
     check(hit == split, "splitter owns divider hits");
@@ -873,10 +943,9 @@ static NSString *sidebarTitle(Browser *app, NSInteger row) {
     return [app tableView:app->sidebar objectValueForTableColumn:app->sidebar.tableColumns.firstObject row:row];
 }
 
-static void typeCategory(NSTableView *table, NSString *text, NSEventModifierFlags flags = 0,
-                         unsigned short keyCode = 0)
-{
-    check([table.window makeFirstResponder:table], "category accepts focus before typing");
+static void typeInTable(NSTableView *table, NSString *text, NSEventModifierFlags flags = 0,
+                        unsigned short keyCode = 0) {
+    check([table.window makeFirstResponder:table], "table accepts focus before typing");
     NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
                                       location:NSZeroPoint
                                  modifierFlags:flags
@@ -892,28 +961,28 @@ static void typeCategory(NSTableView *table, NSString *text, NSEventModifierFlag
 
 static void checkCategoryFiltering(Browser *app) {
     NSTableView *artists = app->panes[1], *albums = app->panes[2];
-    typeCategory(artists, @"Artist");
+    typeInTable(artists, @"Artist");
     waitFor(app, "matching artists beyond the visible page contribute to the result", ^bool {
         return app->rows.count == 149 && artists.numberOfRows == 150;
     });
-    typeCategory(artists, @" ");
-    typeCategory(artists, @"1");
-    typeCategory(artists, @"2");
+    typeInTable(artists, @" ");
+    typeInTable(artists, @"1");
+    typeInTable(artists, @"2");
     check(app->categoryStates[1].nameFilter == "Artist 12", "typing filters the focused category");
     waitFor(app, "artist filter narrows albums and tracks", ^bool {
         return artists.numberOfRows == 11 && albums.numberOfRows == 11 && app->rows.count == 10;
     });
-    typeCategory(artists, @"3");
-    typeCategory(artists, @"e\u0301");
+    typeInTable(artists, @"3");
+    typeInTable(artists, @"e\u0301");
     waitFor(app, "the latest filter with no matches empties every result", ^bool {
         return artists.numberOfRows == 1 && albums.numberOfRows == 1 && !app->rows.count;
     });
-    typeCategory(artists, @"\x7f");
+    typeInTable(artists, @"\x7f");
     waitFor(app, "backspace restores just the matching artist", ^bool {
         return artists.numberOfRows == 2 && app->rows.count == 1;
     });
-    typeCategory(albums, @"Album 12");
-    typeCategory(artists, @"\e");
+    typeInTable(albums, @"Album 12");
+    typeInTable(artists, @"\e");
     waitFor(app, "Escape clears only the focused filter", ^bool {
         return app->categoryStates[1].nameFilter.empty() && app->categoryStates[2].nameFilter == "Album 12" &&
                artists.numberOfRows == 11 && app->rows.count == 10;
@@ -926,7 +995,7 @@ static void checkCategoryFiltering(Browser *app) {
     waitFor(app, "the selected album limits the artist pane", ^bool {
         return artists.numberOfRows == 2;
     });
-    typeCategory(artists, @"Artist 12");
+    typeInTable(artists, @"Artist 12");
     waitFor(app, "typing replaces the artist and subsequent album selections but keeps the album filter",
             ^bool {
                 return artists.numberOfRows == 11 && !artists.numberOfSelectedRows &&
@@ -1054,7 +1123,7 @@ static void checkLibraryScrolling(Browser *app) {
     checkTop("clicking All Genres again returns the related lists to the top");
 
     app->search.stringValue = @"Song 123";
-    typeCategory(artists, @"Artist 123");
+    typeInTable(artists, @"Artist 123");
     waitFor(app, "search and category filters narrow Home to one song", ^bool {
         return app->rows.count == 1 && app->categoryStates[1].count == 1 && app->categoryStates[2].count == 1;
     });
@@ -1642,13 +1711,10 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(libraryTabs(app).segmentCount == 3 && libraryTabs(app).selectedSegment == 2,
           "choosing an open profile focuses the existing tab");
     auto middleClick = [&](CGFloat x) {
-        auto *tabs = libraryTabs(app);
-        for (auto type : {NSEventTypeOtherMouseDown, NSEventTypeOtherMouseUp}) {
-            NSEvent *mouse = mouseEvent(tabs, type, NSMakePoint(x, 13));
-            CGEventRef event = mouse.CGEvent;
-            CGEventSetIntegerValueField(event, kCGMouseEventButtonNumber, kCGMouseButtonCenter);
-            [app->window sendEvent:[NSEvent eventWithCGEvent:event]];
-        }
+        MiddleClick *click = [MiddleClick new];
+        click.locationInWindow = [libraryTabs(app) convertPoint:NSMakePoint(x, 13) toView:nil];
+        [app->libraryBar otherMouseDown:(NSEvent *)click];
+        [app->libraryBar otherMouseUp:(NSEvent *)click];
     };
     middleClick(65);
     check(!app->window.attachedSheet, "middle click never closes Local");
@@ -1740,7 +1806,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             [NSUserDefaults.standardUserDefaults
                 removePersistentDomainForName:NSProcessInfo.processInfo.processName];
         }
-        NSApplication *application = NSApplication.sharedApplication;
+        mouseEvents = [NSMutableArray array];
+        NSApplication *application = TestApplication.sharedApplication;
         const bool interactive = [NSProcessInfo.processInfo.environment[@"CARBON_TEST_INTERACTIVE"] boolValue];
         const auto policy =
             interactive ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyProhibited;
@@ -1792,6 +1859,15 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                        libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 2) &&
                        app->horizontal.hidden == restoreRemote;
             });
+            if (restoreLocal) {
+                [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow]
+                          byExtendingSelection:NO];
+                waitFor(app, "restored queue keeps an unresolved track before Home connects", ^bool {
+                    return app->rows.count == 1 && !app->rows.list->Id(0) &&
+                           [trackCell(app, @"Library", 0) isEqual:@"offline"] &&
+                           [trackCell(app, @"Title", 0) isEqual:@"—"];
+                });
+            }
             puts("offline");
             fflush(stdout);
             waitFor(app, "recover Office without clicking its tab", ^bool {
@@ -1810,6 +1886,14 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                       NSWidth(app->sideView.frame) < NSWidth(app->vertical.frame),
                   "Sources restores on the right with its own width");
             dragDivider(app, app->horizontal);
+            if (restoreLocal) {
+                waitFor(app, "Home resolves the restored entry without selecting its tab", ^bool {
+                    return app->showingQueue && [trackCell(app, @"Library", 0) isEqual:@"Home"] &&
+                           [trackCell(app, @"Title", 0) isEqual:@"Song 123"];
+                });
+                [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::allTracksRow]
+                          byExtendingSelection:NO];
+            }
             /* switching to the second server after launch must reuse its live session. */
             libraryTabs(app).selectedSegment = 0;
             [app chooseLibrary:libraryTabs(app)];
@@ -1844,10 +1928,95 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                            libraryTabs(app).selectedSegment == 0;
                 });
             }
+            NSIndexSet *first = [NSIndexSet indexSetWithIndex:0];
+            waitFor(app, "Home track ready to queue", ^bool {
+                return !app->rows.pending && app->rows.count == 1 &&
+                       [trackCell(app, @"Title", 0) isEqual:@"Song 123"];
+            });
+            check(dropRows(app, app->tracks, first, app->sidebar, carbon::queueRow), "queue Home track");
+            if (restoreLocal) {
+                [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow]
+                          byExtendingSelection:NO];
+                check([trackCell(app, @"Library", 0) isEqual:@"Home"], "streaming library name");
+            }
             libraryTabs(app).selectedSegment = 2;
             [app chooseLibrary:libraryTabs(app)];
             check(![app browsingRemote] && libraryTabs(app).selectedSegment == 2,
                   "selecting the moved Local tab opens the local library");
+            if (restoreLocal) {
+                check(app->showingQueue && [trackCell(app, @"Library", 0) isEqual:@"Home"],
+                      "switching libraries keeps the queue visible");
+                [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::allTracksRow]
+                          byExtendingSelection:NO];
+                waitFor(app, "matching track in Local", ^bool {
+                    return !app->rows.pending && app->rows.count == 1;
+                });
+                check(dropRows(app, app->tracks, first, app->sidebar, carbon::queueRow), "append Local track");
+                [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow]
+                          byExtendingSelection:NO];
+                waitFor(app, "both tracks have metadata", ^bool {
+                    return app->rows.count == 2 && [trackCell(app, @"Title", 0) isEqual:@"Song 123"] &&
+                           [trackCell(app, @"Title", 1) isEqual:@"Song 123"];
+                });
+                check([trackCell(app, @"Library", 1) isEqual:@"Local"],
+                      "local and remote copies stay distinct");
+                waitFor(app, "Local playlists are available in the queue", ^bool {
+                    return !app->playlists.empty();
+                });
+                NSInteger localPlaylist = -1;
+                for (NSInteger row = 0; row < app->sidebar.numberOfRows; ++row) {
+                    if ([sidebarTitle(app, row) isEqual:@"Encore"]) {
+                        localPlaylist = row;
+                    }
+                }
+                auto both = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)];
+                check(localPlaylist >= 0 && !dropRows(app, app->tracks, both, app->sidebar, localPlaylist),
+                      "local playlist rejects mixed rows even when titles match");
+                check(dropRows(app, app->tracks, [NSIndexSet indexSetWithIndex:1], app->sidebar, localPlaylist),
+                      "local playlist accepts the local queue entry");
+                waitFor(app, "queue append completes", ^bool {
+                    return !app->editing;
+                });
+                puts("mixed");
+                fflush(stdout);
+                waitFor(app, "disconnect masks cached metadata for only the unavailable row", ^bool {
+                    return [trackCell(app, @"Title", 0) isEqual:@"—"] &&
+                           [trackCell(app, @"Artist", 0) isEqual:@"—"] &&
+                           [trackCell(app, @"Library", 0) isEqual:@"Home"] &&
+                           [trackCell(app, @"Title", 1) isEqual:@"Song 123"];
+                });
+                [app->tracks deselectAll:nil];
+                check(!rowHasColor(app->tracks, 0, @"surface", 0) &&
+                          rowHasColor(app->tracks, 1, @"surfaceAlt", 0),
+                      "offline tint leaves the adjacent online row unchanged");
+                [app->tracks selectRowIndexes:first byExtendingSelection:NO];
+                [app playSelection:nil];
+                check([app->activity.lastObject containsString:@"unavailable"],
+                      "offline playback explains failure in the log");
+                check(dropRows(app, app->tracks, first, app->tracks, 2), "move unavailable row");
+                waitFor(app, "offline row follows the move", ^bool {
+                    return [trackCell(app, @"Library", 0) isEqual:@"Local"] &&
+                           [trackCell(app, @"Title", 1) isEqual:@"—"];
+                });
+                puts("disconnected");
+                fflush(stdout);
+                waitFor(app, "background reconnect restores metadata without changing queue length", ^bool {
+                    return app->rows.count == 2 && [trackCell(app, @"Title", 1) isEqual:@"Song 123"] &&
+                           [trackCell(app, @"Library", 1) isEqual:@"Home"];
+                });
+                app->tracks.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"Library"
+                                                                               ascending:YES] ];
+                waitFor(app, "sort identical titles by their own libraries", ^bool {
+                    return !app->rows.sorting && [app->rows sourceRow:0] == 1 &&
+                           [trackCell(app, @"Library", 0) isEqual:@"Home"] &&
+                           [trackCell(app, @"Library", 1) isEqual:@"Local"];
+                });
+                [app->tracks selectRowIndexes:both byExtendingSelection:NO];
+                typeInTable(app->tracks, @"\x7f");
+                waitFor(app, "multi-delete mixed rows", ^bool {
+                    return !app->rows.count;
+                });
+            }
             [app applicationWillTerminate:[NSNotification
                                               notificationWithName:NSApplicationWillTerminateNotification
                                                             object:application]];
@@ -1981,6 +2150,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         [app->settingsPanel close];
         [app showActivity:nil];
         check(centered(app->activityPanel, app->window), "activity log centers over the library");
+        check(app->activityTable.allowsMultipleSelection &&
+                  [app->activityTable respondsToSelector:@selector(copy:)],
+              "activity log allows copying multiple messages");
         [app->activityPanel close];
         [toolbarButton(app, @"equalizerButton") performClick:nil];
         check(app->equalizer.window == app->window && app->eqSliders.count == MC_EQUALIZER_BAND_COUNT,
@@ -2352,7 +2524,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         waitFor(app, "All Artists removes the artist filter", ^bool {
             return app->tracks.numberOfRows == 150;
         });
-        typeCategory(artists, @"\uf701", NSEventModifierFlagFunction | NSEventModifierFlagNumericPad, 125);
+        typeInTable(artists, @"\uf701", NSEventModifierFlagFunction | NSEventModifierFlagNumericPad, 125);
         check([artists isRowSelected:1], "Down reaches the first artist after resetting the list");
         [artists deselectRow:1];
         check(!artists.numberOfSelectedRows, "clearing the last artist keeps All Artists deselected");
@@ -2379,6 +2551,20 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return [[app tableView:app->tracks
                        objectValueForTableColumn:[app->tracks tableColumnWithIdentifier:@"Title"]
                                              row:0] isEqual:@"Song 123"] == YES;
+        });
+        waitFor(app, "filtered album is available", ^bool {
+            return app->panes[2].numberOfRows == 2 && !app->categoryStates[2].pages.empty();
+        });
+        check(app->playbackRemote && !dropRows(app, app->panes[2], [NSIndexSet indexSetWithIndex:1],
+                                               app->sidebar, carbon::queueRow),
+              "a server-controlled queue rejects local category IDs");
+        check([app useLocalPlayback] && app->playback->ClearQueue() == MC_OK, "clear queue for category drop");
+        check(dropRows(app, app->panes[2], [NSIndexSet indexSetWithIndex:1], app->sidebar, carbon::queueRow),
+              "drop the filtered album onto Now Playing");
+        waitFor(app, "album drop respects the search and leaves the library visible", ^bool {
+            auto current = app->playback->Queue();
+            return !app->showingQueue && current && current->Size() == 1 &&
+                   current->Tracks().Id(0) == app->rows.list->Id(0);
         });
         NSTableColumn *ratingColumn = [app->tracks tableColumnWithIdentifier:@"Rating"];
         auto ratingText = ^NSString * {
@@ -2605,21 +2791,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return [app playlistIndexAtRow:playlistRow] >= 0 && app->rows.list && !app->rows.pending;
         });
         check(test.sidebarReloads == 1, "a superseded library cannot repaint the sidebar");
-        TestDrop *drop = [TestDrop new];
-        drop.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
-        auto writer = [app tableView:app->tracks pasteboardWriterForRow:0];
-        check(writer && [drop.draggingPasteboard writeObjects:@[ writer ]], "track drag payload");
-        [app tableView:app->tracks
-             draggingSession:nil
-            willBeginAtPoint:NSZeroPoint
-               forRowIndexes:[NSIndexSet indexSetWithIndex:0]];
-        check([app tableView:app->sidebar
-                     acceptDrop:(id<NSDraggingInfo>)drop
-                            row:playlistRow
-                  dropOperation:NSTableViewDropOn],
+        check(dropRows(app, app->tracks, [NSIndexSet indexSetWithIndex:0], app->sidebar, playlistRow),
               "track drop on playlist");
-        [app tableView:app->tracks draggingSession:nil endedAtPoint:NSZeroPoint operation:NSDragOperationCopy];
-        [drop.draggingPasteboard releaseGlobally];
         waitFor(app, "playlist drop completes", ^{
             return !app->editing;
         });
@@ -2629,6 +2802,45 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         });
         check(app->rows.list->PlaylistTrackId(0) != app->rows.list->PlaylistTrackId(1),
               "distinct entry identity");
+        check(app->playback->ClearQueue() == MC_OK, "start with an empty queue");
+        check(dropRows(app, app->sidebar, [NSIndexSet indexSetWithIndex:playlistRow], app->sidebar,
+                       carbon::queueRow),
+              "drag a playlist onto Now Playing");
+        waitFor(app, "playlist drop includes duplicates outside the search", ^bool {
+            auto current = app->playback->Queue();
+            return current && current->Size() == 3 && !app->editing;
+        });
+        [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow] byExtendingSelection:NO];
+        check([trackCell(app, @"Library", 0) isEqual:@"Local"],
+              "show the queue's library before metadata arrives");
+        app->tracks.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"Title" ascending:YES] ];
+        waitFor(app, "queue sort", ^bool {
+            return !app->rows.sorting && [app->rows sourceRow:0] == 2;
+        });
+        check(!dropRows(app, app->tracks, [NSIndexSet indexSetWithIndex:0], app->tracks, 3),
+              "sorted queue cannot be reordered");
+        app->tracks.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"Title" ascending:NO] ];
+        app->tracks.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"Title" ascending:YES] ];
+        check(!app->tracks.sortDescriptors.count && [app->rows sourceRow:0] == 0,
+              "third click restores queue order");
+        [app menuNeedsUpdate:app->sidebar.menu];
+        NSMenuItem *oldClear = [app->sidebar.menu itemWithTitle:@"Clear Queue"];
+        auto pair = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)];
+        check(dropRows(app, app->tracks, pair, app->tracks, 3), "move multiple queue occurrences together");
+        waitFor(app, "moving both duplicates to the end preserves the other track", ^bool {
+            return [trackCell(app, @"Title", 0) isEqual:@"Song 000"] &&
+                   [trackCell(app, @"Title", 2) isEqual:@"Song 123"];
+        });
+        check(oldClear && [NSApp sendAction:oldClear.action to:oldClear.target from:oldClear] &&
+                  app->playback->Queue()->Size() == 3 &&
+                  [app->activity.lastObject containsString:@"queue changed"],
+              "an older Clear Queue action cannot erase a changed queue");
+        clearQueue(app);
+        [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:playlistRow] byExtendingSelection:NO];
+        waitFor(app, "return to the playlist", ^bool {
+            return !app->rows.pending && app->rows.count == 3;
+        });
+        check([app->tracks tableColumnWithIdentifier:@"Library"].hidden, "only queues show a library column");
         const auto secondOccurrence = app->rows.list->PlaylistTrackId(1);
         app->tracks.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"Title" ascending:YES] ];
         waitFor(app, "playlist sort displays the appended song first", ^bool {

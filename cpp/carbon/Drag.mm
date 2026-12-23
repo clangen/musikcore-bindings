@@ -1,5 +1,6 @@
 #import "Browser.h"
 #import <Carbon/Carbon.h>
+#include <numeric>
 
 namespace {
 using carbon::categoryPageSize;
@@ -325,6 +326,67 @@ static NSArray<NSNumber *> *categoryOrder() {
     }
     return positions;
 }
+- (BOOL)canQueue {
+    if (!playback || !library || queueRemoval.Pending() || closing) {
+        return NO;
+    }
+    try {
+        auto target = playback->Status();
+        return target.availability == MC_PLAYBACK_READY &&
+               (target.destination == MC_PLAYBACK_DESTINATION_LOCAL ||
+                (playbackRemote && playbackRemote == activeRemote));
+    } catch (const api::Error &) {
+        return NO;
+    }
+}
+- (void)clearQueue:(NSMenuItem *)sender {
+    if (!showingQueue || !queue || queueRemoval.Pending()) {
+        return;
+    }
+    try {
+        auto latest = playback->Queue();
+        if (sender.tag != (NSInteger)rows.generation || !latest || !latest->SameEntries(*queue)) {
+            [self reportQueueError:MC_ERROR_STALE_SNAPSHOT];
+            return;
+        }
+        [self reportQueueError:playback->ClearQueue()];
+    } catch (const api::Error &error) {
+        [self reportQueueError:error.Result()];
+    }
+}
+- (api::TrackSearchCompletion)queueCompletion {
+    return [self, ticket = libraryGeneration](mc_result result, api::TrackList found, std::string_view detail) {
+        if (![self isCurrentLibrary:ticket]) {
+            return;
+        }
+        if (result != MC_OK) {
+            if (result != MC_ERROR_CANCELLED && !detail.empty()) {
+                [self presentError:Text(detail)];
+            } else {
+                [self report:result];
+            }
+        } else if (![self canQueue]) {
+            [self presentError:@"Playback is unavailable. Try adding the tracks again."];
+        } else if (found.Size()) {
+            [self reportQueueError:playback->InsertResult(found, MC_PLAYBACK_TRACK_APPEND)];
+        }
+    };
+}
+- (BOOL)enqueuePlaylist:(int64_t)identity {
+    if (![self canQueue]) {
+        return NO;
+    }
+    try {
+        library->OpenPlaylist(*core, identity, [self queueCompletion]);
+        return YES;
+    } catch (const api::Error &error) {
+        [self report:error.Result()];
+        return NO;
+    }
+}
+- (void)queuePlaylist:(NSMenuItem *)sender {
+    [self enqueuePlaylist:sender.tag];
+}
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu removeAllItems];
     NSTableView *table = menu == trackMenu ? tracks : sidebar;
@@ -332,6 +394,16 @@ static NSArray<NSNumber *> *categoryOrder() {
         [table selectRowIndexes:[NSIndexSet indexSetWithIndex:table.clickedRow] byExtendingSelection:NO];
     }
     if (menu != trackMenu) {
+        if (sidebar.selectedRow == carbon::queueRow) {
+            if (queue && queue->Size() && !queueRemoval.Pending()) {
+                menuEntry(menu, @"Clear Queue", self, @selector(clearQueue:), rows.generation);
+            }
+            return;
+        }
+        auto selected = [self selectedPlaylist];
+        if (selected && [self canQueue]) {
+            menuEntry(menu, @"Add to Queue", self, @selector(queuePlaylist:), selected->id);
+        }
         if (![self canWritePlaylists]) {
             return;
         }
@@ -339,7 +411,6 @@ static NSArray<NSNumber *> *categoryOrder() {
         if ([self canEditSmartPlaylists]) {
             menuEntry(menu, @"New Smart Playlist…", self, @selector(newSmartPlaylist:));
         }
-        auto selected = [self selectedPlaylist];
         if (selected && selected->kind == MC_PLAYLIST_SMART) {
             if ([self canEditSmartPlaylists]) {
                 menuEntry(menu, @"Edit Rules…", self, @selector(editRules:));
@@ -352,10 +423,24 @@ static NSArray<NSNumber *> *categoryOrder() {
         }
         return;
     }
-    menuEntry(menu, @"Play", self, @selector(playSelection:));
-    menuEntry(menu, @"Play Next", self, @selector(queueSelection:), MC_PLAYBACK_TRACK_PLAY_NEXT);
-    menuEntry(menu, @"Add to Queue", self, @selector(queueSelection:), MC_PLAYBACK_TRACK_APPEND);
-    if ([self canWritePlaylists]) {
+    bool available = true;
+    if (showingQueue) {
+        for (NSUInteger i = tracks.selectedRowIndexes.firstIndex; i != NSNotFound;
+             i = [tracks.selectedRowIndexes indexGreaterThanIndex:i]) {
+            if ([self trackRow:i].Unavailable()) {
+                available = false;
+                break;
+            }
+        }
+    }
+    if (available) {
+        menuEntry(menu, @"Play", self, @selector(playSelection:));
+    }
+    if (available && [self canQueue]) {
+        menuEntry(menu, @"Play Next", self, @selector(queueSelection:), MC_PLAYBACK_TRACK_PLAY_NEXT);
+        menuEntry(menu, @"Add to Queue", self, @selector(queueSelection:), MC_PLAYBACK_TRACK_APPEND);
+    }
+    if (available && [self canWritePlaylists]) {
         auto entry = [menu addItemWithTitle:@"Add to Playlist" action:nil keyEquivalent:@""];
         entry.submenu = [NSMenu new];
         auto positions = [self selectedPositions];
@@ -365,6 +450,9 @@ static NSArray<NSNumber *> *categoryOrder() {
             }
             menuEntry(entry.submenu, Text(p.name), self, @selector(addSelection:), p.id);
         }
+        if (!entry.submenu.numberOfItems) {
+            [menu removeItem:entry];
+        }
         auto rating = [menu addItemWithTitle:@"Rating" action:nil keyEquivalent:@""];
         rating.submenu = [NSMenu new];
         for (int i = 0; i <= MC_TRACK_RATING_MAX; ++i) {
@@ -373,7 +461,7 @@ static NSArray<NSNumber *> *categoryOrder() {
                       @selector(rate:), i);
         }
     }
-    if ([self manualPlaylist] || showingQueue) {
+    if ([self manualPlaylist] || (showingQueue && !queueRemoval.Pending())) {
         menuEntry(menu, @"Remove Selected Rows", self, @selector(removeRows:));
     }
 }
@@ -383,72 +471,86 @@ static NSArray<NSNumber *> *categoryOrder() {
     }
     NSInteger i = [rows sourceRow:MAX(0, tracks.selectedRow)];
     if (showingQueue && queue) {
-        [self report:playback->PlayQueueEntry(*queue, i)];
+        [self reportQueueError:[self trackRow:MAX(0, tracks.selectedRow)].Unavailable()
+                                   ? MC_ERROR_NOT_FOUND
+                                   : playback->PlayQueueEntry(*queue, i)];
         return;
     }
     /* only an explicit local play should take the transport away from a server. */
     if (![self browsingRemote] && ![self useLocalPlayback]) {
         return;
     }
-    if (rows.reversed) {
-        std::vector<int64_t> ids;
-        for (size_t j = rows.count; j > 0; --j) {
-            ids.push_back(rows.list->Id(j - 1));
-        }
-        auto sorted = library->MakeTrackList(ids.data(), ids.size());
-        [self report:playback->Play(sorted, MAX(0, tracks.selectedRow))];
-    } else {
-        [self report:playback->Play(*rows.list, i)];
+    if (!rows.reversed) {
+        [self reportQueueError:playback->Play(*rows.list, i)];
+        return;
+    }
+    try {
+        std::vector<size_t> positions(rows.count);
+        std::iota(positions.rbegin(), positions.rend(), size_t{0});
+        auto sorted = rows.list->CopyRows(positions.data(), positions.size());
+        [self reportQueueError:playback->Play(sorted, MAX(0, tracks.selectedRow))];
+    } catch (const api::Error &error) {
+        [self reportQueueError:error.Result()];
     }
 }
-- (void)queueSelection:(NSMenuItem *)sender {
-    if (!rows.list || rows.pending) {
-        return;
-    }
-    auto positions = [self selectedPositions];
-    if (positions.empty()) {
-        return;
+- (BOOL)queuePositions:(const std::vector<size_t> &)positions action:(mc_playback_track_action)action {
+    if (!rows.list || rows.pending || positions.empty() || ![self canQueue]) {
+        return NO;
     }
     try {
         if (showingQueue) {
             auto latest = playback->Queue();
             if (!queue || !latest || !queue->SameEntries(*latest)) {
-                [self report:MC_ERROR_STALE_SNAPSHOT];
-                return;
+                [self reportQueueError:MC_ERROR_STALE_SNAPSHOT];
+                return NO;
             }
         }
         auto selected = rows.list->CopyRows(positions.data(), positions.size());
-        [self report:playback->InsertResult(selected, (mc_playback_track_action)sender.tag)];
+        auto result = playback->InsertResult(selected, action);
+        [self reportQueueError:result];
+        return result == MC_OK;
     } catch (const api::Error &error) {
-        [self report:error.Result()];
+        [self reportQueueError:error.Result()];
+        return NO;
     }
+}
+- (void)queueSelection:(NSMenuItem *)sender {
+    [self queuePositions:[self selectedPositions] action:(mc_playback_track_action)sender.tag];
 }
 - (void)setRating:(NSInteger)value sourceRow:(size_t)index {
     if (![self canWritePlaylists]) {
         return;
     }
-    if (!rows.list->Id(index)) {
-        [self report:MC_ERROR_NOT_FOUND];
-        return;
+    try {
+        auto ref = rows.list->Ref(index);
+        if (showingQueue) {
+            auto state = ref.GetLibrary().GetStatus();
+            if (state.state != MC_LIBRARY_CONNECTED || !(state.capabilities & MC_LIBRARY_CAPABILITY_WRITE)) {
+                [self presentError:@"The track’s library is unavailable or read-only."];
+                return;
+            }
+        }
+        ref.SetRating(*core, value, [self](mc_result r, std::string_view) {
+            if (closing) {
+                return;
+            }
+            if (r == MC_OK) {
+                [rows reloadMetadata];
+            }
+            [self report:r];
+        });
+    } catch (const api::Error &error) {
+        [self report:error.Result()];
     }
-    rows.list->Ref(index).SetRating(*core, value, [self](mc_result r, std::string_view) {
-        if (closing) {
-            return;
-        }
-        if (r == MC_OK) {
-            [rows reloadMetadata];
-        }
-        [self report:r];
-    });
 }
 - (void)clickRating:(NSInteger)slot row:(NSInteger)row {
     if (!rows.list || rows.pending || row < 0 || size_t(row) >= rows.count) {
         return;
     }
     size_t index = [rows sourceRow:row];
-    auto track = [rows trackAtRow:row];
-    if (track) {
-        [self setRating:track->Rating().value_or(0) == slot ? 0 : slot sourceRow:index];
+    auto track = [self trackRow:row];
+    if (track.item && !track.Unavailable()) {
+        [self setRating:track.item->Rating().value_or(0) == slot ? 0 : slot sourceRow:index];
     }
 }
 - (void)rate:(NSMenuItem *)sender {
@@ -486,22 +588,11 @@ static NSArray<NSNumber *> *categoryOrder() {
         library->RemovePlaylistRows(*core, playlist, positions,
                                 [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
     } else if (showingQueue && queue) {
-        auto shown = playback->Queue();
-        if (!shown || !shown->SameEntries(*queue)) {
-            [self report:MC_ERROR_STALE_SNAPSHOT];
-            return;
-        }
-        std::sort(positions.rbegin(), positions.rend());
-        for (auto i : positions) {
-            auto latest = playback->Queue();
-            if (!latest || i >= latest->Size()) {
-                break;
-            }
-            auto r = playback->Remove(*latest, i);
-            if (r != MC_OK) {
-                [self report:r];
-                break;
-            }
+        try {
+            [self reportQueueError:queueRemoval.Start(*playback, *queue, std::move(positions))];
+        } catch (const api::Error &error) {
+            queueRemoval = {};
+            [self reportQueueError:error.Result()];
         }
     }
 }
@@ -511,7 +602,17 @@ static NSArray<NSNumber *> *categoryOrder() {
         return NO;
     }
     for (auto i : positions) {
-        if (i >= rows.count || !rows.list->Id(i) || !rows.list->Ref(i).GetLibrary().SameLibrary(*library)) {
+        try {
+            if (i >= rows.count || !rows.list->Id(i)) {
+                return NO;
+            }
+            if (showingQueue) {
+                auto origin = rows.list->Ref(i).GetLibrary();
+                if (!origin.SameLibrary(*library) || origin.GetStatus().state != MC_LIBRARY_CONNECTED) {
+                    return NO;
+                }
+            }
+        } catch (const api::Error &) {
             return NO;
         }
         if (target.sourceId && ![rows sourceRow:i belongsTo:*target.sourceId]) {
@@ -543,7 +644,8 @@ static NSArray<NSNumber *> *categoryOrder() {
     }
 }
 - (id<NSPasteboardWriting>)tableView:(NSTableView *)table pasteboardWriterForRow:(NSInteger)row {
-    if (rows.pending || editing || table == sidebar || (table != tracks && row == 0)) {
+    if (editing || row < 0 || (table == tracks && (rows.pending || (size_t)row >= rows.count)) ||
+        (table == sidebar ? [self playlistIndexAtRow:row] < 0 : (table != tracks &&row == 0))) {
         return nil;
     }
     NSPasteboardItem *payload = [NSPasteboardItem new];
@@ -559,8 +661,18 @@ static NSArray<NSNumber *> *categoryOrder() {
         [selected addObject:@(row)];
     }];
     dragRows = selected;
+    draggedPlaylist = 0;
+    dragCategory = -1;
+    if (table == sidebar) {
+        NSInteger index = [self playlistIndexAtRow:indexes.firstIndex];
+        if (index < 0) {
+            return;
+        }
+        draggedPlaylist = playlists[index].id;
+    } else if (table != tracks) {
+        dragCategory = [panes indexOfObjectIdenticalTo:table];
+    }
     internalDrag = YES;
-    dragCategory = table == tracks ? -1 : (NSInteger)[panes indexOfObjectIdenticalTo:table];
 }
 - (void)tableView:(NSTableView *)table
     draggingSession:(NSDraggingSession *)session
@@ -568,13 +680,23 @@ static NSArray<NSNumber *> *categoryOrder() {
           operation:(NSDragOperation)op {
     internalDrag = NO;
     dragRows = nil;
+    draggedPlaylist = 0;
 }
 - (NSDragOperation)tableView:(NSTableView *)table
                 validateDrop:(id<NSDraggingInfo>)info
                  proposedRow:(NSInteger)row
        proposedDropOperation:(NSTableViewDropOperation)operation {
-    if (rows.pending || !internalDrag || editing ||
+    if (!internalDrag || !dragRows.count || editing || row < 0 ||
+        (!draggedPlaylist && dragCategory < 0 &&
+         (rows.pending || dragRows.lastObject.unsignedIntegerValue >= rows.count)) ||
         ![info.draggingPasteboard availableTypeFromArray:@[ rowsType ]]) {
+        return NSDragOperationNone;
+    }
+    if (table == sidebar && row == carbon::queueRow && (draggedPlaylist || !showingQueue) && [self canQueue]) {
+        [table setDropRow:row dropOperation:NSTableViewDropOn];
+        return NSDragOperationCopy;
+    }
+    if (draggedPlaylist) {
         return NSDragOperationNone;
     }
     if (table == sidebar) {
@@ -602,12 +724,55 @@ static NSArray<NSNumber *> *categoryOrder() {
         [table setDropRow:row dropOperation:NSTableViewDropOn];
         return NSDragOperationCopy;
     }
-    if (table == tracks && dragCategory < 0 &&
-        ([self manualPlaylist] || (showingQueue && dragRows.count == 1))) {
+    if (table == tracks && dragCategory < 0 && (size_t)row <= rows.count && !manualSort && !rows.sorting &&
+        ([self manualPlaylist] ||
+         (showingQueue && queue && !queueRemoval.Pending() && (!playbackRemote || dragRows.count == 1)))) {
         [table setDropRow:row dropOperation:NSTableViewDropAbove];
         return NSDragOperationMove;
     }
     return NSDragOperationNone;
+}
+- (BOOL)moveQueueRows:(const std::vector<size_t> &)positions before:(size_t)row {
+    /* pack each side toward the drop gap. moving the nearest rows first
+    leaves every remaining source index unchanged, including duplicates. */
+    size_t left = std::lower_bound(positions.begin(), positions.end(), row) - positions.begin();
+    size_t start = row - left;
+    try {
+        auto current = playback->Queue();
+        if (!current || !current->SameEntries(*queue)) {
+            [self reportQueueError:MC_ERROR_STALE_SNAPSHOT];
+            return NO;
+        }
+        for (size_t n = 0; n < positions.size(); ++n) {
+            size_t i = n < left ? left - n - 1 : n;
+            if (positions[i] == start + i) {
+                continue;
+            }
+            auto result = playback->Move(*current, positions[i], start + i);
+            if (result != MC_OK) {
+                [self reportQueueError:result];
+                return NO;
+            }
+            /* only local queues publish a revision before Move returns. */
+            if (n + 1 < positions.size()) {
+                current = playback->Queue();
+                if (!current || current->Size() != queue->Size()) {
+                    [self reportQueueError:MC_ERROR_STALE_SNAPSHOT];
+                    return NO;
+                }
+            }
+        }
+        if (!playbackRemote) {
+            [self refreshQueue];
+            [tracks selectRowIndexes:[NSIndexSet
+                                         indexSetWithIndexesInRange:NSMakeRange(start, positions.size())]
+                byExtendingSelection:NO];
+        }
+        return YES;
+    } catch (const api::Error &error) {
+        [self reportQueueError:error.Result()];
+        return NO;
+    }
 }
 - (BOOL)tableView:(NSTableView *)table
        acceptDrop:(id<NSDraggingInfo>)info
@@ -617,23 +782,39 @@ static NSArray<NSNumber *> *categoryOrder() {
             proposedDropOperation:operation] == NSDragOperationNone) {
         return NO;
     }
+    bool toQueue = table == sidebar && row == carbon::queueRow;
+    if (draggedPlaylist) {
+        return [self enqueuePlaylist:draggedPlaylist];
+    }
     if (table == sidebar && dragCategory >= 0) {
-        auto dest = playlists[[self playlistIndexAtRow:row]].id;
+        auto dest = toQueue ? 0 : playlists[[self playlistIndexAtRow:row]].id;
         auto ticket = libraryGeneration;
         auto &c = categoryStates[dragCategory];
         api::TrackSearch query;
         auto filter = [self filterExcept:dragCategory];
         if (!filter || filter->selections.size() + dragRows.count > MC_LIBRARY_FILTER_MAX_SELECTIONS) {
+            [self presentError:@"Could not add those tracks. Try a more specific category filter."];
             return NO;
         }
         query.filter = std::move(*filter);
+        query.order = order;
         for (NSNumber *n in dragRows) {
             size_t j = n.unsignedIntegerValue - 1;
             auto page = c.pages.find(j / categoryPageSize * categoryPageSize);
             if (page == c.pages.end() || j % categoryPageSize >= page->second.entries.size()) {
+                [self presentError:@"The category changed. Select it again."];
                 return NO;
             }
             query.filter.selections.push_back({c.field, page->second.entries[j % categoryPageSize].key});
+        }
+        if (toQueue) {
+            try {
+                library->OpenTrackSearch(*core, query, [self queueCompletion]);
+                return YES;
+            } catch (const api::Error &error) {
+                [self report:error.Result()];
+                return NO;
+            }
         }
         editing = YES;
         library->OpenTrackSearch(
@@ -658,6 +839,9 @@ static NSArray<NSNumber *> *categoryOrder() {
         for (NSNumber *n in dragRows) {
             positions.push_back([rows sourceRow:n.integerValue]);
         }
+        if (toQueue) {
+            return [self queuePositions:positions action:MC_PLAYBACK_TRACK_APPEND];
+        }
         if (table == sidebar) {
             [self append:positions to:playlists[[self playlistIndexAtRow:row]]];
         } else if ([self manualPlaylist]) {
@@ -670,13 +854,7 @@ static NSArray<NSNumber *> *categoryOrder() {
                 *core, playlist, positions, (size_t)row < rows.count ? [rows sourceRow:row] : row,
                 [self](mc_result r, int64_t, std::string_view) { [self writeFinished:r]; });
         } else if (queue) {
-            size_t from = positions.front(), to = (size_t)row < rows.count ? [rows sourceRow:row] : row;
-            if (to > from) {
-                --to;
-            }
-            if (from != to) {
-                [self report:playback->Move(*queue, from, to)];
-            }
+            return [self moveQueueRows:positions before:row];
         }
     }
     return YES;

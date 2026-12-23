@@ -220,7 +220,13 @@ static CGFloat ratingSlotWidth(NSRect frame) {
     BOOL category = self.numberOfColumns == 1;
     BOOL selected = (!category || row != 0) && [self isRowSelected:row];
     NSString *surface = !category && row % 2 ? @"surfaceAlt" : @"surface";
-    [ThemeColor(playing ? @"playing" : selected ? @"selection" : surface) setFill];
+    /* resolve the library and read the cached metadata once for the entire row. */
+    auto track = category ? TrackRow{} : [(Browser *)self.dataSource trackRow:row];
+    NSColor *background = ThemeColor(playing ? @"playing" : selected ? @"selection" : surface);
+    if (track.Unavailable() && !playing && !selected) {
+        background = [background blendedColorWithFraction:.14 ofColor:NSColor.systemRedColor] ?: background;
+    }
+    [background setFill];
     NSColor *text = ThemeColor(playing ? @"playingText" : selected ? @"selectionText" : @"foreground");
     NSRect rect = [self rectOfRow:row];
     NSRectFill(rect);
@@ -233,9 +239,15 @@ static CGFloat ratingSlotWidth(NSRect frame) {
         if (!NSIntersectsRect(frame, clip)) {
             continue;
         }
-        NSTextFieldCell *cell = (NSTextFieldCell *)[self preparedCellAtColumn:column row:row];
+        NSTableColumn *field = self.tableColumns[column];
+        NSTextFieldCell *cell = [field.dataCell copy];
+        if (category) {
+            cell.objectValue = [self.dataSource tableView:self objectValueForTableColumn:field row:row];
+            [self.delegate tableView:self willDisplayCell:cell forTableColumn:field row:row];
+        } else {
+            cell.objectValue = track.Value(field.identifier);
+        }
         if (playing) {
-            cell = [cell copy];
             cell.font = [NSFont boldSystemFontOfSize:cell.font.pointSize];
         }
         cell.highlighted = NO;
@@ -270,6 +282,20 @@ static CGFloat ratingSlotWidth(NSRect frame) {
 - (void)keyDown:(NSEvent *)event {
     if ([self.enclosingScrollView isKindOfClass:TrackScrollView.class]) {
         [(TrackScrollView *)self.enclosingScrollView noteInteraction];
+        Browser *app = (Browser *)self.dataSource;
+        NSString *key = event.charactersIgnoringModifiers;
+        if (!(event.modifierFlags &
+              (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) {
+            if ([key isEqual:@"\x7f"] || [key isEqual:@"\b"] ||
+                (key.length == 1 && [key characterAtIndex:0] == NSDeleteFunctionKey)) {
+                [app removeRows:nil];
+                return;
+            }
+            if ([key isEqual:@"\r"] || [key isEqual:@"\x03"]) {
+                [app playSelection:nil];
+                return;
+            }
+        }
     }
     if (![(Browser *)self.dataSource handleCategoryKeyInTable:self event:event]) {
         [super keyDown:event];
@@ -624,14 +650,15 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     browseHeight.priority = NSLayoutPriorityDefaultLow - 1;
     browseHeight.active = YES;
     NSScrollView *list =
-        tablePane(self, @[ @"#", @"Title", @"Album", @"Artist", @"Genre", @"Rating", @"Time" ], @[
-            @(columnMinWidth), @(titleWidth), @(albumWidth), @(artistWidth), @(genreWidth), @(ratingWidth),
-            @(durationWidth)
+        tablePane(self, @[ @"#", @"Title", @"Library", @"Album", @"Artist", @"Genre", @"Rating", @"Time" ], @[
+            @(columnMinWidth), @(titleWidth), @(genreWidth), @(albumWidth), @(artistWidth), @(genreWidth),
+            @(ratingWidth), @(durationWidth)
         ]);
     tracks = list.documentView;
     tracks.allowsColumnReordering = YES;
     tracks.autosaveName = @"CarbonTracks";
     tracks.autosaveTableColumns = YES;
+    [tracks tableColumnWithIdentifier:@"Library"].hidden = YES;
     tracks.target = self;
     tracks.doubleAction = @selector(playSelection:);
     for (NSTableColumn *column in tracks.tableColumns) {

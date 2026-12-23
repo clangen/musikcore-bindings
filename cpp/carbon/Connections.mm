@@ -25,6 +25,7 @@ enum class TabSelection { Background, WhenConnected, Immediate };
     LibraryScrollPositions scroll;
     std::unique_ptr<api::RemoteSession> session;
     api::Listener listener;
+    std::optional<api::Library> origin;
     BOOL connecting;
     NSString *failure;
 }
@@ -37,6 +38,7 @@ enum class TabSelection { Background, WhenConnected, Immediate };
 }
 - (void)close {
     listener.UnregisterListener();
+    origin.reset();
     session.reset();
 }
 @end
@@ -496,6 +498,16 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     [hiddenRemotes removeAllObjects];
 }
+- (NSString *)serverName:(const api::Library &)origin {
+    for (NSArray *tabs in @[ remoteTabs, hiddenRemotes ]) {
+        for (RemoteTab *tab in tabs) {
+            if (tab->origin && tab->origin->SameLibrary(origin)) {
+                return tab->profile[@"name"];
+            }
+        }
+    }
+    return nil;
+}
 - (RemoteTab *)tabForProfile:(NSDictionary *)profile {
     for (RemoteTab *tab in remoteTabs) {
         if ([tab->profile[@"id"] isEqual:profile[@"id"]]) {
@@ -563,6 +575,13 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     [libraryBar displayTabs:items selected:selected];
 
+    /* the local queue remains usable if the tab we were browsing disconnects. */
+    if (showingQueue && !playbackRemote) {
+        tracks.needsDisplay = YES;
+        reconnectButton.hidden = YES;
+        [self showConnectionMessage:nil detail:nil];
+        return;
+    }
     reconnectButton.hidden = !items[selected].offlineReason;
     if (items[selected].offlineReason) {
         NSString *title = [NSString stringWithFormat:@"%@ is disconnected", items[selected].title];
@@ -615,7 +634,9 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             }
             [hiddenRemotes removeObjectIdenticalTo:tab];
             [tab close];
-        } else if ([checked containsObject:key]) {
+        } else if (![checked containsObject:key]) {
+            tab->profile = updated;
+        } else {
             [hiddenRemotes removeObjectIdenticalTo:tab];
             [remoteTabs addObject:tab];
             [reopened addObject:key];
@@ -831,11 +852,29 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
 - (void)connectionFailed:(RemoteTab *)tab message:(NSString *)message {
     tab->connecting = NO;
     tab->failure = message;
+    [self reloadQueueMetadata];
     if (pendingRemote == tab) {
         pendingRemote = nil;
         [self presentError:[NSString stringWithFormat:@"%@ · %@", tab->profile[@"name"], message]];
     }
     [self syncTabs];
+}
+- (void)connectedTab:(RemoteTab *)tab {
+    tab->connecting = NO;
+    tab->failure = nil;
+    try {
+        /* retain the identity for labels even while the connection is down. */
+        tab->origin = tab->session->OpenLibrary();
+    } catch (const api::Error &error) {
+        [self connectionFailed:tab message:Text(error.what())];
+        return;
+    }
+    if (pendingRemote == tab || activeRemote == tab) {
+        [self activateTab:tab];
+    } else {
+        [self syncTabs];
+    }
+    [self reloadQueueMetadata];
 }
 - (void)openConnection:(NSDictionary *)profile selection:(TabSelection)selection {
     if (!core || closing) {
@@ -904,12 +943,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                     /* Keep the error visible during automatic retries. Only the
                        selected tab should reload its library when it recovers. */
                     if (event.payload.state == MC_REMOTE_CONNECTED && remote->failure) {
-                        remote->failure = nil;
-                        if (app->activeRemote == remote) {
-                            [app activateTab:remote];
-                        } else {
-                            [app syncTabs];
-                        }
+                        [app connectedTab:remote];
                     } else if (event.payload.state == MC_REMOTE_DISCONNECTED && !remote->failure) {
                         [app connectionFailed:remote message:@"The server disconnected."];
                     }
@@ -929,12 +963,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                 [self connectionFailed:tab message:result == MC_OK ? @"The server disconnected." : message];
                 return;
             }
-            tab->connecting = NO;
-            if (pendingRemote == tab) {
-                [self activateTab:tab];
-            } else {
-                [self syncTabs];
-            }
+            [self connectedTab:tab];
         });
     } catch (const api::Error &error) {
         [self connectionFailed:tab message:Text(error.what())];

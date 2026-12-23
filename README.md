@@ -53,6 +53,28 @@ cargo run --locked --release -p musikcube-egui
 executables embed the SDK runtime path, so rebuild after relocating that SDK.
 SDK and build output are ignored; they are recreated locally rather than committed.
 
+### Now Playing in Carbon
+
+Drag tracks, genres, artists, albums or playlists onto **Now Playing** in the
+sidebar. Category drops respect the search and other filters. A playlist drop
+adds the entire playlist, including duplicate entries. You can also right-click
+a playlist and choose **Add to Queue**.
+
+Local playback can mix tracks from different libraries. **Now Playing** stays
+open as you switch tabs. The **Library** column identifies each track's source.
+Offline tracks appear as tinted rows with dashes. You can move or delete them
+while disconnected. Playback skips them until their library reconnects.
+To add queue entries to a playlist, switch to that library's tab and select
+only tracks from that library.
+
+Drag rows to reorder the local queue or a regular playlist. Server-controlled
+queues support moving one row at a time. Click a sorted column heading until
+its arrow disappears to restore the original order. Press Delete to remove
+selected rows, or right-click **Now Playing** and choose **Clear Queue**.
+
+**Settings → Activity Log** shows playback errors and warnings. Select messages
+and press Command+C to copy them. Scroll up to pause automatic scrolling.
+
 ### Carbon UI tests
 
 After building the C++ examples on macOS, run the AppKit checks in the background.

@@ -521,7 +521,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    if (AnimateWindow(window)) {
         CATransition *fade = [CATransition animation];
         fade.type = kCATransitionFade;
         fade.duration = coverTransition;
@@ -536,7 +536,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 
     const CGFloat width = cover ? coverSize + transport.spacing : 0;
     if (artWidth.constant != width) {
-        const bool animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        const bool animate = AnimateWindow(window);
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
             context.duration = animate ? coverTransition : 0;
             context.allowsImplicitAnimation = animate;

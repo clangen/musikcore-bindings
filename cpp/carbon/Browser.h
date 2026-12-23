@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #include <musikcore/musikcore.hpp>
+#include "../shared/queue-removal.h"
 #import "TrackResults.h"
 #import "LibraryBar.h"
 #import "PlaylistEditor.h"
@@ -40,6 +41,11 @@ inline NSString *Time(double seconds) {
 #ifdef CARBON_TEST
 bool PrepareBackgroundWindow(NSWindow *window);
 #endif
+
+/* invisible windows may not receive animation frames while the screen is locked. */
+inline bool AnimateWindow(NSWindow *window) {
+    return window.alphaValue > 0 && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
 
 inline void ShowWindow(NSWindow *window) {
 #ifdef CARBON_TEST
@@ -102,6 +108,19 @@ struct LibraryScrollPositions {
     TableScrollPosition tracks;
 };
 
+struct QueueOrigin {
+    NSString *label = nil;
+    bool offline = false;
+};
+
+struct TrackRow {
+    std::optional<api::Track> item;
+    QueueOrigin origin;
+
+    bool Unavailable() const;
+    id Value(NSString *column) const;
+};
+
 @class RemoteTab;
 
 @interface Browser : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource,
@@ -155,6 +174,7 @@ struct LibraryScrollPositions {
 
     TrackResults *rows;
     std::optional<api::PlayQueue> queue;
+    QueueRemoval queueRemoval;
     std::vector<int64_t> selectionIds;
     NSSortDescriptor *manualSort;
     mc_track_search_order order;
@@ -163,6 +183,7 @@ struct LibraryScrollPositions {
     BOOL internalDrag;
     NSArray<NSNumber *> *dragRows;
     NSInteger dragCategory;
+    int64_t draggedPlaylist;
 
     std::unique_ptr<api::Player> uriPlayer;
     std::optional<api::Track> activeTrack;
@@ -207,6 +228,10 @@ struct LibraryScrollPositions {
 - (void)trackOrderChanged;
 - (void)resetCategory:(NSUInteger)i;
 - (void)refreshQueue;
+- (void)reloadQueueMetadata;
+- (QueueOrigin)queueOrigin:(size_t)index;
+- (TrackRow)trackRow:(NSInteger)row;
+- (void)reportQueueError:(mc_result)result;
 - (void)report:(mc_result)result;
 - (void)find:(id)sender;
 @end
@@ -248,6 +273,7 @@ struct LibraryScrollPositions {
 @end
 
 @interface Browser (Connections)
+- (NSString *)serverName:(const api::Library &)origin;
 - (void)restoreConnections;
 - (void)shutdownConnections;
 - (void)showConnections:(id)sender;

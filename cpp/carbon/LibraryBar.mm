@@ -400,7 +400,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
     if (NSEqualPoints(document.frame.origin, origin)) {
         return;
     }
-    if (animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    if (animated && AnimateWindow(self.window)) {
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
             context.duration = pageDuration;
             context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:1.f / 3:0:2.f / 3:1];

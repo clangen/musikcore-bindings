@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 import math
 import os
@@ -35,7 +35,8 @@ def server(executable, plugins, directory, music=None, endpoint=None):
         'use_ipv6': False, 'password': password
     }))
     args = [str(executable), '--serve', str(plugins)]
-    if music:
+    # a restarted server reuses the library and playlists from its first run.
+    if music and not endpoint:
         args.append(str(music))
     child = subprocess.Popen(args,
                              env={**os.environ, 'XDG_CONFIG_HOME': str(directory)},
@@ -53,6 +54,10 @@ def server(executable, plugins, directory, music=None, endpoint=None):
             child.kill()
             child.wait()
             raise
+
+def expect(client, marker):
+    if not select.select([client.stdout], [], [], 15)[0] or client.stdout.readline() != marker:
+        raise RuntimeError(f'Carbon did not report {marker!r}')
 
 def chunk(tag, data):
     return tag + struct.pack('<I', len(data)) + data + bytes(len(data) % 2)
@@ -92,7 +97,9 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
     for name in ('musikcube-projectm', 'projectM'):
         (plugins / name).symlink_to(built.parent / 'musikcore' / 'plugins' / name)
     studio_dir = Path(root) / 'studio'
-    with server(executable, plugins, Path(root) / 'home', music) as home:
+    with ExitStack() as servers:
+        home_dir = Path(root) / 'home'
+        home = servers.enter_context(server(executable, plugins, home_dir, music))
         with server(executable, plugins, studio_dir) as studio:
             env = {
                 **os.environ, 'XDG_CONFIG_HOME': root,
@@ -105,11 +112,18 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
         # Start with Office unavailable. Bring it back only after the client
         # has drawn the offline tab, both selected and in the background.
         for mode in ('--restore-remote', '--restore-local'):
+            if mode == '--restore-local':
+                servers.close()
             with subprocess.Popen([str(executable), mode], env=env, stdout=subprocess.PIPE) as client:
                 try:
-                    if not select.select([client.stdout], [], [], 12)[0] or client.stdout.readline() != b'offline\n':
-                        raise RuntimeError('Carbon did not report the offline tab')
+                    expect(client, b'offline\n')
                     with server(executable, plugins, studio_dir, endpoint=studio):
+                        if mode == '--restore-local':
+                            servers.enter_context(server(executable, plugins, home_dir, music, home))
+                            expect(client, b'mixed\n')
+                            servers.close()
+                            expect(client, b'disconnected\n')
+                            servers.enter_context(server(executable, plugins, home_dir, music, home))
                         if client.wait(timeout=15):
                             raise RuntimeError(f'Carbon {mode} failed')
                 finally:

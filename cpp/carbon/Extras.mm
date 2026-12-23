@@ -99,6 +99,24 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
 }
 @end
 
+@interface ActivityTable : NSTableView
+@end
+@implementation ActivityTable
+- (void)copy:(id)sender {
+    if (self.numberOfSelectedRows) {
+        NSMutableArray *lines = [NSMutableArray array];
+        [self.selectedRowIndexes enumerateIndexesUsingBlock:^(NSUInteger row, BOOL *stop) {
+            [lines addObject:[self.dataSource tableView:self
+                                 objectValueForTableColumn:self.tableColumns.firstObject
+                                                       row:row]];
+        }];
+        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard setString:[lines componentsJoinedByString:@"\n"]
+                                          forType:NSPasteboardTypeString];
+    }
+}
+@end
+
 @implementation Browser (Extras)
 - (void)startSpectrum {
     spectrumView = [Spectrum new];
@@ -156,12 +174,26 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
     [NSRunLoop.mainRunLoop addTimer:spectrumTimer forMode:NSRunLoopCommonModes];
 }
 - (void)record:(NSString *)line {
-    if (activity.count == activityLimit) {
+    BOOL follow = activityPanel.visible &&
+                  (!activity.count || NSMaxY(activityTable.visibleRect) >=
+                                          NSMaxY([activityTable rectOfRow:activity.count - 1]) - 1);
+    BOOL trim = activity.count == activityLimit;
+    if (trim) {
         [activity removeObjectAtIndex:0];
     }
     [activity addObject:line];
     if (activityPanel.visible) {
-        [activityTable reloadData];
+        [activityTable beginUpdates];
+        if (trim) {
+            [activityTable removeRowsAtIndexes:[NSIndexSet indexSetWithIndex:0]
+                                 withAnimation:NSTableViewAnimationEffectNone];
+        }
+        [activityTable insertRowsAtIndexes:[NSIndexSet indexSetWithIndex:activity.count - 1]
+                             withAnimation:NSTableViewAnimationEffectNone];
+        [activityTable endUpdates];
+        if (follow) {
+            [activityTable scrollRowToVisible:activity.count - 1];
+        }
     }
 }
 - (void)showActivity:(id)sender {
@@ -175,7 +207,8 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
         NSScrollView *scroll = [NSScrollView new];
         scroll.hasVerticalScroller = YES;
         scroll.hasHorizontalScroller = YES;
-        activityTable = [NSTableView new];
+        activityTable = [ActivityTable new];
+        activityTable.allowsMultipleSelection = YES;
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"Message"];
         column.title = @"Message";
         column.width = activityColumnWidth;
@@ -187,6 +220,10 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
     [activityTable reloadData];
     CenterDialog(activityPanel, window, activityPanel.frame.size);
     ShowWindow(activityPanel);
+    [activityPanel makeFirstResponder:activityTable];
+    if (activity.count) {
+        [activityTable scrollRowToVisible:activity.count - 1];
+    }
 }
 - (void)openURI:(id)sender {
     NSAlert *dialog = [NSAlert new];

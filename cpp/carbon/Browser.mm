@@ -58,6 +58,46 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     }
 }
 
+bool TrackRow::Unavailable() const {
+    /* a missing page is still loading. a completed queue row with no fields is unavailable. */
+    return origin.offline ||
+           (origin.label && item && !item->Title().data() && !item->Artist().data() && !item->Album().data() &&
+            !item->Duration() && !item->Value(MC_TRACK_FIELD_SOURCE_ID).data());
+}
+
+id TrackRow::Value(NSString *column) const {
+    if ([column isEqual:@"Library"]) {
+        return origin.label ?: @"";
+    }
+    if (Unavailable()) {
+        return @"—";
+    }
+    if (!item) {
+        return @"";
+    }
+    if ([column isEqual:@"#"]) {
+        return item->TrackNumber() ? @(item->TrackNumber().value()) : @"";
+    }
+    if ([column isEqual:@"Artist"]) {
+        return Text(item->Artist());
+    }
+    if ([column isEqual:@"Album"]) {
+        return Text(item->Album());
+    }
+    if ([column isEqual:@"Genre"]) {
+        return Text(item->Genre());
+    }
+    if ([column isEqual:@"Time"]) {
+        return Time(item->Duration().value_or(std::chrono::seconds(0)).count());
+    }
+    if ([column isEqual:@"Rating"]) {
+        NSUInteger rating = std::clamp<int64_t>(item->Rating().value_or(0), 0, MC_TRACK_RATING_MAX);
+        return
+            [[@"★★★★★" substringToIndex:rating] stringByAppendingString:[@"•••••" substringFromIndex:rating]];
+    }
+    return Text(item->Title());
+}
+
 @implementation Browser
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     activity = [NSMutableArray array];
@@ -127,21 +167,38 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
         playback = std::make_unique<api::Playback>(core->GetPlayback());
         indexer = std::make_unique<api::Indexer>(*core);
         void *owner = (__bridge void *)self;
-        playbackListener = playback->RegisterListener(
-            [owner](const mc_playback_event& notification) {
+        playbackListener =
+            playback->RegisterListener([owner](const mc_playback_event &notification) {
+                if (host(owner)->closing) {
+                    return;
+                }
                 [host(owner) updateTransport];
+                if (notification.type == MC_PLAYBACK_CHANGED_TARGET && host(owner)->showingQueue) {
+                    [host(owner) refreshQueue];
+                }
                 if (notification.type == MC_PLAYBACK_CHANGED_TRACK ||
                     notification.type == MC_PLAYBACK_CHANGED_TARGET) {
                     host(owner)->tracks.needsDisplay = YES;
                     [host(owner) updateArt];
                 }
             });
-        queueListener = playback->RegisterQueueListener(
-            [owner](const mc_play_queue_event&) {
-                if (host(owner)->showingQueue) {
-                    [host(owner) refreshQueue];
+        queueListener = playback->RegisterQueueListener([owner](const mc_play_queue_event &) {
+            Browser *app = host(owner);
+            if (app->closing) {
+                return;
+            }
+            if (app->queueRemoval.Pending()) {
+                try {
+                    [app reportQueueError:app->queueRemoval.Continue(*app->playback)];
+                } catch (const api::Error &error) {
+                    app->queueRemoval = {};
+                    [app reportQueueError:error.Result()];
                 }
-            });
+            }
+            if (app->showingQueue) {
+                [app refreshQueue];
+            }
+        });
         indexerListener = indexer->RegisterListener(
             [owner](const mc_indexer_event& notification) {
                 Browser *app = host(owner);
@@ -210,6 +267,7 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     rows = nil;
     activeTrack.reset();
     uriPlayer.reset();
+    queueRemoval = {};
     playback.reset();
     playbackListener.UnregisterListener();
     queueListener.UnregisterListener();
@@ -226,10 +284,37 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
 }
 - (void)report:(mc_result)result {
     if (result != MC_OK && result != MC_ERROR_CANCELLED && !closing) {
-        status.stringValue = Text(api::Error(result).what());
+        [self presentError:Text(api::Error(result).what())];
+    }
+}
+- (void)reportQueueError:(mc_result)result {
+    if (closing || result == MC_OK || result == MC_ERROR_CANCELLED) {
+        return;
+    }
+    switch (result) {
+    case MC_ERROR_NOT_FOUND:
+        [self presentError:@"The selected track is unavailable."];
+        break;
+    case MC_ERROR_BUSY:
+    case MC_ERROR_IN_FLIGHT:
+        [self presentError:@"The queue is busy. Try again when the current change finishes."];
+        break;
+    case MC_ERROR_IO:
+        [self presentError:@"Could not reach the playback service. Check the connection and try again."];
+        break;
+    case MC_ERROR_LIBRARY_MISMATCH:
+        [self presentError:@"Choose tracks from the server that controls playback."];
+        break;
+    case MC_ERROR_STALE_SNAPSHOT:
+        [self presentError:@"The queue changed. Select the tracks again."];
+        break;
+    default:
+        [self report:result];
+        break;
     }
 }
 - (void)presentError:(NSString *)message {
+    [self record:message];
     status.stringValue = message;
     NSLog(@"musikcube-carbon: %@", message);
 }
@@ -252,7 +337,6 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     }
     sidebar.enabled = search.enabled = library.has_value();
     globalPlaylistAdd.enabled = sourcePlaylistAdd.enabled = [self canWritePlaylists];
-    showingQueue = false;
     playlist = 0;
     source.reset();
 
@@ -268,7 +352,10 @@ void TableScrollPosition::ScrollToTop(NSTableView *table) {
     if (sourcePaneRows.empty() || !library) {
         [self reloadSidebar];
     }
-    [self clearTracks];
+    internalDrag = NO;
+    if (!showingQueue) {
+        [self clearTracks];
+    }
     for (auto &c : categoryStates) {
         c.selection.clear();
         c.nameFilter.clear();
@@ -760,6 +847,7 @@ the keys for every matching value, including those outside the visible page. */
     if (!core || !library || closing) {
         return;
     }
+    [tracks tableColumnWithIdentifier:@"Library"].hidden = !showingQueue;
     filterText = search.stringValue.UTF8String;
     categoryMinimum.active = !(showingQueue || playlist);
     categories.hidden = showingQueue || playlist;
@@ -819,17 +907,62 @@ the keys for every matching value, including those outside the visible page. */
     if (!playback || closing) {
         return;
     }
-    auto next = playback->Queue();
-    if (queue && next && rows.list && next->SameEntries(*queue)) {
+    try {
+        auto next = playback->Queue();
+        if (queue && next && rows.list && next->SameEntries(*queue)) {
+            queue = std::move(next);
+            tracks.needsDisplay = YES;
+            return;
+        }
+        auto list = next ? next->Tracks() : api::TrackList{};
         queue = std::move(next);
-        [tracks setNeedsDisplay:YES];
-        return;
+        [rows showQueue:std::move(list)];
+    } catch (const api::Error &error) {
+        [self reportQueueError:error.Result()];
     }
-    queue = std::move(next);
-    [rows showQueue:queue ? queue->Tracks() : api::TrackList{}];
+}
+- (void)reloadQueueMetadata {
+    if (showingQueue && !closing) {
+        auto generation = rows.generation;
+        [self refreshQueue];
+        /* a reconnected library can supply new fields without changing queue positions. */
+        if (generation == rows.generation) {
+            [rows reloadMetadata];
+            if (manualSort) {
+                [rows sortBy:manualSort];
+            }
+            tracks.needsDisplay = YES;
+        }
+    }
+}
+- (QueueOrigin)queueOrigin:(size_t)index {
+    try {
+        if (!rows.list->Id(index)) {
+            /* a server can supply display metadata without exposing a track reference. */
+            return playbackRemote ? QueueOrigin{@""} : QueueOrigin{@"offline", true};
+        }
+        auto origin = rows.list->Ref(index).GetLibrary();
+        auto state = origin.GetStatus();
+        if (state.kind == MC_LIBRARY_LOCAL) {
+            return {@"Local"};
+        }
+        bool offline = state.state != MC_LIBRARY_CONNECTED;
+        NSString *label = [self serverName:origin] ?: (offline ? @"offline" : @"Remote");
+        return {label, offline};
+    } catch (const api::Error &) {
+        return {@"offline", true};
+    }
+}
+- (TrackRow)trackRow:(NSInteger)row {
+    if (row < 0 || (size_t)row >= rows.count) {
+        return {};
+    }
+    return {[rows trackAtRow:row], showingQueue ? [self queueOrigin:[rows sourceRow:row]] : QueueOrigin{}};
 }
 - (void)trackResultsChanged {
-    internalDrag = NO;
+    if (!draggedPlaylist && dragCategory < 0) {
+        internalDrag = NO;
+    }
     [tracks deselectAll:nil];
     [tracks reloadData];
     [self scrollPositions].tracks.Restore(tracks);
@@ -841,7 +974,9 @@ the keys for every matching value, including those outside the visible page. */
     }
 }
 - (void)trackOrderChanged {
-    internalDrag = NO;
+    if (!draggedPlaylist && dragCategory < 0) {
+        internalDrag = NO;
+    }
     [tracks reloadData];
     [rows updateViewport];
     [self restoreSelection];
@@ -923,38 +1058,7 @@ the keys for every matching value, including those outside the visible page. */
         }
         return value;
     }
-    if (!rows) {
-        return @"";
-    }
-    auto item = [rows trackAtRow:row];
-    if (!item) {
-        return @"";
-    }
-    if ([col.identifier isEqual:@"#"]) {
-        return item->TrackNumber() ? @(item->TrackNumber().value()) : @"";
-    }
-    if ([col.identifier isEqual:@"Artist"]) {
-        return Text(item->Artist());
-    }
-    if ([col.identifier isEqual:@"Album"]) {
-        return Text(item->Album());
-    }
-    if ([col.identifier isEqual:@"Genre"]) {
-        return Text(item->Genre());
-    }
-    if ([col.identifier isEqual:@"Time"]) {
-        return Time(item->Duration().value_or(std::chrono::seconds(0)).count());
-    }
-    if ([col.identifier isEqual:@"Rating"]) {
-        NSUInteger rating = std::clamp<int64_t>(item->Rating().value_or(0), 0, MC_TRACK_RATING_MAX);
-        return
-            [[@"★★★★★" substringToIndex:rating] stringByAppendingString:[@"•••••" substringFromIndex:rating]];
-    }
-    if (showingQueue && !item->Title().data() && !item->Artist().data() && !item->Album().data() &&
-        !item->Duration()) {
-        return @"Unavailable";
-    }
-    return Text(item->Title());
+    return [self trackRow:row].Value(col.identifier);
 }
 - (BOOL)resetFiltersFromCategory:(NSTableView *)table {
     if (closing || !library || ![panes containsObject:table]) {
@@ -997,7 +1101,12 @@ the keys for every matching value, including those outside the visible page. */
         manualSort = nil;
         selectionIds.clear();
         revealSavedPlaylist = false;
+        bool leavingQueue = showingQueue && row != carbon::queueRow;
         showingQueue = row == carbon::queueRow;
+        if (leavingQueue) {
+            [self syncTabs];
+        }
+        tracks.sortDescriptors = @[];
         [tracks deselectAll:nil];
         playlist = 0;
         auto entry = sourcePaneRows.at(row);
@@ -1064,12 +1173,16 @@ the keys for every matching value, including those outside the visible page. */
         return;
     }
     NSSortDescriptor *sort = tracks.sortDescriptors.firstObject;
-    if (!sort) {
-        return;
-    }
     if (showingQueue || playlist) {
+        if (sort && [manualSort.key isEqual:sort.key] && !manualSort.ascending && sort.ascending) {
+            tracks.sortDescriptors = @[];
+            return;
+        }
         manualSort = sort;
         [rows sortBy:sort];
+        return;
+    }
+    if (!sort) {
         return;
     }
     NSDictionary *orders = @{

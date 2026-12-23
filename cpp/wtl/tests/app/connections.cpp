@@ -1,5 +1,5 @@
 #include "app/library/connections.h"
-#include "app/library/queue-removal.h"
+#include "../../../shared/queue-removal.h"
 #include <wincrypt.h>
 #include <cstdio>
 #include <cstdlib>

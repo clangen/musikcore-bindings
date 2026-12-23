@@ -209,7 +209,7 @@ struct SortRead {
 }
 
 - (BOOL)sourceRow:(size_t)index belongsTo:(int32_t)source {
-    auto track = rows->CachedTrack(index);
+    auto track = displayRows.empty() ? rows->CachedTrack(index) : displayRows.at(index);
     return track && track->Value(MC_TRACK_FIELD_SOURCE_ID) == std::to_string(source);
 }
 
@@ -286,7 +286,15 @@ struct SortRead {
         return;
     }
     [self cancelSort];
+    if (!descriptor) {
+        displayOrder.clear();
+        displayRows.clear();
+        sortedWindow.reset();
+        [owner trackOrderChanged];
+        return;
+    }
     NSDictionary *fields = @{
+        @"Library" : @"Library",
         @"#" : @MC_TRACK_FIELD_TRACK,
         @"Title" : @MC_TRACK_FIELD_TITLE,
         @"Artist" : @MC_TRACK_FIELD_ARTIST,
@@ -315,7 +323,8 @@ struct SortRead {
 - (void)readSort:(std::shared_ptr<SortRead>)sort {
     size_t offset = sort->keys.size(), count = rows->Result().Size();
     if (offset < count) {
-        api::TrackRange range{offset, batchSize, {sort->field}};
+        std::string_view field = sort->field;
+        api::TrackRange range{offset, batchSize, {field == "Library" ? MC_TRACK_FIELD_TITLE : field}};
         if (sort->displayOnly) {
             range.fields = {MC_TRACK_FIELD_TITLE,     MC_TRACK_FIELD_ARTIST,   MC_TRACK_FIELD_ALBUM,
                             MC_TRACK_FIELD_GENRE,     MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING,
@@ -336,7 +345,8 @@ struct SortRead {
                     if (sort->displayOnly) {
                         sort->displayRows.push_back(track);
                     }
-                    auto value = Text(track.Value(sort->field));
+                    auto value = sort->field == "Library" ? [owner queueOrigin:offset + i].label
+                                                          : Text(track.Value(sort->field));
                     bool numeric = sort->field == MC_TRACK_FIELD_TRACK ||
                                    sort->field == MC_TRACK_FIELD_DURATION ||
                                    sort->field == MC_TRACK_FIELD_RATING;
