@@ -2052,6 +2052,10 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         [app applicationDidFinishLaunching:[NSNotification
                                                notificationWithName:NSApplicationDidFinishLaunchingNotification
                                                              object:application]];
+        NSTableColumn *timeColumn = [app->tracks tableColumnWithIdentifier:@"Time"];
+        check([timeColumn.dataCell alignment] == NSTextAlignmentRight &&
+                  timeColumn.headerCell.alignment == NSTextAlignmentRight,
+              "durations and their column heading align to the right");
         if (restoreRemote || restoreLocal) {
             waitFor(app, "Office starts offline", ^bool {
                 return libraryTabs(app).segmentCount == 3 && !app->pendingRemote &&

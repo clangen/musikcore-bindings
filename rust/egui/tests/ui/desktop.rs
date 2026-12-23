@@ -339,6 +339,14 @@ pub fn run(plugins: &Path) -> Result<()> {
                 "{label} needs horizontal breathing room"
             );
             assert!(background.right() - text.right() >= 3.9, "{label} needs trailing padding");
+            if label == "Time" {
+                let duration = crate::model::time(d.app.library.row(0).unwrap().duration);
+                let (value, _) = d.text(&duration).ok_or("Missing track duration")?;
+                assert!(
+                    (text.right() - value.right()).abs() < 0.1,
+                    "Time heading and duration need the same right edge"
+                );
+            }
         }
     }
     d.ctx.set_zoom_factor(1.0);

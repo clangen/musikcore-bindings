@@ -713,6 +713,10 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
         header.attributedStringValue = [[NSAttributedString alloc]
             initWithString:column.title
                 attributes:@{NSForegroundColorAttributeName : ThemeColor(@"foreground")}];
+        if ([column.identifier isEqual:@"Time"]) {
+            header.alignment = NSTextAlignmentRight;
+            [column.dataCell setAlignment:NSTextAlignmentRight];
+        }
         column.headerCell = header;
         column.sortDescriptorPrototype = [NSSortDescriptor sortDescriptorWithKey:column.identifier
                                                                        ascending:YES];

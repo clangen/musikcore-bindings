@@ -129,14 +129,24 @@ impl Browser {
             } else {
                 MUTED
             };
-            clipped_text(ui.painter(), rect, label, ink, 12.0, false);
+            let right = column == Column::Time;
+            let label_rect = if sorted && right {
+                rect.with_max_x(rect.right() - 10.0)
+            } else {
+                rect
+            };
+            clipped_text(ui.painter(), label_rect, label, ink, 12.0, right);
             if sorted {
-                let x = rect.left()
-                    + ui.painter()
-                        .layout_no_wrap(label.into(), FontId::proportional(12.0), MUTED)
-                        .size()
-                        .x
-                    + 7.0;
+                let x = if right {
+                    label_rect.right() + 7.0
+                } else {
+                    rect.left()
+                        + ui.painter()
+                            .layout_no_wrap(label.into(), FontId::proportional(12.0), MUTED)
+                            .size()
+                            .x
+                        + 7.0
+                };
                 let y = rect.center().y;
                 let sign = if self.library.browse.descending {
                     1.0
@@ -188,7 +198,7 @@ impl Browser {
                 let preview = Rect::from_min_size(corner, size);
                 painter.rect_filled(preview, 3, TILE);
                 painter.rect_stroke(preview, 3, Stroke::new(1.0, MUTED), egui::StrokeKind::Inside);
-                clipped_text(&painter, preview.shrink2(vec2(8.0, 0.0)), label, TEXT, 12.0, false);
+                clipped_text(&painter, preview.shrink2(vec2(8.0, 0.0)), label, TEXT, 12.0, right);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
         }
