@@ -70,6 +70,7 @@ endif()
 
 add_subdirectory(../shared/smart-playlists smart-playlists)
 add_executable(musikcube-wtl WIN32
+    app/acrylic.cpp
     app/appearance.cpp
     app/button-icons.cpp
     app/commands.cpp
@@ -129,6 +130,13 @@ if(MUSIKCUBE_WTL_TESTS)
     target_include_directories(musikcube-wtl-dock-test PRIVATE .)
     target_link_libraries(musikcube-wtl-dock-test PRIVATE wtl-shared)
     add_test(NAME wtl-dock-tree COMMAND musikcube-wtl-dock-test)
+
+    # Use the app's Windows compatibility manifest for layered child windows.
+    add_executable(musikcube-wtl-acrylic-test tests/app/acrylic.cpp app/acrylic.cpp resources/app.rc)
+    target_include_directories(musikcube-wtl-acrylic-test PRIVATE . resources)
+    target_link_options(musikcube-wtl-acrylic-test PRIVATE /MANIFEST:NO)
+    target_link_libraries(musikcube-wtl-acrylic-test PRIVATE wtl-shared)
+    add_test(NAME wtl-acrylic COMMAND musikcube-wtl-acrylic-test)
 
     add_executable(musikcube-wtl-placeholders-test tests/app/track-placeholders.cpp)
     target_include_directories(musikcube-wtl-placeholders-test PRIVATE . "${MUSIKCORE_SDK}/include")

@@ -1,6 +1,6 @@
 #include "slider.h"
 #include "theme/theme.h"
-#include "drawing/buffered-paint.h"
+#include "drawing/panel.h"
 #include <windowsx.h>
 #include <algorithm>
 
@@ -86,10 +86,9 @@ namespace wtl {
 
         HWND bar = draw.hdr.hwndFrom;
         auto brush = (HBRUSH) GetStockObject(DC_BRUSH);
-        SetDCBrushColor(draw.hdc, Theme::Current().background);
         RECT client {};
         GetClientRect(bar, &client);
-        FillRect(draw.hdc, &client, brush);
+        FillPanel(bar, draw.hdc, client, Theme::Current().background);
         RECT channel = Channel(bar);
         SetDCBrushColor(draw.hdc, Theme::Current().border);
         FrameRect(draw.hdc, &channel, brush);
@@ -154,7 +153,7 @@ namespace wtl {
             return CDRF_SKIPDEFAULT;
         }
 
-        PaintBuffered(draw.hdc, client, [&](HDC dc) {
+        PaintPanel(draw.hdr.hwndFrom, draw.hdc, client, [&](HDC dc) {
             auto buffered = draw;
             buffered.hdc = dc;
             PaintTransportBar(buffered, centered);

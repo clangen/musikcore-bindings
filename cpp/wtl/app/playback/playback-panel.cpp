@@ -1,5 +1,5 @@
 #include "shared/theme/theme.h"
-#include "shared/drawing/buffered-paint.h"
+#include "shared/drawing/panel.h"
 #include <cwctype>
 #include "playback-panel.h"
 #include "shared/text/encoding.h"
@@ -228,12 +228,20 @@ void PlaybackPanel::DisplayVolume(int percent) {
 
 void PlaybackPanel::DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFONT bold) const {
     const auto bounds = item.rcItem;
-    wtl::PaintBuffered(item.hDC, bounds, [&](HDC output) {
+    wtl::PaintPanel(item.hwndItem, item.hDC, bounds, [&](HDC output) {
         const auto& palette = wtl::Theme::Current();
-        SetDCBrushColor(output, palette.background);
-        FillRect(output, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        wtl::FillPanel(item.hwndItem, output, bounds, palette.background);
         SetBkMode(output, TRANSPARENT);
         SetTextColor(output, palette.foreground);
+        constexpr UINT format = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+        if (item.hwndItem != nowPlaying.m_hWnd && item.hwndItem != credits.m_hWnd) {
+            wchar_t label[64] {};
+            GetWindowTextW(item.hwndItem, label, _countof(label));
+            SelectObject(output, regular);
+            const UINT alignment = item.hwndItem == elapsed.m_hWnd ? DT_LEFT : DT_RIGHT;
+            wtl::DrawPanelText(item.hwndItem, output, label, -1, bounds, format | alignment);
+            return;
+        }
         RECT remaining = bounds;
         auto draw = [&](std::wstring_view text, HFONT font) {
             if (remaining.left >= remaining.right) {
@@ -245,7 +253,7 @@ void PlaybackPanel::DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFO
             SIZE extent {};
             GetTextExtentPoint32W(output, text.data(), length, &extent);
             RECT line = remaining;
-            DrawTextW(output, text.data(), length, &line, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            wtl::DrawPanelText(item.hwndItem, output, text.data(), length, line, format);
             remaining.left += extent.cx;
         };
 

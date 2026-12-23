@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <uxtheme.h>
 #include <optional>
 #include <vector>
 
@@ -24,6 +25,9 @@ namespace wtl {
         // across the drag. Nested layouts leave painting to the host's preview.
         void Apply(RECT* previewBounds = nullptr);
 
+        // Prepare the current frame before Windows resizes its backing surface.
+        static void BeginPreview(HWND parent, RECT& bounds);
+
         // Call on release or lost capture so controls can resume native painting.
         static void FinishPreview(HWND parent, RECT& bounds);
 
@@ -40,7 +44,7 @@ namespace wtl {
         void SetRedraw(BOOL enabled);
         void MoveChildren();
         bool PaintPreview();
-        bool DrawChildren(HDC dc) const;
+        bool DrawChildren(HDC dc, HPAINTBUFFER buffer) const;
 
         HWND parent;
         RECT dirty {};

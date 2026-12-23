@@ -1,6 +1,6 @@
 #include "layout/display-scale.h"
 #include "tab-strip.h"
-#include "drawing/buffered-paint.h"
+#include "drawing/panel.h"
 #include "drawing/icon-cache.h"
 #include "theme/theme.h"
 #include <commctrl.h>
@@ -218,8 +218,7 @@ namespace wtl {
     RECT TabStrip::PaintBackground(HDC dc, const RECT& bounds) const {
         const auto& palette = Theme::Current();
         const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc, palette.tabStrip);
-        FillRect(dc, &bounds, brush);
+        FillPanel(window, dc, bounds, palette.tabStrip);
 
         RECT surface = bounds;
         surface.top = paneEdge;
@@ -622,30 +621,30 @@ namespace wtl {
                 }
             };
 
-            bool copied = false;
-            if (self.slide.Offset()) {
-                // Only the tab row moves. The add button and arrows sit on a
-                // stationary strip, even when the entire control is repainted.
-                const RECT view = self.SlideBounds();
-                copied = self.slide.Paint(output, view, drawRow);
-                if (copied) {
-                    const RECT tools { view.right, client.top, client.right, client.bottom };
-                    if (RectVisible(output, &tools)) {
-                        const auto previous = GetDCBrushColor(output);
-                        self.PaintBackground(output, tools);
-                        SetDCBrushColor(output, previous);
+            PaintPanel(hwnd, output, client, [&](HDC buffer) {
+                bool copied = false;
+                if (self.slide.Offset()) {
+                    // Only the tab row moves. The add button and arrows sit on a
+                    // stationary strip, even when the entire control is repainted.
+                    const RECT view = self.SlideBounds();
+                    copied = self.slide.Paint(buffer, view, drawRow);
+                    if (copied) {
+                        const RECT tools { view.right, client.top, client.right, client.bottom };
+                        if (RectVisible(buffer, &tools)) {
+                            const auto previous = GetDCBrushColor(buffer);
+                            self.PaintBackground(buffer, tools);
+                            SetDCBrushColor(buffer, previous);
+                        }
+                    }
+                    else {
+                        self.StopPaging();
                     }
                 }
-                else {
-                    self.StopPaging();
-                }
-            }
 
-            if (!copied) {
-                PaintBuffered(output, client, [&](HDC dc) {
-                    drawRow(dc, client);
-                });
-            }
+                if (!copied) {
+                    drawRow(buffer, client);
+                }
+            });
 
             if (message == WM_PAINT) {
                 ::EndPaint(hwnd, &ps);

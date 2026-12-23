@@ -1,7 +1,40 @@
 #include "child-layout.h"
-#include "drawing/buffered-paint.h"
+#include "drawing/panel.h"
 
 namespace wtl {
+    namespace {
+        constexpr wchar_t PreviewLayer[] = L"musikcube.PreviewLayer";
+
+        void SuspendLayers(HWND parent) {
+            for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+                BYTE alpha = 0;
+                DWORD flags = 0;
+                if (!(GetWindowLongPtrW(child, GWL_EXSTYLE) & WS_EX_LAYERED) || !IsWindowVisible(child) ||
+                    !GetLayeredWindowAttributes(child, nullptr, &alpha, &flags) || flags != LWA_ALPHA || alpha != 255)
+                {
+                    continue;
+                }
+
+                // Leave the control visible for WM_PRINT, but present only its
+                // pixels in the shared preview until the drag ends.
+                if (SetPropW(child, PreviewLayer, parent) && !SetLayeredWindowAttributes(child, 0, 0, LWA_ALPHA)) {
+                    RemovePropW(child, PreviewLayer);
+                }
+            }
+        }
+
+        void RestoreLayers(HWND parent) {
+            for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+                if (RemovePropW(child, PreviewLayer)) {
+                    // Repopulate the resized surface before making it visible.
+                    RedrawWindow(child, nullptr, nullptr,
+                        RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    SetLayeredWindowAttributes(child, 0, 255, LWA_ALPHA);
+                }
+            }
+        }
+    }
+
     void ChildLayout::Place(
         HWND child, int x, int y, int width, int height, std::optional<bool> visibility, std::optional<HWND> after) {
         if (!child || GetParent(child) != parent) {
@@ -44,9 +77,27 @@ namespace wtl {
         placements.push_back({ child, after.value_or(nullptr), x, y, width, height, flags, shown && visible });
     }
 
+    void ChildLayout::BeginPreview(HWND parent, RECT& bounds) {
+        if (!IsRectEmpty(&bounds) || !HasBackdrop(parent) || !IsWindowVisible(parent)) {
+            return;
+        }
+        ChildLayout initial(parent);
+        GetClientRect(parent, &initial.dirty);
+        if (!IsRectEmpty(&initial.dirty) && initial.PaintPreview()) {
+            bounds = initial.dirty;
+            SuspendLayers(parent);
+        }
+    }
+
     void ChildLayout::Apply(RECT* previewBounds) {
         if (placements.empty()) {
             return;
+        }
+
+        const bool preview = previewBounds && IsWindowVisible(parent);
+        if (preview && IsRectEmpty(previewBounds)) {
+            // A splitter moves the panes without resizing the frame.
+            BeginPreview(parent, *previewBounds);
         }
 
         // Some controls paint directly in WM_SIZE despite SWP_NOREDRAW.
@@ -62,7 +113,7 @@ namespace wtl {
             return;
         }
 
-        if (previewBounds && IsWindowVisible(parent) && PaintPreview()) {
+        if (preview && PaintPreview()) {
             // The bitmap already contains every child in this rectangle. A queued
             // erase or child paint would expose an intermediate frame again.
             UnionRect(previewBounds, previewBounds, &dirty);
@@ -70,11 +121,15 @@ namespace wtl {
             return;
         }
 
+        if (preview) {
+            FinishPreview(parent, *previewBounds);
+        }
         RedrawWindow(parent, &dirty, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     }
 
     void ChildLayout::FinishPreview(HWND parent, RECT& bounds) {
         if (!IsRectEmpty(&bounds)) {
+            RestoreLayers(parent);
             RedrawWindow(parent, &bounds, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
             SetRectEmpty(&bounds);
         }
@@ -84,7 +139,7 @@ namespace wtl {
         // WM_SETREDRAW(TRUE) can show hidden windows. Only pause a child
         // when it stays visible on both sides of this layout change.
         for (const auto& item : placements) {
-            if (item.pauseRedraw) {
+            if (item.pauseRedraw && !GetPropW(item.child, PreviewLayer)) {
                 SendMessageW(item.child, WM_SETREDRAW, enabled, 0);
             }
         }
@@ -122,17 +177,33 @@ namespace wtl {
         bool complete = false;
         IntersectClipRect(output, dirty.left, dirty.top, dirty.right, dirty.bottom);
 
-        PaintBuffered(output, dirty, [&](HDC dc) {
+        auto draw = [&](HDC dc, HPAINTBUFFER buffer) {
             SendMessageW(parent, WM_ERASEBKGND, reinterpret_cast<WPARAM>(dc), 0);
-            complete = DrawChildren(dc);
-        });
+            complete = DrawChildren(dc, buffer);
+        };
+
+        if (HasBackdrop(parent)) {
+            // A single 32-bit surface lets the native controls paint directly
+            // into the frame, including their headers, borders and scrollbars.
+            HDC dc = nullptr;
+            BP_PAINTPARAMS params { sizeof(params), BPPF_NOCLIP };
+            if (auto buffer = BeginBufferedPaint(output, &dirty, BPBF_TOPDOWNDIB, &params, &dc)) {
+                draw(dc, buffer);
+                complete = SUCCEEDED(EndBufferedPaint(buffer, complete)) && complete;
+            }
+        }
+        else {
+            PaintBuffered(output, dirty, [&](HDC dc) {
+                draw(dc, nullptr);
+            });
+        }
 
         ReleaseDC(parent, output);
 
         return complete;
     }
 
-    bool ChildLayout::DrawChildren(HDC dc) const {
+    bool ChildLayout::DrawChildren(HDC dc, HPAINTBUFFER buffer) const {
         // Walk back to front so overlapping controls retain their z-order.
         HWND bottom = GetWindow(GetWindow(parent, GW_CHILD), GW_HWNDLAST);
 
@@ -162,8 +233,15 @@ namespace wtl {
 
             SendMessageW(child, WM_PRINT, reinterpret_cast<WPARAM>(dc),
                 PRF_NONCLIENT | PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
-
             RestoreDC(dc, saved);
+
+            // Native GDI drawing clears alpha. Only the area occupied by this
+            // control should obscure the backdrop.
+            if (buffer && (GetWindowLongPtrW(child, GWL_EXSTYLE) & WS_EX_LAYERED) &&
+                FAILED(BufferedPaintSetAlpha(buffer, &overlap, 255)))
+            {
+                return false;
+            }
         }
 
         return true;

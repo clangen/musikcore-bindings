@@ -30,12 +30,13 @@ void MainWindow::CreatePlayerControls() {
     transport.volume.Create(
         m_hWnd, CWindow::rcDefault, nullptr, WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, 0, Volume);
     transport.volumeLabel.Create(m_hWnd, CWindow::rcDefault, Localize(L"volume_label").c_str(),
-        WS_CHILD | WS_VISIBLE | SS_RIGHT | SS_CENTERIMAGE);
-    transport.volumePercent.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_RIGHT | SS_CENTERIMAGE);
+        WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_READOUT);
+    transport.volumePercent.Create(
+        m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_READOUT);
     coverView.Create(m_hWnd, CWindow::rcDefault, nullptr, WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_COVER);
-    transport.elapsed.Create(m_hWnd, CWindow::rcDefault, L"0:00", WS_VISIBLE | WS_CHILD | SS_LEFT | SS_CENTERIMAGE);
+    transport.elapsed.Create(m_hWnd, CWindow::rcDefault, L"0:00", WS_VISIBLE | WS_CHILD | SS_OWNERDRAW, 0, IDC_READOUT);
     transport.durationLabel.Create(
-        m_hWnd, CWindow::rcDefault, L"0:00", WS_VISIBLE | WS_CHILD | SS_RIGHT | SS_CENTERIMAGE);
+        m_hWnd, CWindow::rcDefault, L"0:00", WS_VISIBLE | WS_CHILD | SS_OWNERDRAW, 0, IDC_READOUT);
     transport.position.SetRange(0, PlaybackPanel::SeekSteps);
     transport.volume.SetRange(0, 100);
     wtl::ConfigureSlider(transport.position);
@@ -44,7 +45,10 @@ void MainWindow::CreatePlayerControls() {
         WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY, 0, IDC_NOW_PLAYING);
     transport.credits.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_CREDITS);
 
-    for (HWND child : { coverView.m_hWnd, transport.nowPlaying.m_hWnd, transport.credits.m_hWnd }) {
+    for (HWND child :
+        { coverView.m_hWnd, transport.nowPlaying.m_hWnd, transport.credits.m_hWnd, transport.elapsed.m_hWnd,
+            transport.durationLabel.m_hWnd, transport.volumePercent.m_hWnd, transport.volumeLabel.m_hWnd })
+    {
         SetWindowSubclass(child, wtl::BufferedStaticInput, 2, 0);
     }
 

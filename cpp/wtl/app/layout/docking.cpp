@@ -1,7 +1,7 @@
 #include "app/main-window.h"
 #include "shared/theme/menu.h"
 #include "shared/layout/dock-overlay.h"
-#include "shared/drawing/buffered-paint.h"
+#include "shared/drawing/panel.h"
 #include "shared/drawing/icon-cache.h"
 
 namespace {
@@ -244,9 +244,15 @@ LRESULT CALLBACK MainWindow::CategoryDockInput(HWND hwnd, UINT message, WPARAM w
         category = PaneIndex::Albums;
     }
 
-    if (message == WM_SIZE || message == WM_WINDOWPOSCHANGED || message == WM_SETTEXT || message == WM_SETFONT ||
-        message == WM_SHOWWINDOW)
-    {
+    if (message == WM_SETTEXT) {
+        // Store the caption without letting the static control draw over our
+        // custom heading while the first category counts are coming in.
+        const auto result = ::DefWindowProcW(hwnd, message, w, l);
+        ::InvalidateRect(hwnd, nullptr, FALSE);
+        return result;
+    }
+
+    if (message == WM_SIZE || message == WM_WINDOWPOSCHANGED || message == WM_SETFONT || message == WM_SHOWWINDOW) {
         LRESULT result = DefSubclassProc(hwnd, message, w, l);
         ::InvalidateRect(hwnd, nullptr, FALSE);
 
@@ -262,7 +268,7 @@ LRESULT CALLBACK MainWindow::CategoryDockInput(HWND hwnd, UINT message, WPARAM w
         HDC output = message == WM_PAINT ? ::BeginPaint(hwnd, &paint) : reinterpret_cast<HDC>(w);
         RECT bounds {};
         ::GetClientRect(hwnd, &bounds);
-        wtl::PaintBuffered(output, bounds, [&](HDC dc) {
+        wtl::PaintOpaque(hwnd, output, bounds, [&](HDC dc) {
             const auto& palette = wtl::Theme::Current();
             const bool categoryHeading = category < PaneIndex::CategoryCount;
             SetDCBrushColor(dc, categoryHeading ? palette.sectionHeading : palette.heading);

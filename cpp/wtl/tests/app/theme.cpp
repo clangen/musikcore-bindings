@@ -18,7 +18,13 @@ int wmain() {
         return 1;
     }
 
-    auto directory = std::filesystem::path(temp) / (L"musikcube-theme-test-" + std::to_wstring(GetCurrentProcessId()));
+    // A previous test can leave settings behind when Windows reuses a PID.
+    GUID id {};
+    wchar_t suffix[40] {};
+    if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, suffix, _countof(suffix))) {
+        return 1;
+    }
+    auto directory = std::filesystem::path(temp) / (std::wstring(L"musikcube-theme-test-") + suffix);
 
     if (!CreateDirectoryW(directory.c_str(), nullptr)) {
         return 1;
@@ -32,7 +38,7 @@ int wmain() {
     using musik::core::api::Settings;
     const Settings settings(MC_SETTINGS_APPLICATION);
 
-    if (wtl::Theme::GetMode() != wtl::Theme::Mode::System) {
+    if (wtl::Theme::GetMode() != wtl::Theme::Mode::System || !AcrylicEnabled() || !SetAcrylicEnabled(false)) {
         return 1;
     }
 
@@ -63,7 +69,7 @@ int wmain() {
 
     InitializeTheme();
 
-    if (wtl::Theme::GetMode() != wtl::Theme::Mode::Dark) {
+    if (wtl::Theme::GetMode() != wtl::Theme::Mode::Dark || AcrylicEnabled()) {
         return 1;
     }
 

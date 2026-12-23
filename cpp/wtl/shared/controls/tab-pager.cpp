@@ -1,5 +1,5 @@
 #include "tab-strip.h"
-#include "drawing/buffered-paint.h"
+#include "drawing/panel.h"
 #include "layout/child-layout.h"
 #include "theme/theme.h"
 #include <algorithm>
@@ -48,10 +48,10 @@ namespace wtl {
             }
         }
 
-        void DrawButtonBackground(HDC dc, const RECT& button, bool hot, bool pressed, bool focused = false) {
+        void DrawButtonBackground(
+            HWND window, HDC dc, const RECT& button, bool hot, bool pressed, bool focused = false) {
             const auto& palette = Theme::Current();
-            SetDCBrushColor(dc, palette.tabStrip);
-            FillRect(dc, &button, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            FillPanel(window, dc, button, palette.tabStrip);
             if (!hot && !pressed && !focused) {
                 return;
             }
@@ -85,7 +85,7 @@ namespace wtl {
                 const bool enabled = IsWindowEnabled(arrows) && (right ? position < last : position > first);
                 const bool hot = enabled && PtInRect(&button, cursor);
                 const bool pressed = hot && GetCapture() == arrows;
-                DrawButtonBackground(dc, button, hot, pressed);
+                DrawButtonBackground(arrows, dc, button, hot, pressed);
                 DrawArrow(dc, button, right, enabled);
             }
         }
@@ -114,7 +114,7 @@ namespace wtl {
                 HDC dc = message == WM_PAINT ? BeginPaint(hwnd, &paint) : reinterpret_cast<HDC>(w);
                 RECT bounds {};
                 GetClientRect(hwnd, &bounds);
-                PaintBuffered(dc, bounds, [&](HDC buffer) {
+                PaintPanel(hwnd, dc, bounds, [&](HDC buffer) {
                     DrawPager(hwnd, buffer, bounds);
                 });
 
@@ -157,8 +157,8 @@ namespace wtl {
         const auto& bounds = item.rcItem;
         const bool hot = PtInRect(&bounds, cursor) != FALSE;
         const bool focused = (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT);
-        PaintBuffered(item.hDC, bounds, [&](HDC dc) {
-            DrawButtonBackground(dc, bounds, hot, item.itemState & ODS_SELECTED, focused);
+        PaintPanel(item.hwndItem, item.hDC, bounds, [&](HDC dc) {
+            DrawButtonBackground(item.hwndItem, dc, bounds, hot, item.itemState & ODS_SELECTED, focused);
             DrawPlus(dc, bounds);
         });
     }

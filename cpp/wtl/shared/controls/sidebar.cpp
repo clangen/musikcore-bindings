@@ -1,7 +1,7 @@
 #include "sidebar.h"
 #include "theme/theme.h"
 #include "drawing/icon-cache.h"
-#include "drawing/buffered-paint.h"
+#include "drawing/panel.h"
 #include <algorithm>
 #include <string>
 
@@ -17,11 +17,14 @@ namespace wtl {
         const int saved = SaveDC(item.hDC);
         RECT rect = item.rcItem;
         HBRUSH brush = (HBRUSH) GetStockObject(DC_BRUSH);
-        SetDCBrushColor(item.hDC,
-            heading                      ? Theme::Current().panel
-                : selected || dropTarget ? Theme::Current().surface
-                                         : Theme::Current().background);
-        FillRect(item.hDC, &rect, brush);
+        const bool plain = !heading && !selected && !dropTarget && !hovered;
+        if (plain) {
+            FillPanel(item.hwndItem, item.hDC, rect, Theme::Current().background);
+        }
+        else {
+            SetDCBrushColor(item.hDC, heading ? Theme::Current().panel : Theme::Current().surface);
+            FillRect(item.hDC, &rect, brush);
+        }
 
         if (selected || dropTarget) {
             const auto& palette = Theme::Current();
@@ -95,7 +98,13 @@ namespace wtl {
                 heading || selected || searchActive ? bold : (HFONT) SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
             SetBkMode(item.hDC, TRANSPARENT);
             SetTextColor(item.hDC, Theme::Current().foreground);
-            DrawTextW(item.hDC, text.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            constexpr UINT format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+            if (plain) {
+                DrawPanelText(item.hwndItem, item.hDC, text.c_str(), -1, rect, format);
+            }
+            else {
+                DrawTextW(item.hDC, text.c_str(), -1, &rect, format);
+            }
         }
 
         if (!dropTarget && (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {

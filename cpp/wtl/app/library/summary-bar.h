@@ -4,7 +4,7 @@
 
 class Spectrum;
 
-void DrawSummaryBar(HDC target, RECT bounds, HFONT font, const wchar_t* caption, const Spectrum* spectrum);
+void DrawSummaryBar(HWND window, HDC target, RECT bounds, HFONT font, const wchar_t* caption, const Spectrum* spectrum);
 
 // A single owner-drawn block keeps the heading and wrapped diagnostic
 // centered together. It has no text selection or focus behavior.
@@ -20,7 +20,7 @@ struct ConnectionMessage {
     void SetFonts(HFONT regular, int headingSize, int detailSize, int spacing);
     void ClearFonts();
     int Height(HWND window, int width) const;
-    void Draw(HDC target, RECT bounds) const;
+    void Draw(HWND window, HDC target, RECT bounds) const;
 
 private:
     HFONT TitleFont() const { return connecting ? connectingFont : headingFont; }

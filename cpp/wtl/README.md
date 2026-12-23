@@ -40,6 +40,8 @@ Local and streaming tabs share the local queue. A tab with **Control playback on
 
 ### Layout
 
+On Windows 11 22H2 or later, **Settings → Appearance → Acrylic background** adds a translucent backdrop to the main window. Library lists and their headings stay opaque. Floating windows keep their solid backgrounds. The setting is available when Windows transparency effects are on and high contrast is off.
+
 The main window and each floating pane follow the display scale of their own monitor. Use Ctrl++ and Ctrl+- to zoom in or out in 10% steps, and Ctrl+0 to reset to 100%. The main window resizes with the content up to the limits of the monitor’s work area. Maximized windows stay maximized.
 
 Drag the sidebar’s **Library** heading to the left or right edge to dock Sources. Drag the current song title (or **nothing playing**) to the top or bottom edge to dock playback. The transport keeps a fixed height at either edge. Drag it outside the window to float it. Narrowing the floating window automatically stacks the controls. A guide marks the drop location. Escape cancels the drag. The gear menu offers both docking choices, and the app restores them on restart.

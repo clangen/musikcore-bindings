@@ -6,6 +6,17 @@ LRESULT MainWindow::OnResizeStart(UINT, WPARAM, LPARAM, BOOL&) {
     return 0;
 }
 
+LRESULT MainWindow::OnWindowPosChanging(UINT, WPARAM, LPARAM value, BOOL& handled) {
+    // WM_SIZE arrives after Windows can already present a resized, blank
+    // list surface. Switch to the preview while the old frame is still intact.
+    const auto& position = *reinterpret_cast<const WINDOWPOS*>(value);
+    if (!(position.flags & SWP_NOSIZE)) {
+        frameLayout.PrepareResize(m_hWnd);
+    }
+    handled = FALSE;
+    return 0;
+}
+
 LRESULT MainWindow::OnResizeEnd(UINT, WPARAM, LPARAM, BOOL&) {
     frameLayout.EndResize(m_hWnd);
     Relayout();

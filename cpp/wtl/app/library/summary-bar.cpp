@@ -1,9 +1,10 @@
 #include "summary-bar.h"
 #include "shared/theme/theme.h"
 #include "app/playback/spectrum.h"
-#include "shared/drawing/buffered-paint.h"
+#include "shared/drawing/panel.h"
 
-void DrawSummaryBar(HDC target, RECT bounds, HFONT font, const wchar_t* caption, const Spectrum* spectrum) {
+void DrawSummaryBar(
+    HWND window, HDC target, RECT bounds, HFONT font, const wchar_t* caption, const Spectrum* spectrum) {
     const int width = bounds.right - bounds.left;
     const int height = bounds.bottom - bounds.top;
 
@@ -11,11 +12,10 @@ void DrawSummaryBar(HDC target, RECT bounds, HFONT font, const wchar_t* caption,
         return;
     }
 
-    wtl::PaintBuffered(target, bounds, [&](HDC dc) {
+    wtl::PaintPanel(window, target, bounds, [&](HDC dc) {
         SelectObject(dc, font);
         RECT frame = bounds;
-        SetDCBrushColor(dc, wtl::Theme::Current().background);
-        FillRect(dc, &frame, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        wtl::FillPanel(window, dc, frame, wtl::Theme::Current().background);
 
         if (spectrum) {
             spectrum->Draw(dc, frame);
@@ -23,7 +23,7 @@ void DrawSummaryBar(HDC target, RECT bounds, HFONT font, const wchar_t* caption,
 
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, wtl::Theme::Current().foreground);
-        DrawTextW(dc, caption, -1, &frame, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        wtl::DrawPanelText(window, dc, caption, -1, frame, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     });
 }
 
@@ -72,21 +72,20 @@ int ConnectionMessage::Height(HWND window, int width) const {
     return height;
 }
 
-void ConnectionMessage::Draw(HDC target, RECT bounds) const {
-    wtl::PaintBuffered(target, bounds, [&](HDC dc) {
+void ConnectionMessage::Draw(HWND window, HDC target, RECT bounds) const {
+    wtl::PaintPanel(window, target, bounds, [&](HDC dc) {
         const auto& palette = wtl::Theme::Current();
-        SetDCBrushColor(dc, palette.background);
-        FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        wtl::FillPanel(window, dc, bounds, palette.background);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, palette.foreground);
         SelectObject(dc, TitleFont());
         RECT line = bounds;
-        const int heading = DrawTextW(dc, title.c_str(), -1, &line, HeadingFormat);
+        wtl::DrawPanelText(window, dc, title.c_str(), -1, line, HeadingFormat);
         if (!detail.empty()) {
-            line.top += heading + gap;
+            line.top += TextHeight(dc, TitleFont(), bounds.right - bounds.left, title, HeadingFormat) + gap;
             SetTextColor(dc, palette.mutedForeground);
             SelectObject(dc, detailFont);
-            DrawTextW(dc, detail.c_str(), -1, &line, DetailFormat | DT_END_ELLIPSIS);
+            wtl::DrawPanelText(window, dc, detail.c_str(), -1, line, DetailFormat | DT_END_ELLIPSIS);
         }
     });
 }

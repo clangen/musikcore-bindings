@@ -1,5 +1,6 @@
 #include "main-window.h"
 #include "app/dialogs/dialogs.h"
+#include "app/settings/theme-settings.h"
 #include "shared/theme/menu.h"
 
 LRESULT MainWindow::OnLog(WORD, WORD, HWND, BOOL&) {
@@ -54,6 +55,7 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
         else {
             equalizer = CreateDockedEqualizer(*session.musikcore, m_hWnd);
 
+            acrylic.Opaque(equalizer);
             if (equalizer) {
                 frameLayout.tree.Move(DockItem::Equalizer, DockItem::Tracks, DockEdge::Bottom);
             }
@@ -107,6 +109,11 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
                 Localize(L"dark").c_str());
             AppendMenuW(appearance, MF_STRING | (mode == wtl::Theme::Mode::GruvboxDarkMedium ? MF_CHECKED : 0),
                 IDM_THEME_GRUVBOX, Localize(L"gruvbox_dark_medium").c_str());
+            if (acrylic.Available()) {
+                AppendMenuW(appearance, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(appearance, MF_STRING | (AcrylicEnabled() ? MF_CHECKED : 0), IDM_ACRYLIC,
+                    Localize(L"acrylic_panels").c_str());
+            }
             AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(appearance), Localize(L"appearance").c_str());
             HMENU languages = CreatePopupMenu();
             availableLocales = api::ReadLocales();

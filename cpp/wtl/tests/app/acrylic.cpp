@@ -1,0 +1,178 @@
+#include "app/acrylic.h"
+#include "shared/drawing/panel.h"
+#include "shared/layout/child-layout.h"
+#include "shared/theme/theme.h"
+#include <commctrl.h>
+#undef NDEBUG
+#include <cassert>
+
+namespace {
+    BYTE Alpha(HWND child) {
+        BYTE value = 0;
+        DWORD flags = 0;
+        assert(GetLayeredWindowAttributes(child, nullptr, &value, &flags) && flags == LWA_ALPHA);
+        return value;
+    }
+
+    LRESULT CALLBACK WatchList(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        auto& prints = *reinterpret_cast<int*>(data);
+        if (message == WM_PRINT) {
+            assert(GetObjectType(reinterpret_cast<HDC>(w)) == OBJ_MEMDC);
+            assert(Alpha(list) == (prints ? 0 : 255));
+            ++prints;
+        }
+        if (message == WM_SIZE) {
+            // The very first size change must already have a complete preview.
+            assert(prints && Alpha(list) == 0);
+        }
+        return DefSubclassProc(list, message, w, l);
+    }
+
+    void CheckBackgroundClip(HWND frame) {
+        HDC screen = GetDCEx(frame, nullptr, DCX_CACHE);
+        HDC preview = CreateCompatibleDC(screen);
+        HRGN region = CreateRectRgn(0, 0, 400, 300);
+        assert(screen && preview && region);
+        for (HDC dc : { screen, preview }) {
+            const int saved = SaveDC(dc);
+            assert(saved);
+            SelectClipRgn(dc, region);
+            Acrylic::ExcludeLayeredChildren(frame, dc);
+            assert(GetClipRgn(dc, region) == 1);
+            // The list starts at (15, 30). Its pixels must survive a screen
+            // erase even while the native layer has zero opacity.
+            assert(PtInRegion(region, 10, 40));
+            assert(bool(PtInRegion(region, 30, 40)) == (dc == preview));
+            RestoreDC(dc, saved);
+            SetRectRgn(region, 0, 0, 400, 300);
+        }
+        DeleteObject(region);
+        DeleteDC(preview);
+        ReleaseDC(frame, screen);
+    }
+
+    void CheckLayeredResize(HWND frame, HWND list) {
+        SetWindowLongPtrW(list, GWL_EXSTYLE, GetWindowLongPtrW(list, GWL_EXSTYLE) | WS_EX_LAYERED);
+        assert(SetLayeredWindowAttributes(list, 0, 255, LWA_ALPHA));
+        ShowWindow(list, SW_SHOWNOACTIVATE);
+        ShowWindow(frame, SW_SHOWNOACTIVATE);
+        int prints = 0;
+        assert(SetWindowSubclass(list, WatchList, 1, reinterpret_cast<DWORD_PTR>(&prints)));
+        for (bool resizeFrame : { true, false }) {
+            prints = 0;
+            RECT preview {};
+            if (resizeFrame) {
+                // Prepare once at the old client size, before the first WM_SIZE.
+                // Further position changes must not repeat the handoff.
+                wtl::ChildLayout::BeginPreview(frame, preview);
+                assert(preview.right == 400 && preview.bottom == 300);
+                assert(prints == 1 && Alpha(list) == 0);
+                SetWindowPos(frame, nullptr, 0, 0, 380, 280, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                wtl::ChildLayout::BeginPreview(frame, preview);
+                assert(prints == 1);
+            }
+            // Splitters start the same preview without changing the frame size.
+            const int steps = resizeFrame ? 3 : 1;
+            for (int i = 0; i < steps; ++i) {
+                wtl::ChildLayout layout(frame);
+                layout.Place(list, 15, 30, 180 + 10 * i, 60);
+                layout.Apply(&preview);
+                assert(prints == i + 2 && Alpha(list) == 0);
+                CheckBackgroundClip(frame);
+            }
+            wtl::ChildLayout::FinishPreview(frame, preview);
+            assert(IsRectEmpty(&preview) && IsWindowVisible(list) && Alpha(list) == 255);
+            CheckBackgroundClip(frame);
+        }
+        RemoveWindowSubclass(list, WatchList, 1);
+        ShowWindow(frame, SW_HIDE);
+    }
+}
+
+int main() {
+    wtl::Theme::Initialize(wtl::Theme::Mode::Dark);
+    Acrylic acrylic;
+    const auto instance = GetModuleHandleW(nullptr);
+    HWND frame = CreateWindowW(
+        L"STATIC", L"", WS_POPUP | WS_CLIPCHILDREN, -32000, -32000, 400, 300, nullptr, nullptr, instance, nullptr);
+    INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_LISTVIEW_CLASSES };
+    assert(InitCommonControlsEx(&controls));
+    HWND list =
+        CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | LVS_REPORT, 0, 0, 160, 32, frame, nullptr, instance, nullptr);
+    assert(frame && list);
+    acrylic.Apply(frame, true);
+    acrylic.Opaque(list);
+    assert(wtl::HasBackdrop(frame) == acrylic.Active());
+    assert(!wtl::HasBackdrop(list));
+    assert(!wtl::HasBackdrop(ListView_GetHeader(list)));
+    assert(bool(GetWindowLongPtrW(list, GWL_EXSTYLE) & WS_EX_LAYERED) == acrylic.Active());
+    acrylic.Apply(frame, false);
+    acrylic.Opaque(list);
+    assert(!wtl::HasBackdrop(list) && !(GetWindowLongPtrW(list, GWL_EXSTYLE) & WS_EX_LAYERED));
+
+    // Exercise the real panel buffer even when the test desktop disables
+    // transparency. Inspect the same pixels that WM_PRINT sends to a preview.
+    assert(SetPropW(frame, wtl::BackdropProperty, frame));
+    CheckLayeredResize(frame, list);
+    constexpr int width = 160;
+    constexpr int height = 32;
+    RECT bounds { 0, 0, width, height };
+    HDC dc = CreateCompatibleDC(nullptr);
+    BITMAPINFO info {};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* data = nullptr;
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &data, nullptr, 0);
+    assert(bitmap && data);
+    auto previous = SelectObject(dc, bitmap);
+    auto pixels = static_cast<RGBQUAD*>(data);
+    const auto& palette = wtl::Theme::Current();
+    wtl::PaintPanel(frame, dc, bounds, [&](HDC buffer) {
+        wtl::FillPanel(frame, buffer, bounds, palette.tabStrip);
+        SetPixelV(buffer, 1, 0, palette.tabSurface);
+        // A solid shape and the background can have exactly the same RGB value.
+        SetPixelV(buffer, 2, 0, palette.tabStrip);
+    });
+    GdiFlush();
+    assert(pixels[0].rgbReserved > 0 && pixels[0].rgbReserved < 255);
+    assert(pixels[1].rgbReserved == 255 && pixels[2].rgbReserved == 255);
+
+    HFONT font = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Tahoma");
+    assert(font);
+    for (const auto* label : { L"123:45", L"0:01" }) {
+        wtl::PaintPanel(frame, dc, bounds, [&](HDC buffer) {
+            wtl::FillPanel(frame, buffer, bounds, palette.background);
+            SelectObject(buffer, font);
+            SetTextColor(buffer, palette.foreground);
+            SetBkMode(buffer, TRANSPARENT);
+            wtl::DrawPanelText(frame, buffer, label, -1, bounds, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+        });
+        GdiFlush();
+        int edges = 0;
+        int ink = 0;
+        for (int i = 0; i < width * height; ++i) {
+            const auto alpha = pixels[i].rgbReserved;
+            if (alpha > 128 && alpha < 255) {
+                ++edges;
+            }
+            if (alpha > 128) {
+                ++ink;
+                assert(i % width >= width / 2);
+            }
+        }
+        assert(ink > 0);
+        if (IsThemeActive()) {
+            assert(edges > 0);
+        }
+    }
+    DeleteObject(font);
+    SelectObject(dc, previous);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    RemovePropW(frame, wtl::BackdropProperty);
+    DestroyWindow(frame);
+}

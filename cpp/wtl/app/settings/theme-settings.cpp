@@ -3,6 +3,8 @@
 
 namespace {
     constexpr auto ThemeKey = "WtlTheme";
+    constexpr auto AcrylicKey = "WtlAcrylic";
+    bool acrylicEnabled = true;
     namespace api = musik::core::api;
 
     bool SaveMode(wtl::Theme::Mode value) {
@@ -32,6 +34,7 @@ void InitializeTheme() {
     try {
         const api::Settings settings(MC_SETTINGS_APPLICATION);
         saved = settings.GetInt(ThemeKey, 0);
+        acrylicEnabled = settings.GetBool(AcrylicKey, true);
     }
     catch (const api::Error&) {
         // Use the system theme if the settings store is unavailable.
@@ -58,4 +61,20 @@ bool SetApplicationTheme(wtl::Theme::Mode value) {
     wtl::Theme::SetMode(value);
 
     return SaveMode(value);
+}
+
+bool AcrylicEnabled() {
+    return acrylicEnabled;
+}
+
+bool SetAcrylicEnabled(bool enabled) {
+    acrylicEnabled = enabled;
+    try {
+        api::Settings settings(MC_SETTINGS_APPLICATION);
+        settings.SetBool(AcrylicKey, enabled);
+        return settings.Save() == MC_OK;
+    }
+    catch (const api::Error&) {
+        return false;
+    }
 }

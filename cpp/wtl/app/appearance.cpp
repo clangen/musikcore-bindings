@@ -5,7 +5,7 @@
 #include "shared/controls/sidebar.h"
 #include "shared/theme/menu.h"
 #include "app/library/summary-bar.h"
-#include "shared/drawing/buffered-paint.h"
+#include "shared/drawing/panel.h"
 #include "shared/theme/caption-theme.h"
 #include "shared/drawing/icon-cache.h"
 
@@ -50,6 +50,10 @@ void MainWindow::CreateToolbar() {
 
 void MainWindow::ApplyTheme() {
     this->ApplyCaptionTheme();
+    acrylic.Apply(m_hWnd, AcrylicEnabled());
+    for (HWND child : { equalizer, reconnect.m_hWnd, navigation.search.m_hWnd, navigation.playlistEditor }) {
+        acrylic.Opaque(child);
+    }
     const auto& palette = wtl::Theme::Current();
     wtl::Theme::ApplyNativeControls(this->m_hWnd);
 
@@ -63,6 +67,7 @@ void MainWindow::ApplyTheme() {
         ListView_SetBkColor(list, palette.surface);
         ListView_SetTextBkColor(list, palette.surface);
         ListView_SetTextColor(list, palette.foreground);
+        acrylic.Opaque(list);
     }
 
     if (libraryChoice.IsWindow()) {
@@ -95,7 +100,8 @@ LRESULT MainWindow::OnTheme(UINT, WPARAM, LPARAM, BOOL& handled) {
 }
 
 LRESULT MainWindow::OnAppearance(WORD, WORD id, HWND, BOOL&) {
-    const bool saved = SetApplicationTheme(static_cast<wtl::Theme::Mode>(id - IDM_THEME_SYSTEM));
+    const bool saved = id == IDM_ACRYLIC ? SetAcrylicEnabled(!AcrylicEnabled())
+                                         : SetApplicationTheme(static_cast<wtl::Theme::Mode>(id - IDM_THEME_SYSTEM));
     this->ApplyTheme();
 
     if (!saved) {
@@ -255,19 +261,21 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     if ((id >= IDC_SETTINGS && id <= IDC_VISUALIZERS) || (id >= Previous && id <= Next) || id == Shuffle ||
         id == Repeat || id == Mute)
     {
-        this->DrawToolbarButton(item->hwndItem, item->hDC, item->rcItem, item->itemState);
+        wtl::PaintOpaque(item->hwndItem, item->hDC, item->rcItem, [&](HDC dc) {
+            this->DrawToolbarButton(item->hwndItem, dc, item->rcItem, item->itemState);
+        });
 
         return TRUE;
     }
 
-    if (id == IDC_CREDITS || item->hwndItem == transport.nowPlaying.m_hWnd) {
+    if (id == IDC_READOUT || id == IDC_CREDITS || id == IDC_NOW_PLAYING) {
         transport.DrawTrackInfo(*item, FontFor(item->hwndItem), FontFor(item->hwndItem, true));
 
         return TRUE;
     }
 
     if (id == IDC_COVER) {
-        wtl::PaintBuffered(item->hDC, item->rcItem, [&](HDC dc) {
+        wtl::PaintOpaque(item->hwndItem, item->hDC, item->rcItem, [&](HDC dc) {
             cover.Draw(dc, item->rcItem);
         });
 
@@ -276,14 +284,15 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
 
     if (id == IDC_STATUS) {
         if (connections && !connections->Ready()) {
-            connectionMessage.Draw(item->hDC, item->rcItem);
+            connectionMessage.Draw(item->hwndItem, item->hDC, item->rcItem);
             return TRUE;
         }
 
         wchar_t caption[512] {};
         status.GetWindowText(caption, _countof(caption));
         bool showSpectrum = trackList.window && trackList.window->Result().Size();
-        DrawSummaryBar(item->hDC, item->rcItem, boldFont, caption, showSpectrum ? &transport.spectrum : nullptr);
+        DrawSummaryBar(
+            item->hwndItem, item->hDC, item->rcItem, boldFont, caption, showSpectrum ? &transport.spectrum : nullptr);
 
         return TRUE;
     }
@@ -295,6 +304,13 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
 
     // Native size handling can draw rows before their siblings have finished moving.
     if (navigation.sidebarSizing && !navigation.sidebarPrinting) {
+        return TRUE;
+    }
+
+    // Native selection changes can bypass WM_PAINT and write directly to
+    // the list box. Route those rows through the same alpha-aware buffer.
+    if (wtl::HasBackdrop(item->hwndItem) && !navigation.sidebarPrinting) {
+        navigation.sidebar.InvalidateRect(&item->rcItem, FALSE);
         return TRUE;
     }
 
@@ -336,12 +352,21 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
 LRESULT MainWindow::OnBackground(UINT, WPARAM dc, LPARAM, BOOL&) {
     RECT bounds;
     GetClientRect(&bounds);
-    SetDCBrushColor((HDC) dc, wtl::Theme::Current().background);
-    FillRect((HDC) dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+    const auto& palette = wtl::Theme::Current();
+    const auto output = reinterpret_cast<HDC>(dc);
+    const int saved = acrylic.Active() ? SaveDC(output) : 0;
+    if (saved) {
+        Acrylic::ExcludeLayeredChildren(m_hWnd, output);
+    }
 
+    wtl::FillPanel(m_hWnd, output, bounds, palette.background);
     bounds.bottom = Scale(FrameLayout::ToolbarHeight);
-    tabs.PaintBackground(reinterpret_cast<HDC>(dc), bounds);
-
+    wtl::PaintPanel(m_hWnd, output, bounds, [&](HDC buffer) {
+        tabs.PaintBackground(buffer, bounds);
+    });
+    if (saved) {
+        RestoreDC(output, saved);
+    }
     return TRUE;
 }
 

@@ -26,6 +26,11 @@ public:
     static constexpr int PlaybackHeight = 62;
 
     void BeginResize() { resizing = true; }
+    void PrepareResize(HWND frame) {
+        if (resizing) {
+            wtl::ChildLayout::BeginPreview(frame, previewBounds);
+        }
+    }
     void EndResize(HWND frame);
     void LoadDocking();
     void ResetDocking();

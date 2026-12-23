@@ -1,6 +1,7 @@
 #include "main-window.h"
 #include "app/dialogs/dialogs.h"
 #include "entry-points.h"
+#include "shared/drawing/panel.h"
 #include "shared/theme/caption-theme.h"
 #include "shared/layout/window-placement.h"
 #include <dwmapi.h>
@@ -59,6 +60,7 @@ LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
         if (frameLayout.flexible && frameLayout.tree.Contains(DockItem::Equalizer)) {
             equalizer = CreateDockedEqualizer(*session.musikcore, m_hWnd);
 
+            acrylic.Opaque(equalizer);
             if (!equalizer) {
                 frameLayout.tree.Remove(DockItem::Equalizer);
             }
@@ -253,7 +255,19 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
     window.ShowWindow(show);
 
     if (cloaked) {
-        window.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        constexpr UINT paint = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW;
+        window.RedrawWindow(nullptr, nullptr, paint);
+        if (wtl::HasBackdrop(window)) {
+            // The lists have separate surfaces. Let the compositor pick up
+            // their themed borders, headers and contents before revealing them.
+            for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+                if ((GetWindowLongPtrW(child, GWL_EXSTYLE) & WS_EX_LAYERED) && IsWindowVisible(child)) {
+                    RedrawWindow(child, nullptr, nullptr, paint);
+                }
+            }
+            GdiFlush();
+            DwmFlush();
+        }
         cloak = FALSE;
         DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak));
     }

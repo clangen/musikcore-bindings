@@ -2,7 +2,7 @@
 #include "shared/controls/inline-editor.h"
 #include "shared/controls/sidebar.h"
 #include "shared/theme/menu.h"
-#include "shared/drawing/buffered-paint.h"
+#include "shared/drawing/panel.h"
 
 bool MainWindow::ResetTrackSearch() {
     const bool hadSearch = navigation.search.GetWindowTextLength() > 0;
@@ -65,19 +65,21 @@ void MainWindow::ChangeSidebarHighlight(int& current, int next) {
 LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
     auto& self = *reinterpret_cast<MainWindow*>(data);
 
-    if (message == WM_PAINT && !self.navigation.sidebarPrinting) {
+    const bool preview = message == WM_PRINTCLIENT && wtl::HasBackdrop(hwnd);
+    if ((message == WM_PAINT || preview) && !self.navigation.sidebarPrinting) {
         PAINTSTRUCT paint {};
-        HDC output = ::BeginPaint(hwnd, &paint);
+        HDC output = preview ? reinterpret_cast<HDC>(w) : ::BeginPaint(hwnd, &paint);
         RECT bounds {};
         ::GetClientRect(hwnd, &bounds);
-        wtl::PaintBuffered(output, bounds, [&](HDC dc) {
-            SetDCBrushColor(dc, wtl::Theme::Current().background);
-            FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+        wtl::PaintPanel(hwnd, output, bounds, [&](HDC dc) {
+            wtl::FillPanel(hwnd, dc, bounds, wtl::Theme::Current().background);
             self.navigation.sidebarPrinting = true;
             DefSubclassProc(hwnd, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
             self.navigation.sidebarPrinting = false;
         });
-        ::EndPaint(hwnd, &paint);
+        if (!preview) {
+            ::EndPaint(hwnd, &paint);
+        }
         return 0;
     }
 
@@ -119,7 +121,7 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
     }
 
     if (message == WM_ERASEBKGND) {
-        if (self.navigation.sidebarSizing) {
+        if (self.navigation.sidebarSizing || wtl::HasBackdrop(hwnd)) {
             return 1;
         }
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "shared/wtl-controls.h"
+#include "app/acrylic.h"
 #include "shared/controls/tab-strip.h"
 #include "shared/layout/child-layout.h"
 #include "shared/layout/window-placement.h"
@@ -83,6 +84,7 @@ public:
         MESSAGE_HANDLER(WM_SETTINGCHANGE, OnTheme)
         MESSAGE_HANDLER(WM_THEMECHANGED, OnTheme)
         MESSAGE_HANDLER(WM_ENTERSIZEMOVE, OnResizeStart)
+        MESSAGE_HANDLER(WM_WINDOWPOSCHANGING, OnWindowPosChanging)
         MESSAGE_HANDLER(WM_EXITSIZEMOVE, OnResizeEnd)
         MESSAGE_HANDLER(WM_SIZE, OnSize)
         MESSAGE_HANDLER(WM_LBUTTONDOWN, OnSplitter)
@@ -124,6 +126,7 @@ public:
         COMMAND_RANGE_HANDLER(IDM_DOCK_SOURCES, IDM_DOCK_PLAYBACK, OnDockCommand)
         COMMAND_ID_HANDLER(IDM_RESET_LAYOUT, OnResetLayout)
         COMMAND_RANGE_HANDLER(IDM_THEME_SYSTEM, IDM_THEME_GRUVBOX, OnAppearance)
+        COMMAND_ID_HANDLER(IDM_ACRYLIC, OnAppearance)
         COMMAND_ID_HANDLER(IDM_AUDIO_SETTINGS, OnSettings)
         COMMAND_ID_HANDLER(IDM_ADVANCED_SETTINGS, OnSettings)
         COMMAND_ID_HANDLER(IDM_SERVER_SETTINGS, OnSettings)
@@ -232,6 +235,7 @@ private:
 
     // Sizing
     LRESULT OnResizeStart(UINT, WPARAM, LPARAM, BOOL&);
+    LRESULT OnWindowPosChanging(UINT, WPARAM, LPARAM, BOOL&);
     LRESULT OnResizeEnd(UINT, WPARAM, LPARAM, BOOL&);
     LRESULT OnSize(UINT, WPARAM, LPARAM value, BOOL&);
     void ArrangeChildren();
@@ -415,6 +419,7 @@ private:
     Navigation navigation;
     DockController dock;
     FrameLayout frameLayout;
+    Acrylic acrylic;
     wtl::WindowZoom windowZoom;
     wtl::PaneHost sourcePane;
     PlaybackPanel transport;

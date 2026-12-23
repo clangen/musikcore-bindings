@@ -126,10 +126,6 @@ void FrameLayout::Arrange(wtl::ChildLayout& layout, const FrameControls& control
         trackList.FitColumns(std::max(Scale(MinimumTracksWidth),
             Scale(area) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(frame)) - Scale(4)));
     }
-
-    for (auto* list : { &categories.artists, &categories.albums, &categories.genres }) {
-        FitCategoryColumn(*list);
-    }
 }
 
 void FrameLayout::FitCategoryColumn(HWND list) const {
@@ -312,16 +308,6 @@ void FrameLayout::ArrangeDocked(wtl::ChildLayout& layout, const FrameControls& c
     // column during the drag would trigger another full list repaint per move.
     auto finish = [&] {
         layout.Apply(resizing ? &previewBounds : nullptr);
-
-        for (int i = 0; i < 3; ++i) {
-            RECT r = tree.Bounds(items[i]);
-
-            if (IsRectEmpty(&r) || GetParent(lists[i]) != frame.m_hWnd) {
-                continue;
-            }
-
-            FitCategoryColumn(lists[i]);
-        }
 
         if (!resizing) {
             trackList.FitColumns(std::max(scale(MinimumTracksWidth),
