@@ -211,6 +211,34 @@ static CGFloat ratingSlotWidth(NSRect frame) {
 }
 @end
 
+static void drawPlaceholder(NSString *column, NSInteger index, NSRect frame, NSColor *text) {
+    /* stable widths keep partially loaded pages from flickering during redraws. */
+    CGFloat width;
+    BOOL duration = [column isEqual:@"Time"];
+    if ([column isEqual:@"#"]) {
+        width = 14;
+    } else if ([column isEqual:@"Rating"]) {
+        width = 52;
+    } else if (duration) {
+        width = 35;
+    } else if ([column isEqual:@"Title"]) {
+        width = 48 + index % 7 * 9;
+    } else if ([column isEqual:@"Artist"]) {
+        width = 26 + (index + 2) % 5 * 8;
+    } else {
+        width = 30 + (index + 4) % 5 * 9;
+    }
+    constexpr CGFloat height = 5, inset = 2;
+    width = std::min(width, NSWidth(frame) - 2 * inset);
+    if (width <= 0) {
+        return;
+    }
+    CGFloat x = duration ? NSMaxX(frame) - width - inset : NSMinX(frame) + inset;
+    NSRect pill = NSMakeRect(x, floor(NSMidY(frame) - height / 2), width, height);
+    [[text colorWithAlphaComponent:0.25] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:height / 2 yRadius:height / 2] fill];
+}
+
 @interface ListTable : NSTableView
 @end
 @implementation ListTable
@@ -223,7 +251,8 @@ static CGFloat ratingSlotWidth(NSRect frame) {
     /* resolve the library and read the cached metadata once for the entire row. */
     auto track = category ? TrackRow{} : [(Browser *)self.dataSource trackRow:row];
     NSColor *background = ThemeColor(playing ? @"playing" : selected ? @"selection" : surface);
-    if (track.Unavailable() && !playing && !selected) {
+    bool unavailable = track.Unavailable();
+    if (unavailable && !playing && !selected) {
         background = [background blendedColorWithFraction:.14 ofColor:NSColor.systemRedColor] ?: background;
     }
     [background setFill];
@@ -240,12 +269,20 @@ static CGFloat ratingSlotWidth(NSRect frame) {
             continue;
         }
         NSTableColumn *field = self.tableColumns[column];
+        id value = category ? [self.dataSource tableView:self objectValueForTableColumn:field row:row]
+                            : track.Value(field.identifier);
+        /* keep the library name visible. disconnected rows have a text fallback for accessibility. */
+        bool loading = category ? row > 0 : !track.item;
+        bool placeholder =
+            unavailable ? ![field.identifier isEqual:@"Library"] : loading && [value isEqual:@""];
+        if (placeholder) {
+            drawPlaceholder(field.identifier, row, frame, text);
+            continue;
+        }
         NSTextFieldCell *cell = [field.dataCell copy];
+        cell.objectValue = value;
         if (category) {
-            cell.objectValue = [self.dataSource tableView:self objectValueForTableColumn:field row:row];
             [self.delegate tableView:self willDisplayCell:cell forTableColumn:field row:row];
-        } else {
-            cell.objectValue = track.Value(field.identifier);
         }
         if (playing) {
             cell.font = [NSFont boldSystemFontOfSize:cell.font.pointSize];
@@ -334,6 +371,10 @@ static CGFloat ratingSlotWidth(NSRect frame) {
 }
 @end
 @implementation SourceTable
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    [(Browser *)self.dataSource setQueueDropTarget:NO];
+    [super draggingExited:sender];
+}
 /* only the sidebar has variable heights. keep the large track and category tables on the fixed-height path. */
 - (CGFloat)tableView:(NSTableView *)table heightOfRow:(NSInteger)row {
     return row == carbon::searchRow ? carbon::searchHeight + 2 * searchVerticalInset : sidebarRowHeight;
@@ -390,7 +431,13 @@ static CGFloat ratingSlotWidth(NSRect frame) {
     NSRect rect = [self rectOfRow:row];
     [ThemeColor(heading ? @"panel" : selected ? @"surface" : hover ? @"hover" : @"background") setFill];
     NSRectFill(rect);
-    if (selected || hover) {
+    if (entry.kind == SourcePaneRow::Queue && app.queueDropTarget) {
+        NSColor *accent = ThemeColor(@"accent");
+        [[accent colorWithAlphaComponent:.22] setFill];
+        NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+        [accent setFill];
+        NSFrameRectWithWidth(rect, 2);
+    } else if (selected || hover) {
         [ThemeColor(@"sidebarSelectionBorder") setFill];
         NSFrameRectWithWidth(rect, 1);
         if (selected) {

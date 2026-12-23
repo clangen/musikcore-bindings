@@ -678,6 +678,7 @@ static NSArray<NSNumber *> *categoryOrder() {
     draggingSession:(NSDraggingSession *)session
        endedAtPoint:(NSPoint)point
           operation:(NSDragOperation)op {
+    self.queueDropTarget = NO;
     internalDrag = NO;
     dragRows = nil;
     draggedPlaylist = 0;
@@ -690,9 +691,12 @@ static NSArray<NSNumber *> *categoryOrder() {
         (!draggedPlaylist && dragCategory < 0 &&
          (rows.pending || dragRows.lastObject.unsignedIntegerValue >= rows.count)) ||
         ![info.draggingPasteboard availableTypeFromArray:@[ rowsType ]]) {
+        self.queueDropTarget = NO;
         return NSDragOperationNone;
     }
-    if (table == sidebar && row == carbon::queueRow && (draggedPlaylist || !showingQueue) && [self canQueue]) {
+    self.queueDropTarget =
+        table == sidebar && row == carbon::queueRow && (draggedPlaylist || !showingQueue) && [self canQueue];
+    if (self.queueDropTarget) {
         [table setDropRow:row dropOperation:NSTableViewDropOn];
         return NSDragOperationCopy;
     }

@@ -67,10 +67,13 @@ bool TrackRow::Unavailable() const {
 
 id TrackRow::Value(NSString *column) const {
     if ([column isEqual:@"Library"]) {
+        if (!origin.label.length && Unavailable()) {
+            return @"offline";
+        }
         return origin.label ?: @"";
     }
     if (Unavailable()) {
-        return @"—";
+        return origin.offline && [column isEqual:@"Title"] ? @"Disconnected" : @"—";
     }
     if (!item) {
         return @"";
@@ -99,6 +102,12 @@ id TrackRow::Value(NSString *column) const {
 }
 
 @implementation Browser
+- (void)setQueueDropTarget:(BOOL)active {
+    if (_queueDropTarget != active) {
+        _queueDropTarget = active;
+        [sidebar setNeedsDisplayInRect:[sidebar rectOfRow:carbon::queueRow]];
+    }
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     activity = [NSMutableArray array];
     ApplyCarbonTheme(CarbonThemeIndex());

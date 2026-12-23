@@ -208,6 +208,7 @@ struct TrackRow {
     NSTableView *activityTable;
     NSPanel *activityPanel;
 }
+@property(nonatomic) BOOL queueDropTarget;
 - (BOOL)resetFiltersFromCategory:(NSTableView *)table;
 - (BOOL)handleCategoryKeyInTable:(NSTableView *)table event:(NSEvent *)event;
 - (std::optional<api::LibraryFilter>)filterExcept:(NSInteger)pane;
@@ -302,6 +303,7 @@ struct TrackRow {
 @end
 
 @interface Browser (PluginSettings)
+- (void)advancedSettings:(id)sender;
 - (void)serverSettings:(id)sender;
 - (void)plugins:(id)sender;
 @end

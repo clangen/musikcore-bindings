@@ -825,6 +825,29 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     [tab close];
     [self syncTabs];
 }
+- (void)closeTab:(RemoteTab *)tab disconnect:(BOOL)disconnect {
+    if (disconnect) {
+        if (tab == playbackRemote && ![self useLocalPlayback]) {
+            return;
+        }
+        /* keep the library identity for queued rows and a later explicit reconnect. */
+        if (tab->session) {
+            auto result = tab->session->Disconnect();
+            if (result != MC_OK) {
+                [self report:result];
+                return;
+            }
+        }
+        [self reloadQueueMetadata];
+    }
+    [self hideTab:tab];
+    if ([remoteTabs containsObject:tab]) {
+        return;
+    }
+    NSMutableArray *checked = [checkedConnections() mutableCopy];
+    [checked removeObject:tab->profile[@"id"]];
+    [NSUserDefaults.standardUserDefaults setObject:checked forKey:checkedKey];
+}
 - (void)closeConnection:(NSButton *)sender {
     if (sender.tag < 1 || sender.tag > (NSInteger)remoteTabs.count) {
         return;
@@ -832,22 +855,22 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     RemoteTab *tab = remoteTabs[sender.tag - 1];
     NSAlert *alert = [NSAlert new];
     alert.messageText = [NSString stringWithFormat:@"Close “%@”?", tab->profile[@"name"]];
-    alert.informativeText = @"This server will stay saved but won’t reconnect at startup. "
-                            @"Playback stays connected until you remove the server or exit.";
-    Confirm(window, alert, @"Close", ^{
-        if (closing) {
-            return;
-        }
-        if ([remoteTabs containsObject:tab]) {
-            [self hideTab:tab];
-            if ([remoteTabs containsObject:tab]) {
-                return;
-            }
-        }
-        NSMutableArray *checked = [checkedConnections() mutableCopy];
-        [checked removeObject:tab->profile[@"id"]];
-        [NSUserDefaults.standardUserDefaults setObject:checked forKey:checkedKey];
-    });
+    alert.informativeText = @"Close Tab keeps playback connected. Disconnect makes this library’s queued "
+                            @"tracks unavailable until you reconnect. Both choices keep the saved server.";
+    [alert addButtonWithTitle:@"Close Tab"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Disconnect"];
+#ifdef CARBON_TEST
+    PrepareBackgroundWindow(alert.window);
+#endif
+    [alert beginSheetModalForWindow:window
+                  completionHandler:^(NSModalResponse result) {
+                      if (closing || ![remoteTabs containsObject:tab] ||
+                          (result != NSAlertFirstButtonReturn && result != NSAlertThirdButtonReturn)) {
+                          return;
+                      }
+                      [self closeTab:tab disconnect:result == NSAlertThirdButtonReturn];
+                  }];
 }
 - (void)connectionFailed:(RemoteTab *)tab message:(NSString *)message {
     tab->connecting = NO;

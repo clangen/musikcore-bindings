@@ -10,9 +10,13 @@ constexpr int scrollPlaylistCount = 24;
 /* the background window is always transparent. simulate exposure without taking focus. */
 @interface TestBrowser : Browser
 @property(nonatomic) BOOL obscured;
+@property(nonatomic) BOOL loadingRows;
 @property(nonatomic) NSUInteger sidebarReloads;
 @end
 @implementation TestBrowser
+- (TrackRow)trackRow:(NSInteger)row {
+    return self.loadingRows ? TrackRow{} : [super trackRow:row];
+}
 - (void)reloadSidebar {
     ++_sidebarReloads;
     [super reloadSidebar];
@@ -119,6 +123,105 @@ static NSControl *findControl(NSView *view, NSString *identifier) {
 
 /* keep inspection of private application state in the native test target. */
 @implementation Browser (NativeChecks)
+static void checkAdvancedSettings(Browser *app) {
+    auto open = [&] {
+        NSMenuItem *entry = [[app settingsMenu] itemWithTitle:@"Advanced Settings…"];
+        check(entry && [NSApp sendAction:entry.action to:entry.target from:entry],
+              "open Advanced Settings from the gear menu");
+        [app->settingsPanel layoutIfNeeded];
+        check([app->settingsPanel.title isEqual:@"Advanced Settings"] &&
+                  centered(app->settingsPanel, app->window),
+              "advanced settings open centered over a remote library");
+    };
+    auto field = [&](NSString *key) {
+        NSControl *editor = findControl(app->settingsPanel.contentView, key);
+        check(editor != nil, key.UTF8String);
+        return editor;
+    };
+    auto box = [&](NSString *key) { return (NSButton *)field(key); };
+    auto click = [&](NSString *key) { [box(key) performClick:nil]; };
+    api::Settings settings(MC_SETTINGS_APPLICATION);
+    open();
+    check(!box(@"SaveSessionOnExit").state && !box(@"ResumePlaybackOnStartup").enabled,
+          "an existing opt-out disables automatic playback");
+    check(field(@"CrossfadeDurationMs").intValue == 1500 &&
+              field(@"PlaybackTrackQueryTimeoutMs").intValue == 30000 &&
+              field(@"IndexerThreadCount").intValue == 4 &&
+              field(@"IndexerTransactionInterval").intValue == 300 && box(@"RemoveMissingFiles").state &&
+              !box(@"IndexerLogEnabled").state,
+          "the advanced fields use the playback and scanner defaults");
+    check([field(@"AuddioApiToken") isKindOfClass:NSSecureTextField.class], "the lyrics token is masked");
+    click(@"SaveSessionOnExit");
+    check(box(@"ResumePlaybackOnStartup").enabled && !box(@"ResumePlaybackOnStartup").state,
+          "enabling queue restoration does not enable automatic playback");
+    click(@"ResumePlaybackOnStartup");
+    click(@"SaveSessionOnExit");
+    check(!box(@"ResumePlaybackOnStartup").enabled && box(@"ResumePlaybackOnStartup").state,
+          "turning off queue restoration preserves the resume choice");
+    click(@"cancel");
+    open();
+    check(!box(@"SaveSessionOnExit").state && !box(@"ResumePlaybackOnStartup").state,
+          "Cancel discards the draft");
+    click(@"SaveSessionOnExit");
+    field(@"CrossfadeDurationMs").stringValue = @"2000";
+    field(@"AuddioApiToken").stringValue = @"test-token";
+    field(@"IndexerThreadCount").stringValue = @"33";
+    NSControl *search = field(@"advancedSearch");
+    auto filter = [&](NSString *text) {
+        search.stringValue = text;
+        [search sendAction:search.action to:search.target];
+        [app->settingsPanel layoutIfNeeded];
+    };
+    NSControl *first = field(@"SaveSessionOnExit");
+    NSControl *last = field(@"AuddioApiToken");
+    NSScrollView *scroll = first.enclosingScrollView;
+    check(scroll.hasVerticalScroller && last.enclosingScrollView == scroll && !search.enclosingScrollView &&
+              !field(@"apply").enclosingScrollView && !field(@"cancel").enclosingScrollView,
+          "only the advanced settings rows scroll");
+
+    /* exercise overflow even when the entire schema fits on this display. */
+    [scroll.heightAnchor constraintEqualToConstant:120].active = YES;
+    [app->settingsPanel layoutIfNeeded];
+    auto visible = [](NSView *view) { return NSIntersectsRect(view.visibleRect, view.bounds); };
+    check(visible(first) && !visible(last), "the limited viewport starts on the first setting");
+    [last scrollRectToVisible:last.bounds];
+    check(!visible(first) && visible(last), "the last setting is reachable by scrolling");
+    filter(@"savesession");
+    check(visible(first) && NSHeight(scroll.documentView.frame) <= scroll.contentSize.height,
+          "filtering a scrolled list brings the matching row into view and removes excess scroll space");
+    check(!field(@"SaveSessionOnExit").hiddenOrHasHiddenAncestor &&
+              field(@"IndexerThreadCount").hiddenOrHasHiddenAncestor,
+          "search matches a raw setting key");
+    filter(@"duration");
+    check(!field(@"CrossfadeDurationMs").hiddenOrHasHiddenAncestor &&
+              field(@"SaveSessionOnExit").hiddenOrHasHiddenAncestor &&
+              field(@"CrossfadeDurationMs").intValue == 2000,
+          "search matches labels and keeps unsaved edits");
+    click(@"apply");
+    check(app->settingsPanel.visible && !search.stringValue.length &&
+              !field(@"IndexerThreadCount").hiddenOrHasHiddenAncestor &&
+              visible(field(@"IndexerThreadCount")) &&
+              [field(@"advancedError").stringValue containsString:@"32"] &&
+              !settings.GetBool("SaveSessionOnExit", true) &&
+              settings.GetInt("CrossfadeDurationMs", 1500) == 1500,
+          "an invalid scanner limit blocks the entire batch");
+    field(@"IndexerThreadCount").stringValue = @"4";
+    click(@"apply");
+    check(!app->settingsPanel.visible && settings.GetBool("SaveSessionOnExit", false) &&
+              !settings.GetBool("ResumePlaybackOnStartup", true) &&
+              settings.GetInt("CrossfadeDurationMs") == 2000,
+          "Apply enables queue restoration without autoplay");
+    open();
+    check(box(@"SaveSessionOnExit").state && box(@"ResumePlaybackOnStartup").enabled &&
+              [field(@"AuddioApiToken").stringValue isEqual:@"test-token"],
+          "reopening displays the applied values");
+    field(@"AuddioApiToken").stringValue = @"";
+    field(@"CrossfadeDurationMs").stringValue = @"1500";
+    click(@"apply");
+    check(!app->settingsPanel.visible && settings.GetString("AuddioApiToken").empty(),
+          "the lyrics token can be cleared");
+}
+
 static void checkServerSettings(Browser *app) {
     NSMenuItem *entry =
         [[NSApp.mainMenu itemWithTitle:@"Library"].submenu itemWithTitle:@"Local Server Settings…"];
@@ -331,6 +434,8 @@ static void waitFor(Browser *app, const char *what, bool (^ready)(void)) {
         check(false, what);
     }
 }
+static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInteger x);
+
 static bool dropRows(Browser *app, NSTableView *source, NSIndexSet *indexes, NSTableView *target,
                      NSInteger row) {
     auto writer = [app tableView:source pasteboardWriterForRow:indexes.firstIndex];
@@ -344,6 +449,15 @@ static bool dropRows(Browser *app, NSTableView *source, NSIndexSet *indexes, NST
          draggingSession:(NSDraggingSession *)drop
         willBeginAtPoint:NSZeroPoint
            forRowIndexes:indexes];
+    bool queueTarget = target == app->sidebar && row == carbon::queueRow;
+    if (queueTarget) {
+        auto operation = [app tableView:target
+                           validateDrop:(id<NSDraggingInfo>)drop
+                            proposedRow:row
+                  proposedDropOperation:NSTableViewDropOn];
+        check(rowHasColor(target, row, @"accent", 0) == (operation == NSDragOperationCopy),
+              "Now Playing highlights only for an accepted drag");
+    }
     BOOL accepted = [app tableView:target
                         acceptDrop:(id<NSDraggingInfo>)drop
                                row:row
@@ -353,6 +467,9 @@ static bool dropRows(Browser *app, NSTableView *source, NSIndexSet *indexes, NST
            endedAtPoint:NSZeroPoint
               operation:NSDragOperationNone];
     [drop.draggingPasteboard releaseGlobally];
+    if (queueTarget) {
+        check(!rowHasColor(target, row, @"accent", 0), "the Now Playing drop highlight clears at drag end");
+    }
     return accepted;
 }
 
@@ -801,6 +918,57 @@ static bool rowHasColor(NSTableView *table, NSInteger row, NSString *key, NSInte
         expected = [ThemeColor(key) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     });
     return matchesColor([bitmap colorAtX:x y:bitmap.pixelsHigh / 2], expected);
+}
+
+static NSDictionary *placeholderWidths(NSTableView *table, NSInteger index) {
+    NSRect rect = [table rectOfRow:index];
+    NSBitmapImageRep *bitmap = render(table, rect, ^{
+        [table drawRow:index clipRect:rect];
+    });
+    NSInteger y = bitmap.pixelsHigh / 2;
+    NSColor *background = [bitmap colorAtX:0 y:y];
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    for (NSInteger i = 0; i < table.numberOfColumns; ++i) {
+        NSTableColumn *column = table.tableColumns[i];
+        if (column.hidden || [column.identifier isEqual:@"Library"]) {
+            continue;
+        }
+        NSRect cell = [table frameOfCellAtColumn:i row:index];
+        NSInteger width = 0;
+        for (NSInteger x = NSMinX(cell); x < NSMaxX(cell); ++x) {
+            if (!matchesColor([bitmap colorAtX:x y:y], background)) {
+                ++width;
+            }
+        }
+        check(width > 5 && width < NSWidth(cell), "each placeholder fits its metadata column");
+        result[column.identifier] = @(width);
+    }
+    return result;
+}
+
+static void checkDisconnectedRow(TestBrowser *test, NSInteger index) {
+    Browser *app = test;
+    auto disconnected = placeholderWidths(app->tracks, index);
+    test.loadingRows = YES;
+    auto loading = placeholderWidths(app->tracks, index);
+    test.loadingRows = NO;
+    check([disconnected isEqual:loading], "disconnected metadata uses the same pills as loading rows");
+}
+
+static void checkLoadingRows(TestBrowser *test) {
+    Browser *app = test;
+    NSTableView *table = app->tracks;
+    test.loadingRows = YES;
+    auto first = placeholderWidths(table, 0);
+    auto next = placeholderWidths(table, 1);
+    for (NSString *key in @[ @"Title", @"Album", @"Genre", @"Artist" ]) {
+        check(![first[key] isEqual:next[key]], "loading text widths vary with row index");
+    }
+    for (NSString *key in @[ @"#", @"Time", @"Rating" ]) {
+        check([first[key] isEqual:next[key]], "number, duration and rating widths stay fixed");
+    }
+    check([first isEqual:placeholderWidths(table, 0)], "repainting a loading row keeps its widths stable");
+    test.loadingRows = NO;
 }
 
 static NSSegmentedControl *libraryTabs(Browser *app) {
@@ -1351,6 +1519,20 @@ static void checkTabPaging(Browser *app) {
     check(back.hidden && next.hidden && NSMinX(visible()) == 0, "the pager retires when all tabs fit");
 }
 
+static void closeTab(Browser *app, NSInteger index) {
+    NSSegmentedControl *tabs = libraryTabs(app);
+    NSButton *button = nil;
+    for (NSView *view in tabs.superview.subviews) {
+        if ([view isKindOfClass:NSButton.class] &&
+            [view.toolTip isEqual:[@"Close " stringByAppendingString:[tabs labelForSegment:index]]]) {
+            button = (NSButton *)view;
+        }
+    }
+    check(button != nil, "remote tab has a close button");
+    click(button, NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds)));
+    check(app->window.attachedSheet != nil, "clicking the close button asks for confirmation");
+}
+
 static void checkConnections(TestBrowser *test, bool interactive) {
     Browser *app = test;
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
@@ -1690,19 +1872,6 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     });
     libraryTabs(app).selectedSegment = 2;
     [app chooseLibrary:libraryTabs(app)];
-    auto closeTab = [&](NSInteger index) {
-        NSSegmentedControl *tabs = libraryTabs(app);
-        NSButton *button = nil;
-        for (NSView *view in tabs.superview.subviews) {
-            if ([view isKindOfClass:NSButton.class] &&
-                [view.toolTip isEqual:[@"Close " stringByAppendingString:[tabs labelForSegment:index]]]) {
-                button = (NSButton *)view;
-            }
-        }
-        check(button != nil, "remote tab has a close button");
-        click(button, NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds)));
-        check(app->window.attachedSheet != nil, "clicking the close button asks for confirmation");
-    };
     click(libraryTabs(app), NSMakePoint(NSMidX(libraryTabs(app).bounds), 13));
     check(libraryTabs(app).selectedSegment == 1 &&
               app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
@@ -1723,19 +1892,19 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(app->window.attachedSheet && libraryTabs(app).selectedSegment == 2,
           "middle click asks before closing a reordered background tab without selecting it");
     respond(app->window, NSAlertSecondButtonReturn);
-    closeTab(0);
+    closeTab(app, 0);
     check(libraryTabs(app).selectedSegment == 2,
           "clicking the moved close button leaves Home selected");
     respond(app->window, NSAlertSecondButtonReturn);
     dragLibraryTab(app, 0, 1);
     check(libraryTabs(app).segmentCount == 3 && libraryTabs(app).selectedSegment == 2,
           "cancel keeps both tabs and leaves Home selected");
-    closeTab(1);
+    closeTab(app, 1);
     respond(app->window, NSAlertFirstButtonReturn);
     check(libraryTabs(app).segmentCount == 2 && libraryTabs(app).selectedSegment == 1 &&
               [[libraryTabs(app) labelForSegment:1] isEqual:@"Home"] && [app browsingRemote],
           "closing a background tab leaves Home connected");
-    closeTab(1);
+    closeTab(app, 1);
     respond(app->window, NSAlertFirstButtonReturn);
     check(![app browsingRemote] && libraryTabs(app).segmentCount == 1 &&
               [prefs arrayForKey:@"CarbonConnections"].count == 2,
@@ -1758,6 +1927,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         return [app browsingRemote] && !app->pendingRemote && !app->sources.empty();
     });
     checkSettingsMenu(app);
+    checkAdvancedSettings(app);
     checkServerSettings(app);
     [app openURI:nil];
     check(app->window.attachedSheet && centered(app->window.attachedSheet, app->window),
@@ -1788,7 +1958,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(test.sidebarReloads == 1, "sources and playlists replace the sidebar together");
     check(app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
           "browsing Local leaves server playback attached");
-    closeTab(1);
+    closeTab(app, 1);
     respond(app->window, NSAlertFirstButtonReturn);
     check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
     check(!app->remoteTabs.count && app->playbackRemote == session &&
@@ -1865,7 +2035,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                 waitFor(app, "restored queue keeps an unresolved track before Home connects", ^bool {
                     return app->rows.count == 1 && !app->rows.list->Id(0) &&
                            [trackCell(app, @"Library", 0) isEqual:@"offline"] &&
-                           [trackCell(app, @"Title", 0) isEqual:@"—"];
+                           [trackCell(app, @"Title", 0) isEqual:@"Disconnected"];
                 });
             }
             puts("offline");
@@ -1980,12 +2150,13 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                 puts("mixed");
                 fflush(stdout);
                 waitFor(app, "disconnect masks cached metadata for only the unavailable row", ^bool {
-                    return [trackCell(app, @"Title", 0) isEqual:@"—"] &&
+                    return [trackCell(app, @"Title", 0) isEqual:@"Disconnected"] &&
                            [trackCell(app, @"Artist", 0) isEqual:@"—"] &&
                            [trackCell(app, @"Library", 0) isEqual:@"Home"] &&
                            [trackCell(app, @"Title", 1) isEqual:@"Song 123"];
                 });
                 [app->tracks deselectAll:nil];
+                checkDisconnectedRow(test, 0);
                 check(!rowHasColor(app->tracks, 0, @"surface", 0) &&
                           rowHasColor(app->tracks, 1, @"surfaceAlt", 0),
                       "offline tint leaves the adjacent online row unchanged");
@@ -1996,7 +2167,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                 check(dropRows(app, app->tracks, first, app->tracks, 2), "move unavailable row");
                 waitFor(app, "offline row follows the move", ^bool {
                     return [trackCell(app, @"Library", 0) isEqual:@"Local"] &&
-                           [trackCell(app, @"Title", 1) isEqual:@"—"];
+                           [trackCell(app, @"Title", 1) isEqual:@"Disconnected"];
                 });
                 puts("disconnected");
                 fflush(stdout);
@@ -2009,6 +2180,31 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                 waitFor(app, "sort identical titles by their own libraries", ^bool {
                     return !app->rows.sorting && [app->rows sourceRow:0] == 1 &&
                            [trackCell(app, @"Library", 0) isEqual:@"Home"] &&
+                           [trackCell(app, @"Library", 1) isEqual:@"Local"];
+                });
+                closeTab(app, 0);
+                [app->window endSheet:app->window.attachedSheet returnCode:NSAlertThirdButtonReturn];
+                waitFor(app, "explicit disconnect retires Home without dropping its sorted queue entry", ^bool {
+                    return !app->window.attachedSheet && app->remoteTabs.count == 1 && app->rows.count == 2 &&
+                           !app->rows.sorting && [trackCell(app, @"Title", 0) isEqual:@"Disconnected"] &&
+                           [trackCell(app, @"Artist", 0) isEqual:@"—"] &&
+                           [trackCell(app, @"Library", 0) isEqual:@"Home"] &&
+                           [trackCell(app, @"Title", 1) isEqual:@"Song 123"];
+                });
+                checkDisconnectedRow(test, 0);
+                [app showConnections:nil];
+                NSView *editor = app->window.attachedSheet.contentView;
+                NSTableView *profiles = (NSTableView *)findControl(editor, @"connections");
+                NSButton *home = [profiles viewAtColumn:0 row:1 makeIfNecessary:YES];
+                check([home.accessibilityLabel isEqual:@"Connect to Home"] && !home.state,
+                      "disconnect keeps the saved server unchecked");
+                [home performClick:nil];
+                [findControl(editor, @"apply") performClick:nil];
+                waitFor(app, "explicit reconnect restores the queued metadata", ^bool {
+                    return !app->window.attachedSheet && !app->pendingRemote && [app browsingRemote] &&
+                           app->showingQueue && app->rows.count == 2 && !app->rows.sorting &&
+                           [trackCell(app, @"Library", 0) isEqual:@"Home"] &&
+                           [trackCell(app, @"Title", 0) isEqual:@"Song 123"] &&
                            [trackCell(app, @"Library", 1) isEqual:@"Local"];
                 });
                 [app->tracks selectRowIndexes:both byExtendingSelection:NO];
@@ -2171,6 +2367,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return app->tracks.numberOfRows == 150;
         });
         [app->window layoutIfNeeded];
+        checkLoadingRows(test);
         auto waitForKey = [&](NSWindow *window) {
             waitFor(app, "window receives key status", ^{
                 NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny

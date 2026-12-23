@@ -1,5 +1,5 @@
 #include "resources/resources.h"
-#include "settings-form.h"
+#include "../../../shared/advanced-settings.h"
 #include "shared/controls/dialog-input.h"
 #include "shared/theme/caption-theme.h"
 #include "shared/layout/window-placement.h"
@@ -39,7 +39,7 @@ namespace {
         api::Context& context;
         Source source;
         std::vector<api::PluginInfo> plugins;
-        std::vector<settings::Field> fields;
+        std::vector<settings::Field<std::wstring>> fields;
         std::vector<HWND> controls;
         HWND viewport = nullptr;
         HWND content = nullptr;
@@ -474,7 +474,9 @@ namespace {
                     SetWindowTextW(h, Localize(L"advanced_settings").c_str());
                     SetDlgItemTextW(h, IDOK, Localize(L"apply").c_str());
                     ShowWindow(GetDlgItem(h, IDCANCEL), SW_SHOW);
-                    c->fields = settings::AdvancedFields();
+                    c->fields = settings::AdvancedFields<std::wstring>([](const wchar_t* key, const char*) {
+                        return Localize(key);
+                    });
                     Render(h, *c);
                     wtl::CenterDialog(h);
                     return TRUE;

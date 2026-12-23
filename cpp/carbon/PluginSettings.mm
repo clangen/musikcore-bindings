@@ -1,4 +1,5 @@
 #import "Browser.h"
+#include "../shared/advanced-settings.h"
 #include <cmath>
 
 @interface PluginSettingsView : NSStackView {
@@ -25,6 +26,7 @@ static constexpr CGFloat serverFieldWidth = 136;
 static constexpr CGFloat scrollbarAllowance = 20;
 static constexpr int maxDecimalPlaces = 15;
 static constexpr CGFloat maxFormHeight = 260;
+static constexpr CGFloat maxAdvancedHeight = 420;
 
 static NSString *settingTitle(const std::string &key) {
     static NSDictionary *spellings = @{
@@ -130,6 +132,39 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
     return std::nullopt;
 }
 
+static NSControl *settingEditor(const api::SettingField &field, NSString *name, BOOL masked) {
+    NSControl *editor;
+    if (std::holds_alternative<bool>(field.value)) {
+        NSButton *box = [NSButton checkboxWithTitle:name target:nil action:nil];
+        box.lineBreakMode = NSLineBreakByTruncatingTail;
+        [box.widthAnchor constraintLessThanOrEqualToConstant:formWidth - 4 * formInset].active = YES;
+        editor = box;
+    } else if (!field.choices.empty()) {
+        auto popup = [NSPopUpButton new];
+        for (const auto &choice : field.choices) {
+            [popup.menu addItemWithTitle:Text(choice) action:nil keyEquivalent:@""];
+        }
+        editor = popup;
+    } else {
+        NSTextField *input = masked ? [NSSecureTextField new] : [NSTextField new];
+        if (!std::holds_alternative<std::string>(field.value)) {
+            PluginNumberFormatter *format = [PluginNumberFormatter new];
+            format.negative = field.minimum < 0;
+            format.fractional = std::holds_alternative<double>(field.value);
+            input.formatter = format;
+        }
+        input.usesSingleLineMode = YES;
+        editor = input;
+    }
+    if (!std::holds_alternative<bool>(field.value)) {
+        [editor.widthAnchor constraintEqualToConstant:editorWidth].active = YES;
+    }
+    editor.identifier = editor.toolTip = Text(field.key);
+    [editor setAccessibilityLabel:name];
+    displayValue(editor, field);
+    return editor;
+}
+
 @implementation PluginSettingsView
 - (instancetype)initWithContext:(api::Context &)runtime {
     self = [super initWithFrame:NSZeroRect];
@@ -208,55 +243,27 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
     NSMutableArray *rows = [NSMutableArray array];
     for (const auto &field : fields) {
         NSString *name = settingTitle(field.key);
+        BOOL masked = [Text(field.key) localizedCaseInsensitiveContainsString:@"password"];
+        NSControl *editor = settingEditor(field, name, masked);
+        editor.target = self;
+        editor.action = @selector(save:);
+        editor.tag = rows.count;
         if (std::holds_alternative<bool>(field.value)) {
-            NSButton *box = [NSButton checkboxWithTitle:name target:self action:@selector(save:)];
-            box.tag = rows.count;
-            box.identifier = box.toolTip = Text(field.key);
-            box.lineBreakMode = NSLineBreakByTruncatingTail;
-            [box.widthAnchor constraintLessThanOrEqualToConstant:formWidth - 4 * formInset].active = YES;
-            displayValue(box, field);
-            [rows addObject:@[ box, NSGridCell.emptyContentView, NSGridCell.emptyContentView ]];
+            [rows addObject:@[ editor, NSGridCell.emptyContentView, NSGridCell.emptyContentView ]];
             continue;
         }
         NSTextField *label = SettingsLabel(name);
         label.lineBreakMode = NSLineBreakByTruncatingTail;
         label.toolTip = Text(field.key);
         [label.widthAnchor constraintEqualToConstant:labelWidth].active = YES;
-        NSControl *editor;
         NSView *submit = NSGridCell.emptyContentView;
-        if (!field.choices.empty()) {
-            auto popup = [NSPopUpButton new];
-            popup.target = self;
-            popup.action = @selector(save:);
-            for (const auto &choice : field.choices) {
-                [popup.menu addItemWithTitle:Text(choice) action:nil keyEquivalent:@""];
-            }
-            editor = popup;
-        } else {
-            NSTextField *input = [Text(field.key) localizedCaseInsensitiveContainsString:@"password"]
-                                     ? [NSSecureTextField new]
-                                     : [NSTextField new];
-            if (!std::holds_alternative<std::string>(field.value)) {
-                PluginNumberFormatter *format = [PluginNumberFormatter new];
-                format.negative = field.minimum < 0;
-                format.fractional = std::holds_alternative<double>(field.value);
-                input.formatter = format;
-            }
-            input.usesSingleLineMode = YES;
-            input.target = self;
-            input.action = @selector(save:);
-            editor = input;
+        if (field.choices.empty()) {
             NSButton *button = [NSButton buttonWithTitle:@"Set" target:self action:@selector(save:)];
             button.tag = rows.count;
             button.identifier = [@"set." stringByAppendingString:Text(field.key)];
             [button setAccessibilityLabel:[@"Set " stringByAppendingString:name]];
             submit = button;
         }
-        editor.identifier = Text(field.key);
-        editor.tag = rows.count;
-        [editor setAccessibilityLabel:name];
-        [editor.widthAnchor constraintEqualToConstant:editorWidth].active = YES;
-        displayValue(editor, field);
         [rows addObject:@[ label, editor, submit ]];
     }
     NSGridView *form = [NSGridView gridViewWithViews:rows];
@@ -351,15 +358,54 @@ static std::optional<api::SettingValue> readValue(NSControl *editor, const api::
 }
 @end
 
+@interface SettingsForm : NSStackView {
+    NSTextField *feedback;
+}
+- (void)addActionsWithWidth:(NSLayoutDimension *)width errorIdentifier:(NSString *)identifier;
+- (void)showError:(NSString *)message field:(NSControl *)field;
+@end
+
+@implementation SettingsForm
+- (void)addActionsWithWidth:(NSLayoutDimension *)width errorIdentifier:(NSString *)identifier {
+    feedback = [NSTextField wrappingLabelWithString:@""];
+    feedback.identifier = identifier;
+    feedback.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+    feedback.textColor = NSColor.systemRedColor;
+    feedback.hidden = YES;
+    [self addArrangedSubview:feedback];
+    [feedback.widthAnchor constraintEqualToAnchor:width].active = YES;
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelOperation:)];
+    cancel.keyEquivalent = @"\e";
+    cancel.identifier = @"cancel";
+    NSButton *apply = [NSButton buttonWithTitle:@"Apply" target:self action:@selector(apply:)];
+    apply.keyEquivalent = @"\r";
+    apply.identifier = @"apply";
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[ [NSView new], cancel, apply ]];
+    [self addArrangedSubview:buttons];
+    [buttons.widthAnchor constraintEqualToAnchor:width].active = YES;
+}
+- (void)cancelOperation:(id)sender {
+    [self.window close];
+}
+- (void)showError:(NSString *)message field:(NSControl *)field {
+    feedback.stringValue = message;
+    feedback.hidden = NO;
+    FitSettingsPanel(self, self.window);
+    if (field) {
+        [self.window makeFirstResponder:field];
+        [(NSTextField *)field selectText:nil];
+    }
+}
+@end
+
 static constexpr char serverPlugin[] = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
 
 /* these settings belong to the local server even when a remote tab is selected. */
-@interface ServerSettingsView : NSStackView {
+@interface ServerSettingsView : SettingsForm {
     api::Context *context;
     std::vector<api::SettingField> fields;
     NSDictionary<NSString *, NSControl *> *editors;
     NSButton *incoming;
-    NSTextField *feedback;
     BOOL pendingApply;
 }
 - (instancetype)initWithContext:(api::Context &)runtime;
@@ -454,22 +500,7 @@ static constexpr char serverPlugin[] = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
     [self addArrangedSubview:options];
     [options.widthAnchor constraintEqualToAnchor:grid.widthAnchor].active = YES;
 
-    feedback = [NSTextField wrappingLabelWithString:@""];
-    feedback.identifier = @"serverError";
-    feedback.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    feedback.textColor = NSColor.systemRedColor;
-    feedback.hidden = YES;
-    [self addArrangedSubview:feedback];
-    [feedback.widthAnchor constraintEqualToAnchor:grid.widthAnchor].active = YES;
-    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelOperation:)];
-    cancel.keyEquivalent = @"\e";
-    cancel.identifier = @"cancel";
-    NSButton *apply = [NSButton buttonWithTitle:@"Apply" target:self action:@selector(apply:)];
-    apply.keyEquivalent = @"\r";
-    apply.identifier = @"apply";
-    NSStackView *buttons = [NSStackView stackViewWithViews:@[ [NSView new], cancel, apply ]];
-    [self addArrangedSubview:buttons];
-    [buttons.widthAnchor constraintEqualToAnchor:grid.widthAnchor].active = YES;
+    [self addActionsWithWidth:grid.widthAnchor errorIdentifier:@"serverError"];
     return self;
 }
 - (void)resolveMixedState:(NSButton *)sender {
@@ -477,18 +508,6 @@ static constexpr char serverPlugin[] = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
     sender.state = NSControlStateValueOn;
     sender.action = nil;
     sender.target = nil;
-}
-- (void)cancelOperation:(id)sender {
-    [self.window close];
-}
-- (void)showError:(NSString *)message field:(NSControl *)field {
-    feedback.stringValue = message;
-    feedback.hidden = NO;
-    FitSettingsPanel(self, self.window);
-    if (field) {
-        [self.window makeFirstResponder:field];
-        [(NSTextField *)field selectText:nil];
-    }
 }
 - (void)apply:(id)sender {
     /* the batch borrows its keys and text until the write returns. */
@@ -536,7 +555,168 @@ static constexpr char serverPlugin[] = "9fc897a3-dfd5-4524-a0fc-b02f46aea4a9";
 }
 @end
 
+/* keep the first row at the top as the list grows and shrinks. */
+@interface SettingsDocument : NSView
+@end
+@implementation SettingsDocument
+- (BOOL)isFlipped {
+    return YES;
+}
+@end
+
+@interface AdvancedSettingsView : SettingsForm {
+    std::vector<settings::Field<const char *>> fields;
+    NSMutableDictionary<NSString *, NSControl *> *editors;
+    NSSearchField *search;
+    NSGridView *grid;
+    NSTextField *empty;
+}
+@end
+
+@implementation AdvancedSettingsView
+- (instancetype)init {
+    self = [super initWithFrame:NSZeroRect];
+    if (!self) {
+        return nil;
+    }
+    fields = settings::AdvancedFields<const char *>([](const wchar_t *, const char *title) { return title; });
+    self.orientation = NSUserInterfaceLayoutOrientationVertical;
+    self.alignment = NSLayoutAttributeLeading;
+    self.spacing = sectionGap;
+    search = [NSSearchField new];
+    search.identifier = @"advancedSearch";
+    search.placeholderString = @"Filter by setting name or key";
+    search.sendsSearchStringImmediately = YES;
+    search.target = self;
+    search.action = @selector(filter:);
+    [self addArrangedSubview:search];
+
+    editors = [NSMutableDictionary dictionary];
+    NSMutableArray *rows = [NSMutableArray array];
+    for (const auto &field : fields) {
+        NSString *title = Text(field.label);
+        NSString *key = Text(field.key);
+        NSControl *editor = settingEditor(field, title, field.masked);
+        editors[key] = editor;
+        bool toggle = std::holds_alternative<bool>(field.value);
+        if (toggle) {
+            editor.target = self;
+            editor.action = @selector(updateDependencies:);
+        }
+        NSTextField *caption = [NSTextField labelWithString:key];
+        caption.font = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize
+                                                   weight:NSFontWeightRegular];
+        caption.textColor = NSColor.secondaryLabelColor;
+        NSView *label = toggle ? editor : [NSTextField labelWithString:title];
+        NSStackView *name = [NSStackView stackViewWithViews:@[ label, caption ]];
+        name.orientation = NSUserInterfaceLayoutOrientationVertical;
+        name.alignment = NSLayoutAttributeLeading;
+        name.spacing = 1;
+        [rows addObject:@[ name, toggle ? NSGridCell.emptyContentView : editor ]];
+    }
+    [self updateDependencies:nil];
+    grid = [NSGridView gridViewWithViews:rows];
+    grid.xPlacement = NSGridCellPlacementLeading;
+    grid.yPlacement = NSGridCellPlacementCenter;
+    grid.rowSpacing = fieldGap;
+    grid.columnSpacing = sectionGap;
+
+    /* keep the search box and actions still when the result count changes. */
+    NSScrollView *scroll = [NSScrollView new];
+    scroll.hasVerticalScroller = YES;
+    scroll.autohidesScrollers = YES;
+    scroll.drawsBackground = NO;
+    [self addArrangedSubview:scroll];
+    NSView *body = [SettingsDocument new];
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.documentView = body;
+    grid.translatesAutoresizingMaskIntoConstraints = NO;
+    [body addSubview:grid];
+    empty = [NSTextField labelWithString:@"No matching settings"];
+    empty.textColor = NSColor.secondaryLabelColor;
+    empty.translatesAutoresizingMaskIntoConstraints = NO;
+    empty.hidden = YES;
+    [body addSubview:empty];
+
+    NSSize size = grid.fittingSize;
+    NSLayoutConstraint *height =
+        [scroll.heightAnchor constraintEqualToConstant:ceil(size.height) + 2 * fieldGap];
+    height.priority = NSLayoutPriorityDefaultHigh;
+    NSClipView *clip = scroll.contentView;
+    NSLayoutConstraint *fit = [body.heightAnchor constraintEqualToAnchor:clip.heightAnchor];
+    fit.priority = NSLayoutPriorityDefaultLow;
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.widthAnchor constraintEqualToConstant:ceil(size.width) + scrollbarAllowance + 2 * formInset],
+        [scroll.heightAnchor constraintLessThanOrEqualToConstant:maxAdvancedHeight], height,
+        [body.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor],
+        [body.topAnchor constraintEqualToAnchor:clip.topAnchor],
+        [body.widthAnchor constraintEqualToAnchor:clip.widthAnchor], fit,
+        [grid.topAnchor constraintEqualToAnchor:body.topAnchor constant:fieldGap],
+        [grid.leadingAnchor constraintEqualToAnchor:body.leadingAnchor constant:formInset],
+        [body.bottomAnchor constraintGreaterThanOrEqualToAnchor:grid.bottomAnchor constant:fieldGap],
+        [empty.centerXAnchor constraintEqualToAnchor:body.centerXAnchor],
+        [empty.centerYAnchor constraintEqualToAnchor:body.centerYAnchor],
+        [search.widthAnchor constraintEqualToAnchor:scroll.widthAnchor]
+    ]];
+    [self addActionsWithWidth:scroll.widthAnchor errorIdentifier:@"advancedError"];
+    return self;
+}
+- (void)updateDependencies:(id)sender {
+    for (const auto &field : fields) {
+        if (!field.enabledBy.empty()) {
+            NSButton *parent = (NSButton *)editors[Text(field.enabledBy)];
+            editors[Text(field.key)].enabled = parent.state == NSControlStateValueOn;
+        }
+    }
+}
+- (void)filter:(id)sender {
+    NSString *query = search.stringValue;
+    BOOL matches = NO;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        const auto &field = fields[i];
+        BOOL show = !query.length || [Text(field.key) localizedCaseInsensitiveContainsString:query] ||
+                    [Text(field.label) localizedCaseInsensitiveContainsString:query];
+        [grid rowAtIndex:i].hidden = !show;
+        matches |= show;
+    }
+    empty.hidden = matches;
+    [self.window layoutIfNeeded];
+    [grid.superview scrollPoint:NSZeroPoint];
+}
+- (void)apply:(id)sender {
+    std::vector<api::SettingValue> draft;
+    for (const auto &field : fields) {
+        NSControl *editor = editors[Text(field.key)];
+        auto value = readValue(editor, field);
+        if (!value) {
+            search.stringValue = @"";
+            [self filter:nil];
+            NSString *message = [NSString stringWithFormat:@"%@ requires a whole number from %.0f to %.0f.",
+                                                           Text(field.label), field.minimum, field.maximum];
+            [self showError:message field:editor];
+            [editor scrollRectToVisible:editor.bounds];
+            return;
+        }
+        draft.push_back(std::move(*value));
+    }
+    try {
+        settings::SaveAdvanced(fields, draft);
+        [self.window close];
+    } catch (const std::exception &error) {
+        [self showError:[@"Could not save advanced settings. " stringByAppendingString:Text(error.what())]
+                  field:nil];
+    }
+}
+@end
+
 @implementation Browser (PluginSettings)
+- (void)advancedSettings:(id)sender {
+    try {
+        [self settings:@"Advanced" view:[AdvancedSettingsView new]];
+    } catch (const std::exception &error) {
+        [self presentError:Text(error.what())];
+    }
+}
 - (void)serverSettings:(id)sender {
     try {
         ServerSettingsView *view = [[ServerSettingsView alloc] initWithContext:*core];

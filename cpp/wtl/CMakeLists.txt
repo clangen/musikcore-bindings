@@ -73,7 +73,6 @@ add_executable(musikcube-wtl WIN32
     app/appearance.cpp
     app/button-icons.cpp
     app/commands.cpp
-    app/dialogs/advanced-settings.cpp
     app/dialogs/configuration.cpp
     app/dialogs/dialogs.cpp
     app/dialogs/folders.cpp

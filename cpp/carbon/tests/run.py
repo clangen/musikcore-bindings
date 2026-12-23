@@ -78,6 +78,9 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
     # the server settings test briefly enables both local listeners.
     settings = Path(root) / 'musikcube'
     settings.mkdir()
+    # enable queue restoration from Carbon before the two relaunch checks.
+    preferences = settings / 'settings.json'
+    preferences.write_text(json.dumps({'SaveSessionOnExit': False, 'ResumePlaybackOnStartup': False}))
     port, audio_port = server_ports()
     (settings / 'plugin_remoteserver.json').write_text(json.dumps({
         'websocket_server_enabled': False, 'websocket_server_port': port,
@@ -108,6 +111,9 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
                 'CARBON_TEST_HOME_AUDIO_PORT': str(home[2]),
             }
             subprocess.run([str(executable), str(music)], env=env, check=True, timeout=50)
+        saved = json.loads(preferences.read_text())
+        if saved.get('SaveSessionOnExit') is not True or saved.get('ResumePlaybackOnStartup') is not False:
+            raise RuntimeError('Carbon did not persist the selected queue settings')
         cache = Path(root) / 'home' / 'musikcube' / 'cache' / 'transcoder'
         # Start with Office unavailable. Bring it back only after the client
         # has drawn the offline tab, both selected and in the background.
