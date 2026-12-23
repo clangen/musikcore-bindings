@@ -61,7 +61,12 @@ split that pane. The four outer arrows dock across the whole library area.
 The highlight shows where the pane will land. Drag the gap between panes to
 resize them. Tracks stays in the main window.
 
-Drag the song title to dock playback at the top or bottom. Drag a pane outside
+Drag empty space on the library tab bar to move it to the top or bottom, or
+choose **Settings → Layout → Dock Tabs at Bottom**. Dragging an individual tab
+still reorders libraries. The tab bar stays attached to the window.
+
+Drag the song title to dock playback at the top or bottom. When playback and
+tabs share an edge, the tabs sit on the outside. Drag a pane outside
 the window to float it. Drag its title bar back to a target to redock it, or
 close the floating window to return it to its previous position. Press Escape
 to cancel a drag.

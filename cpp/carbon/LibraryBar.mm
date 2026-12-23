@@ -9,7 +9,7 @@ static NSString *const tabOrderKey = @"CarbonLibraryTabOrder";
 namespace {
 constexpr CGFloat toolbarButtonSize = 24;
 constexpr CGFloat toolbarGap = 3;
-constexpr CGFloat toolbarTop = 3;
+constexpr CGFloat toolbarOuterInset = 3;
 constexpr CGFloat singleTabWidth = 88;
 constexpr CGFloat tabWidth = 130;
 constexpr CGFloat tabSideInset = 1.5;
@@ -33,7 +33,7 @@ constexpr CGFloat tabPageInset = 4;
 constexpr CGFloat buttonSize = 18;
 constexpr CGFloat tabHeight = 27;
 constexpr CGFloat tabFoot = 4;
-constexpr CGFloat toolbarHeight = toolbarTop + tabHeight + tabPageInset;
+constexpr CGFloat toolbarHeight = toolbarOuterInset + tabHeight + tabPageInset;
 } // namespace
 
 static NSImage *offlineIcon() {
@@ -263,17 +263,19 @@ enum class TabSymbol { Add, Previous, Next, Close };
     constexpr CGFloat radius = 10;
     CGFloat left = NSMinX(tab) + tabSideInset;
     CGFloat right = NSMaxX(tab) - tabSideInset;
-    CGFloat top = NSMinY(tab) + 0.5;
-    CGFloat base = NSMaxY(tab) - (selected ? 0.5 : 1);
+    /* mirror the outline toward the library without flipping the text or icons. */
+    CGFloat inset = selected ? 0.5 : 1;
+    CGFloat cap = _bar.dockedAtBottom ? NSMaxY(tab) - 0.5 : NSMinY(tab) + 0.5;
+    CGFloat base = _bar.dockedAtBottom ? NSMinY(tab) + inset : NSMaxY(tab) - inset;
     NSBezierPath *path = [NSBezierPath bezierPath];
     [path moveToPoint:NSMakePoint(left - tabFoot, base)];
     [path appendBezierPathWithArcFromPoint:NSMakePoint(left, base)
-                                   toPoint:NSMakePoint(left, top)
+                                   toPoint:NSMakePoint(left, cap)
                                     radius:tabFoot];
-    [path appendBezierPathWithArcFromPoint:NSMakePoint(left, top)
-                                   toPoint:NSMakePoint(right, top)
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(left, cap)
+                                   toPoint:NSMakePoint(right, cap)
                                     radius:radius];
-    [path appendBezierPathWithArcFromPoint:NSMakePoint(right, top)
+    [path appendBezierPathWithArcFromPoint:NSMakePoint(right, cap)
                                    toPoint:NSMakePoint(right, base)
                                     radius:radius];
     [path appendBezierPathWithArcFromPoint:NSMakePoint(right, base)
@@ -326,7 +328,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
         withAttributes:style];
 }
 - (void)drawRect:(NSRect)dirty {
-    /* the selected tab's lower corners overlap its neighbor. */
+    /* the selected tab's flared corners overlap its neighbor. */
     for (NSInteger index = 0; index < self.segmentCount; ++index) {
         if (index != self.selectedSegment) {
             [self drawTab:index];
@@ -346,7 +348,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
 
 @implementation LibraryBar {
     __weak Browser *target;
-    NSView *strip, *viewport;
+    NSView *strip, *viewport, *dragHandle;
     NSButton *add, *previous, *next;
     __weak NSButton *middlePressed;
     NSInteger first, capacity;
@@ -395,7 +397,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
     self.alignment = NSLayoutAttributeTop;
     self.detachesHiddenViews = NO;
     self.spacing = toolbarGap;
-    self.edgeInsets = NSEdgeInsetsMake(toolbarTop, 0, tabPageInset, tabFoot);
+    self.dockedAtBottom = NO;
     [self.heightAnchor constraintEqualToConstant:toolbarHeight].active = YES;
     [self addArrangedSubview:strip];
     for (NSButton *button in buttons) {
@@ -408,6 +410,19 @@ enum class TabSymbol { Add, Previous, Next, Close };
     return self;
 }
 
+- (void)installDragHandle:(NSView *)handle {
+    [dragHandle removeFromSuperview];
+    dragHandle = handle;
+    [strip addSubview:handle];
+    self.needsLayout = YES;
+}
+- (void)setDockedAtBottom:(BOOL)bottom {
+    _dockedAtBottom = bottom;
+    self.edgeInsets = bottom ? NSEdgeInsetsMake(tabPageInset, 0, toolbarOuterInset, tabFoot)
+                             : NSEdgeInsetsMake(toolbarOuterInset, 0, tabPageInset, tabFoot);
+    self.needsDisplay = YES;
+    tabs.needsDisplay = YES;
+}
 - (void)positionTabs:(BOOL)animated {
     first = std::clamp<NSInteger>(first, 0, tabs.segmentCount - capacity);
     previous.enabled = first > 0;
@@ -444,6 +459,8 @@ enum class TabSymbol { Add, Previous, Next, Close };
     [previous setFrameOrigin:NSMakePoint(x + buttonSize, y)];
     [next setFrameOrigin:NSMakePoint(x + 2 * buttonSize, y)];
     previous.hidden = next.hidden = !overflow;
+    CGFloat start = NSMaxX(overflow ? next.frame : add.frame);
+    dragHandle.frame = NSMakeRect(start, 0, std::max(0., NSWidth(strip.bounds) - start), tabHeight);
     if (selectedVisible) {
         first = std::max(first, tabs.selectedSegment - capacity + 1);
     }
@@ -595,8 +612,9 @@ enum class TabSymbol { Add, Previous, Next, Close };
         NSRectFill(self.bounds);
     }
     [ThemeColor(@"tabSurface") setFill];
-    NSRectFill(NSMakeRect(0, 0, NSWidth(self.bounds), tabPageInset));
+    CGFloat page = _dockedAtBottom ? NSHeight(self.bounds) - tabPageInset : 0;
+    NSRectFill(NSMakeRect(0, page, NSWidth(self.bounds), tabPageInset));
     [ThemeColor(@"tabOutline") setFill];
-    NSRectFill(NSMakeRect(0, tabPageInset, NSWidth(self.bounds), 1));
+    NSRectFill(NSMakeRect(0, _dockedAtBottom ? page - 1 : tabPageInset, NSWidth(self.bounds), 1));
 }
 @end

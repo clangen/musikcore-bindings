@@ -16,7 +16,7 @@ constexpr CGFloat volumeWidth = 100, volumeReadoutWidth = 34;
 constexpr size_t maximumArtworkBytes = 32 * 1024 * 1024;
 constexpr NSTimeInterval playbackTick = 0.2;
 constexpr NSTimeInterval visualizerCheckInterval = 0.2;
-enum DockCommand : NSInteger { SourcesLeft, SourcesRight, PlaybackTop, PlaybackBottom };
+enum DockCommand : NSInteger { SourcesLeft, SourcesRight, PlaybackTop, PlaybackBottom, TabsTop, TabsBottom };
 } // namespace
 
 static NSMenuItem *item(NSMenu *menu, NSString *title, id target, SEL action, NSString *key = @"",
@@ -290,8 +290,10 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     item(player, @"Equalizer…", self, @selector(showEqualizer:));
     item(player, @"Visualizers…", self, @selector(visualize:));
     NSMenu *view = submenu(main, @"View");
-    for (NSString *title in
-         @[ @"Sources on Left", @"Sources on Right", @"Player on Top", @"Player on Bottom" ]) {
+    for (NSString *title in @[
+             @"Sources on Left", @"Sources on Right", @"Player on Top", @"Player on Bottom", @"Tabs on Top",
+             @"Tabs on Bottom"
+         ]) {
         item(view, title, self, @selector(positionPane:), @"", view.numberOfItems);
     }
     [view addItem:NSMenuItem.separatorItem];
@@ -303,6 +305,8 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     NSInteger tag = [sender tag];
     if (tag == SourcesLeft || tag == SourcesRight) {
         [self dockSourcesOnRight:tag == SourcesRight];
+    } else if (tag == TabsTop || tag == TabsBottom) {
+        [self dockTabsAtBottom:tag == TabsBottom];
     } else {
         [self dockPlaybackAtTop:tag == PlaybackTop];
     }
@@ -458,6 +462,9 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     item(layout, @"Dock Playback at Top", self, @selector(positionPane:), @"",
          top ? PlaybackBottom : PlaybackTop)
         .state = top;
+    item(layout, @"Dock Tabs at Bottom", self, @selector(positionPane:), @"",
+         libraryBar.dockedAtBottom ? TabsTop : TabsBottom)
+        .state = libraryBar.dockedAtBottom;
     [layout addItem:NSMenuItem.separatorItem];
     item(layout, @"Reset Layout", self, @selector(resetLayout:));
 
@@ -509,7 +516,8 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 - (void)settingsMenu:(NSButton *)sender {
     NSMenu *menu = [self settingsMenu];
     NSRect button = [sender.window convertRectToScreen:[sender convertRect:sender.bounds toView:nil]];
-    NSPoint origin = NSMakePoint(NSMaxX(button) - menu.size.width, NSMinY(button));
+    CGFloat y = libraryBar.dockedAtBottom ? NSMaxY(button) + menu.size.height : NSMinY(button);
+    NSPoint origin = NSMakePoint(NSMaxX(button) - menu.size.width, y);
     [menu popUpMenuPositioningItem:nil atLocation:origin inView:nil];
 }
 - (void)cancelScan:(id)sender {

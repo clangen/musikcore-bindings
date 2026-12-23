@@ -32,6 +32,9 @@ NSString *paneTitle(NSString *part) {
     if ([part isEqual:@"player"]) {
         return @"Playback";
     }
+    if ([part isEqual:@"tabs"]) {
+        return @"Library Tabs";
+    }
     return @[ @"Genres", @"Artists", @"Albums", @"Sources", @"Tracks",
               @"Equalizer" ][[paneKeys() indexOfObject:part]];
 }
@@ -289,8 +292,8 @@ class Layout : public Tree {
 @interface DockGuide : NSView
 @property(nonatomic, weak) DockView *dock;
 @property(nonatomic, copy) NSString *part;
-@property(nonatomic) NSRect playbackArea;
-@property(nonatomic) CGFloat playbackHeight;
+@property(nonatomic) NSRect barArea;
+@property(nonatomic) CGFloat barHeight;
 - (void)updateAt:(NSPoint)point;
 - (std::optional<DockEdge>)commit;
 @end
@@ -305,6 +308,9 @@ class Layout : public Tree {
 - (BOOL)isFlipped {
     return YES;
 }
+- (BOOL)isBar {
+    return [_part isEqual:@"tabs"] || [_part isEqual:@"player"];
+}
 - (void)updateAt:(NSPoint)point {
     _pointer = point;
     _target.reset();
@@ -313,8 +319,8 @@ class Layout : public Tree {
     _inner = {};
     _outer = {};
     self.needsDisplay = YES;
-    BOOL player = [_part isEqual:@"player"];
-    if (!player && _dock.hidden) {
+    BOOL bar = [self isBar];
+    if (!bar && _dock.hidden) {
         return;
     }
     NSRect area = self.bounds;
@@ -322,7 +328,7 @@ class Layout : public Tree {
     auto square = [](CGFloat x, CGFloat y, CGFloat size) {
         return NSMakeRect(round(x - size / 2), round(y - size / 2), size, size);
     };
-    if (!player) {
+    if (!bar) {
         _outer[0] = square(margin, NSMidY(area), targetSize);
         _outer[1] = square(NSMaxX(area) - margin, NSMidY(area), targetSize);
     }
@@ -337,7 +343,7 @@ class Layout : public Tree {
         }
     };
     hit(_outer);
-    if (player) {
+    if (bar) {
         if (!_edge && NSPointInRect(point, area)) {
             if (point.y < margin * 2) {
                 _edge = DockEdge::Top;
@@ -346,11 +352,11 @@ class Layout : public Tree {
             }
         }
         if (_edge) {
-            _preview = _playbackArea;
+            _preview = _barArea;
             if (*_edge == DockEdge::Bottom) {
-                _preview.origin.y = NSMaxY(_preview) - _playbackHeight;
+                _preview.origin.y = NSMaxY(_preview) - _barHeight;
             }
-            _preview.size.height = _playbackHeight;
+            _preview.size.height = _barHeight;
         }
         return;
     }
@@ -381,7 +387,7 @@ class Layout : public Tree {
     }
 }
 - (std::optional<DockEdge>)commit {
-    if (_edge && ![_part isEqual:@"player"]) {
+    if (_edge && ![self isBar]) {
         [_dock movePane:Pane([paneKeys() indexOfObject:_part]) beside:_target edge:*_edge commit:YES];
     }
     return _edge;
@@ -573,6 +579,14 @@ class Layout : public Tree {
         }
         ++index;
     }
+    LayoutHandle *tabGrip = [LayoutHandle new];
+    tabGrip.app = self;
+    tabGrip.part = @"tabs";
+    tabGrip.toolTip = @"Drag the tab bar to the top or bottom";
+    [libraryBar installDragHandle:tabGrip];
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"TabsAtBottom"]) {
+        [self dockTabsAtBottom:YES];
+    }
     LayoutHandle *grip = [[LayoutHandle alloc] initWithFrame:song.bounds];
     grip.app = self;
     grip.part = @"player";
@@ -618,10 +632,18 @@ class Layout : public Tree {
             guide.dock = dockView;
             guide.part = part;
             [root addSubview:guide positioned:NSWindowAbove relativeTo:nil];
-            NSRect tabs = [guide convertRect:libraryBar.bounds fromView:libraryBar];
-            guide.playbackArea =
-                NSMakeRect(0, NSMaxY(tabs), NSWidth(guide.bounds), NSHeight(guide.bounds) - NSMaxY(tabs));
-            guide.playbackHeight = NSHeight(transportContent.bounds);
+            if ([part isEqual:@"tabs"]) {
+                guide.barArea = guide.bounds;
+                guide.barHeight = NSHeight(libraryBar.bounds);
+            } else if ([part isEqual:@"player"]) {
+                /* playback sits between the library and the outer tab strip. */
+                NSRect area = guide.bounds;
+                CGFloat height = NSHeight(libraryBar.bounds);
+                area.size.height -= height;
+                area.origin.y = libraryBar.dockedAtBottom ? 0 : height;
+                guide.barArea = area;
+                guide.barHeight = NSHeight(transportContent.bounds);
+            }
         }
         NSPoint point = [guide convertPoint:[window convertPointFromScreen:screen] fromView:nil];
         BOOL inside = NSPointInRect(screen, window.frame);
@@ -640,11 +662,13 @@ class Layout : public Tree {
         [NSCursor pop];
         [guide removeFromSuperview];
         if (!inside) {
-            if (!panel) {
+            if (!panel && ![part isEqual:@"tabs"]) {
                 [self floatPane:part at:screen];
             }
         } else if (auto edge = [guide commit]) {
-            if ([part isEqual:@"player"]) {
+            if ([part isEqual:@"tabs"]) {
+                [self dockTabsAtBottom:*edge == DockEdge::Bottom];
+            } else if ([part isEqual:@"player"]) {
                 [self dockPlaybackAtTop:*edge == DockEdge::Top];
             } else {
                 [self returnPane:part];
@@ -667,11 +691,23 @@ class Layout : public Tree {
     [window layoutIfNeeded];
     [self layoutSearch];
 }
+- (void)dockTabsAtBottom:(BOOL)bottom {
+    if (libraryBar.dockedAtBottom == bottom) {
+        return;
+    }
+    NSView *pane = libraryBar.superview;
+    [pane removeFromSuperview];
+    [root insertArrangedSubview:pane atIndex:bottom ? root.arrangedSubviews.count : 0];
+    [pane.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
+    libraryBar.dockedAtBottom = bottom;
+    [NSUserDefaults.standardUserDefaults setBool:bottom forKey:@"TabsAtBottom"];
+}
 - (void)dockPlaybackAtTop:(BOOL)top {
     [NSUserDefaults.standardUserDefaults setBool:top forKey:@"PlaybackAtTop"];
     [self detachPanel:@"player"];
     [transport removeFromSuperview];
-    [root insertArrangedSubview:transport atIndex:top ? 1 : root.arrangedSubviews.count];
+    NSUInteger index = [root.arrangedSubviews indexOfObject:dockView];
+    [root insertArrangedSubview:transport atIndex:top ? index : index + 1];
     [transport.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
 }
 - (void)toggleGenres:(id)sender {
@@ -679,6 +715,7 @@ class Layout : public Tree {
     dockView.showsGenres = !dockView.showsGenres;
 }
 - (void)resetLayout:(id)sender {
+    [self dockTabsAtBottom:NO];
     [self dockPlaybackAtTop:NO];
     for (NSString *key in floating.allKeys) {
         [self returnPane:key];

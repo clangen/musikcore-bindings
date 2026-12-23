@@ -304,6 +304,7 @@ struct TrackRow {
 - (void)resetLayout:(id)sender;
 - (void)dockSourcesOnRight:(BOOL)right;
 - (void)dockPlaybackAtTop:(BOOL)top;
+- (void)dockTabsAtBottom:(BOOL)bottom;
 @end
 
 @interface Browser (Drag)

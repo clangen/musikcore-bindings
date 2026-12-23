@@ -985,7 +985,7 @@ static NSButton *toolbarButton(Browser *app, NSString *identifier) {
 }
 
 static void checkLibraryTabs(Browser *app) {
-    NSView *bar = app->root.arrangedSubviews.firstObject;
+    NSView *bar = app->libraryBar.superview;
     NSSegmentedControl *tabs = libraryTabs(app);
     [app->window layoutIfNeeded];
     NSButton *add = toolbarButton(app, @"addTab");
@@ -1007,8 +1007,9 @@ static void checkLibraryTabs(Browser *app) {
         tabs.selectedSegment = selected;
         NSBitmapImageRep *bitmap = [bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
         [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:bitmap];
-        auto pixel = [&](CGFloat x, CGFloat fromBottom) {
-            NSInteger y = bitmap.pixelsHigh - 1 - fromBottom * bitmap.pixelsHigh / NSHeight(bar.bounds);
+        auto pixel = [&](CGFloat x, CGFloat fromPage) {
+            NSInteger offset = fromPage * bitmap.pixelsHigh / NSHeight(bar.bounds);
+            NSInteger y = app->libraryBar.dockedAtBottom ? offset : bitmap.pixelsHigh - 1 - offset;
             return [bitmap colorAtX:x * bitmap.pixelsWide / NSWidth(bar.bounds) y:y];
         };
         NSColor *page = pixel(NSMidX(bar.bounds), 2);
@@ -1017,9 +1018,10 @@ static void checkLibraryTabs(Browser *app) {
                   [pixel(selected ? local : remote, 4) isEqual:edge],
               "only the selected library tab opens into the page across the toolbar divider");
         CGFloat center = selected ? remote : local;
-        check([pixel(center, NSMaxY(frame) - 1) isEqual:edge] &&
+        CGFloat cap = app->libraryBar.dockedAtBottom ? NSHeight(bar.bounds) - NSMinY(frame) : NSMaxY(frame);
+        check([pixel(center, cap - 1) isEqual:edge] &&
                   [pixel(center - halfTab + 1, NSMidY(frame)) isEqual:edge],
-              "the active tab uses a continuous outline across the top, sides and divider");
+              "the active tab uses a continuous outline around the cap, sides and divider");
     }
 }
 
@@ -1187,6 +1189,27 @@ static void checkDocking(Browser *app) {
     dragPane(app, app->song, NSMakePoint(100, -20));
     check(app->root.arrangedSubviews[1] == app->transport && NSHeight(app->transport.frame) == 64,
           "dragging the song to the top keeps playback at its fixed height");
+    auto edge = [&](BOOL lower) {
+        NSPoint point = NSMakePoint(NSMidX(app->root.bounds), lower ? 20 : NSHeight(app->root.bounds) - 20);
+        return [app->dockView convertPoint:point fromView:app->root];
+    };
+    NSView *strip = app->libraryBar.superview;
+    dragPane(app, app->libraryBar, edge(YES), true);
+    check(app->root.arrangedSubviews.firstObject == strip, "Escape keeps the tab bar at the top");
+    dragPane(app, app->libraryBar, NSMakePoint(-40, 120));
+    check(!app->floating.count && strip.window == app->window, "the tab bar stays attached outside the window");
+    dragPane(app, app->libraryBar, edge(YES));
+    check(app->root.arrangedSubviews.lastObject == strip && NSMinY(strip.frame) == 0 &&
+              app->root.arrangedSubviews.firstObject == app->transport,
+          "dragging blank space moves the entire tab bar below the library");
+    dragPane(app, app->song, edge(YES));
+    check(NSMinY(app->transport.frame) == NSMaxY(strip.frame) &&
+              NSMinY(app->dockView.frame) == NSMaxY(app->transport.frame),
+          "playback docks between the library and bottom tabs");
+    dragPane(app, app->libraryBar, edge(NO));
+    check(app->root.arrangedSubviews.firstObject == strip &&
+              app->root.arrangedSubviews.lastObject == app->transport,
+          "dragging the bar back to the top leaves playback at the bottom");
     NSRect album = albums.frame;
     NSPoint library = NSMakePoint(NSMidX(app->sidebar.bounds), app->sidebar.rowHeight / 2);
     NSView *heading = [app->sidebar hitTest:[app->sidebar convertPoint:library toView:app->sidebar.superview]];
@@ -1477,7 +1500,7 @@ static void checkTheme(Browser *app) {
 }
 
 static void checkGlassPanes(Browser *app) {
-    for (NSView *pane in @[ app->root.arrangedSubviews.firstObject, app->sideView, app->transport ]) {
+    for (NSView *pane in @[ app->libraryBar.superview, app->sideView, app->transport ]) {
         NSVisualEffectView *backdrop = (NSVisualEffectView *)pane.subviews.firstObject;
         check([backdrop isKindOfClass:NSVisualEffectView.class] &&
                   backdrop.blendingMode == NSVisualEffectBlendingModeBehindWindow &&
@@ -1559,9 +1582,14 @@ static void checkSettingsMenu(Browser *app) {
     choose(@"Layout", @"Dock Playback at Top");
     check(app->panes[1].window == app->floating[@"category1"] && app->floating.count == 1,
           "docking playback leaves the detached artist pane alone");
+    choose(@"Layout", @"Dock Tabs at Bottom");
+    check(entry(@"Layout", @"Dock Tabs at Bottom").state &&
+              app->root.arrangedSubviews.lastObject == app->libraryBar.superview,
+          "the layout menu moves the tab bar and reflects its position");
     choose(@"Layout", @"Reset Layout");
-    check(!app->floating.count && !app->dockView.sourcesRight &&
-              app->root.arrangedSubviews.lastObject == app->transport && entry(@"Layout", @"Genre Pane").state,
+    check(!entry(@"Layout", @"Dock Tabs at Bottom").state && !app->floating.count &&
+              !app->dockView.sourcesRight && app->root.arrangedSubviews.lastObject == app->transport &&
+              entry(@"Layout", @"Genre Pane").state,
           "reset returns floating panes and restores the default dock positions");
     for (NSUInteger i = 0; i < app->panes.count; ++i) {
         check((!i || NSMaxX(app->panes[i - 1].enclosingScrollView.frame) <
@@ -1591,6 +1619,7 @@ static void checkSettingsMenu(Browser *app) {
         choose(@"Appearance", @"Liquid Glass");
         checkGlassPanes(app);
         choose(@"Layout", @"Dock Playback at Top");
+        choose(@"Layout", @"Dock Tabs at Bottom");
         choose(@"Layout", @"Dock Sources on Right");
         choose(@"Appearance", @"Light");
         checkGlassPanes(app);
@@ -1913,11 +1942,14 @@ static void checkConnections(TestBrowser *test, bool interactive) {
           "Studio controls its server");
     for (NSString *name in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
         app->window.appearance = [NSAppearance appearanceNamed:name];
-        checkLibraryTabs(app);
-        if (CarbonSupportsGlass()) {
-            [app toggleLiquidGlass:nil];
+        for (BOOL bottom : {YES, NO}) {
+            [app dockTabsAtBottom:bottom];
             checkLibraryTabs(app);
-            [app toggleLiquidGlass:nil];
+            if (CarbonSupportsGlass()) {
+                [app toggleLiquidGlass:nil];
+                checkLibraryTabs(app);
+                [app toggleLiquidGlass:nil];
+            }
         }
     }
     app->window.appearance = nil;
@@ -2318,6 +2350,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             if (CarbonSupportsGlass()) {
                 checkGlassPanes(app);
             }
+            check(app->root.arrangedSubviews.lastObject == app->libraryBar.superview &&
+                      NSMinY(app->transport.frame) == NSMaxY(app->libraryBar.superview.frame),
+                  "the bottom tab bar restores below playback on restart");
             check(app->dockView.sourcesRight &&
                       NSWidth(app->sideView.frame) < NSWidth(app->tracks.enclosingScrollView.frame),
                   "Sources restores on the right with its own width");
@@ -3541,6 +3576,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                   app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
               "returning to Office restores its playback destination");
         RemoteTab *office = app->activeRemote;
+        [app dockTabsAtBottom:YES];
         dragLibraryTab(app, 0, 2);
         check([[libraryTabs(app) labelForSegment:2] isEqual:@"Local"] &&
                   libraryTabs(app).selectedSegment == 0 && app->activeRemote == office &&
