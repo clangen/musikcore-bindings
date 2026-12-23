@@ -1,17 +1,30 @@
 #include "panel.h"
+#include <algorithm>
 
 namespace wtl {
-    namespace {
-        RGBQUAD Tint(COLORREF color) {
-            constexpr BYTE opacity = 128;
-            return { BYTE(GetBValue(color) * opacity / 255), BYTE(GetGValue(color) * opacity / 255),
-                BYTE(GetRValue(color) * opacity / 255), opacity };
+    PanelBrush::PanelBrush(HWND window, COLORREF color, COLORREF base)
+    : color(color) {
+        if (!HasBackdrop(window)) {
+            return;
         }
+
+        if (base == CLR_INVALID) {
+            base = color;
+        }
+        constexpr int opacity = 128;
+        // Both colors get the same contribution from the desktop. Apply the
+        // theme's color difference after premultiplying the panel background.
+        auto channel = [=](int value, int background) -> BYTE {
+            const int tinted = background * opacity / 255;
+            return static_cast<BYTE>(std::clamp(tinted + value - background, 0, opacity));
+        };
+        tint = { channel(GetBValue(color), GetBValue(base)), channel(GetGValue(color), GetGValue(base)),
+            channel(GetRValue(color), GetRValue(base)), opacity };
     }
 
-    void FillPanel(HWND window, HDC dc, const RECT& bounds, COLORREF background) {
-        if (!HasBackdrop(window)) {
-            SetDCBrushColor(dc, background);
+    void PanelBrush::Fill(HDC dc, const RECT& bounds) const {
+        if (!tint.rgbReserved) {
+            SetDCBrushColor(dc, color);
             FillRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
             return;
         }
@@ -20,9 +33,12 @@ namespace wtl {
         info.bmiHeader.biWidth = info.bmiHeader.biHeight = 1;
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
-        const auto color = Tint(background);
         StretchDIBits(dc, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, 0, 0, 1, 1,
-            &color, &info, DIB_RGB_COLORS, SRCCOPY);
+            &tint, &info, DIB_RGB_COLORS, SRCCOPY);
+    }
+
+    void FillPanel(HWND window, HDC dc, const RECT& bounds, COLORREF background) {
+        PanelBrush(window, background).Fill(dc, bounds);
     }
 
     void DrawPanelText(HWND window, HDC dc, const wchar_t* text, int length, RECT bounds, UINT format) {

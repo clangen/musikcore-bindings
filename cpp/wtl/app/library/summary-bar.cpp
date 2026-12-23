@@ -18,7 +18,7 @@ void DrawSummaryBar(
         wtl::FillPanel(window, dc, frame, wtl::Theme::Current().background);
 
         if (spectrum) {
-            spectrum->Draw(dc, frame);
+            spectrum->Draw(window, dc, frame);
         }
 
         SetBkMode(dc, TRANSPARENT);

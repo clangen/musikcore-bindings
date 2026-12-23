@@ -7,7 +7,7 @@
 class Spectrum {
 public:
     bool Update(const mc_context* context, int logicalWidth, bool playing);
-    void Draw(HDC dc, RECT rect) const;
+    void Draw(HWND window, HDC dc, RECT rect) const;
 
 private:
     std::vector<float> levels;

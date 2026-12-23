@@ -154,16 +154,30 @@ int main() {
     for (const auto* label : { L"123:45", L"0:01" }) {
         wtl::PaintPanel(frame, dc, bounds, [&](HDC buffer) {
             wtl::FillPanel(frame, buffer, bounds, palette.background);
+            // Simulate a spectrum under the caption. The bars and gaps must
+            // have the same alpha before the glyphs are composited.
+            const wtl::PanelBrush bars(frame, palette.graphBackground, palette.background);
+            for (int x = 0; x < width; x += 10) {
+                bars.Fill(buffer, { x, 0, x + 8, height });
+            }
             SelectObject(buffer, font);
             SetTextColor(buffer, palette.foreground);
             SetBkMode(buffer, TRANSPARENT);
             wtl::DrawPanelText(frame, buffer, label, -1, bounds, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
         });
         GdiFlush();
+        const auto& bar = pixels[0];
+        const auto& gap = pixels[8];
+        assert(bar.rgbReserved == gap.rgbReserved);
+        assert(bar.rgbRed - gap.rgbRed == GetRValue(palette.graphBackground) - GetRValue(palette.background));
+        assert(bar.rgbGreen - gap.rgbGreen == GetGValue(palette.graphBackground) - GetGValue(palette.background));
+        assert(bar.rgbBlue - gap.rgbBlue == GetBValue(palette.graphBackground) - GetBValue(palette.background));
         int edges = 0;
         int ink = 0;
         for (int i = 0; i < width * height; ++i) {
             const auto alpha = pixels[i].rgbReserved;
+            assert(alpha >= 128);
+            assert(pixels[i].rgbRed <= alpha && pixels[i].rgbGreen <= alpha && pixels[i].rgbBlue <= alpha);
             if (alpha > 128 && alpha < 255) {
                 ++edges;
             }

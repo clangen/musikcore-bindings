@@ -21,6 +21,18 @@ namespace wtl {
         return true;
     }
 
+    // Reuse one brush for repeated fills. When a base color is supplied,
+    // preserve the contrast between the two colors over the same backdrop.
+    class PanelBrush {
+    public:
+        PanelBrush(HWND window, COLORREF color, COLORREF base = CLR_INVALID);
+        void Fill(HDC dc, const RECT& bounds) const;
+
+    private:
+        COLORREF color;
+        RGBQUAD tint {};
+    };
+
     void FillPanel(HWND window, HDC dc, const RECT& bounds, COLORREF background);
     void DrawPanelText(HWND window, HDC dc, const wchar_t* text, int length, RECT bounds, UINT format);
     void FinishPanel(HPAINTBUFFER handle, RECT bounds);
