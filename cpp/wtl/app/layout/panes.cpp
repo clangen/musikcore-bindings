@@ -1,6 +1,6 @@
 #include "app/main-window.h"
 #include "app/playback/transport-layout.h"
-#include "shared/theme/caption-theme.h"
+
 
 std::vector<HWND> MainWindow::PaneChildren(int index) {
     switch (index) {
@@ -35,11 +35,7 @@ void MainWindow::UnhostPane(int index) {
 
     auto pane = std::move(dock.floating[index]);
 
-    for (auto& child : pane->children) {
-        ::SetParent(child.first, m_hWnd);
-    }
-
-    ::DestroyWindow(pane->window);
+    pane->Detach();
     if (!closing) {
         SetFonts();
     }
@@ -65,20 +61,9 @@ void MainWindow::DockFloating(int index) {
     CommitDocking();
 }
 
-RECT MainWindow::DockPaneBounds(int index) {
-    RECT bounds {};
-
-    for (HWND child : this->PaneChildren(index)) {
-        if (!child || !::IsWindowVisible(child)) {
-            continue;
-        }
-
-        RECT r {};
-        ::GetWindowRect(child, &r);
-        UnionRect(&bounds, &bounds, &r);
-    }
-
-    return bounds;
+const wchar_t* MainWindow::PaneTitle(int index) {
+    static const wchar_t* titles[] { L"Genres", L"Artists", L"Albums", L"Equalizer", L"Sources", L"Playback" };
+    return titles[index];
 }
 
 SIZE MainWindow::DockPaneSize(int index) {
@@ -90,20 +75,12 @@ SIZE MainWindow::DockPaneSize(int index) {
         }
     }
 
-    HWND host = m_hWnd;
-    RECT bounds = this->DockPaneBounds(index);
-
     if (const auto& pane = dock.floating[index]) {
-        host = pane->window;
-        ::GetClientRect(host, &bounds);
-
-        if (pane->heading) {
-            bounds.bottom = std::max(bounds.top, bounds.bottom - pane->scale(wtl::FloatingPane::HeaderHeight));
-        }
+        return pane->ContentSize(frameLayout.zoomPercent);
     }
-
-    return { frameLayout.Logical(host, bounds.right - bounds.left),
-        frameLayout.Logical(host, bounds.bottom - bounds.top) };
+    const RECT bounds = wtl::FloatingPane::VisibleBounds(PaneChildren(index));
+    return { frameLayout.Logical(m_hWnd, bounds.right - bounds.left),
+        frameLayout.Logical(m_hWnd, bounds.bottom - bounds.top) };
 }
 
 void MainWindow::FloatPane(int index, POINT point) {
@@ -111,15 +88,7 @@ void MainWindow::FloatPane(int index, POINT point) {
         return;
     }
 
-    auto children = PaneChildren(index);
-    const RECT bounds = this->DockPaneBounds(index);
-
-    if (IsRectEmpty(&bounds)) {
-        return;
-    }
-
     auto pane = std::make_unique<wtl::FloatingPane>();
-    pane->owner = m_hWnd;
     pane->movingMessage = FloatingMoving;
     pane->movedMessage = FloatingMoved;
     pane->closeMessage = FloatingClose;
@@ -136,7 +105,7 @@ void MainWindow::FloatPane(int index, POINT point) {
         SetFonts();
     };
 
-    pane->fixedHeading = index < PaneIndex::Sources;
+    pane->fixedHeadingHeight = index < PaneIndex::Sources ? FrameLayout::HeadingHeight : 0;
 
     if (index == PaneIndex::Playback) {
         pane->clientHeight = [this, host = pane.get()](int width) {
@@ -152,51 +121,10 @@ void MainWindow::FloatPane(int index, POINT point) {
     }
 
     pane->index = index;
-    constexpr SIZE MinimumPane { 180, 70 };
-    pane->initial = { std::max<LONG>(Scale(MinimumPane.cx), bounds.right - bounds.left),
-        std::max<LONG>(Scale(MinimumPane.cy), bounds.bottom - bounds.top) };
-    int extraHeader = index >= PaneIndex::Sources ? Scale(wtl::FloatingPane::HeaderHeight) : 0;
-    pane->initial.cy += extraHeader;
-    static const wchar_t* titles[] { L"Genres", L"Artists", L"Albums", L"Equalizer", L"Sources", L"Playback" };
-    WNDCLASSW wc {};
-    wc.lpfnWndProc = wtl::FloatingPane::WindowProc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"MusikcubeFloatingPane";
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    RegisterClassW(&wc);
-    POINT screen = point;
-    ClientToScreen(&screen);
-    DWORD style = WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN;
-    RECT outer { 0, 0, pane->initial.cx, pane->initial.cy };
-    AdjustWindowRectExForDpi(&outer, style, FALSE, WS_EX_TOOLWINDOW, GetDpiForWindow(m_hWnd));
-    HWND host = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, titles[index], style, screen.x - Scale(40),
-        screen.y - Scale(20), outer.right - outer.left, outer.bottom - outer.top, m_hWnd, nullptr, wc.hInstance,
-        pane.get());
-    if (!host) {
+    if (!pane->Create(
+            m_hWnd, point, PaneTitle(index), PaneChildren(index), index >= PaneIndex::Sources, frameLayout.zoomPercent))
+    {
         return;
-    }
-
-    wtl::ApplyCaptionTheme(host);
-
-    if (extraHeader) {
-        pane->heading = CreateWindowExW(0, L"STATIC", titles[index], WS_CHILD | WS_VISIBLE | SS_NOTIFY, 0, 0,
-            pane->initial.cx, extraHeader, host, nullptr, wc.hInstance, nullptr);
-        pane->AttachHeading();
-    }
-
-    for (HWND child : children) {
-        if (!child) {
-            continue;
-        }
-
-        RECT r {};
-        ::GetWindowRect(child, &r);
-        OffsetRect(&r, -bounds.left, -bounds.top + extraHeader);
-        pane->children.emplace_back(child, r);
-        ::SetParent(child, host);
-        ::SetWindowPos(
-            child, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     dock.floating[index] = std::move(pane);
@@ -216,18 +144,14 @@ void MainWindow::FloatPane(int index, POINT point) {
 
 LRESULT MainWindow::OnFloatingMove(UINT, WPARAM index, LPARAM l, BOOL&) {
     if (index < dock.floating.size() && dock.floating[index]) {
-        dock.draggedPane = static_cast<int>(index);
-        UpdatePaneDrop({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        dock.drag.TrackFloating(m_hWnd, { GET_X_LPARAM(l), GET_Y_LPARAM(l) }, PanePreview(static_cast<int>(index)));
     }
     return 0;
 }
 
 LRESULT MainWindow::OnFloatingMoveEnd(UINT, WPARAM index, LPARAM, BOOL&) {
-    auto drop = std::move(dock.drop);
-    BOOL handled = FALSE;
-    OnLostCapture(0, 0, 0, handled);
     if (index < dock.floating.size() && dock.floating[index]) {
-        CommitPaneDrop(static_cast<int>(index), std::move(drop));
+        dock.drag.FinishFloating();
     }
     return 0;
 }
@@ -306,6 +230,10 @@ LRESULT MainWindow::OnDockCommand(WORD, WORD id, HWND, BOOL&) {
                 DockItem::Sources, DockItem::Tracks, frameLayout.sourcesRight ? DockEdge::Right : DockEdge::Left);
         }
     }
+    else if (id == IDM_DOCK_TABS) {
+        DockTabsAtBottom(!frameLayout.tabsBottom);
+        return 0;
+    }
     else {
         frameLayout.playbackTop = !frameLayout.playbackTop;
 
@@ -323,11 +251,8 @@ void MainWindow::CommitDocking() {
         return bool(pane);
     };
 
-    if (std::any_of(this->dock.floating.begin(), this->dock.floating.end(), isFloating)) {
-        return;
-    }
-
-    if (!frameLayout.SaveDocking()) {
+    const bool floating = std::any_of(dock.floating.begin(), dock.floating.end(), isFloating);
+    if (!frameLayout.SaveDocking(!floating)) {
         session.activityLog.Append(L"Could not save the docking layout.");
     }
 }

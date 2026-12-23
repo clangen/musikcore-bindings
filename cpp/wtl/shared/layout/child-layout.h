@@ -23,6 +23,9 @@ namespace wtl {
 
         // An attached Frame supplies a single preview for the entire drag.
         bool Resizing() const;
+
+        // Preserve the pixels behind layered controls before reparenting them.
+        static void Snapshot(HWND parent, RECT screenBounds);
         void Apply();
 
     private:

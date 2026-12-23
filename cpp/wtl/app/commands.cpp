@@ -96,6 +96,8 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
                 Localize(L"dock_sources_on_right").c_str());
             AppendMenuW(layout, MF_STRING | (frameLayout.playbackTop ? MF_CHECKED : 0), IDM_DOCK_PLAYBACK,
                 Localize(L"dock_playback_at_top").c_str());
+            AppendMenuW(layout, MF_STRING | (frameLayout.tabsBottom ? MF_CHECKED : 0), IDM_DOCK_TABS,
+                Localize(L"dock_tabs_at_bottom").c_str());
             AppendMenuW(layout, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(layout, MF_STRING, IDM_RESET_LAYOUT, Localize(L"reset_layout").c_str());
             AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(layout), Localize(L"layout").c_str());
@@ -155,10 +157,12 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
 
         RECT rect {};
         ::GetWindowRect(button, &rect);
-        const int command = id == IDC_SETTINGS
-            ? wtl::Theme::TrackMenu(
-                  menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN, rect.right, rect.bottom, m_hWnd)
-            : wtl::Theme::TrackMenu(menu, TPM_RETURNCMD | TPM_BOTTOMALIGN, rect.left, rect.top, m_hWnd);
+        const bool settings = id == IDC_SETTINGS;
+        const bool above = settings ? frameLayout.tabsBottom : !frameLayout.playbackTop;
+        const UINT flags =
+            TPM_RETURNCMD | (settings ? TPM_RIGHTALIGN : TPM_LEFTALIGN) | (above ? TPM_BOTTOMALIGN : TPM_TOPALIGN);
+        const int command = wtl::Theme::TrackMenu(
+            menu, flags, settings ? rect.right : rect.left, above ? rect.top : rect.bottom, m_hWnd);
         if (command && id == IDC_SETTINGS) {
             PostMessage(WM_COMMAND, command);
         }

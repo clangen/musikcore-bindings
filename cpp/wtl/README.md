@@ -46,7 +46,9 @@ The main window and each floating pane follow the display scale of their own mon
 
 Drag a pane by its heading. The shaded area shows where the pane will land. Use the arrows inside another pane to split it, or the arrows around the window to dock along an outer edge. Press Escape to cancel. Drag a splitter to resize adjacent panes.
 
-Drag the current title or **nothing playing** to move playback to the top or bottom. Drag outside the window to float a pane. The playback controls stack in a narrow floating window. The gear menu also offers docking options, and the app restores the layout on restart.
+To move the library tabs, drag the empty space beside them to the top or bottom of the window. You can also choose **Settings → Layout → Dock tabs at bottom**. Drag the current title or **nothing playing** to move the playback controls. If both bars share an edge, the tabs sit on the outside.
+
+Drag a pane or the playback controls outside the window to float them. The playback controls stack in a narrow floating window. To dock a floating pane again, drag its heading back over the main window. **Settings → Layout → Reset layout** returns the tabs to the top and playback to the bottom.
 
 ## Build the player
 
@@ -66,7 +68,13 @@ music folder and scan it, then double-click a track to play it.
 
 ## Try the controls without musikcore
 
-The [motion demo](demo/main.cpp) links the same `wtl-shared` library as the player. Choose a speed and a curve, press **Replay**, then drag the bar by its label to the top or bottom. Switch between dark and light themes and toggle acrylic while resizing. Windows animation and transparency preferences apply.
+The [motion demo](demo/main.cpp) links the same `wtl-shared` library as the player. Choose a speed and a curve, then press **Replay**. Try these while the animation runs.
+
+- Drag **Speed** to any edge of the table. The shaded area shows where it will land. Drag the divider to resize the pane.
+- Drag **Speed** outside the window to float it. Drag its heading back to dock it, or press Alt+F4 in the floating window to return it to the left.
+- Drag the empty space beside the theme tabs or the text above **Replay** to move either bar to the top or bottom. Press Escape to cancel a drop.
+
+Switch themes or toggle acrylic while resizing. Windows animation and transparency preferences apply.
 
 From `cpp/wtl` in a Visual Studio Developer PowerShell, after checking out WTL and installing ATL, run
 
@@ -82,6 +90,6 @@ See [Using the shared controls](shared/README.md) for integration details.
 ## Source layout
 
 - `shared/` builds as `wtl-shared`. Its controls, drawing, layout, text and theme code depend only on Windows, ATL and WTL. Keep player settings, translations and musikcore types in the app.
-- `app/main-window.*` owns the frame and routes messages. Handlers live with the corresponding features in `app/layout/`, `app/library/`, `app/navigation/` and `app/playback/`. The shared dock tree owns split geometry and persistence syntax. The player supplies its pane IDs, default arrangement and visibility rules in `app/layout/dock-tree.*`.
+- `app/main-window.*` owns the frame and routes messages. Handlers live with the corresponding features in `app/layout/`, `app/library/`, `app/navigation/` and `app/playback/`. The shared docking components handle dragging, previews, splitters, floating windows and layout serialization. The player supplies its pane IDs, default arrangement and visibility rules in `app/layout/dock-tree.*`.
 - `resources/` contains native dialog templates, IDs and the manifest. Keep IDs shared by dialog templates and C++ in `resources/resources.h`.
 - `tests/shared/` exercises the toolkit without a musikcore SDK. The full test suite also covers the player in `tests/app/`. When CMake finds `clang-format`, CTest checks C++ formatting against `cpp/.clang-format`.

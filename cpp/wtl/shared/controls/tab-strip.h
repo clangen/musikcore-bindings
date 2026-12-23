@@ -25,7 +25,9 @@ namespace wtl {
         void SetItems(std::vector<Item> items, int selected);
         void Invalidate();
         void SetMetrics(int zoomPercent, int paneEdge);
-        void Arrange(ChildLayout& layout, HWND addButton, int width, int height) const;
+        // Position the entire strip in frame coordinates. Bottom tabs face up
+        // toward the content while labels and icons remain upright.
+        void Arrange(ChildLayout& layout, HWND addButton, RECT area, bool bottom = false);
         void DrawAddButton(const DRAWITEMSTRUCT& item) const;
 
         // Continue the tab strip underneath adjacent toolbar buttons.
@@ -41,6 +43,7 @@ namespace wtl {
         int DropTarget(POINT point) const;
         HWND Pager() const;
         int ButtonSize() const;
+        int ButtonTop(int height) const;
         int PagerStart() const;
         RECT SlideBounds() const;
         int TabEnd() const;
@@ -65,5 +68,6 @@ namespace wtl {
         Animation paging;
         int zoomPercent = 100;
         int paneEdge = 0;
+        bool atBottom = false;
     };
 }

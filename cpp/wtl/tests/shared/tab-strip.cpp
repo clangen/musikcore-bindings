@@ -1,9 +1,44 @@
 #include "controls/tab-strip.h"
+#include "layout/child-layout.h"
+#include "drawing/panel.h"
+#include "theme/theme.h"
 #include <commctrl.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #undef NDEBUG
 #include <cassert>
 
+namespace {
+    void CheckSeam(HWND tabs, int y) {
+        // Render into a 32-bit buffer even on desktops without acrylic.
+        // A translucent pixel at either foot of the selected tab produces
+        // a bright speck when Windows composites it over the backdrop.
+        RECT bounds {};
+        GetClientRect(tabs, &bounds);
+        HDC target = GetDC(tabs), dc = nullptr;
+        BP_PAINTPARAMS params { sizeof(params), BPPF_NOCLIP | BPPF_ERASE };
+        auto buffer = BeginBufferedPaint(target, &bounds, BPBF_TOPDOWNDIB, &params, &dc);
+        assert(buffer && dc);
+        SendMessageW(tabs, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        GdiFlush();
+        RGBQUAD* pixels = nullptr;
+        int stride = 0;
+        assert(SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
+        assert(y >= 0 && y < bounds.bottom);
+        for (int x = 0; x < bounds.right; ++x) {
+            assert(pixels[y * stride + x].rgbReserved == 255);
+        }
+        EndBufferedPaint(buffer, FALSE);
+        ReleaseDC(tabs, target);
+    }
+}
+
 int main() {
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token {};
+    assert(Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok);
+    assert(SUCCEEDED(BufferedPaintInit()));
+    wtl::Theme::Initialize(wtl::Theme::Mode::Dark);
     INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_TAB_CLASSES };
     assert(InitCommonControlsEx(&controls));
 
@@ -34,7 +69,10 @@ int main() {
     strip.SetItems({ { L"Pinned" }, { L"Active", L"", true }, { L"Offline", L"", true, true } }, 1);
     RECT first {};
     assert(TabCtrl_GetItemRect(tabs, 0, &first));
-    strip.SetMetrics(100, first.bottom - 1);
+    const int edge = first.bottom - 1;
+    strip.SetMetrics(100, edge);
+    assert(SetPropW(host, wtl::BackdropProperty, host));
+    CheckSeam(tabs, edge - 1);
 
     auto send = [&](UINT message, int index) {
         RECT bounds {};
@@ -70,5 +108,33 @@ int main() {
     send(WM_MBUTTONUP, 1);
     assert(closed.size() == 2 && closed.back() == 1);
     assert(GetCapture() != tabs);
+    // Move the whole strip into an offset bottom bar. The mirrored tabs
+    // and the adjacent button must both follow the new content edge.
+    HWND add = CreateWindowW(L"BUTTON", L"+", WS_CHILD, 0, 0, 0, 0, host, nullptr, instance, nullptr);
+    assert(add);
+    wtl::ChildLayout layout(host);
+    strip.Arrange(layout, add, { 8, 100, 592, 160 }, true);
+    layout.Apply();
+    CheckSeam(tabs, 60 - edge);
+    auto bounds = [&](HWND child) {
+        RECT r {};
+        GetWindowRect(child, &r);
+        MapWindowPoints(nullptr, host, reinterpret_cast<POINT*>(&r), 2);
+        return r;
+    };
+    assert(bounds(tabs).left == 8 && bounds(tabs).top == 100 && bounds(tabs).bottom == 160);
+    assert(bounds(add).left >= bounds(tabs).right && bounds(add).top >= 130 && bounds(add).bottom <= 160);
+    RECT last {};
+    assert(TabCtrl_GetItemRect(tabs, 2, &last));
+    const auto point = MAKELPARAM((last.left + last.right) / 2, 48);
+    menu = -1;
+    SendMessageW(tabs, WM_RBUTTONUP, 0, point);
+    assert(menu == 2);
+    SendMessageW(tabs, WM_MBUTTONDOWN, MK_MBUTTON, point);
+    SendMessageW(tabs, WM_MBUTTONUP, 0, point);
+    assert(closed.size() == 3 && closed.back() == 2 && selected == -1);
+    RemovePropW(host, wtl::BackdropProperty);
     DestroyWindow(host);
+    BufferedPaintUnInit();
+    Gdiplus::GdiplusShutdown(token);
 }

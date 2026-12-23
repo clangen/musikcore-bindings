@@ -121,6 +121,7 @@ public:
         COMMAND_RANGE_HANDLER(IDM_TOGGLE_GENRES, IDM_TOGGLE_SEARCH, OnView)
         COMMAND_RANGE_HANDLER(IDM_VIEW_GENRES, IDM_VIEW_ALBUMS, OnPaneView)
         COMMAND_RANGE_HANDLER(IDM_DOCK_SOURCES, IDM_DOCK_PLAYBACK, OnDockCommand)
+        COMMAND_ID_HANDLER(IDM_DOCK_TABS, OnDockCommand)
         COMMAND_ID_HANDLER(IDM_RESET_LAYOUT, OnResetLayout)
         COMMAND_RANGE_HANDLER(IDM_THEME_SYSTEM, IDM_THEME_GRUVBOX, OnAppearance)
         COMMAND_ID_HANDLER(IDM_ACRYLIC, OnAppearance)
@@ -268,7 +269,7 @@ private:
     static DockItem PaneItem(int index);
     void UnhostPane(int index);
     void DockFloating(int index);
-    RECT DockPaneBounds(int index);
+    static const wchar_t* PaneTitle(int index);
     SIZE DockPaneSize(int index);
     void FloatPane(int index, POINT point);
     LRESULT OnFloatingMove(UINT, WPARAM index, LPARAM l, BOOL&);
@@ -337,8 +338,9 @@ private:
     void FinishPlaylistEdit(bool accept);
 
     // Dock targeting and headings
-    void UpdatePaneDrop(POINT point);
-    void CommitPaneDrop(int index, DockController::Drop drop);
+    void BeginPaneDrag(int index, POINT point);
+    wtl::Docking::Preview PanePreview(int index);
+    void DockTabsAtBottom(bool bottom);
     static LRESULT CALLBACK CategoryDockInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     static LRESULT CALLBACK PlaybackDockInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
 

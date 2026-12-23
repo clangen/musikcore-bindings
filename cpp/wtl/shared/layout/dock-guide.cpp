@@ -1,4 +1,4 @@
-#include "dock-guide.h"
+#include "docking.h"
 #include "display-scale.h"
 #include "theme/theme.h"
 #include <objidl.h>
@@ -194,10 +194,7 @@ namespace wtl {
         std::optional<bool> top;
         if (targets.active >= 0) {
             top = targets.active == 6;
-            height = std::min<int>(height, area.bottom - area.top);
-            area.top = *top ? area.top : area.bottom - height;
-            area.bottom = area.top + height;
-            targets.bounds = area;
+            targets.bounds = DockBar { area, height }.Bounds(*top);
         }
         Present(frame, pointer, title, targets, zoomPercent);
         return top;

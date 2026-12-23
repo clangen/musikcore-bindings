@@ -46,6 +46,17 @@ Use `PaintPanel` with `FillPanel` and `DrawPanelText` for custom controls over t
 
 Create one `ChildLayout` per parent on each layout pass. Queue sibling positions with `Place` and call `Apply()` once. The frame handles live window resizing. For a custom splitter, call `Frame::BeginResize(hwnd)` on drag start and `Frame::EndResize(hwnd)` on release or capture loss. Defer expensive column fitting until `layout.Resizing()` is false.
 
-A `DockGuide` highlights the proposed destination without moving the controls. Supply the destination rectangle in client pixels from your proposed layout. On drop, install that layout. Call `Hide()` on release or cancellation. Use `ShowBar` for a fixed-height top or bottom bar.
+### Docking
+
+Keep one `wtl::Docking` per frame. On a left click, choose what the user grabbed and call `Begin` with the pointer in frame client pixels. The toolkit captures the mouse, draws the drop targets and commits the highlighted layout on release. If a child has keyboard focus, forward Escape to `Cancel()` from the message loop.
+
+- **Bars** use `Docking::Bar`. A `DockBar` takes an available rectangle and a height in pixels. Use `Bounds(top)` to place the bar and `Remaining(top)` to lay out the next bar or the content. Pass the same rectangle and edge to the tab strip's `Arrange` method, which takes a `bottom` flag.
+- **Panes** use `Docking::Pane`. Choose a permanent anchor for the `DockTree`, such as the demo's animation table. Supply a callback to arrange a copy of the tree in logical units. On drop the second callback receives that exact tree. Keep the live tree alive throughout the drag.
+- **Dividers** use `SplitterCursor` on `WM_SETCURSOR` and `BeginResize` on button down. Provide the same layout function you use on window resize. The toolkit manages the frame preview and calls your optional save callback on release.
+- **Floating windows** are optional. Pass a callback to `Begin` to handle drops outside the frame. Use `FloatingPane::Create` to move the controls into their own window. Forward move and move-end messages to `TrackFloating` and `FinishFloating`. Call `Detach` before returning the controls to the dock.
+
+See [the demo's drag handlers](../demo/main.cpp) for a complete example. Use `DockGuide` directly only if you need to supply your own drag loop.
+
+### Animation
 
 `Animation::Start(hwnd, durationMs, easing, callback)` supplies progress from zero to one. Update only the affected controls in the callback. Calling `Start` again replaces the transition. With animations disabled the callback receives the final value immediately. Destroying the window or calling `Stop()` cancels pending ticks. The tab strip uses `BitmapSlide` to reuse one drawing across frames. The player uses `BitmapFade` to blend successive images.

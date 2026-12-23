@@ -9,7 +9,8 @@
 #include "drawing/frame.h"
 #include "drawing/panel.h"
 #include "layout/child-layout.h"
-#include "layout/dock-guide.h"
+#include "layout/docking.h"
+#include "layout/floating-pane.h"
 #include "layout/window-placement.h"
 #include "theme/theme.h"
 #include <atlgdi.h>
@@ -23,12 +24,18 @@ public:
     DECLARE_WND_CLASS_EX(L"WtlControlsDemo", CS_DBLCLKS, -1)
 
     wtl::Frame frame;
+    bool CancelDrag() { return docking.Cancel(); }
 
 private:
     enum { Speed = 101, Presets, Position, Replay, Acrylic, Help };
     wtl::TabStrip themes;
     wtl::ListView table;
-    wtl::DockGuide guide;
+    enum class Pane { Speed, Presets };
+    using Tree = wtl::DockTree<Pane, Pane::Presets, 2>;
+    Tree tree;
+    wtl::Docking docking;
+    wtl::FloatingPane floating;
+    enum { Moving = WM_APP + 1, Moved, ClosePane };
     wtl::Animation animation;
     CTabCtrl tabs;
     CListBox speed;
@@ -37,9 +44,9 @@ private:
     CButton replay, acrylic, help;
     CStatic hint, percent, caption;
     CFont font;
-    bool top = false;
+    bool tabsBottom = false;
+    bool controlsTop = false;
     bool useAcrylic = true;
-    std::optional<bool> target;
     int scale(int value) const { return wtl::DisplayScale::For(m_hWnd).Pixels(value); }
 
     void ApplyTheme(int index) {
@@ -49,6 +56,11 @@ private:
         themes.SetItems({ { L"Dark" }, { L"Light" }, { L"System" } }, index);
         ApplyCaption(m_hWnd);
         ApplyNativeControls(m_hWnd);
+        if (floating.window) {
+            ApplyCaption(floating.window);
+            ApplyNativeControls(floating.window);
+            ::RedrawWindow(floating.window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        }
         table.ApplyTheme(presets);
         UpdateBackdrop();
     }
@@ -66,6 +78,9 @@ private:
         for (HWND child = ::GetWindow(m_hWnd, GW_CHILD); child; child = ::GetWindow(child, GW_HWNDNEXT)) {
             CWindow(child).SetFont(next, FALSE);
         }
+        if (floating.window) {
+            speed.SetFont(next, FALSE);
+        }
         if (font) {
             font.DeleteObject();
         }
@@ -78,7 +93,7 @@ private:
     LRESULT CreateControls(UINT, WPARAM, LPARAM, BOOL&) {
         if (!frame.Attach(m_hWnd,
                 [this](HDC dc, RECT area) {
-                    area.bottom = scale(38);
+                    area = TabBar().Bounds(!tabsBottom);
                     wtl::PaintPanel(m_hWnd, dc, area, [&](HDC buffer) {
                         themes.PaintBackground(buffer, area);
                     });
@@ -86,6 +101,7 @@ private:
         {
             return -1;
         }
+        tree.Move(Pane::Speed, Pane::Presets, wtl::DockEdge::Left, { 140, 0 });
         constexpr DWORD child = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS;
         constexpr DWORD input = child | WS_TABSTOP;
         tabs.Create(m_hWnd, rcDefault, nullptr, input | TCS_FIXEDWIDTH | WS_CLIPCHILDREN);
@@ -100,10 +116,10 @@ private:
         help.SetIcon(LoadIcon(nullptr, IDI_INFORMATION));
         wtl::IconButton::Attach(help);
 
-        caption.Create(m_hWnd, rcDefault, L"Speed", child | SS_CENTERIMAGE);
+        caption.Create(m_hWnd, rcDefault, L"\u22ee  Speed", child | SS_CENTERIMAGE);
         wtl::Label::Attach(caption);
         speed.Create(m_hWnd, rcDefault, nullptr,
-            input | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 0, Speed);
+            input | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 0, Speed);
         wtl::ListBox::Attach(speed);
         for (auto name : { L"Slow", L"Normal", L"Fast" }) {
             speed.AddString(name);
@@ -125,7 +141,8 @@ private:
         table.FillColumn(1);
         presets.SetItemState(1, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
 
-        hint.Create(m_hWnd, rcDefault, L"Drag this bar to the top or bottom", child | SS_CENTERIMAGE);
+        hint.Create(m_hWnd, rcDefault, L"Drag Speed to dock or float it. Drag here or beside the tabs to switch edges.",
+            child | SS_CENTERIMAGE);
         percent.Create(m_hWnd, rcDefault, L"0%", child | SS_CENTERIMAGE | SS_RIGHT);
         wtl::Label::Attach(hint);
         wtl::Label::Attach(percent);
@@ -139,29 +156,43 @@ private:
         return 0;
     }
 
-    RECT Content() {
-        RECT bounds {};
-        GetClientRect(&bounds);
-        bounds.top = scale(38);
-        return bounds;
+    wtl::DockBar TabBar() {
+        RECT client {};
+        GetClientRect(&client);
+        return { client, scale(38) };
+    }
+
+    wtl::DockBar MotionBar() { return { TabBar().Remaining(!tabsBottom), scale(78) }; }
+
+    void ArrangePanes(Tree& panes) {
+        const auto area = MotionBar().Remaining(controlsTop);
+        const auto dpi = wtl::DisplayScale::For(m_hWnd);
+        RECT body { dpi.Logical(area.left), dpi.Logical(area.top), dpi.Logical(area.right), dpi.Logical(area.bottom) };
+        InflateRect(&body, -12, -12);
+        panes.Arrange(body, {}, { 110, 76 });
     }
 
     void Layout() {
         if (!replay.IsWindow()) {
             return;
         }
-        const auto bounds = Content();
-        const int bar = scale(78), gap = scale(12), side = scale(140);
-        const int y = top ? bounds.top : bounds.bottom - bar;
-        const int body = bounds.top + gap + (top ? bar : 0);
-        const int height = bounds.bottom - bounds.top - bar - 2 * gap;
+        const auto strip = TabBar().Bounds(!tabsBottom);
+        const auto bounds = MotionBar().Bounds(controlsTop);
+        const int y = bounds.top, gap = scale(12);
         wtl::ChildLayout layout(m_hWnd);
-        themes.Arrange(layout, nullptr, bounds.right - scale(160), bounds.top);
-        layout.Place(acrylic, bounds.right - scale(140), scale(6), scale(90), scale(24));
-        layout.Place(help, bounds.right - scale(38), scale(5), scale(26), scale(26));
-        layout.Place(caption, 2 * gap, body, side - gap, scale(29));
-        layout.Place(speed, gap, body + scale(32), side, height - scale(32));
-        layout.Place(presets, side + 2 * gap, body, bounds.right - side - 3 * gap, height);
+        themes.Arrange(layout, nullptr, { 0, strip.top, strip.right - scale(160), strip.bottom }, tabsBottom);
+        layout.Place(acrylic, strip.right - scale(140), strip.top + scale(6), scale(90), scale(24));
+        layout.Place(help, strip.right - scale(38), strip.top + scale(5), scale(26), scale(26));
+
+        ArrangePanes(tree);
+        const auto side = tree.Bounds(Pane::Speed);
+        const auto main = tree.Bounds(Pane::Presets);
+        layout.Place(caption, scale(side.left), scale(side.top), scale(side.right) - scale(side.left), scale(32),
+            !floating.window);
+        layout.Place(speed, scale(side.left), scale(side.top + 32), scale(side.right) - scale(side.left),
+            scale(side.bottom) - scale(side.top + 32));
+        layout.Place(presets, scale(main.left), scale(main.top), scale(main.right) - scale(main.left),
+            scale(main.bottom) - scale(main.top));
         layout.Place(hint, gap, y, bounds.right - 2 * gap, scale(28));
         layout.Place(replay, gap, y + scale(33), scale(92), scale(31));
         layout.Place(slider, scale(118), y + scale(33), bounds.right - scale(196), scale(31));
@@ -210,27 +241,115 @@ private:
         return TRUE;
     }
 
-    LRESULT Drag(UINT message, WPARAM, LPARAM l, BOOL&) {
-        POINT p { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-        if (message == WM_LBUTTONDOWN) {
-            RECT handle {};
-            hint.GetWindowRect(&handle);
-            ClientToScreen(&p);
-            if (PtInRect(&handle, p)) {
-                SetCapture();
+    enum class Handle { Tabs, Motion, Speed, None };
+
+    Handle HandleAt(POINT p) {
+        const auto tabsArea = TabBar().Bounds(!tabsBottom);
+        const auto motionArea = MotionBar().Bounds(controlsTop);
+        if (PtInRect(&tabsArea, p)) {
+            return Handle::Tabs;
+        }
+        if (PtInRect(&motionArea, p)) {
+            return Handle::Motion;
+        }
+        if (floating.window) {
+            return Handle::None;
+        }
+        RECT heading {};
+        caption.GetWindowRect(&heading);
+        ClientToScreen(&p);
+        return PtInRect(&heading, p) ? Handle::Speed : Handle::None;
+    }
+
+    LRESULT Cursor(UINT, WPARAM child, LPARAM, BOOL& handled) {
+        POINT p {};
+        GetCursorPos(&p);
+        ScreenToClient(&p);
+        if (HWND(child) == m_hWnd) {
+            if (wtl::Docking::SplitterCursor(m_hWnd, p, tree)) {
+                return TRUE;
             }
         }
-        else if (message == WM_CAPTURECHANGED) {
-            guide.Hide();
-            target.reset();
+        handled = FALSE;
+        return 0;
+    }
+
+    void FloatSpeed(POINT point) {
+        floating.movingMessage = Moving;
+        floating.movedMessage = Moved;
+        floating.closeMessage = ClosePane;
+        floating.font = [this]() -> HFONT {
+            return font;
+        };
+        if (floating.Create(m_hWnd, point, L"Speed", { speed })) {
+            tree.Remove(Pane::Speed);
+            Layout();
+            floating.RefreshLayout();
+            floating.frame.Show(SW_SHOWNOACTIVATE);
         }
-        else if (GetCapture() == m_hWnd) {
-            target = guide.ShowBar(m_hWnd, p, L"Animation", Content(), scale(78));
-            if (message == WM_LBUTTONUP) {
-                top = target.value_or(top);
-                ReleaseCapture();
+    }
+
+    wtl::Docking::Preview SpeedPreview() {
+        const auto r = tree.Bounds(Pane::Speed);
+        const SIZE size = floating.window ? floating.ContentSize() : SIZE { r.right - r.left, r.bottom - r.top };
+        return wtl::Docking::Pane(
+            L"Speed", tree, Pane::Speed, size,
+            [this](Tree& next) {
+                ArrangePanes(next);
+            },
+            [this](Tree next) {
+                if (floating.window) {
+                    floating.Detach();
+                }
+                tree = std::move(next);
                 Layout();
-            }
+            });
+    }
+
+    LRESULT FloatingMessage(UINT message, WPARAM, LPARAM l, BOOL&) {
+        if (!floating.window) {
+            return 0;
+        }
+        if (message == Moving) {
+            docking.TrackFloating(m_hWnd, { GET_X_LPARAM(l), GET_Y_LPARAM(l) }, SpeedPreview());
+        }
+        else if (message == Moved) {
+            docking.FinishFloating();
+        }
+        else {
+            docking.Cancel();
+            tree.Move(Pane::Speed, Pane::Presets, wtl::DockEdge::Left, floating.ContentSize());
+            floating.Detach();
+            Layout();
+        }
+        return 0;
+    }
+
+    LRESULT Drag(UINT, WPARAM, LPARAM l, BOOL&) {
+        const POINT p { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        switch (HandleAt(p)) {
+            case Handle::Tabs:
+                docking.Begin(m_hWnd, p, wtl::Docking::Bar(L"Themes", TabBar(), [this](bool top) {
+                    tabsBottom = !top;
+                    Layout();
+                }));
+                break;
+            case Handle::Motion:
+                docking.Begin(m_hWnd, p, wtl::Docking::Bar(L"Animation", MotionBar(), [this](bool top) {
+                    controlsTop = top;
+                    Layout();
+                }));
+                break;
+            case Handle::Speed:
+                docking.Begin(m_hWnd, p, SpeedPreview(), [this](POINT outside) {
+                    FloatSpeed(outside);
+                });
+                break;
+            case Handle::None:
+                docking.BeginResize(m_hWnd, p, tree, [this] {
+                    Layout();
+                });
+                break;
         }
         return 0;
     }
@@ -242,7 +361,12 @@ private:
     }
 
     LRESULT ShowHelp(WORD, WORD, HWND, BOOL&) {
-        MessageBox(L"Choose a speed and an animation, then press Replay. Drag the bar by its label to move it.",
+        MessageBox(
+            L"Choose a speed and an animation, then press Replay.\n\n"
+            L"Drag Speed to an edge of the table. Drag the divider to resize it.\n"
+            L"Drag Speed outside the window to float it. Drag its title back to dock it.\n"
+            L"Drag the empty part of the tab strip or the Replay bar to the top or bottom.\n"
+            L"Press Esc to cancel a drop.",
             L"Motion demo", MB_OK);
         return 0;
     }
@@ -279,11 +403,12 @@ private:
     // clang-format off
     BEGIN_MSG_MAP(Demo)
         MESSAGE_HANDLER(WM_CREATE, CreateControls)
+        MESSAGE_HANDLER(Moving, FloatingMessage)
+        MESSAGE_HANDLER(Moved, FloatingMessage)
+        MESSAGE_HANDLER(ClosePane, FloatingMessage)
         MESSAGE_HANDLER(WM_DRAWITEM, Draw)
         MESSAGE_HANDLER(WM_LBUTTONDOWN, Drag)
-        MESSAGE_HANDLER(WM_MOUSEMOVE, Drag)
-        MESSAGE_HANDLER(WM_LBUTTONUP, Drag)
-        MESSAGE_HANDLER(WM_CAPTURECHANGED, Drag)
+        MESSAGE_HANDLER(WM_SETCURSOR, Cursor)
         COMMAND_ID_HANDLER(Replay, Play)
         COMMAND_HANDLER(Speed, LBN_SELCHANGE, Play)
         COMMAND_ID_HANDLER(Acrylic, Toggle)
@@ -316,6 +441,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     demo.frame.Show(show);
     MSG msg {};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && demo.CancelDrag()) {
+            continue;
+        }
         if (!IsDialogMessageW(demo, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

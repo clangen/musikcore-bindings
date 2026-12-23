@@ -15,6 +15,10 @@ namespace wtl {
         constexpr UINT DragScrollIntervalMs = 240;
         constexpr UINT SlideDurationMs = 170;
 
+        Gdiplus::Color TabColor(COLORREF value, BYTE alpha = 255) {
+            return Gdiplus::Color(alpha, GetRValue(value), GetGValue(value), GetBValue(value));
+        }
+
         COLORREF InactiveTabColor(const Theme::Palette& palette) {
             // Use a third of the contrast between the strip and the selected tab.
             const auto strip = palette.tabStrip;
@@ -211,17 +215,28 @@ namespace wtl {
 
     RECT TabStrip::PaintBackground(HDC dc, const RECT& bounds) const {
         const auto& palette = Theme::Current();
-        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
         FillPanel(window, dc, bounds, palette.tabStrip);
 
         RECT surface = bounds;
-        surface.top = paneEdge;
-        RECT seam { bounds.left, paneEdge - 1, bounds.right, paneEdge };
+        const int edge = atBottom ? bounds.bottom - paneEdge : bounds.top + paneEdge;
+        if (atBottom) {
+            surface.bottom = edge;
+        }
+        else {
+            surface.top = edge;
+        }
+        const int line = atBottom ? edge : edge - 1;
+        RECT seam { bounds.left, line, bounds.right, line + 1 };
 
-        SetDCBrushColor(dc, palette.tabEdge);
-        FillRect(dc, &seam, brush);
-        SetDCBrushColor(dc, palette.tabSurface);
-        FillRect(dc, &surface, brush);
+        // The curved outline blends into this line. Keep its alpha opaque
+        // while drawing, before the acrylic panel is composited.
+        Gdiplus::Graphics graphics(dc);
+        const auto fill = [&](RECT r, COLORREF c) {
+            Gdiplus::SolidBrush color(TabColor(c));
+            graphics.FillRectangle(&color, r.left, r.top, r.right - r.left, r.bottom - r.top);
+        };
+        fill(seam, palette.tabEdge);
+        fill(surface, palette.tabSurface);
         return seam;
     }
 
@@ -251,7 +266,15 @@ namespace wtl {
         }
 
         RECT firstTab {};
-        int offset = TabCtrl_GetItemRect(hwnd, 0, &firstTab) ? self.paneEdge + 1 - firstTab.bottom : 0;
+        int offset = 0;
+        if (TabCtrl_GetItemRect(hwnd, 0, &firstTab)) {
+            offset = self.paneEdge + 1 - firstTab.bottom;
+            if (self.atBottom) {
+                RECT client {};
+                GetClientRect(hwnd, &client);
+                offset = client.bottom - self.paneEdge - 1 - firstTab.top;
+            }
+        }
 
         if (message == WM_ERASEBKGND) {
             return 1;
@@ -423,15 +446,11 @@ namespace wtl {
             const auto drawRow = [&](HDC dc, const RECT& bounds) {
                 const auto& palette = Theme::Current();
                 const COLORREF page = palette.tabSurface;
-                const COLORREF edge = palette.tabEdge;
                 const COLORREF hover = palette.tabHover;
                 const COLORREF inactive = InactiveTabColor(palette);
                 HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
                 SelectObject(dc, brush);
                 const RECT seam = self.PaintBackground(dc, bounds);
-
-                SelectObject(dc, GetStockObject(DC_PEN));
-                SetDCPenColor(dc, palette.tabOutline);
 
                 // Recompute hover once the slide settles under the pointer.
                 const bool moving = self.slide.Offset() != 0;
@@ -461,7 +480,8 @@ namespace wtl {
                     }
 
                     const bool active = i == selected;
-                    const bool hot = cursor.y < seam.top && PtInRect(&rect, cursor) != FALSE;
+                    const bool hot = (self.atBottom ? cursor.y >= seam.bottom : cursor.y < seam.top) &&
+                        PtInRect(&rect, cursor) != FALSE;
                     const auto background = active ? page : hot ? hover : inactive;
 
                     {
@@ -469,7 +489,15 @@ namespace wtl {
                         InflateRect(&body, -scale(1), 0);
                         const int radius = scale(10);
                         const int foot = scale(4);
-                        const int base = active ? self.paneEdge : seam.top;
+                        // Construct a top tab, then reflect only its outline.
+                        // The text, icons, hit tests and close button use rect.
+                        const int base = active ? self.paneEdge : self.paneEdge - 1;
+                        const auto y = [&](int line) {
+                            return self.atBottom ? bounds.bottom - 1 - line : line;
+                        };
+                        if (self.atBottom) {
+                            body.top = bounds.bottom - rect.bottom;
+                        }
 
                         // Draw the filled outline with antialiasing, including the outward lower corners.
                         {
@@ -477,9 +505,10 @@ namespace wtl {
                             graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
 
                             if (!active) {
-                                // Keep the antialiased lower corners above the seam.
-                                graphics.SetClip(Gdiplus::Rect(
-                                    bounds.left, bounds.top, bounds.right - bounds.left, seam.top - bounds.top));
+                                const int top = self.atBottom ? seam.bottom : bounds.top;
+                                const int bottom = self.atBottom ? bounds.bottom : seam.top;
+                                graphics.SetClip(
+                                    Gdiplus::Rect(bounds.left, top, bounds.right - bounds.left, bottom - top));
                             }
 
                             Gdiplus::GraphicsPath path;
@@ -495,32 +524,29 @@ namespace wtl {
                             path.AddLine(body.right, body.top + radius, body.right, base - foot);
                             path.AddBezier(body.right, base - foot, body.right, base - foot, body.right, base,
                                 body.right + foot, base);
-                            path.CloseFigure();
-                            auto color = [](COLORREF value) {
-                                return Gdiplus::Color(255, GetRValue(value), GetGValue(value), GetBValue(value));
-                            };
-
-                            Gdiplus::SolidBrush fill(color(background));
+                            // FillPath closes the shape implicitly. Keep the stroke
+                            // open so the two ends meet the strip without a miter.
+                            if (self.atBottom) {
+                                Gdiplus::Matrix mirror(1, 0, 0, -1, 0, static_cast<float>(bounds.bottom - 1));
+                                path.Transform(&mirror);
+                            }
+                            Gdiplus::SolidBrush fill(TabColor(background));
                             graphics.FillPath(&fill, &path);
 
                             if (active) {
-                                Gdiplus::Pen outline(color(palette.tabOutline), 1.0f);
+                                Gdiplus::Pen outline(TabColor(palette.tabOutline), 1.0f);
                                 graphics.DrawPath(&outline, &path);
                             }
                         }
 
                         if (active) {
-                            // Open the bottom border into the identically colored content strip.
-                            RECT join { body.left - foot, base, body.right + foot + 1, base + 1 };
+                            // Join the selected tab to the content strip.
+                            RECT join { body.left - foot, y(base), body.right + foot + 1, y(base) + 1 };
                             SetDCBrushColor(dc, page);
                             FillRect(dc, &join, brush);
-                            RECT highlight { body.left + radius, body.top, body.right - radius, body.top + 1 };
+                            RECT highlight { body.left + radius, y(body.top), body.right - radius, y(body.top) + 1 };
                             SetDCBrushColor(dc, palette.tabHighlight);
                             FillRect(dc, &highlight, brush);
-                        }
-                        else {
-                            SetDCBrushColor(dc, edge);
-                            FillRect(dc, &seam, brush);
                         }
                     }
 
@@ -553,8 +579,7 @@ namespace wtl {
                         Gdiplus::Graphics graphics(dc);
                         graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
                         const auto color = palette.foreground;
-                        Gdiplus::Pen stroke(Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color)),
-                            CloseWeight * arm / CloseArm);
+                        Gdiplus::Pen stroke(TabColor(color), CloseWeight * arm / CloseArm);
                         graphics.DrawLine(&stroke, x - arm, y - arm, x + arm, y + arm);
                         graphics.DrawLine(&stroke, x - arm, y + arm, x + arm, y - arm);
                         textRect.right = button.left - scale(3);
@@ -575,13 +600,10 @@ namespace wtl {
                         if (item.muted) {
                             Gdiplus::Graphics graphics(dc);
                             graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                            Gdiplus::SolidBrush fade(Gdiplus::Color(
-                                90, GetRValue(background), GetGValue(background), GetBValue(background)));
+                            Gdiplus::SolidBrush fade(TabColor(background, 90));
                             graphics.FillRectangle(&fade, x, y, size, size);
                             auto slash = [&](COLORREF color, float width) {
-                                Gdiplus::Pen pen(
-                                    Gdiplus::Color(255, GetRValue(color), GetGValue(color), GetBValue(color)),
-                                    width * size / 16.0f);
+                                Gdiplus::Pen pen(TabColor(color), width * size / 16.0f);
                                 pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
                                 const int inset = scale(2);
                                 graphics.DrawLine(&pen, x + inset, y + inset, x + size - inset, y + size - inset);
@@ -604,7 +626,8 @@ namespace wtl {
                 {
                     const int edgeX = self.target < self.pressed ? destination.left : destination.right;
                     const int stroke = scale(1);
-                    RECT marker { edgeX - stroke, scale(3), edgeX + stroke, seam.top };
+                    RECT marker { edgeX - stroke, self.atBottom ? seam.bottom : scale(3), edgeX + stroke,
+                        self.atBottom ? bounds.bottom - scale(3) : seam.top };
                     SetDCBrushColor(dc, palette.accent);
                     FillRect(dc, &marker, brush);
                 }

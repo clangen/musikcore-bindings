@@ -176,7 +176,20 @@ namespace wtl {
         return view;
     }
 
-    void TabStrip::Arrange(ChildLayout& layout, HWND addButton, int width, int height) const {
+    int TabStrip::ButtonTop(int height) const {
+        const int inset = (paneEdge - ButtonSize()) / 2;
+        return atBottom ? height - inset - ButtonSize() : inset;
+    }
+
+    void TabStrip::Arrange(ChildLayout& layout, HWND addButton, RECT area, bool bottom) {
+        if (atBottom != bottom) {
+            atBottom = bottom;
+            StopPaging();
+            UpdatePager();
+            Invalidate();
+        }
+        const int width = area.right - area.left;
+        const int height = area.bottom - area.top;
         const int side = ButtonSize();
         const int padding = Scale(TabEndPadding);
         const int gap = Scale(ButtonGap);
@@ -196,15 +209,17 @@ namespace wtl {
 
         const int addLeft = row + padding + gap;
         const int stripWidth = overflow ? addLeft + groupWidth : row + padding;
-        layout.Place(window, 0, 0, stripWidth, height, {}, HWND_BOTTOM);
-        layout.Place(addButton, addLeft, (paneEdge - side) / 2, side, side, {}, HWND_TOP);
+        layout.Place(window, area.left, area.top, stripWidth, height, {}, HWND_BOTTOM);
+        layout.Place(addButton, area.left + addLeft, area.top + ButtonTop(height), side, side, {}, HWND_TOP);
     }
 
     void TabStrip::UpdatePager() const {
         // The tab control creates the pager on demand. Size both halves to match the add button.
         if (HWND arrows = Pager()) {
             const int side = ButtonSize();
-            const int top = (paneEdge - side) / 2;
+            RECT client {};
+            GetClientRect(window, &client);
+            const int top = ButtonTop(client.bottom);
             SetWindowSubclass(arrows, PagerInput, 1, MAKELONG(side, top));
             RECT bounds {};
             GetWindowRect(arrows, &bounds);

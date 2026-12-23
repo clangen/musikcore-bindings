@@ -79,6 +79,18 @@ namespace wtl {
         placements.push_back({ child, after.value_or(nullptr), x, y, width, height, flags, shown && visible });
     }
 
+    void ChildLayout::Snapshot(HWND parent, RECT screenBounds) {
+        if (HasBackdrop(parent) && IsWindowVisible(parent)) {
+            ChildLayout snapshot(parent);
+            MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&screenBounds), 2);
+            RECT client {};
+            GetClientRect(parent, &client);
+            if (IntersectRect(&snapshot.dirty, &client, &screenBounds)) {
+                snapshot.PaintPreview();
+            }
+        }
+    }
+
     void ChildLayout::BeginPreview(HWND parent, RECT& bounds) {
         if (!IsRectEmpty(&bounds) || !HasBackdrop(parent) || !IsWindowVisible(parent)) {
             return;

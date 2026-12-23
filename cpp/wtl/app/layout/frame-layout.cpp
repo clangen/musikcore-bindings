@@ -16,7 +16,6 @@ namespace {
     constexpr int MinimumSidebarWidth = 158;
     constexpr int MinimumBrowserHeight = 50;
     constexpr int MinimumTracksWidth = 350;
-    constexpr int HeadingHeight = 17;
     constexpr int FrameInset = 3;
     constexpr int DividerOffset = 6;
     int SidebarWidth(int requested, int width) {
@@ -121,13 +120,23 @@ void FrameLayout::Arrange(wtl::ChildLayout& layout, const FrameControls& control
     }
 }
 
+wtl::DockBar FrameLayout::TabBar(HWND frame) const {
+    RECT bounds {};
+    GetClientRect(frame, &bounds);
+    return { bounds, Pixels(frame, ToolbarHeight) };
+}
+
+wtl::DockBar FrameLayout::PlaybackBar(HWND frame) const {
+    return { TabBar(frame).Remaining(!tabsBottom), Pixels(frame, PlaybackHeight) };
+}
+
 void FrameLayout::ArrangeFixedPlayback(
     wtl::ChildLayout& layout, const FrameControls& controls, PlaybackPanel& transport, double coverReveal) const {
     HWND frame = layout.Parent();
     RECT client {};
     GetClientRect(frame, &client);
     const int width = Logical(frame, client.right);
-    const int top = playbackTop ? ToolbarHeight : Logical(frame, client.bottom) - PlaybackHeight;
+    const int top = PlaybackY(Logical(frame, client.bottom));
     const int side = SidebarWidth(sideWidth, width);
     auto scale = [&](int value) {
         return Pixels(frame, value);
@@ -165,14 +174,11 @@ void FrameLayout::ArrangeDisconnected(wtl::ChildLayout& layout, const FrameContr
     // The empty view is temporary. Leave the user's dock tree and splitter
     // extents untouched so a reconnect restores the exact previous layout.
     const HWND frame = layout.Parent();
-    RECT body {};
-    GetClientRect(frame, &body);
-    body.top = Pixels(frame, ToolbarHeight);
+    RECT body = PlaybackBar(frame).area;
 
     if (!playbackFloating) {
         const int width = Logical(frame, body.right);
-        const int height = Logical(frame, body.bottom);
-        const int top = playbackTop ? ToolbarHeight : height - PlaybackHeight;
+        const int top = playbackTop ? TopInset() : Logical(frame, body.bottom) - PlaybackHeight;
         if (flexible) {
             const RECT strip { 0, top, width, top + PlaybackHeight };
             auto move = [&](HWND child, int x, int y, int w, int h, bool visible = true) {
@@ -304,7 +310,7 @@ void FrameLayout::ArrangeDocked(wtl::ChildLayout& layout, const FrameControls& c
     RECT client {};
     frame.GetClientRect(&client);
     int width = Logical(frame, client.right), height = Logical(frame, client.bottom);
-    const int top = playbackTop ? ToolbarHeight : height - PlaybackHeight;
+    const int top = PlaybackY(height);
     const RECT playback { 0, top, width, top + PlaybackHeight };
     TransportLayout::Arrange(playback, controls.coverView, controls.visualizer, transport, coverReveal, move);
     finish();
@@ -351,6 +357,7 @@ int FrameLayout::DividerExtent(CWindow frame, Divider divider, LPARAM pointer) c
 void FrameLayout::ResetDocking() {
     sourcesRight = false;
     playbackTop = false;
+    tabsBottom = false;
     playbackFloating = false;
     sideWidth = 0;
     categoryHeight = 0;
@@ -362,6 +369,7 @@ void FrameLayout::ResetDocking() {
 namespace {
     namespace api = musik::core::api;
     constexpr auto SourcesRightKey = "WtlDockSourcesRight";
+    constexpr auto TabsBottomKey = "WtlDockTabsBottom";
     constexpr auto PlaybackTopKey = "WtlDockPlaybackTop";
     constexpr auto CategoryOrderKeys =
         std::array { "WtlDockCategoryFirst", "WtlDockCategorySecond", "WtlDockCategoryThird" };
@@ -381,6 +389,7 @@ void FrameLayout::LoadDocking() {
 
         this->sourcesRight = sourcesRight;
         this->playbackTop = playbackTop;
+        tabsBottom = settings.GetBool(TabsBottomKey);
         auto sorted = order;
         std::sort(sorted.begin(), sorted.end());
 
@@ -396,9 +405,15 @@ void FrameLayout::LoadDocking() {
     }
 }
 
-bool FrameLayout::SaveDocking() const {
+bool FrameLayout::SaveDocking(bool includePanes) const {
     try {
         api::Settings settings(MC_SETTINGS_APPLICATION);
+        // Floating panes are absent from the tree. Save the independent tab
+        // preference without replacing the complete layout in that case.
+        settings.SetBool(TabsBottomKey, tabsBottom);
+        if (!includePanes) {
+            return settings.Save() == MC_OK;
+        }
         const auto panes = this->flexible ? wtl::Utf8(this->tree.Serialize()) : std::string {};
         settings.Write({
             api::Setting(SourcesRightKey, this->sourcesRight),

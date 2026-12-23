@@ -7,65 +7,47 @@ namespace {
     constexpr int HeadingMenuWidth = 22;
 }
 
-void MainWindow::UpdatePaneDrop(POINT point) {
-    dock.drop = {};
-    const int index = dock.draggedPane;
-    const wchar_t* labels[] { L"Genres", L"Artists", L"Albums", L"Equalizer", L"Sources", L"Playback" };
-    if (index == PaneIndex::Playback) {
-        RECT area {};
-        GetClientRect(&area);
-        area.top = Scale(FrameLayout::ToolbarHeight);
-        dock.drop.playbackTop = dock.guide.ShowBar(
-            m_hWnd, point, labels[index], area, Scale(FrameLayout::PlaybackHeight), frameLayout.zoomPercent);
+void MainWindow::DockTabsAtBottom(bool bottom) {
+    if (frameLayout.tabsBottom == bottom) {
         return;
     }
-
-    const auto pixels = [&](RECT r) {
-        return RECT { Scale(r.left), Scale(r.top), Scale(r.right), Scale(r.bottom) };
-    };
-    const auto item = PaneItem(index);
-    const POINT logical { frameLayout.Logical(m_hWnd, point.x), frameLayout.Logical(m_hWnd, point.y) };
-    auto& layout = frameLayout.tree;
-    auto target = layout.Hit(logical);
-    if (target == item) {
-        target.reset();
-    }
-
-    const RECT pane = target ? layout.Bounds(*target) : RECT {};
-    dock.guide.Show(
-        m_hWnd, point, labels[index], pixels(pane), DockTree::EdgeAt(pane, logical),
-        [&](DockEdge edge, bool root) -> RECT {
-            // Work on a snapshot. Releasing the mouse installs this very layout,
-            // so the preview accounts for the space the dragged pane vacates.
-            auto next = layout;
-            const auto size = DockPaneSize(index);
-            if (!(root ? next.MoveToRoot(item, edge, size) : target && next.Move(item, *target, edge, size))) {
-                return {};
-            }
-            frameLayout.ArrangeDockTree(next, m_hWnd, showGenres, navigation.BrowseVisible());
-            const RECT preview = pixels(next.Bounds(item));
-            if (!IsRectEmpty(&preview)) {
-                dock.drop.tree = std::move(next);
-            }
-            return preview;
-        },
-        frameLayout.zoomPercent);
+    frameLayout.tabsBottom = bottom;
+    CommitDocking();
 }
 
-void MainWindow::CommitPaneDrop(int index, DockController::Drop drop) {
-    if (drop.tree) {
-        UnhostPane(index);
-        frameLayout.flexible = true;
-        frameLayout.tree = std::move(*drop.tree);
+void MainWindow::BeginPaneDrag(int index, POINT point) {
+    if (index != PaneIndex::Playback) {
+        frameLayout.PrepareDocking(m_hWnd, showGenres, navigation.BrowseVisible());
     }
-    else if (drop.playbackTop) {
-        UnhostPane(index);
-        frameLayout.playbackTop = *drop.playbackTop;
+    dock.drag.Begin(m_hWnd, point, PanePreview(index), [this, index](POINT outside) {
+        FloatPane(index, outside);
+    });
+}
+
+wtl::Docking::Preview MainWindow::PanePreview(int index) {
+    if (index == PaneIndex::Playback) {
+        return wtl::Docking::Bar(
+            PaneTitle(index), frameLayout.PlaybackBar(m_hWnd),
+            [this](bool top) {
+                UnhostPane(PaneIndex::Playback);
+                frameLayout.playbackTop = top;
+                CommitDocking();
+            },
+            frameLayout.zoomPercent);
     }
-    else {
-        return;
-    }
-    CommitDocking();
+
+    return wtl::Docking::Pane(
+        PaneTitle(index), frameLayout.tree, PaneItem(index), DockPaneSize(index),
+        [this](DockTree& next) {
+            frameLayout.ArrangeDockTree(next, m_hWnd, showGenres, navigation.BrowseVisible());
+        },
+        [this, index](DockTree next) {
+            UnhostPane(index);
+            frameLayout.flexible = true;
+            frameLayout.tree = std::move(next);
+            CommitDocking();
+        },
+        frameLayout.zoomPercent);
 }
 
 void MainWindow::AttachDockHeading(HWND heading) {
@@ -193,7 +175,7 @@ LRESULT CALLBACK MainWindow::CategoryDockInput(
 
         POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);
-        self.dock.BeginDockGesture(self.m_hWnd, category, pointer);
+        self.BeginPaneDrag(category, pointer);
         return 0;
     }
 
@@ -205,7 +187,7 @@ LRESULT CALLBACK MainWindow::PlaybackDockInput(HWND hwnd, UINT message, WPARAM w
         auto& self = *reinterpret_cast<MainWindow*>(data);
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         ::MapWindowPoints(hwnd, self.m_hWnd, &point, 1);
-        self.dock.BeginDockGesture(self.m_hWnd, PaneIndex::Playback, point);
+        self.BeginPaneDrag(PaneIndex::Playback, point);
         return 0;
     }
 

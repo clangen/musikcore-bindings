@@ -26,6 +26,8 @@
     "genre_pane": "Genre pane",
     "dock_sources_on_right": "Dock sources on right",
     "dock_playback_at_top": "Dock playback at top",
+    "dock_tabs_at_bottom": "Dock tabs at bottom",
+    "library_tabs": "Library tabs",
     "reset_layout": "Reset layout",
     "activity_log": "Activity log",
     "copy_action": "Copy",

@@ -1,4 +1,5 @@
-#include "layout/dock-guide.h"
+#include "layout/docking.h"
+#include "layout/floating-pane.h"
 #include "layout/display-scale.h"
 #include "theme/theme.h"
 #include <objidl.h>
@@ -27,6 +28,119 @@ namespace {
         original.Arrange({ 0, 0, 800, 600 });
         RECT after = original.Bounds(Pane::Bottom);
         assert(EqualRect(&before, &after));
+    }
+
+    void CheckGestures(HWND frame) {
+        using wtl::DockBar;
+        using wtl::Docking;
+        Docking docking;
+        const DockBar tabs { { 0, 0, 800, 600 }, 34 };
+        const DockBar controls { tabs.Remaining(false), 60 };
+        assert(controls.Bounds(false).bottom == tabs.Bounds(false).top);
+        assert(controls.Remaining(false).bottom == 506);
+        assert(controls.Remaining(true).top == 60);
+        assert(tabs.Remaining(true).top == 34);
+
+        std::optional<bool> top;
+        auto begin = [&] {
+            docking.Begin(frame, { 300, 10 }, Docking::Bar(L"Tabs", tabs, [&](bool value) {
+                assert(GetCapture() != frame);
+                top = value;
+            }));
+            assert(GetCapture() == frame);
+        };
+        constexpr auto bottom = MAKELPARAM(300, 590);
+        begin();
+        SendMessageW(frame, WM_LBUTTONUP, 0, MAKELPARAM(300, 10));
+        assert(!top);
+        begin();
+        SendMessageW(frame, WM_MOUSEMOVE, MK_LBUTTON, bottom);
+        SendMessageW(frame, WM_CANCELMODE, 0, 0);
+        assert(!top && GetCapture() != frame);
+        begin();
+        SendMessageW(frame, WM_MOUSEMOVE, MK_LBUTTON, bottom);
+        ReleaseCapture();
+        assert(!top && !docking.Cancel());
+        begin();
+        SendMessageW(frame, WM_MOUSEMOVE, MK_LBUTTON, bottom);
+        SendMessageW(frame, WM_LBUTTONUP, 0, MAKELPARAM(300, 605));
+        assert(!top);
+        begin();
+        SendMessageW(frame, WM_MOUSEMOVE, MK_LBUTTON, bottom);
+        assert(!top);
+        SendMessageW(frame, WM_LBUTTONUP, 0, bottom);
+        assert(top == false);
+
+        const auto scale = wtl::DisplayScale::For(frame);
+        const RECT area { 0, 0, scale.Logical(800), scale.Logical(600) };
+        Tree tree;
+        auto arrange = [&](Tree& next) {
+            next.Arrange(area);
+        };
+        assert(tree.Move(Pane::Side, Pane::Main, wtl::DockEdge::Left, { 100, 0 }));
+        arrange(tree);
+        bool floated = false;
+        auto pane = Docking::Pane(L"Side", tree, Pane::Side, { 100, 0 }, arrange, [&](Tree next) {
+            tree = std::move(next);
+        });
+        docking.Begin(frame, { 30, 40 }, pane, [&](POINT point) {
+            floated = point.x < 0;
+        });
+        SendMessageW(frame, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(-10, 40));
+        assert(!floated);
+        SendMessageW(frame, WM_LBUTTONUP, 0, MAKELPARAM(-10, 40));
+        assert(floated);
+
+        docking.Begin(frame, { 30, 40 }, pane);
+        SendMessageW(frame, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(795, 250));
+        assert(tree.Bounds(Pane::Side).left == 0);
+        SendMessageW(frame, WM_LBUTTONUP, 0, MAKELPARAM(795, 250));
+        const auto side = tree.Bounds(Pane::Side);
+        assert(side.right == area.right && side.left > 0);
+
+        const POINT divider { scale.Pixels(side.left - 2), 200 };
+        int saved = 0;
+        docking.BeginResize(
+            frame, divider, tree,
+            [&] {
+                arrange(tree);
+            },
+            [&] {
+                ++saved;
+            });
+        assert(GetCapture() == frame);
+        // Moving past the maximum and reversing direction must still resize
+        // the same splitter, even after the pointer has left the frame.
+        SendMessageW(frame, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(980, divider.y));
+        const auto moved = MAKELPARAM(divider.x - 40, divider.y);
+        SendMessageW(frame, WM_MOUSEMOVE, MK_LBUTTON, moved);
+        assert(tree.Bounds(Pane::Side).left < side.left && saved == 0);
+        SendMessageW(frame, WM_LBUTTONUP, 0, moved);
+        assert(saved == 1 && GetCapture() != frame);
+
+        docking.TrackFloating(frame, { 5, 250 }, pane);
+        assert(tree.Bounds(Pane::Side).left > 0);
+        docking.FinishFloating();
+        assert(tree.Bounds(Pane::Side).left == 0);
+    }
+
+    void CheckFloatingPane(HWND frame) {
+        HWND child = CreateWindowW(L"STATIC", L"Content", WS_CHILD | WS_VISIBLE, 10, 10, 240, 150, frame, nullptr,
+            GetModuleHandleW(nullptr), nullptr);
+        assert(child);
+        wtl::FloatingPane floating;
+        for (bool addHeading : { true, false }) {
+            assert(floating.Create(frame, { 25, 30 }, L"Pane", { child }, addHeading));
+            assert(GetParent(child) == floating.window && GetWindow(floating.window, GW_OWNER) == frame);
+            assert(bool(floating.heading) == addHeading);
+            floating.RefreshLayout();
+            const auto size = floating.ContentSize();
+            assert(size.cx > 0 && size.cy > 0);
+            const auto window = floating.window;
+            floating.Detach();
+            assert(!IsWindow(window) && GetParent(child) == frame);
+        }
+        DestroyWindow(child);
     }
 
     void CheckGuide(HWND frame) {
@@ -98,6 +212,8 @@ int main() {
     ShowWindow(frame, SW_SHOWNOACTIVATE);
     CheckTreeCopy();
     CheckGuide(frame);
+    CheckGestures(frame);
+    CheckFloatingPane(frame);
     DestroyWindow(frame);
     Gdiplus::GdiplusShutdown(token);
 }

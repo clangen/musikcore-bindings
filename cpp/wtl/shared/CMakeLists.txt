@@ -16,6 +16,7 @@ add_library(wtl-shared STATIC
     drawing/panel.cpp
     layout/child-layout.cpp
     layout/dock-guide.cpp
+    layout/docking.cpp
     layout/floating-pane.cpp
     text/encoding.cpp
     text/localization.cpp

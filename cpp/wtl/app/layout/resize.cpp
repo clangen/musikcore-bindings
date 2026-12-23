@@ -12,9 +12,7 @@ LRESULT MainWindow::OnSize(UINT, WPARAM, LPARAM value, BOOL&) {
 }
 
 void MainWindow::ArrangeToolbar(wtl::ChildLayout& layout) {
-    RECT client {};
-    GetClientRect(&client);
-    const int topHeight = Scale(FrameLayout::ToolbarHeight);
+    const RECT bar = frameLayout.TabBar(m_hWnd).Bounds(!frameLayout.tabsBottom);
     constexpr int ToolbarGap = 3;
     const int gap = Scale(ToolbarGap);
     const int rightInset = Scale(4);
@@ -26,11 +24,14 @@ void MainWindow::ArrangeToolbar(wtl::ChildLayout& layout) {
     HWND tools[] { settingsButton, eqButton };
     constexpr int count = _countof(tools);
 
-    tabs.Arrange(layout, connectionsButton, client.right - count * stride - rightInset, topHeight);
+    RECT strip = bar;
+    strip.right -= count * stride + rightInset;
+    tabs.Arrange(layout, connectionsButton, strip, frameLayout.tabsBottom);
+    const int y = frameLayout.tabsBottom ? bar.bottom - gap - side : bar.top + gap;
 
     for (int i = 0; i < count; ++i) {
-        const int x = client.right - rightInset - side - i * stride;
-        layout.Place(tools[i], x, gap, side, side, {}, HWND_TOP);
+        const int x = bar.right - rightInset - side - i * stride;
+        layout.Place(tools[i], x, y, side, side, {}, HWND_TOP);
     }
 }
 
@@ -63,23 +64,16 @@ void MainWindow::ArrangeChildren() {
 }
 
 LRESULT MainWindow::OnDividerCursor(UINT, WPARAM child, LPARAM, BOOL& handled) {
+    POINT p {};
+    GetCursorPos(&p);
+    ScreenToClient(&p);
     if (!library) {
         handled = FALSE;
         return 0;
     }
 
-    POINT p {};
-    GetCursorPos(&p);
-    ScreenToClient(&p);
-
     if (frameLayout.flexible && (HWND) child == m_hWnd) {
-        POINT logical { frameLayout.Logical(m_hWnd, p.x), frameLayout.Logical(m_hWnd, p.y) };
-        const auto direction =
-            dock.treeResizing ? dock.treeResizeDirection : frameLayout.tree.ResizeDirectionAt(logical);
-
-        if (direction != wtl::ResizeAxis::None) {
-            SetCursor(LoadCursor(nullptr, direction == wtl::ResizeAxis::Horizontal ? IDC_SIZEWE : IDC_SIZENS));
-
+        if (wtl::Docking::SplitterCursor(m_hWnd, p, frameLayout.tree, frameLayout.zoomPercent)) {
             return TRUE;
         }
 
@@ -102,22 +96,43 @@ LRESULT MainWindow::OnDividerCursor(UINT, WPARAM child, LPARAM, BOOL& handled) {
 }
 
 LRESULT MainWindow::OnSplitter(UINT, WPARAM, LPARAM l, BOOL&) {
+    POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+    const RECT bar = frameLayout.TabBar(m_hWnd).Bounds(!frameLayout.tabsBottom);
+    // Only empty space reaches the frame. Tabs and buttons keep their own gestures.
+    if (PtInRect(&bar, pointer)) {
+        dock.drag.Begin(m_hWnd, pointer,
+            wtl::Docking::Bar(
+                Localize(L"library_tabs"), frameLayout.TabBar(m_hWnd),
+                [this](bool top) {
+                    DockTabsAtBottom(!top);
+                },
+                frameLayout.zoomPercent));
+        return 0;
+    }
     if (!library) {
         return 0;
     }
 
-    POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-    RECT bounds {};
-    GetClientRect(&bounds);
-
-    const int top = frameLayout.playbackTop ? Scale(FrameLayout::ToolbarHeight)
-                                            : bounds.bottom - Scale(FrameLayout::PlaybackHeight);
-    if (!frameLayout.playbackFloating && pointer.y >= top && pointer.y < top + Scale(FrameLayout::PlaybackHeight)) {
-        dock.BeginDockGesture(m_hWnd, PaneIndex::Playback, pointer);
+    const RECT playback = frameLayout.PlaybackBar(m_hWnd).Bounds(frameLayout.playbackTop);
+    if (!frameLayout.playbackFloating && PtInRect(&playback, pointer)) {
+        BeginPaneDrag(PaneIndex::Playback, pointer);
         return 0;
     }
 
-    dock.BeginResize(m_hWnd, frameLayout, pointer, navigation.BrowseVisible());
+    if (frameLayout.flexible) {
+        dock.drag.BeginResize(
+            m_hWnd, pointer, frameLayout.tree,
+            [this] {
+                ArrangeChildren();
+            },
+            [this] {
+                CommitDocking();
+            },
+            frameLayout.zoomPercent);
+    }
+    else {
+        dock.BeginResize(m_hWnd, frameLayout, pointer, navigation.BrowseVisible());
+    }
     return 0;
 }
 

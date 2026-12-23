@@ -2,6 +2,7 @@
 #include "shared/wtl-controls.h"
 #include "dock-tree.h"
 #include "shared/layout/child-layout.h"
+#include "shared/layout/docking.h"
 #include <optional>
 #include <array>
 
@@ -22,10 +23,13 @@ class FrameLayout {
 public:
     static constexpr int ToolbarHeight = 34;
     static constexpr int PlaybackHeight = 62;
+    static constexpr int HeadingHeight = 17;
 
     void LoadDocking();
     void ResetDocking();
-    bool SaveDocking() const;
+    bool SaveDocking(bool includePanes) const;
+    wtl::DockBar TabBar(HWND frame) const;
+    wtl::DockBar PlaybackBar(HWND frame) const;
     int Pixels(HWND frame, int logical) const;
     int Logical(HWND frame, int pixels) const;
     void Arrange(wtl::ChildLayout& layout, const FrameControls& controls, CategoryBrowser& categories,
@@ -44,13 +48,17 @@ public:
     Divider DividerAt(CWindow frame, POINT point, bool browseVisible) const;
     int DividerExtent(CWindow frame, Divider divider, LPARAM pointer) const;
     int zoomPercent = 100, sideWidth = 0, categoryHeight = 0;
-    bool sourcesRight = false, playbackTop = false;
+    bool sourcesRight = false, playbackTop = false, tabsBottom = false;
     std::array<int, 3> categoryOrder { 0, 1, 2 };
 
 private:
     int ReservedPlaybackHeight() const { return playbackFloating ? 0 : PlaybackHeight; }
-    int LibraryTop() const { return ToolbarHeight + (playbackTop ? ReservedPlaybackHeight() : 0); }
-    int LibraryBottomInset() const { return playbackTop ? 0 : ReservedPlaybackHeight(); }
+    // The tab strip always occupies the outside edge. Playback goes inside it.
+    int TopInset() const { return tabsBottom ? 0 : ToolbarHeight; }
+    int BottomInset() const { return tabsBottom ? ToolbarHeight : 0; }
+    int LibraryTop() const { return TopInset() + (playbackTop ? ReservedPlaybackHeight() : 0); }
+    int LibraryBottomInset() const { return BottomInset() + (playbackTop ? 0 : ReservedPlaybackHeight()); }
+    int PlaybackY(int height) const { return playbackTop ? TopInset() : height - BottomInset() - PlaybackHeight; }
 
     void ArrangeFixedPlayback(
         wtl::ChildLayout& layout, const FrameControls& controls, PlaybackPanel& transport, double coverReveal) const;

@@ -1,11 +1,112 @@
 #include "floating-pane.h"
 #include "window-placement.h"
+#include "display-scale.h"
 #include "controls/label.h"
 #include "theme/theme.h"
 #include <commctrl.h>
 #include <algorithm>
 
 namespace wtl {
+    RECT FloatingPane::VisibleBounds(const std::vector<HWND>& controls) {
+        RECT bounds {};
+        for (HWND child : controls) {
+            if (child && IsWindowVisible(child)) {
+                RECT r {};
+                GetWindowRect(child, &r);
+                UnionRect(&bounds, &bounds, &r);
+            }
+        }
+        return bounds;
+    }
+
+    SIZE FloatingPane::ContentSize(int zoomPercent) const {
+        RECT bounds {};
+        GetClientRect(window, &bounds);
+        const auto dpi = DisplayScale::For(window, zoomPercent);
+        const int header = heading ? scale(HeaderHeight) : 0;
+        return { dpi.Logical(bounds.right), dpi.Logical(std::max(0L, bounds.bottom - header)) };
+    }
+
+    bool FloatingPane::Create(HWND parent, POINT position, const wchar_t* title, const std::vector<HWND>& controls,
+        bool addHeading, int zoomPercent) {
+        const RECT bounds = VisibleBounds(controls);
+        if (window || IsRectEmpty(&bounds)) {
+            return false;
+        }
+        owner = parent;
+        const auto dpi = DisplayScale::For(owner, zoomPercent);
+        if (!scale) {
+            scale = [this, zoomPercent](int value) {
+                return DisplayScale::For(window, zoomPercent).Pixels(value);
+            };
+        }
+        if (!font) {
+            font = [parent] {
+                return reinterpret_cast<HFONT>(SendMessageW(parent, WM_GETFONT, 0, 0));
+            };
+        }
+        const int extra = addHeading ? dpi.Pixels(HeaderHeight) : 0;
+        initial = { std::max<LONG>(dpi.Pixels(180), bounds.right - bounds.left),
+            std::max<LONG>(dpi.Pixels(70), bounds.bottom - bounds.top) + extra };
+
+        WNDCLASSW wc {};
+        wc.lpfnWndProc = WindowProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"WtlFloatingPane";
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        RegisterClassW(&wc);
+        ClientToScreen(owner, &position);
+        constexpr DWORD style = WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN;
+        RECT outer { 0, 0, initial.cx, initial.cy };
+        AdjustWindowRectExForDpi(&outer, style, FALSE, WS_EX_TOOLWINDOW, GetDpiForWindow(owner));
+        if (!CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, title, style, position.x - dpi.Pixels(40),
+                position.y - dpi.Pixels(20), outer.right - outer.left, outer.bottom - outer.top, owner, nullptr,
+                wc.hInstance, this))
+        {
+            window = nullptr;
+            return false;
+        }
+        Theme::ApplyCaption(window);
+        if (addHeading) {
+            heading = CreateWindowExW(0, L"STATIC", title, WS_CHILD | WS_VISIBLE | SS_NOTIFY, 0, 0, initial.cx, extra,
+                window, nullptr, wc.hInstance, nullptr);
+            if (!heading) {
+                Detach();
+                return false;
+            }
+            AttachHeading();
+        }
+
+        // SetParent removes the native surface before the dock can lay out
+        // its other panes. Leave a painted copy underneath until then.
+        ChildLayout::Snapshot(owner, bounds);
+        for (HWND child : controls) {
+            if (!child) {
+                continue;
+            }
+            RECT r {};
+            GetWindowRect(child, &r);
+            OffsetRect(&r, -bounds.left, extra - bounds.top);
+            if (!SetParent(child, window)) {
+                Detach();
+                return false;
+            }
+            children.emplace_back(child, r);
+            SetWindowPos(
+                child, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return true;
+    }
+
+    void FloatingPane::Detach() {
+        for (const auto& child : children) {
+            SetParent(child.first, owner);
+        }
+        children.clear();
+        DestroyWindow(window);
+        window = heading = nullptr;
+    }
+
     void FloatingPane::RefreshLayout() {
         RECT bounds {};
         GetClientRect(window, &bounds);
@@ -36,8 +137,8 @@ namespace wtl {
         else if (heading && children.size() == 1) {
             layout.Place(children.front().first, 0, headerHeight, width, std::max(0, height - headerHeight));
         }
-        else if (fixedHeading && children.size() == 2) {
-            const int top = std::min(height, scale(17));
+        else if (fixedHeadingHeight && children.size() == 2) {
+            const int top = std::min(height, scale(fixedHeadingHeight));
             layout.Place(children[0].first, 0, 0, width, top);
             layout.Place(children[1].first, 0, top, width, height - top);
         }

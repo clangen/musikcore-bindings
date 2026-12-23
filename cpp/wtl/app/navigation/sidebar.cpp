@@ -220,7 +220,7 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
 
         if (row < 0 || heading(row)) {
             ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);
-            self.dock.BeginDockGesture(self.m_hWnd, PaneIndex::Sources, pointer);
+            self.BeginPaneDrag(PaneIndex::Sources, pointer);
             return 0;
         }
     }
