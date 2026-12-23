@@ -66,6 +66,9 @@ void FitSettingsPanel(NSView *view, NSWindow *parent);
 NSArray<NSString *> *CarbonThemes();
 NSInteger CarbonThemeIndex();
 void ApplyCarbonTheme(NSInteger index);
+BOOL CarbonSupportsGlass();
+BOOL CarbonLiquidGlass();
+void DrawGlassHighlight(NSRect rect, BOOL selected);
 NSColor *CarbonTint();
 void SetCarbonTint(NSColor *color);
 NSColor *ThemeColor(NSString *key);
@@ -138,8 +141,9 @@ struct TrackRow {
 
     NSWindow *window;
     NSSplitView *horizontal, *vertical, *categories;
-    NSStackView *root, *transport;
-    NSView *dockTitle, *sideView;
+    NSStackView *root, *transportContent;
+    NSView *transport, *dockTitle, *sideView;
+    NSVisualEffectView *tabBackdrop, *sidebarBackdrop, *playbackBackdrop;
     NSMutableDictionary<NSString *, NSPanel *> *floating;
     NSMutableDictionary<NSString *, NSView *> *homeSlots;
     NSLayoutConstraint *categoryMinimum;
@@ -202,6 +206,7 @@ struct TrackRow {
     NSPanel *settingsPanel;
     NSStackView *equalizer;
     NSButton *eqEnabled;
+    __weak NSButton *glassChoice;
     NSPopUpButton *eqPreset, *appearanceChoice, *visualizerChoice;
     NSArray<NSSlider *> *eqSliders;
     NSArray<NSTextField *> *eqReadouts;
@@ -312,6 +317,8 @@ struct TrackRow {
 
 @interface Browser (Settings)
 - (void)showAppearance:(id)sender;
+- (void)applyLiquidGlass;
+- (void)toggleLiquidGlass:(id)sender;
 - (void)chooseTheme:(NSMenuItem *)sender;
 - (void)configureOutput:(id)sender;
 - (void)settings:(NSString *)name view:(NSView *)view;

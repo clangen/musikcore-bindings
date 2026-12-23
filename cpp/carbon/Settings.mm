@@ -6,7 +6,20 @@ constexpr CGFloat gridRowGap = 9, gridColumnGap = 10;
 constexpr NSSize initialSettingsSize = {400, 200};
 constexpr NSSize tintSize = {52, 25};
 constexpr CGFloat preampWidth = 160;
+NSString *const glassPreference = @"CarbonLiquidGlass";
 } // namespace
+
+BOOL CarbonSupportsGlass() {
+#ifdef __MAC_26_0
+    if (@available(macOS 26.0, *)) {
+        return YES;
+    }
+#endif
+    return NO;
+}
+BOOL CarbonLiquidGlass() {
+    return CarbonSupportsGlass() && [NSUserDefaults.standardUserDefaults boolForKey:glassPreference];
+}
 
 void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size) {
     NSRect frame = NSMakeRect(floor(NSMidX(parent.frame)) - floor(size.width / 2),
@@ -95,10 +108,31 @@ static void redraw(NSView *view) {
         [visualizerChoice selectItemWithTitle:saved];
     }
     visualizerChoice.enabled = visualizerChoice.numberOfItems > 0;
-    [self settings:@"Appearance"
-            fields:@[
-                row(@"Theme", appearanceChoice), row(@"Color tint", tint), row(@"Visualizer", visualizerChoice)
-            ]];
+    NSMutableArray *fields = [@[ row(@"Theme", appearanceChoice), row(@"Color tint", tint) ] mutableCopy];
+    if (CarbonSupportsGlass()) {
+        NSButton *glass = [NSButton checkboxWithTitle:@"Liquid Glass"
+                                               target:self
+                                               action:@selector(toggleLiquidGlass:)];
+        glass.identifier = @"liquidGlass";
+        glass.state = CarbonLiquidGlass();
+        glassChoice = glass;
+        [fields addObject:row(@"Effects", glass)];
+    }
+    [fields addObject:row(@"Visualizer", visualizerChoice)];
+    [self settings:@"Appearance" fields:fields];
+}
+- (void)applyLiquidGlass {
+    BOOL enabled = CarbonLiquidGlass();
+    tabBackdrop.hidden = sidebarBackdrop.hidden = playbackBackdrop.hidden = !enabled;
+    sidebar.enclosingScrollView.drawsBackground = !enabled;
+    [self redrawTheme];
+    [self layoutSearch];
+}
+- (void)toggleLiquidGlass:(id)sender {
+    BOOL enabled = !CarbonLiquidGlass();
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:glassPreference];
+    glassChoice.state = enabled;
+    [self applyLiquidGlass];
 }
 - (void)themeChanged:(NSPopUpButton *)sender {
     [self selectTheme:sender.indexOfSelectedItem];
@@ -117,7 +151,8 @@ static void redraw(NSView *view) {
 }
 - (void)redrawTheme {
     window.backgroundColor = ThemeColor(@"background");
-    sidebar.enclosingScrollView.backgroundColor = sidebar.backgroundColor = ThemeColor(@"background");
+    sidebar.enclosingScrollView.backgroundColor = sidebar.backgroundColor =
+        CarbonLiquidGlass() ? NSColor.clearColor : ThemeColor(@"background");
     for (NSTableView *table in [panes arrayByAddingObject:tracks]) {
         table.enclosingScrollView.backgroundColor = table.backgroundColor = ThemeColor(@"surface");
     }

@@ -482,7 +482,7 @@ id TrackRow::Value(NSString *column) const {
     }
     /* the blank splitter visually extends the docked sidebar on its inner edge. */
     CGFloat left = searchInset;
-    if (sideView.superview == horizontal) {
+    if (!CarbonLiquidGlass() && sideView.superview == horizontal) {
         left +=
             (horizontal.arrangedSubviews.firstObject == sideView ? 1 : -1) * horizontal.dividerThickness / 2;
     }

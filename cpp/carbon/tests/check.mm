@@ -1386,6 +1386,38 @@ static void checkTheme(Browser *app) {
     }
 }
 
+static void checkGlassPanes(Browser *app) {
+    for (NSView *pane in @[ app->root.arrangedSubviews.firstObject, app->sideView, app->transport ]) {
+        NSVisualEffectView *backdrop = (NSVisualEffectView *)pane.subviews.firstObject;
+        check([backdrop isKindOfClass:NSVisualEffectView.class] &&
+                  backdrop.blendingMode == NSVisualEffectBlendingModeBehindWindow &&
+                  backdrop.material == NSVisualEffectMaterialSidebar &&
+                  backdrop.state == NSVisualEffectStateActive && NSEqualRects(backdrop.frame, pane.bounds) &&
+                  !backdrop.hidden,
+              "the tab bar, Sources and playback bar use edge-to-edge behind-window blur");
+    }
+    NSView *bar = app->libraryBar;
+    NSBitmapImageRep *strip = render(bar, bar.bounds, ^{
+        [bar drawRect:bar.bounds];
+    });
+    check([strip colorAtX:strip.pixelsWide / 2 y:strip.pixelsHigh / 2].alphaComponent == 0,
+          "the tab strip leaves the material visible");
+    check(![app->playbackBackdrop.subviews.firstObject isKindOfClass:NSClassFromString(@"NSGlassEffectView")],
+          "the playback bar has no second glass layer over the blur");
+    check(NSHeight(app->transport.bounds) == 64 && NSWidth(app->seek.bounds) > 0 &&
+              NSEqualSizes(app->transportContent.bounds.size, app->transport.bounds.size),
+          "the playback bar keeps its full width and original height");
+    NSScrollView *side = app->sidebar.enclosingScrollView;
+    check(!side.drawsBackground && app->sidebar.backgroundColor.alphaComponent == 0 &&
+              NSEqualSizes(side.bounds.size, app->sideView.bounds.size) &&
+              NSContainsRect(app->sidebar.bounds, app->search.frame),
+          "the sidebar fills the translucent area without covering the blur");
+    for (NSTableView *table in [app->panes arrayByAddingObject:app->tracks]) {
+        check(table.backgroundColor.alphaComponent == 1 && table.enclosingScrollView.drawsBackground,
+              "the library tables remain opaque");
+    }
+}
+
 static void checkSettingsMenu(Browser *app) {
     NSMenu *menu = [app settingsMenu];
     [menu update];
@@ -1456,6 +1488,41 @@ static void checkSettingsMenu(Browser *app) {
               app->appearanceChoice.indexOfSelectedItem == 3,
           "the menu and appearance panel share the selected theme");
     checkTheme(app);
+    if (CarbonSupportsGlass()) {
+        NSButton *glass = (NSButton *)findControl(app->settingsPanel.contentView, @"liquidGlass");
+        check(glass && !glass.state && !entry(@"Appearance", @"Liquid Glass").state &&
+                  app->tabBackdrop.hidden && app->sidebarBackdrop.hidden && app->playbackBackdrop.hidden,
+              "glass is off by default");
+        NSInteger selection = app->sidebar.selectedRow;
+        choose(@"Appearance", @"Liquid Glass");
+        checkGlassPanes(app);
+        choose(@"Layout", @"Dock Playback at Top");
+        choose(@"Layout", @"Dock Sources on Right");
+        choose(@"Appearance", @"Light");
+        checkGlassPanes(app);
+        check(glass.state && entry(@"Appearance", @"Liquid Glass").state &&
+                  app->sidebar.selectedRow == selection,
+              "moving both panes and changing themes preserves glass and the selected row");
+
+        [app floatPane:@"player" at:NSMakePoint(100, 500)];
+        [app floatPane:@"sources" at:NSMakePoint(200, 500)];
+        [app->floating[@"player"] layoutIfNeeded];
+        [app->floating[@"sources"] layoutIfNeeded];
+        checkGlassPanes(app);
+        [glass performClick:nil];
+        check(!entry(@"Appearance", @"Liquid Glass").state &&
+                  app->playButton.window == app->floating[@"player"] &&
+                  app->search.window == app->floating[@"sources"] && app->sidebarBackdrop.hidden &&
+                  app->tabBackdrop.hidden && app->playbackBackdrop.hidden &&
+                  app->sidebar.enclosingScrollView.drawsBackground,
+              "the panel can turn off glass while both panes are detached");
+        [app->floating[@"player"] close];
+        [app->floating[@"sources"] close];
+        choose(@"Layout", @"Reset Layout");
+        check(app->playButton.window == app->window && NSHeight(app->transport.frame) == 64 &&
+                  app->search.window == app->window && entry(@"Appearance", @"Light").state,
+              "redocking restores the original panes without changing the theme");
+    }
     choose(@"Appearance", @"Follow System");
     check(!NSApp.appearance && app->appearanceChoice.indexOfSelectedItem == 0, "restore the system theme");
 }
@@ -1753,6 +1820,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     for (NSString *name in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
         app->window.appearance = [NSAppearance appearanceNamed:name];
         checkLibraryTabs(app);
+        if (CarbonSupportsGlass()) {
+            [app toggleLiquidGlass:nil];
+            checkLibraryTabs(app);
+            [app toggleLiquidGlass:nil];
+        }
     }
     app->window.appearance = nil;
     /* the test service is writable. exercise the same remote view without write permission. */
@@ -2149,6 +2221,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                       [app browsingRemote] == restoreRemote,
                   "background connections preserve the last active tab");
             [app->window layoutIfNeeded];
+            if (CarbonSupportsGlass()) {
+                checkGlassPanes(app);
+            }
             check(app->horizontal.arrangedSubviews.lastObject == app->sideView &&
                       NSWidth(app->sideView.frame) < NSWidth(app->vertical.frame),
                   "Sources restores on the right with its own width");
@@ -2648,11 +2723,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(NSMinX([previous convertRect:previous.bounds toView:app->transport]) >= 12,
               "previous button clears the rounded window corner");
         auto durationFrame = [app->durationLabel convertRect:app->durationLabel.bounds toView:app->root];
-        auto *display = app->transport.arrangedSubviews.lastObject;
+        auto *display = app->transportContent.arrangedSubviews.lastObject;
         check(std::abs(NSWidth(app->transport.bounds) - NSMaxX(display.frame) - 12) <= 1,
               "readout has the same outer inset as playback buttons");
-        check(std::abs(NSMinX(display.frame) - NSMaxX(app->transport.arrangedSubviews.firstObject.frame) -
-                       12) <= 1,
+        check(std::abs(NSMinX(display.frame) -
+                       NSMaxX(app->transportContent.arrangedSubviews.firstObject.frame) - 12) <= 1,
               "button group has breathing room before the readout when artwork is hidden");
         check(std::abs(NSMaxX(volumeFrame) - NSMaxX(durationFrame)) <= 1 &&
                   NSMinY(volumeFrame) > NSMinY(durationFrame),
@@ -2965,7 +3040,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         CGFloat noArtX = NSMinX(display.frame);
         [app displayArtwork:[NSImage imageNamed:NSImageNameFolder]];
         [app->window layoutIfNeeded];
-        NSView *slot = app->transport.arrangedSubviews[1];
+        NSView *slot = app->transportContent.arrangedSubviews[1];
         waitFor(app, "the cover is visible", ^bool {
             return NSWidth(slot.bounds) >= NSHeight(slot.bounds) && NSHeight(slot.bounds) > 0;
         });
@@ -3367,6 +3442,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check([[libraryTabs(app) labelForSegment:1] isEqual:@"Office"] &&
                   libraryTabs(app).selectedSegment == 1 && app->activeRemote == office,
               "dragging the active server moves its selection");
+        if (CarbonSupportsGlass()) {
+            [app toggleLiquidGlass:nil];
+        }
         [prefs synchronize];
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification

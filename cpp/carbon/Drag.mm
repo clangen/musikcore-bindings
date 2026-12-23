@@ -226,7 +226,6 @@ static NSArray<NSNumber *> *categoryOrder() {
         [table registerForDraggedTypes:@[ rowsType ]];
         [table setDraggingSourceOperationMask:NSDragOperationMove | NSDragOperationCopy forLocal:YES];
     }
-    sideView = sidebar.enclosingScrollView;
     trackMenu = [NSMenu new];
     trackMenu.delegate = self;
     tracks.menu = trackMenu;

@@ -589,8 +589,11 @@ enum class TabSymbol { Add, Previous, Next, Close };
     }
 }
 - (void)drawRect:(NSRect)dirty {
-    [ThemeColor(@"tabStrip") setFill];
-    NSRectFill(self.bounds);
+    /* keep the page edge under the tabs even when the strip shows the backdrop. */
+    if (!CarbonLiquidGlass()) {
+        [ThemeColor(@"tabStrip") setFill];
+        NSRectFill(self.bounds);
+    }
     [ThemeColor(@"tabSurface") setFill];
     NSRectFill(NSMakeRect(0, 0, NSWidth(self.bounds), tabPageInset));
     [ThemeColor(@"tabOutline") setFill];

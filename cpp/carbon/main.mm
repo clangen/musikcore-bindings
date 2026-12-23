@@ -429,14 +429,19 @@ static void drawPlaceholder(NSString *column, NSInteger index, NSRect frame, NSC
                  row == hoveredRow;
     CGFloat bandWidth = [self convertSizeFromBacking:NSMakeSize(selectionBandPixels, 0)].width;
     NSRect rect = [self rectOfRow:row];
-    [ThemeColor(heading ? @"panel" : selected ? @"surface" : hover ? @"hover" : @"background") setFill];
-    NSRectFill(rect);
+    BOOL glass = CarbonLiquidGlass();
+    if (!glass) {
+        [ThemeColor(heading ? @"panel" : selected ? @"surface" : hover ? @"hover" : @"background") setFill];
+        NSRectFill(rect);
+    }
     if (entry.kind == SourcePaneRow::Queue && app.queueDropTarget) {
         NSColor *accent = ThemeColor(@"accent");
         [[accent colorWithAlphaComponent:.22] setFill];
         NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
         [accent setFill];
         NSFrameRectWithWidth(rect, 2);
+    } else if (glass && (selected || hover)) {
+        DrawGlassHighlight(NSInsetRect(rect, 5, 1), selected);
     } else if (selected || hover) {
         [ThemeColor(@"sidebarSelectionBorder") setFill];
         NSFrameRectWithWidth(rect, 1);
@@ -450,7 +455,7 @@ static void drawPlaceholder(NSString *column, NSInteger index, NSRect frame, NSC
     }
     NSString *title = entry.title;
     /* reserve the band on every selectable row so icons stay aligned when selection moves. */
-    CGFloat left = heading ? 8 : bandWidth + iconGap;
+    CGFloat left = glass ? 12 : heading ? 8 : bandWidth + iconGap;
     if (entry.indented) {
         left += playlistIndent;
     }
@@ -518,6 +523,27 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
 
     scroll.autohidesScrollers = YES;
     return scroll;
+}
+
+/* keep the controls in place when the effect changes. the backdrop travels
+with its pane when the user drags it into a separate window. */
+static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
+    NSVisualEffectView *backdrop = [[NSVisualEffectView alloc] initWithFrame:pane.bounds];
+    backdrop.material = NSVisualEffectMaterialSidebar;
+    backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    backdrop.state = NSVisualEffectStateActive;
+    backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [pane addSubview:backdrop];
+
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [pane addSubview:content];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor],
+        [content.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor],
+        [content.topAnchor constraintEqualToAnchor:pane.topAnchor],
+        [content.bottomAnchor constraintEqualToAnchor:pane.bottomAnchor]
+    ]];
+    return backdrop;
 }
 
 @interface ScaledContent : NSView
@@ -607,9 +633,15 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     ]];
     content.zoomStep = [NSUserDefaults.standardUserDefaults integerForKey:@"CarbonZoomStep"];
     [self buildTransport];
+    transport = [NSView new];
+    playbackBackdrop = addBackdrop(transport, transportContent);
+
     libraryBar = [self buildLibraryBar];
-    [root addArrangedSubview:libraryBar];
-    [libraryBar.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
+    NSView *tabPane = [NSView new];
+    tabBackdrop = addBackdrop(tabPane, libraryBar);
+    [root addArrangedSubview:tabPane];
+    [tabPane.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
+
     horizontal = [BrowserSplit new];
     horizontal.vertical = YES;
     horizontal.dividerStyle = NSSplitViewDividerStyleThin;
@@ -648,7 +680,8 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
     sidebar.intercellSpacing = NSZeroSize;
     sidebar.allowsMultipleSelection = NO;
     sidebar.usesAlternatingRowBackgroundColors = NO;
-    sidebar.backgroundColor = side.backgroundColor = ThemeColor(@"background");
+    sideView = [[NSView alloc] initWithFrame:side.frame];
+    sidebarBackdrop = addBackdrop(sideView, side);
     search = [LibrarySearch new];
     search.placeholderString = @"Search music";
     search.delegate = self;
@@ -673,7 +706,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
             globalPlaylistAdd = add;
         }
     }
-    [horizontal addArrangedSubview:side];
+    [horizontal addArrangedSubview:sideView];
     vertical = [BrowserSplit new];
     vertical.vertical = NO;
     vertical.dividerStyle = NSSplitViewDividerStyleThin;
@@ -746,6 +779,7 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
                                              selector:@selector(viewportChanged:)
                                                  name:NSViewBoundsDidChangeNotification
                                                object:list.contentView];
+    [self applyLiquidGlass];
     [self resetPaneSizes];
     vertical.autosaveName = @"CarbonBrowser";
     categories.autosaveName = @"CarbonCategories";

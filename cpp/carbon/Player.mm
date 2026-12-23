@@ -42,24 +42,45 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
 }
 - (void)drawBarInside:(NSRect)rect flipped:(BOOL)flipped {
     NSRect bounds = self.controlView.bounds;
-    [ThemeColor(@"background") setFill];
-    NSRectFill(bounds);
+    BOOL glass = CarbonLiquidGlass();
+    if (!glass) {
+        [ThemeColor(@"background") setFill];
+        NSRectFill(bounds);
+    }
 
     /* keep the endpoints fixed even when AppKit changes the native knob width. */
-    constexpr CGFloat inset = 9;
-    NSRect bar = NSInsetRect(bounds, inset, (NSHeight(bounds) - sliderHeight) / 2);
+    constexpr CGFloat inset = 9, glassHeight = 5;
+    CGFloat height = glass ? glassHeight : sliderHeight;
+    NSRect bar = NSInsetRect(bounds, inset, (NSHeight(bounds) - height) / 2);
     if (NSIsEmptyRect(bar)) {
         return;
+    }
+    if (glass) {
+        [NSGraphicsContext saveGraphicsState];
+        [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:height / 2 yRadius:height / 2] addClip];
+        [[ThemeColor(@"foreground") colorWithAlphaComponent:0.18] setFill];
+        NSRectFill(bar);
     }
     NSRect fill = bar;
     CGFloat center = NSMidX([self knobRectFlipped:flipped]);
     fill.size.width = std::clamp(center - NSMinX(bar), 0., NSWidth(bar));
     [ThemeColor(self.enabled ? @"accent" : @"border") setFill];
     NSRectFill(fill);
+    if (glass) {
+        [NSGraphicsContext restoreGraphicsState];
+        return;
+    }
     [ThemeColor(@"border") setFill];
     NSFrameRectWithWidth(bar, 1);
 }
 - (void)drawKnob:(NSRect)knob {
+    NSRect thumb = NSMakeRect(NSMidX(knob) - thumbWidth / 2, NSMidY(self.controlView.bounds) - thumbHeight / 2,
+                              thumbWidth, thumbHeight);
+    if (CarbonLiquidGlass()) {
+        [ThemeColor(@"foreground") setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:thumb xRadius:thumbWidth / 2 yRadius:thumbWidth / 2] fill];
+        return;
+    }
     NSAppearance *appearance = self.controlView.effectiveAppearance;
     NSString *match =
         [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
@@ -68,8 +89,6 @@ static NSMenu *submenu(NSMenu *parent, NSString *title) {
     if (self.highlighted) {
         color = dark ? @"foreground" : @"hover";
     }
-    NSRect thumb = NSMakeRect(NSMidX(knob) - thumbWidth / 2, NSMidY(self.controlView.bounds) - thumbHeight / 2,
-                              thumbWidth, thumbHeight);
     [ThemeColor(color) setFill];
     NSRectFill(thumb);
     [ThemeColor(@"border") setFill];
@@ -133,25 +152,32 @@ only playback and visualizer updates should change the selected state. */
 }
 - (void)drawRect:(NSRect)dirty {
     BOOL active = self.state == NSControlStateValueOn;
-    NSString *key = active                     ? @"selection"
-                    : self.highlighted         ? @"controlPressed"
-                    : hovering && self.enabled ? @"controlHover"
-                                               : @"control";
-    [ThemeColor(key) setFill];
-    NSRectFill(self.bounds);
-    if (active && self.enabled && (self.highlighted || hovering)) {
-        NSColor *overlay = self.highlighted ? NSColor.blackColor : NSColor.whiteColor;
-        [[overlay colorWithAlphaComponent:hoverOpacity] setFill];
-        NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    BOOL glass = CarbonLiquidGlass();
+    if (glass) {
+        if (active || (self.enabled && (hovering || self.highlighted))) {
+            DrawGlassHighlight(self.bounds, active || self.highlighted);
+        }
+    } else {
+        NSString *key = active                     ? @"selection"
+                        : self.highlighted         ? @"controlPressed"
+                        : hovering && self.enabled ? @"controlHover"
+                                                   : @"control";
+        [ThemeColor(key) setFill];
+        NSRectFill(self.bounds);
+        if (active && self.enabled && (self.highlighted || hovering)) {
+            NSColor *overlay = self.highlighted ? NSColor.blackColor : NSColor.whiteColor;
+            [[overlay colorWithAlphaComponent:hoverOpacity] setFill];
+            NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+        }
+        [ThemeColor(active ? @"accent" : @"border") setFill];
+        NSFrameRectWithWidth(self.bounds, 1);
     }
-    [ThemeColor(active ? @"accent" : @"border") setFill];
-    NSFrameRectWithWidth(self.bounds, 1);
     NSRect icon =
         NSMakeRect(floor(NSMidX(self.bounds)) - carbon::iconSize / 2,
                    floor(NSMidY(self.bounds)) - carbon::iconSize / 2, carbon::iconSize, carbon::iconSize);
     /* tint only the icon's opaque pixels, leaving the shared theme image unchanged. */
     CGContextRef context = NSGraphicsContext.currentContext.CGContext;
-    if (active) {
+    if (active && !glass) {
         CGContextBeginTransparencyLayer(context, nullptr);
     }
     [self.image drawInRect:icon
@@ -160,7 +186,7 @@ only playback and visualizer updates should change the selected state. */
                   fraction:self.enabled ? 1 : disabledOpacity
             respectFlipped:YES
                      hints:nil];
-    if (active) {
+    if (active && !glass) {
         [NSColor.whiteColor setFill];
         NSRectFillUsingOperation(icon, NSCompositingOperationSourceIn);
         CGContextEndTransparencyLayer(context);
@@ -384,18 +410,18 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     for (NSStackView *group in @[ modes, actions ]) {
         [group.widthAnchor constraintEqualToAnchor:buttons.widthAnchor].active = YES;
     }
-    transport = stack(@[ buttons, artSlot, display ], NO);
-    transport.distribution = NSStackViewDistributionFill;
+    transportContent = stack(@[ buttons, artSlot, display ], NO);
+    transportContent.distribution = NSStackViewDistributionFill;
     timeline.distribution = NSStackViewDistributionFill;
     [seek setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 
-    [display.trailingAnchor constraintEqualToAnchor:transport.trailingAnchor constant:-transportInset].active =
-        YES;
-    transport.spacing = transportInset;
-    [transport setCustomSpacing:0 afterView:artSlot];
-    transport.edgeInsets =
+    [display.trailingAnchor constraintEqualToAnchor:transportContent.trailingAnchor constant:-transportInset]
+        .active = YES;
+    transportContent.spacing = transportInset;
+    [transportContent setCustomSpacing:0 afterView:artSlot];
+    transportContent.edgeInsets =
         NSEdgeInsetsMake(transportVerticalInset, transportInset, transportVerticalInset, transportInset);
-    [transport.heightAnchor constraintEqualToConstant:transportHeight].active = YES;
+    [transportContent.heightAnchor constraintEqualToConstant:transportHeight].active = YES;
 
     [display setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 }
@@ -439,6 +465,9 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     }
     [appearance itemAtIndex:CarbonThemeIndex()].state = NSControlStateValueOn;
     [appearance addItem:NSMenuItem.separatorItem];
+    if (CarbonSupportsGlass()) {
+        item(appearance, @"Liquid Glass", self, @selector(toggleLiquidGlass:)).state = CarbonLiquidGlass();
+    }
     item(appearance, @"Appearance Settings…", self, @selector(showAppearance:), @",");
     item(menu, @"Activity Log", self, @selector(showActivity:));
     return menu;
@@ -541,7 +570,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     CGImageRef cover = [image CGImageForProposedRect:nullptr context:nil hints:nil];
     [self fadeToCover:cover];
 
-    const CGFloat width = cover ? coverSize + transport.spacing : 0;
+    const CGFloat width = cover ? coverSize + transportContent.spacing : 0;
     if (artWidth.constant != width) {
         const bool animate = AnimateWindow(window);
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
