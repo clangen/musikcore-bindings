@@ -1,4 +1,5 @@
 #include "icon-button.h"
+#include "drawing/panel.h"
 #include "theme/theme.h"
 #include <commctrl.h>
 #include <objidl.h>
@@ -54,11 +55,13 @@ namespace wtl {
 
     }
 
-    void ConfigureIconButton(HWND button) {
-        SetWindowSubclass(button, IconButtonInput, 1, 0);
+    bool IconButton::Attach(HWND button) {
+        wchar_t name[32] {};
+        return GetClassNameW(button, name, 32) && !lstrcmpiW(name, WC_BUTTONW) &&
+            SetWindowSubclass(button, IconButtonInput, 1, 0);
     }
 
-    void DrawIconButton(HWND button, HDC dc, const RECT& bounds, UINT state, int size, bool toggled) {
+    static void PaintIconButton(HWND button, HDC dc, const RECT& bounds, UINT state, int size, bool toggled) {
         POINT cursor {};
         GetCursorPos(&cursor);
         ::ScreenToClient(button, &cursor);
@@ -96,5 +99,11 @@ namespace wtl {
             SetDCBrushColor(dc, palette.accent);
             FrameRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         }
+    }
+
+    void IconButton::Draw(const DRAWITEMSTRUCT& item, int iconSize, bool toggled) {
+        PaintOpaque(item.hwndItem, item.hDC, item.rcItem, [&](HDC dc) {
+            PaintIconButton(item.hwndItem, dc, item.rcItem, item.itemState, iconSize, toggled);
+        });
     }
 }

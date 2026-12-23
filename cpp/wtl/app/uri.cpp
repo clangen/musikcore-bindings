@@ -55,7 +55,7 @@ namespace {
             });
             SetDlgItemTextW(h, IDC_URI_SOURCE, source.c_str());
             SendDlgItemMessage(h, IDC_URI_POSITION, TBM_SETRANGE, TRUE, MAKELONG(0, SeekSteps));
-            wtl::ConfigureSlider(GetDlgItem(h, IDC_URI_POSITION));
+            wtl::Slider::Attach(GetDlgItem(h, IDC_URI_POSITION));
             auto result = player->Play(wtl::Utf8(source));
 
             if (result != MC_OK) {
@@ -91,7 +91,7 @@ namespace {
                 auto* header = reinterpret_cast<NMHDR*>(l);
 
                 if (header->idFrom == IDC_URI_POSITION && header->code == NM_CUSTOMDRAW) {
-                    SetWindowLongPtrW(h, DWLP_MSGRESULT, wtl::DrawSlider(*reinterpret_cast<NMCUSTOMDRAW*>(l)));
+                    SetWindowLongPtrW(h, DWLP_MSGRESULT, wtl::Slider::Draw(*reinterpret_cast<NMCUSTOMDRAW*>(l)));
 
                     return TRUE;
                 }

@@ -21,17 +21,18 @@ namespace wtl {
         void Place(HWND child, int x, int y, int width, int height, std::optional<bool> visibility = {},
             std::optional<HWND> after = {});
 
-        // During live resizing, the outermost layout supplies a rectangle shared
-        // across the drag. Nested layouts leave painting to the host's preview.
-        void Apply(RECT* previewBounds = nullptr);
+        // An attached Frame supplies a single preview for the entire drag.
+        bool Resizing() const;
+        void Apply();
 
+    private:
+        friend class Frame;
         // Prepare the current frame before Windows resizes its backing surface.
         static void BeginPreview(HWND parent, RECT& bounds);
 
         // Call on release or lost capture so controls can resume native painting.
         static void FinishPreview(HWND parent, RECT& bounds);
 
-    private:
         struct Placement {
             HWND child;
             HWND after;

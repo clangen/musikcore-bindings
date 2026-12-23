@@ -60,8 +60,10 @@ namespace wtl {
             bool vertical = Vertical(bar);
             int length = vertical ? rect.bottom - rect.top : rect.right - rect.left;
             int offset = vertical ? GET_Y_LPARAM(l) - rect.top : GET_X_LPARAM(l) - rect.left;
-            int maximum = int(SendMessageW(bar, TBM_GETRANGEMAX, 0, 0));
-            int position = MulDiv(std::clamp(offset, 0, std::max(1, length - 1)), maximum, std::max(1, length - 1));
+            const int minimum = int(SendMessageW(bar, TBM_GETRANGEMIN, 0, 0));
+            const int maximum = int(SendMessageW(bar, TBM_GETRANGEMAX, 0, 0));
+            const int span = std::max(1, length - 1);
+            const int position = minimum + MulDiv(std::clamp(offset, 0, span), maximum - minimum, span);
             SendMessageW(bar, TBM_SETPOS, TRUE, position);
             bool finished = message == WM_LBUTTONUP;
 
@@ -75,15 +77,13 @@ namespace wtl {
         }
     }
 
-    void ConfigureSlider(HWND bar) {
-        SetWindowSubclass(bar, BarInput, 1, 0);
+    bool Slider::Attach(HWND bar) {
+        wchar_t name[32] {};
+        return GetClassNameW(bar, name, 32) && !lstrcmpiW(name, TRACKBAR_CLASSW) &&
+            SetWindowSubclass(bar, BarInput, 1, 0);
     }
 
-    static LRESULT PaintTransportBar(const NMCUSTOMDRAW& draw, bool centered) {
-        if (draw.dwDrawStage != CDDS_PREPAINT) {
-            return CDRF_DODEFAULT;
-        }
-
+    static void PaintSlider(const NMCUSTOMDRAW& draw, bool centered) {
         HWND bar = draw.hdr.hwndFrom;
         auto brush = (HBRUSH) GetStockObject(DC_BRUSH);
         RECT client {};
@@ -93,16 +93,17 @@ namespace wtl {
         SetDCBrushColor(draw.hdc, Theme::Current().border);
         FrameRect(draw.hdc, &channel, brush);
         InflateRect(&channel, -1, -1);
-        int value = int(SendMessageW(bar, TBM_GETPOS, 0, 0));
-        int maximum = int(SendMessageW(bar, TBM_GETRANGEMAX, 0, 0));
+        const int minimum = int(SendMessageW(bar, TBM_GETRANGEMIN, 0, 0));
+        const int value = int(SendMessageW(bar, TBM_GETPOS, 0, 0)) - minimum;
+        const int range = int(SendMessageW(bar, TBM_GETRANGEMAX, 0, 0)) - minimum;
         const bool vertical = Vertical(bar);
         const int length = vertical ? channel.bottom - channel.top : channel.right - channel.left;
 
-        if (length <= 0 || maximum <= 0 || IsRectEmpty(&channel)) {
-            return CDRF_SKIPDEFAULT;
+        if (length <= 0 || range <= 0 || IsRectEmpty(&channel)) {
+            return;
         }
 
-        const int offset = MulDiv(length - 1, value, maximum);
+        const int offset = MulDiv(length - 1, value, range);
         const int marker = (vertical ? channel.top : channel.left) + offset;
         RECT fill = channel;
 
@@ -112,10 +113,10 @@ namespace wtl {
             fill.bottom = std::max(middle, marker) + 1;
         }
         else if (vertical) {
-            fill.top = channel.top + MulDiv(length, value, maximum);
+            fill.top = channel.top + MulDiv(length, value, range);
         }
         else {
-            fill.right = channel.left + MulDiv(length, value, maximum);
+            fill.right = channel.left + MulDiv(length, value, range);
         }
 
         SetDCBrushColor(draw.hdc, Theme::Current().accent);
@@ -136,11 +137,9 @@ namespace wtl {
         if (GetFocus() == bar && !(SendMessageW(bar, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
             DrawFocusRect(draw.hdc, &client);
         }
-
-        return CDRF_SKIPDEFAULT;
     }
 
-    LRESULT DrawSlider(const NMCUSTOMDRAW& draw, bool centered) {
+    LRESULT Slider::Draw(const NMCUSTOMDRAW& draw, bool centered) {
         if (draw.dwDrawStage != CDDS_PREPAINT) {
             return CDRF_DODEFAULT;
         }
@@ -156,7 +155,7 @@ namespace wtl {
         PaintPanel(draw.hdr.hwndFrom, draw.hdc, client, [&](HDC dc) {
             auto buffered = draw;
             buffered.hdc = dc;
-            PaintTransportBar(buffered, centered);
+            PaintSlider(buffered, centered);
         });
 
         return CDRF_SKIPDEFAULT;

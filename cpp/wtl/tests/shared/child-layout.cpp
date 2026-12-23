@@ -55,8 +55,6 @@ int main() {
     hide.Apply();
     assert(!HasVisibleStyle(first) && HasVisibleStyle(second));
 
-    RECT preview = expected;
-    wtl::ChildLayout::FinishPreview(host, preview);
-    assert(IsRectEmpty(&preview));
+    assert(!layout.Resizing());
     DestroyWindow(host);
 }

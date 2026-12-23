@@ -55,7 +55,7 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
         else {
             equalizer = CreateDockedEqualizer(*session.musikcore, m_hWnd);
 
-            acrylic.Opaque(equalizer);
+            wtl::Frame::Opaque(equalizer);
             if (equalizer) {
                 frameLayout.tree.Move(DockItem::Equalizer, DockItem::Tracks, DockEdge::Bottom);
             }
@@ -109,7 +109,7 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
                 Localize(L"dark").c_str());
             AppendMenuW(appearance, MF_STRING | (mode == wtl::Theme::Mode::GruvboxDarkMedium ? MF_CHECKED : 0),
                 IDM_THEME_GRUVBOX, Localize(L"gruvbox_dark_medium").c_str());
-            if (acrylic.Available()) {
+            if (frame.AcrylicAvailable()) {
                 AppendMenuW(appearance, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(appearance, MF_STRING | (AcrylicEnabled() ? MF_CHECKED : 0), IDM_ACRYLIC,
                     Localize(L"acrylic_panels").c_str());

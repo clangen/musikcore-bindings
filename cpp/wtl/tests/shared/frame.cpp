@@ -1,7 +1,7 @@
-#include "app/acrylic.h"
-#include "shared/drawing/panel.h"
-#include "shared/layout/child-layout.h"
-#include "shared/theme/theme.h"
+#include "drawing/frame.h"
+#include "drawing/panel.h"
+#include "layout/child-layout.h"
+#include "theme/theme.h"
 #include <commctrl.h>
 #undef NDEBUG
 #include <cassert>
@@ -37,7 +37,7 @@ namespace {
             const int saved = SaveDC(dc);
             assert(saved);
             SelectClipRgn(dc, region);
-            Acrylic::ExcludeLayeredChildren(frame, dc);
+            wtl::Frame::ExcludeLayeredChildren(frame, dc);
             assert(GetClipRgn(dc, region) == 1);
             // The list starts at (15, 30). Its pixels must survive a screen
             // erase even while the native layer has zero opacity.
@@ -60,15 +60,13 @@ namespace {
         assert(SetWindowSubclass(list, WatchList, 1, reinterpret_cast<DWORD_PTR>(&prints)));
         for (bool resizeFrame : { true, false }) {
             prints = 0;
-            RECT preview {};
+            SendMessageW(frame, WM_ENTERSIZEMOVE, 0, 0);
             if (resizeFrame) {
                 // Prepare once at the old client size, before the first WM_SIZE.
                 // Further position changes must not repeat the handoff.
-                wtl::ChildLayout::BeginPreview(frame, preview);
-                assert(preview.right == 400 && preview.bottom == 300);
-                assert(prints == 1 && Alpha(list) == 0);
+                assert(prints == 0 && Alpha(list) == 255);
                 SetWindowPos(frame, nullptr, 0, 0, 380, 280, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-                wtl::ChildLayout::BeginPreview(frame, preview);
+                SetWindowPos(frame, nullptr, 0, 0, 370, 280, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 assert(prints == 1);
             }
             // Splitters start the same preview without changing the frame size.
@@ -76,14 +74,24 @@ namespace {
             for (int i = 0; i < steps; ++i) {
                 wtl::ChildLayout layout(frame);
                 layout.Place(list, 15, 30, 180 + 10 * i, 60);
-                layout.Apply(&preview);
+                assert(layout.Resizing());
+                layout.Apply();
                 assert(prints == i + 2 && Alpha(list) == 0);
                 CheckBackgroundClip(frame);
             }
-            wtl::ChildLayout::FinishPreview(frame, preview);
-            assert(IsRectEmpty(&preview) && IsWindowVisible(list) && Alpha(list) == 255);
+            SendMessageW(frame, resizeFrame ? WM_EXITSIZEMOVE : WM_CANCELMODE, 0, 0);
+            assert(!wtl::ChildLayout(frame).Resizing() && IsWindowVisible(list) && Alpha(list) == 255);
             CheckBackgroundClip(frame);
         }
+        // A dock drop changes the list bounds without entering a resize
+        // loop. Both the old and new frames need a preview, and the list
+        // must be visible again as soon as the layout completes.
+        prints = 0;
+        wtl::ChildLayout drop(frame);
+        drop.Place(list, 60, 24, 245, 120);
+        assert(!drop.Resizing());
+        drop.Apply();
+        assert(prints == 2 && Alpha(list) == 255);
         RemoveWindowSubclass(list, WatchList, 1);
         ShowWindow(frame, SW_HIDE);
     }
@@ -91,7 +99,7 @@ namespace {
 
 int main() {
     wtl::Theme::Initialize(wtl::Theme::Mode::Dark);
-    Acrylic acrylic;
+    wtl::Frame acrylic;
     const auto instance = GetModuleHandleW(nullptr);
     HWND frame = CreateWindowW(
         L"STATIC", L"", WS_POPUP | WS_CLIPCHILDREN, -32000, -32000, 400, 300, nullptr, nullptr, instance, nullptr);
@@ -100,14 +108,14 @@ int main() {
     HWND list =
         CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | LVS_REPORT, 0, 0, 160, 32, frame, nullptr, instance, nullptr);
     assert(frame && list);
-    acrylic.Apply(frame, true);
-    acrylic.Opaque(list);
-    assert(wtl::HasBackdrop(frame) == acrylic.Active());
+    assert(acrylic.Attach(frame));
+    wtl::Frame::Opaque(list);
+    acrylic.SetAcrylic(true);
+    assert(wtl::HasBackdrop(frame) == acrylic.AcrylicActive());
     assert(!wtl::HasBackdrop(list));
     assert(!wtl::HasBackdrop(ListView_GetHeader(list)));
-    assert(bool(GetWindowLongPtrW(list, GWL_EXSTYLE) & WS_EX_LAYERED) == acrylic.Active());
-    acrylic.Apply(frame, false);
-    acrylic.Opaque(list);
+    assert(bool(GetWindowLongPtrW(list, GWL_EXSTYLE) & WS_EX_LAYERED) == acrylic.AcrylicActive());
+    acrylic.SetAcrylic(false);
     assert(!wtl::HasBackdrop(list) && !(GetWindowLongPtrW(list, GWL_EXSTYLE) & WS_EX_LAYERED));
 
     // Exercise the real panel buffer even when the test desktop disables

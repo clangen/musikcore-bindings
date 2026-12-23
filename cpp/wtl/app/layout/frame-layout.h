@@ -7,8 +7,6 @@
 
 enum class Divider { None, Sidebar, Categories };
 
-enum class DockPane { None, Sources, Playback };
-
 class TrackList;
 
 class CategoryBrowser;
@@ -25,20 +23,11 @@ public:
     static constexpr int ToolbarHeight = 34;
     static constexpr int PlaybackHeight = 62;
 
-    void BeginResize() { resizing = true; }
-    void PrepareResize(HWND frame) {
-        if (resizing) {
-            wtl::ChildLayout::BeginPreview(frame, previewBounds);
-        }
-    }
-    void EndResize(HWND frame);
     void LoadDocking();
     void ResetDocking();
     bool SaveDocking() const;
-    std::optional<bool> DockTarget(CWindow frame, CWindow guide, DockPane pane, POINT point) const;
     int Pixels(HWND frame, int logical) const;
     int Logical(HWND frame, int pixels) const;
-    void FitCategoryColumn(HWND list) const;
     void Arrange(wtl::ChildLayout& layout, const FrameControls& controls, CategoryBrowser& categories,
         TrackList& trackList, PlaybackPanel& transport, bool browseVisible, bool showGenres, double coverReveal);
     void ArrangeDisconnected(wtl::ChildLayout& layout, const FrameControls& controls, PlaybackPanel& transport,
@@ -53,7 +42,7 @@ public:
     bool flexible = false;
     bool playbackFloating = false;
     Divider DividerAt(CWindow frame, POINT point, bool browseVisible) const;
-    int Preview(CWindow frame, CWindow guide, Divider divider, LPARAM pointer, bool showGuide = true) const;
+    int DividerExtent(CWindow frame, Divider divider, LPARAM pointer) const;
     int zoomPercent = 100, sideWidth = 0, categoryHeight = 0;
     bool sourcesRight = false, playbackTop = false;
     std::array<int, 3> categoryOrder { 0, 1, 2 };
@@ -65,7 +54,5 @@ private:
 
     void ArrangeFixedPlayback(
         wtl::ChildLayout& layout, const FrameControls& controls, PlaybackPanel& transport, double coverReveal) const;
-    bool resizing = false;
-    RECT previewBounds {};
     int sidebarEdge = 0, categoryEdge = 0;
 };

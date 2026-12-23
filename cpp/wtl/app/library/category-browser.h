@@ -1,6 +1,7 @@
 #pragma once
 #include "shared/wtl-controls.h"
 #include "shared/controls/list-position.h"
+#include "shared/controls/list-view.h"
 #include <musikcore/library.hpp>
 #include <array>
 #include <map>
@@ -52,6 +53,7 @@ public:
     void RetryPages();
     const musik::core::api::CategoryEntry* Entry(CategoryField field, int row) const;
     CListViewCtrl artists, albums, genres;
+    std::array<wtl::ListView, 3> lists;
     CStatic artistHeading, albumHeading, genreHeading;
     size_t categoryGeneration = 0;
     std::vector<musik::core::api::CategorySelection> constraints;

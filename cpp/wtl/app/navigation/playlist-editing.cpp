@@ -319,7 +319,7 @@ void MainWindow::BeginPlaylistEdit(int row, int64_t target, std::optional<int32_
     wtl::AlignInlineEdit(navigation.playlistEditor, bounds);
     PositionPlaylistEditor();
     SetWindowSubclass(navigation.playlistEditor, PlaylistEditInput, 1, reinterpret_cast<DWORD_PTR>(this));
-    acrylic.Opaque(navigation.playlistEditor);
+    wtl::Frame::Opaque(navigation.playlistEditor);
     ::ShowWindow(navigation.playlistEditor, SW_SHOWNA);
     ::SetFocus(navigation.playlistEditor);
     ::SendMessageW(navigation.playlistEditor, EM_SETSEL, 0, -1);

@@ -19,8 +19,6 @@ namespace {
     constexpr int HeadingHeight = 17;
     constexpr int FrameInset = 3;
     constexpr int DividerOffset = 6;
-    constexpr int MaximumDockZone = 96;
-
     int SidebarWidth(int requested, int width) {
         const int preferred = requested ? requested : width * 17 / 100;
         return std::clamp(preferred, MinimumSidebarWidth, std::max(MinimumSidebarWidth, width / 2));
@@ -30,11 +28,6 @@ namespace {
         const int preferred = requested ? requested : height / 5;
         return std::clamp(preferred, MinimumBrowserHeight, std::max(MinimumBrowserHeight, height / 2));
     }
-}
-
-void FrameLayout::EndResize(HWND frame) {
-    resizing = false;
-    wtl::ChildLayout::FinishPreview(frame, previewBounds);
 }
 
 void FrameLayout::ArrangeFloatingPlayback(wtl::ChildLayout& layout, int header, HWND coverView, HWND visualizer,
@@ -120,23 +113,11 @@ void FrameLayout::Arrange(wtl::ChildLayout& layout, const FrameControls& control
         ArrangeFixedPlayback(layout, controls, transport, coverReveal);
     }
 
-    layout.Apply(resizing ? &previewBounds : nullptr);
+    layout.Apply();
 
-    if (!resizing) {
+    if (!layout.Resizing()) {
         trackList.FitColumns(std::max(Scale(MinimumTracksWidth),
             Scale(area) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(frame)) - Scale(4)));
-    }
-}
-
-void FrameLayout::FitCategoryColumn(HWND list) const {
-    // Reserve space for the scrollbar before the first async page arrives.
-    RECT bounds {};
-    GetWindowRect(list, &bounds);
-    const int scrollbar = GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(list));
-    const int width = std::max(0L, bounds.right - bounds.left - scrollbar - Pixels(list, 4));
-
-    if (ListView_GetColumnWidth(list, 0) != width) {
-        ListView_SetColumnWidth(list, 0, width);
     }
 }
 
@@ -232,7 +213,7 @@ void FrameLayout::ArrangeDisconnected(wtl::ChildLayout& layout, const FrameContr
     layout.Place(controls.status, inset, y, width, height, true);
     layout.Place(controls.reconnect, (body.right - buttonWidth) / 2, y + height + gap, buttonWidth, buttonHeight,
         !message.connecting);
-    layout.Apply(resizing ? &previewBounds : nullptr);
+    layout.Apply();
 }
 
 void FrameLayout::PrepareDocking(CWindow frame, bool showGenres, bool browseVisible) {
@@ -307,9 +288,9 @@ void FrameLayout::ArrangeDocked(wtl::ChildLayout& layout, const FrameControls& c
     // Apply all pane moves before measuring list columns. Fitting every track
     // column during the drag would trigger another full list repaint per move.
     auto finish = [&] {
-        layout.Apply(resizing ? &previewBounds : nullptr);
+        layout.Apply();
 
-        if (!resizing) {
+        if (!layout.Resizing()) {
             trackList.FitColumns(std::max(scale(MinimumTracksWidth),
                 scale(trackWidth) - GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(frame)) - scale(4)));
         }
@@ -354,48 +335,17 @@ Divider FrameLayout::DividerAt(CWindow frame, POINT p, bool browseVisible) const
     return Divider::None;
 }
 
-int FrameLayout::Preview(
-    CWindow frame, CWindow dividerGuide, Divider draggingDivider, LPARAM pointer, bool showGuide) const {
+int FrameLayout::DividerExtent(CWindow frame, Divider divider, LPARAM pointer) const {
     RECT bounds {};
     frame.GetClientRect(&bounds);
-    auto Scale = [&](int v) {
-        return Pixels(frame, v);
-    };
-
-    auto logical = [&](int pixels) {
-        return Logical(frame, pixels);
-    };
-
-    int thickness = std::max(1, Scale(2));
-
-    if (draggingDivider == Divider::Sidebar) {
-        int mouseX = GET_X_LPARAM(pointer);
-        int width = std::clamp(logical(sourcesRight ? bounds.right - mouseX : mouseX) - DividerOffset,
-            MinimumSidebarWidth, std::max(MinimumSidebarWidth, logical(bounds.right) / 2));
-
-        if (showGuide) {
-            dividerGuide.SetWindowPos(HWND_TOP,
-                (sourcesRight ? bounds.right - Scale(width + DividerOffset) : Scale(width + DividerOffset)) -
-                    thickness / 2,
-                Scale(LibraryTop() + FrameInset), thickness,
-                std::max(0, int(bounds.bottom) - Scale(ToolbarHeight + ReservedPlaybackHeight() + FrameInset)),
-                SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        }
-
-        return width;
+    if (divider == Divider::Sidebar) {
+        const int mouseX = GET_X_LPARAM(pointer);
+        return std::clamp(Logical(frame, sourcesRight ? bounds.right - mouseX : mouseX) - DividerOffset,
+            MinimumSidebarWidth, std::max(MinimumSidebarWidth, Logical(frame, bounds.right) / 2));
     }
 
-    int height = std::clamp(logical(GET_Y_LPARAM(pointer)) - (LibraryTop() + DividerOffset), MinimumBrowserHeight,
-        std::max(MinimumBrowserHeight, logical(bounds.bottom) / 2));
-    int left = sourcesRight ? Scale(4) : sidebarEdge + Scale(4);
-    int right = sourcesRight ? sidebarEdge - Scale(4) : int(bounds.right) - Scale(4);
-
-    if (showGuide) {
-        dividerGuide.SetWindowPos(HWND_TOP, left, Scale(height + (LibraryTop() + DividerOffset)) - thickness / 2,
-            std::max(0, right - left), thickness, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    }
-
-    return height;
+    return std::clamp(Logical(frame, GET_Y_LPARAM(pointer)) - (LibraryTop() + DividerOffset), MinimumBrowserHeight,
+        std::max(MinimumBrowserHeight, Logical(frame, bounds.bottom) / 2));
 }
 
 void FrameLayout::ResetDocking() {
@@ -464,33 +414,4 @@ bool FrameLayout::SaveDocking() const {
     catch (const api::Error&) {
         return false;
     }
-}
-
-std::optional<bool> FrameLayout::DockTarget(CWindow frame, CWindow guide, DockPane pane, POINT point) const {
-    RECT r {};
-    frame.GetClientRect(&r);
-    const bool horizontal = pane == DockPane::Playback;
-    const int coordinate = horizontal ? point.y : point.x;
-    const int extent = horizontal ? r.bottom : r.right;
-    const int zone = std::min(extent / 3, Pixels(frame, MaximumDockZone));
-
-    if (!PtInRect(&r, point) || (coordinate >= zone && coordinate < extent - zone)) {
-        guide.ShowWindow(SW_HIDE);
-
-        return std::nullopt;
-    }
-
-    const bool nearStart = coordinate < zone;
-    const int thickness = std::max(2, Pixels(frame, 4));
-
-    if (horizontal) {
-        guide.SetWindowPos(
-            HWND_TOP, 0, nearStart ? 0 : r.bottom - thickness, r.right, thickness, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    }
-    else {
-        guide.SetWindowPos(
-            HWND_TOP, nearStart ? 0 : r.right - thickness, 0, thickness, r.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    }
-
-    return horizontal ? nearStart : !nearStart;
 }

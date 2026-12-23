@@ -723,11 +723,7 @@ void CategoryBrowser::LoadPage(CategoryField field, size_t offset) {
                 size_t lastKept = (top / PageSize + 5) * PageSize;
                 current.entries.erase(current.entries.begin(), current.entries.lower_bound(firstKept));
                 current.entries.erase(current.entries.lower_bound(lastKept), current.entries.end());
-                int first = static_cast<int>(offset + 1 + !!current.pinned);
-
-                if (!page.entries.empty()) {
-                    list.RedrawItems(first, first + static_cast<int>(page.entries.size()) - 1);
-                }
+                lists[static_cast<size_t>(field)].RedrawVisible(offset + 1 + !!current.pinned, page.entries.size());
 
                 ValidateSelectionPages(field);
 

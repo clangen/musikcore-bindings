@@ -1,5 +1,6 @@
 #pragma once
-#include "drawing/bitmap-slide.h"
+#include "animation/bitmap-slide.h"
+#include "animation/animation.h"
 #include <windows.h>
 #include <string>
 #include <functional>
@@ -45,7 +46,6 @@ namespace wtl {
         int TabEnd() const;
         void UpdatePager() const;
         void SlidePage(int distance);
-        void TickPaging();
         void StopPaging();
         void ScrollDuringDrag();
         int CloseAt(POINT point, int offset, Press gesture) const;
@@ -62,6 +62,7 @@ namespace wtl {
         Press gesture = Press::Tab;
         bool dragging = false;
         BitmapSlide slide;
+        Animation paging;
         int zoomPercent = 100;
         int paneEdge = 0;
     };

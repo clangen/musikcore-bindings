@@ -2,7 +2,6 @@
 #include "shared/controls/inline-editor.h"
 #include "shared/controls/sidebar.h"
 #include "shared/theme/menu.h"
-#include "shared/drawing/panel.h"
 
 bool MainWindow::ResetTrackSearch() {
     const bool hadSearch = navigation.search.GetWindowTextLength() > 0;
@@ -65,24 +64,6 @@ void MainWindow::ChangeSidebarHighlight(int& current, int next) {
 LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
     auto& self = *reinterpret_cast<MainWindow*>(data);
 
-    const bool preview = message == WM_PRINTCLIENT && wtl::HasBackdrop(hwnd);
-    if ((message == WM_PAINT || preview) && !self.navigation.sidebarPrinting) {
-        PAINTSTRUCT paint {};
-        HDC output = preview ? reinterpret_cast<HDC>(w) : ::BeginPaint(hwnd, &paint);
-        RECT bounds {};
-        ::GetClientRect(hwnd, &bounds);
-        wtl::PaintPanel(hwnd, output, bounds, [&](HDC dc) {
-            wtl::FillPanel(hwnd, dc, bounds, wtl::Theme::Current().background);
-            self.navigation.sidebarPrinting = true;
-            DefSubclassProc(hwnd, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-            self.navigation.sidebarPrinting = false;
-        });
-        if (!preview) {
-            ::EndPaint(hwnd, &paint);
-        }
-        return 0;
-    }
-
     if (message == WM_COMMAND && (HWND) l == self.navigation.search.m_hWnd) {
         return self.SendMessage(message, w, l);
     }
@@ -106,36 +87,11 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
     }
 
     if (message == WM_SIZE || message == WM_VSCROLL || message == WM_MOUSEWHEEL) {
-        const bool wasSizing = self.navigation.sidebarSizing;
-        self.navigation.sidebarSizing = wasSizing || message == WM_SIZE;
         LRESULT result = DefSubclassProc(hwnd, message, w, l);
         self.PositionSearch();
         self.PositionPlaylistEditor();
-        self.navigation.sidebarSizing = wasSizing;
-
-        if (message == WM_SIZE) {
-            ::InvalidateRect(hwnd, nullptr, FALSE);
-        }
 
         return result;
-    }
-
-    if (message == WM_ERASEBKGND) {
-        if (self.navigation.sidebarSizing || wtl::HasBackdrop(hwnd)) {
-            return 1;
-        }
-
-        RECT area {}, last {};
-        ::GetClientRect(hwnd, &area);
-        int count = self.navigation.sidebar.GetCount();
-
-        if (count > 0 && self.navigation.sidebar.GetItemRect(count - 1, &last) != LB_ERR) {
-            area.top = std::clamp<LONG>(last.bottom, 0, area.bottom);
-        }
-
-        SetDCBrushColor((HDC) w, wtl::Theme::Current().background);
-        FillRect((HDC) w, &area, (HBRUSH) GetStockObject(DC_BRUSH));
-        return 1;
     }
 
     auto heading = [&](int row) {
@@ -264,7 +220,7 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
 
         if (row < 0 || heading(row)) {
             ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);
-            self.dock.BeginDockGesture(self.m_hWnd, DockPane::None, PaneIndex::Sources, pointer);
+            self.dock.BeginDockGesture(self.m_hWnd, PaneIndex::Sources, pointer);
             return 0;
         }
     }

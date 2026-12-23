@@ -1,5 +1,7 @@
 #include "drawing/buffered-paint.h"
-#include "drawing/bitmap-slide.h"
+#include "animation/bitmap-slide.h"
+#include "animation/animation.h"
+#include "drawing/frame.h"
 #include "layout/child-layout.h"
 #include "controls/sidebar.h"
 #include "theme/theme.h"
@@ -39,38 +41,37 @@ namespace {
             }
         };
 
-        assert(slide.Start(8, 100, 0));
+        assert(slide.Start(8));
         frame(8);
         assert(captured.left == -4 && captured.right == view.right);
 
         // Travel less in the first quarter than in the second, then
         // decelerate symmetrically on the way back.
-        assert(slide.Advance(25));
+        assert(slide.Advance(wtl::Animation::Progress(25, 100, wtl::Easing::Smooth)));
         frame(7);
-        assert(slide.Advance(50));
+        assert(slide.Advance(wtl::Animation::Progress(50, 100, wtl::Easing::Smooth)));
         frame(4);
         assert(captures == 1);
 
         // Reverse at the midpoint, starting from the four-pixel offset.
-        assert(slide.Start(-8, 100, 50));
+        assert(slide.Start(-8));
         frame(-4);
         assert(captured.left == view.left && captured.right == 24);
         assert(captures == 2);
         slide.Invalidate();
         frame(-4);
-        assert(slide.Advance(125));
+        assert(slide.Advance(wtl::Animation::Progress(75, 100, wtl::Easing::Smooth)));
         frame(-1);
         assert(captures == 3);
-        assert(!slide.Advance(150));
+        assert(!slide.Advance(wtl::Animation::Progress(100, 100, wtl::Easing::Smooth)));
         assert(slide.Offset() == 0);
         assert(!slide.Paint(target, view, paint));
 
         // A subsequent gesture must not reuse the previous slide's pixels.
-        assert(slide.Start(-4, 100, 200));
+        assert(slide.Start(-4));
         frame(-4);
         assert(captures == 4);
-        assert(!slide.Start(4, 100, 200));
-        assert(!slide.Start(8, 0, 200));
+        assert(!slide.Start(4));
         assert(slide.Offset() == 0);
         assert(GetPixel(target, view.right, view.top) == RGB(10, 20, 30));
     }
@@ -111,23 +112,28 @@ namespace {
 
         HWND moving = child(0), hiding = child(50), stationary = child(100);
         assert(moving && hiding && stationary);
+        wtl::Frame frame;
+        assert(frame.Attach(host));
         ShowWindow(host, SW_SHOWNOACTIVATE);
+        wtl::Frame::BeginResize(host);
 
         wtl::ChildLayout layout(host);
         layout.Place(moving, 10, 0, 40, 20);
         layout.Place(hiding, 50, 0, 20, 20, false);
         layout.Place(stationary, 100, 0, 20, 20);
-        RECT preview {};
-        layout.Apply(&preview);
+        assert(layout.Resizing());
+        layout.Apply();
 
         // The old and new bounds need one copy. Unmoved siblings outside
         // the region must not be repainted or hidden controls re-enabled.
         RECT expected { 0, 0, 70, 20 };
-        assert(EqualRect(&preview, &expected));
+        ValidateRect(host, nullptr);
         assert(previews == 1);
         assert(!paused && IsWindowVisible(moving) && !IsWindowVisible(hiding));
-        wtl::ChildLayout::FinishPreview(host, preview);
-        assert(IsRectEmpty(&preview));
+        wtl::Frame::EndResize(host);
+        assert(!layout.Resizing());
+        RECT dirty {};
+        assert(GetUpdateRect(host, &dirty, FALSE) && EqualRect(&dirty, &expected));
         DestroyWindow(host);
         UnregisterClassW(childClass.lpszClassName, childClass.hInstance);
     }
@@ -174,7 +180,7 @@ int main() {
     row.hDC = target;
     row.rcItem = whole;
     row.itemState = ODS_FOCUS;
-    assert(wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, true, true, false, 0, false, false, true));
+    assert(wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, true, true, false, 0, false, false));
     for (int x = whole.left; x < whole.right; ++x) {
         assert(GetPixel(target, x, whole.top) == wtl::Theme::Current().dropBorder);
     }

@@ -44,9 +44,11 @@ On Windows 11 22H2 or later, **Settings → Appearance → Acrylic background** 
 
 The main window and each floating pane follow the display scale of their own monitor. Use Ctrl++ and Ctrl+- to zoom in or out in 10% steps, and Ctrl+0 to reset to 100%. The main window resizes with the content up to the limits of the monitor’s work area. Maximized windows stay maximized.
 
-Drag the sidebar’s **Library** heading to the left or right edge to dock Sources. Drag the current song title (or **nothing playing**) to the top or bottom edge to dock playback. The transport keeps a fixed height at either edge. Drag it outside the window to float it. Narrowing the floating window automatically stacks the controls. A guide marks the drop location. Escape cancels the drag. The gear menu offers both docking choices, and the app restores them on restart.
+Drag a pane by its heading. The shaded area shows where the pane will land. Use the arrows inside another pane to split it, or the arrows around the window to dock along an outer edge. Press Escape to cancel. Drag a splitter to resize adjacent panes.
 
-Drag a genre, artist, or album heading onto another category pane to exchange their positions. Drag either splitter to resize the panes in real time. Global playlists remain available when a source is selected.
+Drag the current title or **nothing playing** to move playback to the top or bottom. Drag outside the window to float a pane. The playback controls stack in a narrow floating window. The gear menu also offers docking options, and the app restores the layout on restart.
+
+## Build the player
 
 In an x64 Visual Studio Developer PowerShell with ATL installed:
 
@@ -62,17 +64,24 @@ can be launched directly. Rebuild after updating the SDK. The embedded
 manifest opts into Common Controls v6 and per-monitor DPI awareness. Add a
 music folder and scan it, then double-click a track to play it.
 
+## Try the controls without musikcore
+
+The [motion demo](demo/main.cpp) links the same `wtl-shared` library as the player. Choose a speed and a curve, press **Replay**, then drag the bar by its label to the top or bottom. Switch between dark and light themes and toggle acrylic while resizing. Windows animation and transparency preferences apply.
+
+From `cpp/wtl` in a Visual Studio Developer PowerShell, after checking out WTL and installing ATL, run
+
+```powershell
+cmake -S . -B build/shared -A x64 -DWTL_ROOT="$PWD/build-deps/wtl" -DMUSIKCUBE_WTL_SHARED_ONLY=ON -DMUSIKCUBE_WTL_TESTS=ON -DMUSIKCUBE_WTL_DEMO=ON
+cmake --build build/shared --config Release
+ctest --test-dir build/shared -C Release --output-on-failure
+.\build\shared\Release\wtl-demo.exe
+```
+
+See [Using the shared controls](shared/README.md) for integration details.
+
 ## Source layout
 
 - `shared/` builds as `wtl-shared`. Its controls, drawing, layout, text and theme code depend only on Windows, ATL and WTL. Keep player settings, translations and musikcore types in the app.
 - `app/main-window.*` owns the frame and routes messages. Handlers live with the corresponding features in `app/layout/`, `app/library/`, `app/navigation/` and `app/playback/`. The shared dock tree owns split geometry and persistence syntax. The player supplies its pane IDs, default arrangement and visibility rules in `app/layout/dock-tree.*`.
 - `resources/` contains native dialog templates, IDs and the manifest. Keep IDs shared by dialog templates and C++ in `resources/resources.h`.
 - `tests/shared/` exercises the toolkit without a musikcore SDK. The full test suite also covers the player in `tests/app/`. When CMake finds `clang-format`, CTest checks C++ formatting against `cpp/.clang-format`.
-
-To build and test just the shared components from this directory, run the following in a Visual Studio PowerShell environment.
-
-```powershell
-cmake -S . -B build/shared -A x64 -DWTL_ROOT="$PWD/build-deps/wtl" -DMUSIKCUBE_WTL_SHARED_ONLY=ON -DMUSIKCUBE_WTL_TESTS=ON
-cmake --build build/shared --config Release
-ctest --test-dir build/shared -C Release --output-on-failure
-```

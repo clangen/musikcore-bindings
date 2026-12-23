@@ -5,7 +5,7 @@
 namespace wtl {
     // All panes share the backdrop of their top-level window. A pane that
     // floats out of the frame automatically returns to normal GDI painting.
-    inline constexpr wchar_t BackdropProperty[] = L"musikcube.Backdrop";
+    inline constexpr wchar_t BackdropProperty[] = L"wtl.Frame.Backdrop";
     inline bool HasBackdrop(HWND child) {
         HWND frame = GetAncestor(child, GA_ROOT);
         if (!GetPropW(frame, BackdropProperty)) {

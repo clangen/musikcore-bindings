@@ -52,8 +52,6 @@ public:
     CListBox sidebar;
     int dropPlaylistRow = -1;
     int hoverSidebarRow = -1, hoverAddRow = -1, pressedAddRow = -1;
-    bool sidebarPrinting = false;
-    bool sidebarSizing = false;
     HWND playlistEditor = nullptr;
     bool searchVisible = false;
     int playlistEditRow = -1;

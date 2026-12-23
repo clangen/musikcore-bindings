@@ -14,10 +14,7 @@ namespace wtl {
 
         Theme::ApplyCaption(this->m_hWnd);
         Theme::ApplyNativeControl(this->view);
-        const auto& palette = Theme::Current();
-        view.SetBkColor(palette.surface);
-        view.SetTextBkColor(palette.surface);
-        view.SetTextColor(palette.foreground);
+        ListView::ApplyTheme(view);
         RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
@@ -71,7 +68,6 @@ namespace wtl {
         else {
             view.SetItemCountEx(count, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
         }
-        FitColumns();
         if (follow) {
             view.EnsureVisible(count - 1, FALSE);
         }
@@ -99,7 +95,6 @@ namespace wtl {
         }
         ApplyTheme();
         ShowWindow(SW_SHOWNORMAL);
-        FitColumns();
         if (opening && !entries.empty()) {
             view.EnsureVisible(view.GetItemCount() - 1, FALSE);
         }
@@ -113,20 +108,12 @@ namespace wtl {
         {
             return -1;
         }
-        view.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+        view.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP);
         view.InsertColumn(0, L"", LVCFMT_LEFT, 0);
         view.InsertColumn(1, L"", LVCFMT_LEFT, 0);
+        list.Attach(view);
         UpdateFont();
         return 0;
-    }
-
-    void ActivityLog::FitColumns() {
-        RECT bounds {};
-        view.GetClientRect(&bounds);
-        const int width = std::max(0, static_cast<int>(bounds.right) - view.GetColumnWidth(0));
-        if (width != view.GetColumnWidth(1)) {
-            view.SetColumnWidth(1, width);
-        }
     }
 
     void ActivityLog::UpdateFont() {
@@ -141,9 +128,9 @@ namespace wtl {
                 font.Attach(next);
                 const int padding = MulDiv(24, GetDpiForWindow(m_hWnd), 96);
                 view.SetColumnWidth(0, view.GetStringWidth(L"[88:88:88]") + padding);
-                FitColumns();
             }
         }
+        list.FillColumn(1);
     }
 
     LRESULT ActivityLog::OnDpi(UINT, WPARAM, LPARAM l, BOOL&) {
@@ -154,7 +141,6 @@ namespace wtl {
 
     LRESULT ActivityLog::OnSize(UINT, WPARAM, LPARAM size, BOOL&) {
         view.MoveWindow(0, 0, LOWORD(size), HIWORD(size));
-        FitColumns();
         return 0;
     }
 

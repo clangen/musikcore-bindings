@@ -9,38 +9,30 @@ set(MUSIKCORE_SDK "" CACHE PATH "Installed musikcore SDK")
 set(WTL_ROOT "" CACHE PATH "WTL checkout")
 option(MUSIKCUBE_WTL_TESTS "Build WTL tests" OFF)
 option(MUSIKCUBE_WTL_SHARED_ONLY "Build the reusable WTL components without musikcore" OFF)
+option(MUSIKCUBE_WTL_DEMO "Build the standalone WTL controls demo" OFF)
 
 if(NOT EXISTS "${WTL_ROOT}/Include/atlapp.h")
     message(FATAL_ERROR "Set WTL_ROOT to a WTL checkout")
 endif()
 add_subdirectory(shared)
 
+if(MUSIKCUBE_WTL_DEMO)
+    add_executable(wtl-demo WIN32 demo/main.cpp shared/controls.manifest)
+    target_link_libraries(wtl-demo PRIVATE wtl-shared)
+endif()
+
 if(MUSIKCUBE_WTL_TESTS)
     enable_testing()
 
-    add_executable(wtl-display-scale-test tests/shared/display-scale.cpp)
-    target_link_libraries(wtl-display-scale-test PRIVATE wtl-shared)
-    add_test(NAME wtl-display-scale COMMAND wtl-display-scale-test)
-
-    add_executable(wtl-tab-strip-test tests/shared/tab-strip.cpp)
-    target_link_libraries(wtl-tab-strip-test PRIVATE wtl-shared)
-    add_test(NAME wtl-tab-strip COMMAND wtl-tab-strip-test)
-
-    add_executable(wtl-list-position-test tests/shared/list-position.cpp)
-    target_link_libraries(wtl-list-position-test PRIVATE wtl-shared)
-    add_test(NAME wtl-list-position COMMAND wtl-list-position-test)
-
-    add_executable(wtl-activity-log-test tests/shared/activity-log.cpp)
-    target_link_libraries(wtl-activity-log-test PRIVATE wtl-shared)
-    add_test(NAME wtl-activity-log COMMAND wtl-activity-log-test)
-
-    add_executable(wtl-child-layout-test tests/shared/child-layout.cpp)
-    target_link_libraries(wtl-child-layout-test PRIVATE wtl-shared)
-    add_test(NAME wtl-child-layout COMMAND wtl-child-layout-test)
+    foreach(test IN ITEMS display-scale tab-strip list-position activity-log child-layout buffered-paint frame labels dock-guide list-view animation)
+        add_executable(wtl-${test}-test tests/shared/${test}.cpp shared/controls.manifest)
+        target_link_libraries(wtl-${test}-test PRIVATE wtl-shared)
+        add_test(NAME wtl-${test} COMMAND wtl-${test}-test)
+    endforeach()
 
     find_program(CLANG_FORMAT NAMES clang-format)
     if(CLANG_FORMAT)
-        file(GLOB_RECURSE format_sources CONFIGURE_DEPENDS shared/*.cpp shared/*.h tests/shared/*.cpp)
+        file(GLOB_RECURSE format_sources CONFIGURE_DEPENDS shared/*.cpp shared/*.h tests/shared/*.cpp demo/*.cpp)
         if(NOT MUSIKCUBE_WTL_SHARED_ONLY)
             file(GLOB_RECURSE app_sources CONFIGURE_DEPENDS app/*.cpp app/*.h tests/app/*.cpp)
             list(APPEND format_sources ${app_sources})
@@ -51,10 +43,6 @@ if(MUSIKCUBE_WTL_TESTS)
     add_executable(wtl-shared-dock-test tests/shared/dock-tree.cpp)
     target_link_libraries(wtl-shared-dock-test PRIVATE wtl-shared)
     add_test(NAME wtl-shared-dock-tree COMMAND wtl-shared-dock-test)
-
-    add_executable(musikcube-wtl-paint-test tests/shared/buffered-paint.cpp)
-    target_link_libraries(musikcube-wtl-paint-test PRIVATE wtl-shared)
-    add_test(NAME wtl-buffered-paint COMMAND musikcube-wtl-paint-test)
 endif()
 
 if(MUSIKCUBE_WTL_SHARED_ONLY)
@@ -70,7 +58,6 @@ endif()
 
 add_subdirectory(../shared/smart-playlists smart-playlists)
 add_executable(musikcube-wtl WIN32
-    app/acrylic.cpp
     app/appearance.cpp
     app/button-icons.cpp
     app/commands.cpp
@@ -132,12 +119,6 @@ if(MUSIKCUBE_WTL_TESTS)
     add_test(NAME wtl-dock-tree COMMAND musikcube-wtl-dock-test)
 
     # Use the app's Windows compatibility manifest for layered child windows.
-    add_executable(musikcube-wtl-acrylic-test tests/app/acrylic.cpp app/acrylic.cpp resources/app.rc)
-    target_include_directories(musikcube-wtl-acrylic-test PRIVATE . resources)
-    target_link_options(musikcube-wtl-acrylic-test PRIVATE /MANIFEST:NO)
-    target_link_libraries(musikcube-wtl-acrylic-test PRIVATE wtl-shared)
-    add_test(NAME wtl-acrylic COMMAND musikcube-wtl-acrylic-test)
-
     add_executable(musikcube-wtl-placeholders-test tests/app/track-placeholders.cpp)
     target_include_directories(musikcube-wtl-placeholders-test PRIVATE . "${MUSIKCORE_SDK}/include")
     target_link_libraries(musikcube-wtl-placeholders-test PRIVATE wtl-shared)

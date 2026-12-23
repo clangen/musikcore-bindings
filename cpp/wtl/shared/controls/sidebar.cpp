@@ -6,9 +6,9 @@
 #include <string>
 
 namespace wtl {
-    static bool PaintSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize,
+    bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize,
         bool dropTarget, bool hovered, bool showAddButton, int addState, bool editing, bool searchActive) {
-        if (item.itemID == UINT(-1)) {
+        if (item.itemID == UINT(-1) || IsRectEmpty(&item.rcItem)) {
             return true;
         }
 
@@ -112,31 +112,6 @@ namespace wtl {
         }
 
         RestoreDC(item.hDC, saved);
-
-        return true;
-    }
-
-    bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize,
-        bool dropTarget, bool hovered, bool showAddButton, int addState, bool editing, bool searchActive,
-        bool buffered) {
-        int width = item.rcItem.right - item.rcItem.left;
-        int height = item.rcItem.bottom - item.rcItem.top;
-
-        if (width <= 0 || height <= 0 || item.itemID == UINT(-1)) {
-            return true;
-        }
-
-        if (!buffered) {
-            return PaintSidebarItem(item, heading, bold, icon, iconSize, dropTarget, hovered, showAddButton, addState,
-                editing, searchActive);
-        }
-
-        PaintBuffered(item.hDC, item.rcItem, [&](HDC dc) {
-            auto buffered = item;
-            buffered.hDC = dc;
-            PaintSidebarItem(buffered, heading, bold, icon, iconSize, dropTarget, hovered, showAddButton, addState,
-                editing, searchActive);
-        });
 
         return true;
     }

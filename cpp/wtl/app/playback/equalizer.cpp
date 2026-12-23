@@ -257,7 +257,7 @@ namespace {
                 HWND slider = BandControl(dialog, TRACKBAR_CLASSW, name.c_str(), TBS_VERT | TBS_NOTICKS | WS_TABSTOP,
                     Slider + i, { x + 1, 39, x + 19, 88 });
                 SendMessageW(slider, TBM_SETRANGE, FALSE, MAKELONG(0, GainRange));
-                wtl::ConfigureSlider(slider);
+                wtl::Slider::Attach(slider);
 
                 if (data->tooltip) {
                     TOOLINFOW tool { sizeof(tool) };
@@ -418,7 +418,7 @@ namespace {
             if (header->code == NM_CUSTOMDRAW && header->idFrom >= Slider &&
                 header->idFrom < Slider + MC_EQUALIZER_BAND_COUNT)
             {
-                auto result = wtl::DrawSlider(*reinterpret_cast<NMCUSTOMDRAW*>(l), true);
+                auto result = wtl::Slider::Draw(*reinterpret_cast<NMCUSTOMDRAW*>(l), true);
                 SetWindowLongPtrW(dialog, DWLP_MSGRESULT, result);
 
                 return TRUE;

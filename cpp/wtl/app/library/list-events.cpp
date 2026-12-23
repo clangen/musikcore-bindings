@@ -31,34 +31,32 @@ void MainWindow::CreateLibraryControls() {
     categories.albums.Create(m_hWnd, CWindow::rcDefault, nullptr,
         WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS, 0,
         Albums);
-    categories.artists.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-    categories.albums.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
     categories.genreHeading.Create(
         m_hWnd, CWindow::rcDefault, L"Genres", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE | SS_NOPREFIX | SS_NOTIFY);
     for (HWND heading :
         { categories.genreHeading.m_hWnd, categories.artistHeading.m_hWnd, categories.albumHeading.m_hWnd })
     {
-        SetWindowSubclass(heading, CategoryDockInput, 1, reinterpret_cast<DWORD_PTR>(this));
+        AttachDockHeading(heading);
     }
 
     categories.genres.Create(m_hWnd, CWindow::rcDefault, nullptr, categories.artists.GetStyle(), 0, Genres);
-    categories.genres.SetExtendedListViewStyle(categories.artists.GetExtendedListViewStyle());
-
-    for (HWND list : { categories.genres.m_hWnd, categories.artists.m_hWnd, categories.albums.m_hWnd }) {
-        SetWindowSubclass(list, CategoryTyping, 1, reinterpret_cast<DWORD_PTR>(this));
+    categories.genres.InsertColumn(0, L"Genre", LVCFMT_LEFT, 0);
+    categories.artists.InsertColumn(0, L"Artist", LVCFMT_LEFT, 0);
+    categories.albums.InsertColumn(0, L"Album", LVCFMT_LEFT, 0);
+    CListViewCtrl lists[] { categories.genres, categories.artists, categories.albums };
+    for (size_t i = 0; i < std::size(lists); ++i) {
+        lists[i].SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP);
+        categories.lists[i].Attach(lists[i]);
+        categories.lists[i].FillColumn(0);
+        SetWindowSubclass(lists[i], CategoryTyping, 1, reinterpret_cast<DWORD_PTR>(this));
     }
 
-    constexpr int initialColumnWidth = 300;
-    categories.genres.InsertColumn(0, L"Genre", LVCFMT_LEFT, initialColumnWidth / 2);
-    categories.artists.InsertColumn(0, L"Artist", LVCFMT_LEFT, initialColumnWidth);
-    categories.albums.InsertColumn(0, L"Album", LVCFMT_LEFT, initialColumnWidth);
     equalizerHeading.Create(
         m_hWnd, CWindow::rcDefault, L"Equalizer", WS_CHILD | SS_CENTERIMAGE | SS_NOPREFIX | SS_NOTIFY);
-    SetWindowSubclass(equalizerHeading, CategoryDockInput, 1, reinterpret_cast<DWORD_PTR>(this));
+    AttachDockHeading(equalizerHeading);
     trackList.control.Create(m_hWnd, CWindow::rcDefault, nullptr,
         WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS, 0, Tracks);
-    trackList.control.SetExtendedListViewStyle(
-        LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP | LVS_EX_HEADERDRAGDROP);
+    trackList.control.SetExtendedListViewStyle(LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP | LVS_EX_HEADERDRAGDROP);
     trackList.InsertColumns();
     int columnOrder[] = { 0, 1, 3, 2, 4, 6, 5 };
     trackList.control.SetColumnOrderArray(7, columnOrder);
@@ -139,16 +137,19 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
         return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
     }
 
+    const wtl::ListView::DropMarker marker { hdr->idFrom == Tracks ? dropTrackRow : -1, dropAfter, Scale(2) };
     if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
         if (hdr->idFrom == Tracks) {
-            trackList.PaintGutter(
-                draw->nmcd.hdc, this->dropTrackRow, this->dropAfter, this->Scale(2), [this](int row, bool selected) {
+            trackList.list.PaintGutter(
+                draw->nmcd.hdc,
+                [this](int row, bool selected) {
                     return TrackList::RowColor(
                         row, IsActiveTrack(row), selected, IsUnavailable(row, trackList.DisplayRow(row)));
-                });
+                },
+                marker);
         }
         else {
-            PaintEmptyListArea(hdr->hwndFrom, draw->nmcd.hdc);
+            wtl::ListView::PaintEmptyArea(hdr->hwndFrom, draw->nmcd.hdc);
         }
 
         return CDRF_DODEFAULT;
@@ -265,26 +266,7 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
             placeholders->Draw(dc);
         }
 
-        if (selected && ::GetFocus() == list && list.GetItemState(row, LVIS_FOCUSED) &&
-            !(list.SendMessage(WM_QUERYUISTATE) & UISF_HIDEFOCUS))
-        {
-            DrawFocusRect(dc, &line);
-        }
-
-        if (hdr->idFrom == Tracks && row == dropTrackRow) {
-            RECT marker = line;
-
-            if (dropAfter) {
-                marker.top = marker.bottom - Scale(2);
-            }
-            else {
-                marker.bottom = marker.top + Scale(2);
-            }
-
-            SetDCBrushColor(dc, wtl::Theme::Current().dropBorder);
-            FillRect(dc, &marker, (HBRUSH) GetStockObject(DC_BRUSH));
-        }
-
+        wtl::ListView::FinishRow(list, dc, line, row, selected, marker);
         SelectObject(dc, savedFont);
 
         return CDRF_SKIPDEFAULT;

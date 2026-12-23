@@ -1,6 +1,6 @@
 #pragma once
 #include "shared/wtl-controls.h"
-#include "app/acrylic.h"
+#include "shared/drawing/frame.h"
 #include "shared/controls/tab-strip.h"
 #include "shared/layout/child-layout.h"
 #include "shared/layout/window-placement.h"
@@ -83,8 +83,6 @@ public:
         MESSAGE_HANDLER(WM_DPICHANGED, OnDpi)
         MESSAGE_HANDLER(WM_SETTINGCHANGE, OnTheme)
         MESSAGE_HANDLER(WM_THEMECHANGED, OnTheme)
-        MESSAGE_HANDLER(WM_ENTERSIZEMOVE, OnResizeStart)
-        MESSAGE_HANDLER(WM_WINDOWPOSCHANGING, OnWindowPosChanging)
         MESSAGE_HANDLER(WM_EXITSIZEMOVE, OnResizeEnd)
         MESSAGE_HANDLER(WM_SIZE, OnSize)
         MESSAGE_HANDLER(WM_LBUTTONDOWN, OnSplitter)
@@ -108,7 +106,6 @@ public:
         MESSAGE_HANDLER(WM_DRAWITEM, OnDrawItem)
         MESSAGE_HANDLER(WM_MEASUREITEM, OnMeasureItem)
         MESSAGE_HANDLER(WM_MENUCHAR, OnMenuChar)
-        MESSAGE_HANDLER(WM_ERASEBKGND, OnBackground)
         MESSAGE_HANDLER(WM_CTLCOLORLISTBOX, OnStaticColor)
         MESSAGE_HANDLER(WM_CTLCOLORSTATIC, OnStaticColor)
         MESSAGE_HANDLER(Artwork::Ready, OnCoverReady)
@@ -171,6 +168,7 @@ public:
     END_MSG_MAP()
     // clang-format on
 
+    void Show(int command) { frame.Show(command); }
     void Zoom(int delta);
     bool CancelDrag();
     void RestoreLibrarySelection(const std::wstring& remoteHost);
@@ -192,7 +190,6 @@ private:
     static constexpr UINT SummaryTimer = 4;
     static constexpr UINT DividerTimer = 6;
     static constexpr UINT CategoryRetryTimer = 7;
-    static constexpr UINT ArtworkTimer = 8;
 
     static constexpr UINT SearchDebounceMs = 300;
     static constexpr UINT CategoryRetryMs = 250;
@@ -207,7 +204,7 @@ private:
     void CreateToolbar();
     void CreateLibraryControls();
     void CreatePlayerControls();
-    void CreateDockOverlays();
+    void AttachDockHeading(HWND heading);
     void ListenForUpdates();
     LRESULT OnMinimum(UINT, WPARAM, LPARAM l, BOOL&);
     LRESULT OnClose(UINT, WPARAM, LPARAM, BOOL&);
@@ -228,14 +225,10 @@ private:
     int TabPaneEdge() const;
     LRESULT OnMenuChar(UINT, WPARAM key, LPARAM menu, BOOL& handled);
     LRESULT OnMeasureItem(UINT, WPARAM id, LPARAM value, BOOL& handled);
-    void DrawToolbarButton(HWND button, HDC dc, const RECT& bounds, UINT state);
     LRESULT OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled);
-    LRESULT OnBackground(UINT, WPARAM dc, LPARAM, BOOL&);
     LRESULT OnStaticColor(UINT, WPARAM dc, LPARAM control, BOOL&);
 
     // Sizing
-    LRESULT OnResizeStart(UINT, WPARAM, LPARAM, BOOL&);
-    LRESULT OnWindowPosChanging(UINT, WPARAM, LPARAM, BOOL&);
     LRESULT OnResizeEnd(UINT, WPARAM, LPARAM, BOOL&);
     LRESULT OnSize(UINT, WPARAM, LPARAM value, BOOL&);
     void ArrangeChildren();
@@ -344,11 +337,8 @@ private:
     void FinishPlaylistEdit(bool accept);
 
     // Dock targeting and headings
-    void ShowDockTargets();
-    void StartDockDrag(DockPane pane, POINT point);
     void UpdatePaneDrop(POINT point);
-    void PreviewDockSplit(DockEdge edge, bool root);
-    int CategoryTarget(POINT point);
+    void CommitPaneDrop(int index, DockController::Drop drop);
     static LRESULT CALLBACK CategoryDockInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     static LRESULT CALLBACK PlaybackDockInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
 
@@ -362,7 +352,6 @@ private:
     LRESULT OnMute(WORD, WORD, HWND, BOOL&);
     LRESULT OnTransportDraw(int, LPNMHDR header, BOOL&);
     LRESULT OnScroll(UINT, WPARAM event, LPARAM control, BOOL&);
-    void UpdateArtworkAnimation();
     void UpdatePlaybackClock();
     LRESULT OnCoverReady(UINT, WPARAM, LPARAM, BOOL&);
     void ReadCover();
@@ -419,7 +408,7 @@ private:
     Navigation navigation;
     DockController dock;
     FrameLayout frameLayout;
-    Acrylic acrylic;
+    wtl::Frame frame;
     wtl::WindowZoom windowZoom;
     wtl::PaneHost sourcePane;
     PlaybackPanel transport;
@@ -472,7 +461,6 @@ private:
     HFONT boldFont = nullptr;
 
     Artwork cover;
-    double artworkReveal = 0;
     CStatic coverView;
     size_t playlistTicket = 0;
     wtl::TabStrip tabs;

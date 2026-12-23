@@ -1,6 +1,6 @@
 #pragma once
 
-#include "buffered-paint.h"
+#include "drawing/buffered-paint.h"
 #include <algorithm>
 #include <cmath>
 
@@ -13,34 +13,23 @@ namespace wtl {
 
         // A positive distance starts the content to the right of its final
         // position. Repeated commands continue from the current visible frame.
-        bool Start(int distance, UINT durationMs, ULONGLONG now = GetTickCount64()) {
+        bool Start(int distance) {
             const int remaining = offset + distance;
             Stop();
-            if (!remaining || !durationMs) {
+            if (!remaining) {
                 return false;
             }
 
             offset = travel = remaining;
-            start = now;
-            duration = durationMs;
             return true;
         }
 
-        bool Advance(ULONGLONG now = GetTickCount64()) {
-            const auto elapsed = now - start;
-            if (elapsed < duration) {
-                // Cubic smoothstep starts and ends at rest. Round only the
-                // final displacement so both directions follow the same curve.
-                const double t = static_cast<double>(elapsed) / duration;
-                const double progress = t * t * (3.0 - 2.0 * t);
-                offset = static_cast<int>(std::lround(travel * (1.0 - progress)));
-                if (offset) {
-                    return true;
-                }
+        bool Advance(double progress) {
+            offset = static_cast<int>(std::lround(travel * (1.0 - progress)));
+            if (!offset) {
+                Stop();
             }
-
-            Stop();
-            return false;
+            return offset != 0;
         }
 
         // Content changes can refresh the drawing without restarting the clock.
@@ -51,7 +40,6 @@ namespace wtl {
 
         void Stop() {
             Invalidate();
-            duration = 0;
             offset = travel = 0;
         }
 
@@ -83,8 +71,6 @@ namespace wtl {
     private:
         PaintBuffer buffer;
         RECT captured {};
-        ULONGLONG start = 0;
-        UINT duration = 0;
         int offset = 0;
         int travel = 0;
     };

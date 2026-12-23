@@ -1,5 +1,6 @@
 #pragma once
 #include "child-layout.h"
+#include "drawing/frame.h"
 #include <functional>
 #include <utility>
 #include <vector>
@@ -16,8 +17,7 @@ namespace wtl {
         HWND window = nullptr;
         HWND heading = nullptr;
         bool moving = false;
-        bool resizing = false;
-        RECT previewBounds {};
+        Frame frame;
         SIZE initial {};
         std::vector<std::pair<HWND, RECT>> children;
 
@@ -32,6 +32,7 @@ namespace wtl {
 
         void Arrange(int width, int height);
         void RefreshLayout();
+        void AttachHeading();
         static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l);
         static LRESULT CALLBACK HeadingInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     };

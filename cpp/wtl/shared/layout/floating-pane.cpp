@@ -1,6 +1,6 @@
 #include "floating-pane.h"
 #include "window-placement.h"
-#include "drawing/buffered-paint.h"
+#include "controls/label.h"
 #include "theme/theme.h"
 #include <commctrl.h>
 #include <algorithm>
@@ -54,7 +54,7 @@ namespace wtl {
             }
         }
 
-        layout.Apply(resizing ? &previewBounds : nullptr);
+        layout.Apply();
     }
 
     LRESULT CALLBACK FloatingPane::WindowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
@@ -70,7 +70,11 @@ namespace wtl {
             return ::DefWindowProcW(hwnd, message, w, l);
         }
 
-        if (message == WM_ERASEBKGND || message == WM_PRINTCLIENT) {
+        if (message == WM_CREATE && !pane->frame.Attach(hwnd)) {
+            return -1;
+        }
+
+        if (message == WM_PRINTCLIENT) {
             RECT bounds {};
             ::GetClientRect(hwnd, &bounds);
             SetDCBrushColor((HDC) w, Theme::Current().background);
@@ -116,15 +120,6 @@ namespace wtl {
             return 0;
         }
 
-        if (message == WM_ENTERSIZEMOVE) {
-            pane->resizing = true;
-        }
-
-        if (message == WM_EXITSIZEMOVE) {
-            pane->resizing = false;
-            ChildLayout::FinishPreview(hwnd, pane->previewBounds);
-        }
-
         if (message == WM_SIZE && pane->initial.cx && pane->initial.cy) {
             pane->Arrange(LOWORD(l), HIWORD(l));
             return 0;
@@ -165,46 +160,25 @@ namespace wtl {
         return ::DefWindowProcW(hwnd, message, w, l);
     }
 
+    void FloatingPane::AttachHeading() {
+        SetWindowSubclass(heading, HeadingInput, 1, reinterpret_cast<DWORD_PTR>(this));
+        Label::Attach(heading, [this](HWND hwnd, HDC dc, RECT bounds) {
+            SetDCBrushColor(dc, Theme::Current().heading);
+            FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, Theme::Current().headingText);
+            SelectObject(dc, font());
+            wchar_t title[80] {};
+            ::GetWindowTextW(hwnd, title, 80);
+            RECT text = bounds;
+            text.left += scale(6);
+            DrawTextW(dc, title, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        });
+    }
+
     LRESULT CALLBACK FloatingPane::HeadingInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
-        auto* pane = reinterpret_cast<FloatingPane*>(data);
-
-        if (message == WM_ERASEBKGND) {
-            return 1;
-        }
-
-        if (message == WM_SIZE) {
-            LRESULT result = DefSubclassProc(hwnd, message, w, l);
-            ::InvalidateRect(hwnd, nullptr, FALSE);
-
-            return result;
-        }
-
-        if (message == WM_PAINT || message == WM_PRINTCLIENT) {
-            PAINTSTRUCT paint {};
-            HDC output = message == WM_PAINT ? ::BeginPaint(hwnd, &paint) : reinterpret_cast<HDC>(w);
-            RECT bounds {};
-            ::GetClientRect(hwnd, &bounds);
-            PaintBuffered(output, bounds, [&](HDC dc) {
-                SetDCBrushColor(dc, Theme::Current().heading);
-                FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
-                SetBkMode(dc, TRANSPARENT);
-                SetTextColor(dc, Theme::Current().headingText);
-                SelectObject(dc, pane->font());
-                wchar_t title[80] {};
-                ::GetWindowTextW(hwnd, title, 80);
-                RECT text = bounds;
-                text.left += pane->scale(6);
-                DrawTextW(dc, title, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-            });
-
-            if (message == WM_PAINT) {
-                ::EndPaint(hwnd, &paint);
-            }
-
-            return 0;
-        }
-
         if (message == WM_LBUTTONDOWN) {
+            auto* pane = reinterpret_cast<FloatingPane*>(data);
             ReleaseCapture();
             POINT point {};
             GetCursorPos(&point);

@@ -15,14 +15,6 @@ void MainWindow::QueueCategorySelection(CategoryField field, int row) {
 LRESULT CALLBACK MainWindow::CategoryTyping(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
     auto& self = *reinterpret_cast<MainWindow*>(data);
 
-    // Fit the column before the resize preview captures the list. A narrower
-    // pane would otherwise show a scrollbar for the previous column width.
-    if (message == WM_SIZE || message == WM_DPICHANGED_AFTERPARENT) {
-        const auto result = DefSubclassProc(window, message, w, l);
-        self.frameLayout.FitCategoryColumn(window);
-        return result;
-    }
-
     if (message == WM_CHAR && !(GetKeyState(VK_CONTROL) & 0x8000) &&
         self.categories.TypeFilter(CategoryFor(::GetDlgCtrlID(window)), static_cast<wchar_t>(w)))
     {

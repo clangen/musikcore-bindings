@@ -1,5 +1,7 @@
-﻿#pragma once
+#pragma once
 #include <windows.h>
+#include "shared/animation/animation.h"
+#include "shared/animation/bitmap-fade.h"
 #include <musikcore/musikcore.hpp>
 #include <atlimage.h>
 #include <future>
@@ -13,8 +15,7 @@ public:
     void Complete(HWND owner);
     void Draw(HDC dc, RECT rect);
     double Reveal() const { return this->reveal; }
-    bool Animating() const { return this->animationStart != 0; }
-    void Tick(HWND owner);
+    std::function<void()> revealChanged;
     void Dismiss(HWND owner);
     void Clear();
     static constexpr UINT Ready = WM_APP + 10;
@@ -37,8 +38,8 @@ private:
     unsigned revision = 0;
     std::vector<Job> jobs;
     Picture image, previous;
-    ULONGLONG animationStart = 0;
-    double reveal = 0, initialReveal = 0, targetReveal = 0, blend = 1;
-    double previousOpacity = 0;
+    wtl::Animation transition;
+    wtl::BitmapFade fade;
+    double reveal = 0, targetReveal = 0;
     bool collapseAfterFade = false;
 };

@@ -13,8 +13,6 @@ namespace wtl {
     namespace {
         constexpr UINT_PTR DragScrollTimer = 0x574C;
         constexpr UINT DragScrollIntervalMs = 240;
-        constexpr UINT_PTR PageSlideTimer = 0x574D;
-        constexpr UINT SlideFrameMs = 15;
         constexpr UINT SlideDurationMs = 170;
 
         COLORREF InactiveTabColor(const Theme::Palette& palette) {
@@ -37,27 +35,23 @@ namespace wtl {
     }
 
     void TabStrip::SlidePage(int distance) {
-        BOOL animate = FALSE;
-        if (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) || !animate ||
-            !slide.Start(distance, SlideDurationMs) || !SetTimer(window, PageSlideTimer, SlideFrameMs, nullptr))
-        {
-            StopPaging();
-        }
-    }
-
-    void TabStrip::TickPaging() {
-        if (!slide.Advance()) {
-            KillTimer(window, PageSlideTimer);
-            InvalidateRect(window, nullptr, FALSE);
+        paging.Stop();
+        if (!slide.Start(distance)) {
             return;
         }
-
-        const RECT view = SlideBounds();
-        InvalidateRect(window, &view, FALSE);
+        paging.Start(window, SlideDurationMs, Easing::Smooth, [this](double progress) {
+            if (!slide.Advance(progress)) {
+                StopPaging();
+                InvalidateRect(window, nullptr, FALSE);
+                return;
+            }
+            const RECT view = SlideBounds();
+            InvalidateRect(window, &view, FALSE);
+        });
     }
 
     void TabStrip::StopPaging() {
-        KillTimer(window, PageSlideTimer);
+        paging.Stop();
         slide.Stop();
     }
 
@@ -309,11 +303,6 @@ namespace wtl {
                 SetFocus(hwnd);
                 SetCapture(hwnd);
             }
-            return 0;
-        }
-
-        if (message == WM_TIMER && w == PageSlideTimer) {
-            self.TickPaging();
             return 0;
         }
 

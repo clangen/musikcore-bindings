@@ -1,8 +1,8 @@
 #pragma once
 #include "shared/wtl-controls.h"
 #include "shared/controls/list-position.h"
+#include "shared/controls/list-view.h"
 #include "track-sort.h"
-#include <array>
 #include <musikcore/track-list-window.hpp>
 
 class TrackList {
@@ -29,18 +29,17 @@ public:
     bool SelectSort(int column, bool manual);
     void ResetLibrarySort();
     void InsertColumns();
-    void FitColumns(int available, bool columnsChanged = false);
+    void FitColumns(int available) { list.FitColumns(available); }
     static COLORREF RowColor(int row, bool playing, bool selected, bool unavailable);
-    void PaintGutter(HDC dc, int dropRow, bool dropAfter, int markerThickness,
-        const std::function<COLORREF(int, bool)>& rowColor) const;
     void Install(musik::core::api::Context&, musik::core::api::TrackList, std::function<void(mc_result)>);
     mc_result LoadVisible();
     std::wstring CellText(int index, int column, const std::optional<musik::core::api::Track>& row) const;
     std::vector<int> SelectedRows(int anchor) const;
     size_t SourceRow(size_t row) const;
     std::optional<musik::core::api::Track> DisplayRow(size_t row) const;
-    void UpdateSortHeader(int column, bool descending);
+    void UpdateSortHeader(int column, bool descending) { list.SetSortIndicator(column, descending); }
     CListViewCtrl control;
+    wtl::ListView list;
     std::unique_ptr<musik::core::api::TrackListWindow> window;
     mc_track_search_order order = MC_TRACK_SEARCH_ALBUM;
     bool reverseOrder = false;
@@ -51,13 +50,7 @@ public:
 
 private:
     std::optional<wtl::ListPosition> pendingPosition;
-    RECT Gutter() const;
-    static LRESULT CALLBACK PaintInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     void ReadSortPage(musik::core::api::Context&, bool manual, size_t version, int column, bool descending,
         TrackSortRows rows, SortedResult, ReportError, std::function<void()>);
-    int previousWidth = 0;
-    std::array<int, TrackSortRows::LibraryColumn + 1> proportions {}, appliedWidths {};
+    int libraryColumnWidth = 0;
 };
-
-// Paint the space below the final row inside the native list view paint.
-void PaintEmptyListArea(HWND window, HDC dc, int contentTop = 0);

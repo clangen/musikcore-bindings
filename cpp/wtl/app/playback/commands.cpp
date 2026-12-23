@@ -1,5 +1,5 @@
 #include "shared/controls/icon-button.h"
-#include "shared/controls/buffered-static.h"
+#include "shared/controls/label.h"
 #include "app/main-window.h"
 #include "shared/controls/slider.h"
 
@@ -12,7 +12,7 @@ void MainWindow::CreatePlayerControls() {
     for (HWND button : { connectionsButton.m_hWnd, settingsButton.m_hWnd, eqButton.m_hWnd, visualsButton.m_hWnd,
              transport.previous.m_hWnd, transport.playPause.m_hWnd, transport.stop.m_hWnd, transport.next.m_hWnd })
     {
-        wtl::ConfigureIconButton(button);
+        wtl::IconButton::Attach(button);
     }
 
     scan.Create(m_hWnd, CWindow::rcDefault, L"Scan", WS_CHILD, 0, Scan);
@@ -22,25 +22,23 @@ void MainWindow::CreatePlayerControls() {
     transport.mute.Create(m_hWnd, CWindow::rcDefault, L"Mute", ToolbarStyle, 0, Mute);
 
     for (HWND button : { transport.shuffle.m_hWnd, transport.repeat.m_hWnd, transport.mute.m_hWnd }) {
-        wtl::ConfigureIconButton(button);
+        wtl::IconButton::Attach(button);
     }
 
     transport.position.Create(
         m_hWnd, CWindow::rcDefault, nullptr, WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, 0, Position);
     transport.volume.Create(
         m_hWnd, CWindow::rcDefault, nullptr, WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, 0, Volume);
-    transport.volumeLabel.Create(m_hWnd, CWindow::rcDefault, Localize(L"volume_label").c_str(),
-        WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_READOUT);
-    transport.volumePercent.Create(
-        m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_READOUT);
+    constexpr DWORD readout = WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS;
+    transport.volumeLabel.Create(m_hWnd, CWindow::rcDefault, Localize(L"volume_label").c_str(), readout | SS_RIGHT);
+    transport.volumePercent.Create(m_hWnd, CWindow::rcDefault, L"", readout | SS_RIGHT);
+    transport.elapsed.Create(m_hWnd, CWindow::rcDefault, L"0:00", readout | SS_LEFT);
+    transport.durationLabel.Create(m_hWnd, CWindow::rcDefault, L"0:00", readout | SS_RIGHT);
     coverView.Create(m_hWnd, CWindow::rcDefault, nullptr, WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_COVER);
-    transport.elapsed.Create(m_hWnd, CWindow::rcDefault, L"0:00", WS_VISIBLE | WS_CHILD | SS_OWNERDRAW, 0, IDC_READOUT);
-    transport.durationLabel.Create(
-        m_hWnd, CWindow::rcDefault, L"0:00", WS_VISIBLE | WS_CHILD | SS_OWNERDRAW, 0, IDC_READOUT);
     transport.position.SetRange(0, PlaybackPanel::SeekSteps);
     transport.volume.SetRange(0, 100);
-    wtl::ConfigureSlider(transport.position);
-    wtl::ConfigureSlider(transport.volume);
+    wtl::Slider::Attach(transport.position);
+    wtl::Slider::Attach(transport.volume);
     transport.nowPlaying.Create(m_hWnd, CWindow::rcDefault, L"nothing playing",
         WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY, 0, IDC_NOW_PLAYING);
     transport.credits.Create(m_hWnd, CWindow::rcDefault, L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_CREDITS);
@@ -49,7 +47,7 @@ void MainWindow::CreatePlayerControls() {
         { coverView.m_hWnd, transport.nowPlaying.m_hWnd, transport.credits.m_hWnd, transport.elapsed.m_hWnd,
             transport.durationLabel.m_hWnd, transport.volumePercent.m_hWnd, transport.volumeLabel.m_hWnd })
     {
-        SetWindowSubclass(child, wtl::BufferedStaticInput, 2, 0);
+        wtl::Label::Attach(child);
     }
 
     for (HWND child : { transport.nowPlaying.m_hWnd, transport.credits.m_hWnd, transport.elapsed.m_hWnd,
@@ -61,6 +59,7 @@ void MainWindow::CreatePlayerControls() {
 
     status.Create(
         m_hWnd, CWindow::rcDefault, L"Opening library...", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW, 0, IDC_STATUS);
+    wtl::Label::Attach(status);
 }
 
 void MainWindow::RevealPlayingTrack() {
@@ -143,7 +142,7 @@ LRESULT MainWindow::OnMute(WORD, WORD, HWND, BOOL&) {
 }
 
 LRESULT MainWindow::OnTransportDraw(int, LPNMHDR header, BOOL&) {
-    return wtl::DrawSlider(*reinterpret_cast<NMCUSTOMDRAW*>(header));
+    return wtl::Slider::Draw(*reinterpret_cast<NMCUSTOMDRAW*>(header));
 }
 
 LRESULT MainWindow::OnScroll(UINT, WPARAM event, LPARAM control, BOOL&) {
@@ -182,27 +181,8 @@ LRESULT MainWindow::OnScroll(UINT, WPARAM event, LPARAM control, BOOL&) {
     return 0;
 }
 
-void MainWindow::UpdateArtworkAnimation() {
-    this->cover.Tick(this->coverView);
-
-    if (this->cover.Reveal() != this->artworkReveal) {
-        this->artworkReveal = this->cover.Reveal();
-        this->Relayout();
-    }
-
-    if (!this->cover.Animating()) {
-        this->KillTimer(ArtworkTimer);
-    }
-}
-
 LRESULT MainWindow::OnCoverReady(UINT, WPARAM, LPARAM, BOOL&) {
-    this->cover.Complete(this->coverView);
-    this->UpdateArtworkAnimation();
-
-    if (this->cover.Animating()) {
-        this->SetTimer(ArtworkTimer, FrameIntervalMs);
-    }
-
+    cover.Complete(coverView);
     return 0;
 }
 

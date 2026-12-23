@@ -21,6 +21,18 @@ namespace docking {
         static_assert(static_cast<size_t>(Anchor) < PaneCount, "The anchor must be a valid pane ID");
         using HiddenPanes = std::bitset<PaneCount>;
 
+        // A drag previews an independent tree. Keep the current geometry and
+        // unresolved sizes, neither of which belongs in the saved layout.
+        DockTree() = default;
+        DockTree(const DockTree& other)
+        : root(Clone(*other.root)) {}
+        DockTree& operator=(const DockTree& other) {
+            root = Clone(*other.root);
+            return *this;
+        }
+        DockTree(DockTree&&) noexcept = default;
+        DockTree& operator=(DockTree&&) noexcept = default;
+
         void Arrange(Rect bounds, const HiddenPanes& hidden = {}, Size minimumPane = {}) {
             ArrangeNode(*root, bounds, hidden, minimumPane);
         }
@@ -208,6 +220,14 @@ namespace docking {
         std::unique_ptr<Node> root = Leaf(Anchor);
 
     private:
+        static std::unique_ptr<Node> Clone(const Node& node) {
+            auto copy = node.split ? Split(node.horizontal, node.ratio, Clone(*node.first), Clone(*node.second))
+                                   : Leaf(node.item);
+            copy->bounds = node.bounds;
+            copy->dropSize = node.dropSize;
+            return copy;
+        }
+
         static constexpr int MaxEdgeZone = 24;
         static constexpr int MinPaneWidth = 80;
         static constexpr int MinPaneHeight = 48;
@@ -219,9 +239,7 @@ namespace docking {
             return point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom;
         }
 
-        static bool Empty(const Rect& rect) {
-            return rect.left >= rect.right || rect.top >= rect.bottom;
-        }
+        static bool Empty(const Rect& rect) { return rect.left >= rect.right || rect.top >= rect.bottom; }
 
         static int ExtentToRatio(int first, int available) {
             const auto roundedUp = (static_cast<long long>(RatioScale) * first + available - 1) / available;
@@ -292,9 +310,7 @@ namespace docking {
             if (minimum > 0) {
                 const int a = MinimumExtent(*node.first, hidden, node.horizontal, minimum);
                 const int b = MinimumExtent(*node.second, hidden, node.horizontal, minimum);
-                position = a + b > available
-                    ? available * a / (a + b)
-                    : std::clamp(position, a, available - b);
+                position = a + b > available ? available * a / (a + b) : std::clamp(position, a, available - b);
             }
 
             if (node.horizontal) {

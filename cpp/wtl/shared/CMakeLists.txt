@@ -1,15 +1,21 @@
 add_library(wtl-shared STATIC
+    animation/animation.cpp
     controls/activity-log.cpp
     controls/icon-button.cpp
     controls/inline-editor.cpp
+    controls/label.cpp
+    controls/list-box.cpp
+    controls/list-view.cpp
     controls/pane-host.cpp
     controls/sidebar.cpp
     controls/slider.cpp
     controls/tab-pager.cpp
     controls/tab-strip.cpp
+    drawing/frame.cpp
     drawing/icon-cache.cpp
     drawing/panel.cpp
     layout/child-layout.cpp
+    layout/dock-guide.cpp
     layout/floating-pane.cpp
     text/encoding.cpp
     text/localization.cpp

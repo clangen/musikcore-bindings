@@ -118,7 +118,8 @@ void Artwork::Clear() {
     ++this->revision;
     this->image.reset();
     this->previous.reset();
-    this->animationStart = 0;
+    transition.Stop();
+    fade = {};
     this->reveal = 0;
     this->collapseAfterFade = false;
 }
@@ -135,7 +136,7 @@ void Artwork::SetImage(HWND owner, Picture next) {
         if (this->previous) {
             this->collapseAfterFade = true;
         }
-        else if (this->reveal > 0 && (!this->Animating() || this->targetReveal != 0)) {
+        else if (this->reveal > 0 && (!transition.Running() || this->targetReveal != 0)) {
             this->StartTransition(owner, 0);
         }
 
@@ -146,10 +147,10 @@ void Artwork::SetImage(HWND owner, Picture next) {
 
     if (this->image) {
         this->previous = std::move(this->image);
-        this->previousOpacity = this->blend;
+        fade.previous = fade.progress;
     }
     else if (this->previous) {
-        this->previousOpacity *= 1 - this->blend;
+        fade.previous = fade.Outgoing(false);
     }
 
     this->image = std::move(next);
@@ -163,7 +164,7 @@ void Artwork::FadeCover(HWND owner) {
 
     this->collapseAfterFade = false;
     this->previous = std::move(this->image);
-    this->previousOpacity = this->blend;
+    fade.previous = fade.progress;
 
     // Keep the frame at its current width until the lookup confirms there is no cover.
     this->StartTransition(owner, this->reveal);
@@ -171,46 +172,25 @@ void Artwork::FadeCover(HWND owner) {
 
 void Artwork::StartTransition(HWND owner, double target) {
     this->targetReveal = target;
-    BOOL animate = FALSE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
-
-    if (animate) {
-        this->initialReveal = this->reveal;
-        this->blend = 0;
-        this->animationStart = GetTickCount64();
-    }
-    else {
-        this->previous.reset();
-        this->reveal = target;
-        this->blend = 1;
-        this->animationStart = 0;
-    }
-
-    InvalidateRect(owner, nullptr, FALSE);
-    PostMessageW(GetAncestor(owner, GA_ROOTOWNER), Ready, 0, 0);
-}
-
-void Artwork::Tick(HWND owner) {
-    if (!this->Animating()) {
-        return;
-    }
-
-    constexpr double durationMs = 180;
-    const double progress = std::min(1.0, (GetTickCount64() - this->animationStart) / durationMs);
-    this->blend = progress * (2 - progress);
-    this->reveal = this->initialReveal + (this->targetReveal - this->initialReveal) * this->blend;
-
-    if (progress >= 1) {
-        this->animationStart = 0;
-        this->previous.reset();
-
-        if (this->collapseAfterFade) {
-            this->collapseAfterFade = false;
-            this->StartTransition(owner, 0);
+    const double from = reveal;
+    transition.Start(owner, 180, wtl::Easing::EaseOut, [this, owner, from, target](double progress) {
+        fade.progress = progress;
+        const double next = from + (target - from) * progress;
+        if (next != reveal) {
+            reveal = next;
+            if (revealChanged) {
+                revealChanged();
+            }
         }
-    }
-
-    InvalidateRect(owner, nullptr, FALSE);
+        InvalidateRect(owner, nullptr, FALSE);
+        if (progress == 1) {
+            previous.reset();
+            if (collapseAfterFade) {
+                collapseAfterFade = false;
+                StartTransition(owner, 0);
+            }
+        }
+    });
 }
 
 void Artwork::Decode(HWND owner, fs::path file, Bytes bytes, std::function<void()> miss) {
@@ -342,7 +322,7 @@ void Artwork::Read(api::Context& context, api::Playback& playback, HWND owner) {
 
     this->collapseAfterFade = false;
 
-    if (this->Animating() && this->targetReveal == 0 && this->reveal > 0) {
+    if (transition.Running() && this->targetReveal == 0 && this->reveal > 0) {
         this->StartTransition(owner, this->reveal);
     }
 
@@ -429,9 +409,7 @@ void Artwork::Draw(HDC dc, RECT rect) {
             0, 0, picture->GetWidth(), picture->GetHeight(), opacity);
     };
 
-    const double outgoing = this->image ? this->previousOpacity : this->previousOpacity * (1 - this->blend);
-    draw(this->previous, static_cast<BYTE>(255 * outgoing));
-    draw(this->image, static_cast<BYTE>(255 * this->blend));
+    fade.PaintLayers(previous, image, draw);
     SetDCBrushColor(dc, wtl::Theme::Current().border);
     FrameRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 }

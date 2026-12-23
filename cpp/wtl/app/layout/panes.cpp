@@ -182,7 +182,7 @@ void MainWindow::FloatPane(int index, POINT point) {
     if (extraHeader) {
         pane->heading = CreateWindowExW(0, L"STATIC", titles[index], WS_CHILD | WS_VISIBLE | SS_NOTIFY, 0, 0,
             pane->initial.cx, extraHeader, host, nullptr, wc.hInstance, nullptr);
-        SetWindowSubclass(pane->heading, wtl::FloatingPane::HeadingInput, 1, reinterpret_cast<DWORD_PTR>(pane.get()));
+        pane->AttachHeading();
     }
 
     for (HWND child : children) {
@@ -210,58 +210,25 @@ void MainWindow::FloatPane(int index, POINT point) {
 
     SetFonts();
     dock.floating[index]->RefreshLayout();
-    ::ShowWindow(host, SW_SHOWNOACTIVATE);
+    dock.floating[index]->frame.Show(SW_SHOWNOACTIVATE);
     Relayout();
 }
 
 LRESULT MainWindow::OnFloatingMove(UINT, WPARAM index, LPARAM l, BOOL&) {
-    const POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-    if (index == PaneIndex::Playback) {
-        if (dock.activePane != DockPane::Playback) {
-            dock.activePane = DockPane::Playback;
-            ShowDockTargets();
-        }
-
-        dock.hover = frameLayout.DockTarget(m_hWnd, dock.dividerGuide, DockPane::Playback, point);
-        return 0;
+    if (index < dock.floating.size() && dock.floating[index]) {
+        dock.draggedPane = static_cast<int>(index);
+        UpdatePaneDrop({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
     }
-
-    dock.categoryDrag = static_cast<int>(index);
-    UpdatePaneDrop(point);
     return 0;
 }
 
 LRESULT MainWindow::OnFloatingMoveEnd(UINT, WPARAM index, LPARAM, BOOL&) {
-    const auto playbackTop = dock.hover;
-    auto target = dock.itemHover;
-    auto edge = dock.edgeHover;
-    bool root = dock.rootHover;
+    auto drop = std::move(dock.drop);
     BOOL handled = FALSE;
     OnLostCapture(0, 0, 0, handled);
-
-    if (index == PaneIndex::Playback) {
-        if (playbackTop && dock.floating[index]) {
-            frameLayout.playbackTop = *playbackTop;
-            DockFloating(PaneIndex::Playback);
-        }
-
-        return 0;
+    if (index < dock.floating.size() && dock.floating[index]) {
+        CommitPaneDrop(static_cast<int>(index), std::move(drop));
     }
-
-    if (index < dock.floating.size() && dock.floating[index] && edge && (target || root)) {
-        const SIZE originalSize = this->DockPaneSize(static_cast<int>(index));
-        UnhostPane(static_cast<int>(index));
-
-        if (root) {
-            frameLayout.tree.MoveToRoot(PaneItem(static_cast<int>(index)), *edge, originalSize);
-        }
-        else {
-            frameLayout.tree.Move(PaneItem(static_cast<int>(index)), *target, *edge, originalSize);
-        }
-
-        CommitDocking();
-    }
-
     return 0;
 }
 

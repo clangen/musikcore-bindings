@@ -1,15 +1,17 @@
 #include "child-layout.h"
 #include "drawing/panel.h"
+#include "drawing/frame.h"
+#include <algorithm>
 
 namespace wtl {
     namespace {
-        constexpr wchar_t PreviewLayer[] = L"musikcube.PreviewLayer";
+        constexpr wchar_t PreviewLayer[] = L"wtl.Frame.PreviewLayer";
 
         void SuspendLayers(HWND parent) {
             for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
                 BYTE alpha = 0;
                 DWORD flags = 0;
-                if (!(GetWindowLongPtrW(child, GWL_EXSTYLE) & WS_EX_LAYERED) || !IsWindowVisible(child) ||
+                if (!Frame::IsOpaqueLayer(child) || !IsWindowVisible(child) ||
                     !GetLayeredWindowAttributes(child, nullptr, &alpha, &flags) || flags != LWA_ALPHA || alpha != 255)
                 {
                     continue;
@@ -89,14 +91,29 @@ namespace wtl {
         }
     }
 
-    void ChildLayout::Apply(RECT* previewBounds) {
+    bool ChildLayout::Resizing() const {
+        return Frame::Preview(parent) != nullptr;
+    }
+
+    void ChildLayout::Apply() {
         if (placements.empty()) {
             return;
         }
 
+        // A drop can move several native layers at once. Keep the old frame
+        // visible until they all have their new size, just as for a live drag.
+        RECT* previewBounds = Frame::Preview(parent);
+        RECT oneShot {};
+        if (!previewBounds && HasBackdrop(parent) &&
+            std::any_of(placements.begin(), placements.end(),
+                [](const Placement& item) {
+                    return item.pauseRedraw && Frame::IsOpaqueLayer(item.child);
+                }))
+        {
+            previewBounds = &oneShot;
+        }
         const bool preview = previewBounds && IsWindowVisible(parent);
         if (preview && IsRectEmpty(previewBounds)) {
-            // A splitter moves the panes without resizing the frame.
             BeginPreview(parent, *previewBounds);
         }
 
@@ -110,6 +127,7 @@ namespace wtl {
         GetClientRect(parent, &client);
 
         if (!IntersectRect(&dirty, &dirty, &client)) {
+            FinishPreview(parent, oneShot);
             return;
         }
 
@@ -118,6 +136,7 @@ namespace wtl {
             // erase or child paint would expose an intermediate frame again.
             UnionRect(previewBounds, previewBounds, &dirty);
             RedrawWindow(parent, &dirty, nullptr, RDW_VALIDATE | RDW_NOERASE | RDW_NOFRAME | RDW_ALLCHILDREN);
+            FinishPreview(parent, oneShot);
             return;
         }
 
@@ -139,7 +158,9 @@ namespace wtl {
         // WM_SETREDRAW(TRUE) can show hidden windows. Only pause a child
         // when it stays visible on both sides of this layout change.
         for (const auto& item : placements) {
-            if (item.pauseRedraw && !GetPropW(item.child, PreviewLayer)) {
+            // Hiding and showing a layered control replaces its backing surface
+            // with a blank one. Leave it visible across the entire layout.
+            if (item.pauseRedraw && !Frame::IsOpaqueLayer(item.child)) {
                 SendMessageW(item.child, WM_SETREDRAW, enabled, 0);
             }
         }
@@ -237,9 +258,7 @@ namespace wtl {
 
             // Native GDI drawing clears alpha. Only the area occupied by this
             // control should obscure the backdrop.
-            if (buffer && (GetWindowLongPtrW(child, GWL_EXSTYLE) & WS_EX_LAYERED) &&
-                FAILED(BufferedPaintSetAlpha(buffer, &overlap, 255)))
-            {
+            if (buffer && Frame::IsOpaqueLayer(child) && FAILED(BufferedPaintSetAlpha(buffer, &overlap, 255))) {
                 return false;
             }
         }

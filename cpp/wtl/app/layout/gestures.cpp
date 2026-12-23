@@ -27,51 +27,23 @@ LRESULT MainWindow::OnMove(UINT, WPARAM, LPARAM l, BOOL&) {
         return 0;
     }
 
-    if (dock.pendingDock != DockPane::None || dock.pendingCategory >= 0) {
+    if (dock.pendingPane >= 0) {
         int x = std::max(1, GetSystemMetricsForDpi(SM_CXDRAG, GetDpiForWindow(m_hWnd)) / 2);
         int y = std::max(1, GetSystemMetricsForDpi(SM_CYDRAG, GetDpiForWindow(m_hWnd)) / 2);
-
         if (std::abs(pointer.x - dock.dragOrigin.x) < x && std::abs(pointer.y - dock.dragOrigin.y) < y) {
             return 0;
         }
 
-        if (dock.pendingCategory >= 0) {
-            if (!frameLayout.flexible) {
-                frameLayout.PrepareDocking(m_hWnd, showGenres, navigation.BrowseVisible());
-            }
-
-            dock.categoryDrag = dock.pendingCategory;
-            dock.pendingCategory = -1;
-            const wchar_t* labels[] { L"Genres", L"Artists", L"Albums", L"Equalizer", L"Sources", L"Playback" };
-            dock.dragLabel.SetWindowText(labels[dock.categoryDrag]);
-            dock.dragLabel.SetFont(boldFont);
-        }
-        else {
-            auto pane = dock.pendingDock;
-            dock.pendingDock = DockPane::None;
-            StartDockDrag(pane, pointer);
+        dock.draggedPane = dock.pendingPane;
+        dock.pendingPane = -1;
+        if (dock.draggedPane != PaneIndex::Playback) {
+            frameLayout.PrepareDocking(m_hWnd, showGenres, navigation.BrowseVisible());
         }
     }
 
-    if (dock.categoryDrag >= 0) {
-        POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-        UpdatePaneDrop(point);
-        dock.PositionDragLabel(m_hWnd, frameLayout, point);
+    if (dock.draggedPane >= 0) {
+        UpdatePaneDrop(pointer);
         SetCursor(LoadCursor(nullptr, IDC_SIZEALL));
-        return 0;
-    }
-
-    if (dock.activePane != DockPane::None) {
-        POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-        const auto previousHover = dock.hover;
-        dock.hover = frameLayout.DockTarget(m_hWnd, dock.dividerGuide, dock.activePane, pointer);
-        dock.PositionDragLabel(m_hWnd, frameLayout, pointer);
-        if (previousHover != dock.hover) {
-            for (int i = 0; i < 2; ++i) {
-                dock.targets[i].Invalidate(FALSE);
-            }
-        }
-
         return 0;
     }
 
@@ -83,7 +55,7 @@ LRESULT MainWindow::OnMove(UINT, WPARAM, LPARAM l, BOOL&) {
     }
 
     if (dock.draggingDivider != Divider::None) {
-        dock.pendingDividerExtent = frameLayout.Preview(m_hWnd, dock.dividerGuide, dock.draggingDivider, l, false);
+        dock.pendingDividerExtent = frameLayout.DividerExtent(m_hWnd, dock.draggingDivider, l);
 
         if (!dock.dividerTimerPending) {
             dock.dividerTimerPending = SetTimer(DividerTimer, FrameIntervalMs) != 0;
@@ -115,32 +87,11 @@ LRESULT MainWindow::OnLostCapture(UINT, WPARAM, LPARAM, BOOL&) {
     draggedPlaylistRows.clear();
     categoryTrackDrag = false;
 
-    if (dock.draggingDivider != Divider::None || dock.activePane != DockPane::None) {
-        dock.dividerGuide.ShowWindow(SW_HIDE);
-    }
-
-    dock.activePane = DockPane::None;
-    dock.pendingDock = DockPane::None;
-    dock.pendingCategory = -1;
-    dock.categoryDrag = -1;
-    dock.categoryHover = -1;
-    const bool finishResize = dock.FinishResize(m_hWnd, frameLayout);
-    dock.itemHover.reset();
-    dock.edgeHover.reset();
-    dock.rootHover = false;
-    dock.dividerGuide.ShowWindow(SW_HIDE);
-    dock.hover.reset();
-    dock.dragLabel.ShowWindow(SW_HIDE);
-
-    for (auto& target : dock.targets) {
-        target.ShowWindow(SW_HIDE);
-    }
-
-    for (HWND heading :
-        { categories.genreHeading.m_hWnd, categories.artistHeading.m_hWnd, categories.albumHeading.m_hWnd })
-    {
-        ::InvalidateRect(heading, nullptr, FALSE);
-    }
+    dock.pendingPane = -1;
+    dock.draggedPane = -1;
+    dock.drop = {};
+    dock.guide.Hide();
+    const bool finishResize = dock.FinishResize(m_hWnd);
 
     if (finishResize && !closing) {
         Relayout();
@@ -150,8 +101,8 @@ LRESULT MainWindow::OnLostCapture(UINT, WPARAM, LPARAM, BOOL&) {
 }
 
 bool MainWindow::CancelDrag() {
-    if (dragRow < 0 && dock.draggingDivider == Divider::None && dock.activePane == DockPane::None &&
-        dock.categoryDrag < 0 && dock.pendingDock == DockPane::None && dock.pendingCategory < 0)
+    if (dragRow < 0 && !dock.treeResizing && dock.draggingDivider == Divider::None && dock.draggedPane < 0 &&
+        dock.pendingPane < 0)
     {
         return false;
     }
@@ -168,82 +119,31 @@ LRESULT MainWindow::OnRelease(UINT, WPARAM, LPARAM l, BOOL&) {
         return 0;
     }
 
-    if (dock.pendingDock != DockPane::None || dock.pendingCategory >= 0) {
+    if (dock.pendingPane >= 0) {
         ReleaseCapture();
         return 0;
     }
 
-    if (dock.categoryDrag >= 0) {
-        int from = dock.categoryDrag;
-        UpdatePaneDrop({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
-        auto target = dock.itemHover;
-        auto edge = dock.edgeHover;
-        bool root = dock.rootHover;
+    if (dock.draggedPane >= 0) {
+        const int index = dock.draggedPane;
+        POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        RECT client {};
+        GetClientRect(&client);
+        UpdatePaneDrop(point);
+        auto drop = std::move(dock.drop);
         ReleaseCapture();
 
-        if (edge && (target || root)) {
-            const SIZE originalSize = this->DockPaneSize(from);
-            UnhostPane(from);
-            const auto item = PaneItem(from);
-            frameLayout.flexible = true;
-
-            if (root) {
-                frameLayout.tree.MoveToRoot(item, *edge, originalSize);
-            }
-            else {
-                frameLayout.tree.Move(item, *target, *edge, originalSize);
-            }
-
-            CommitDocking();
+        if (!PtInRect(&client, point)) {
+            FloatPane(index, point);
         }
         else {
-            RECT client {};
-            GetClientRect(&client);
-            POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-
-            if (!PtInRect(&client, point)) {
-                FloatPane(from, point);
-            }
+            CommitPaneDrop(index, std::move(drop));
         }
-
-        return 0;
-    }
-
-    if (dock.activePane != DockPane::None) {
-        auto pane = dock.activePane;
-        auto target = frameLayout.DockTarget(m_hWnd, dock.dividerGuide, pane, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
-        ReleaseCapture();
-
-        if (target) {
-            if (pane == DockPane::Sources) {
-                frameLayout.sourcesRight = *target;
-
-                if (frameLayout.flexible) {
-                    frameLayout.tree.Move(DockItem::Sources, DockItem::Tracks,
-                        *target ? DockEdge::Right : DockEdge::Left, DockPaneSize(PaneIndex::Sources));
-                }
-            }
-            else {
-                UnhostPane(PaneIndex::Playback);
-                frameLayout.playbackTop = *target;
-            }
-
-            CommitDocking();
-        }
-        else if (pane == DockPane::Playback) {
-            RECT client {};
-            GetClientRect(&client);
-            const POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
-            if (!PtInRect(&client, point)) {
-                FloatPane(PaneIndex::Playback, point);
-            }
-        }
-
         return 0;
     }
 
     if (dock.draggingDivider != Divider::None) {
-        dock.pendingDividerExtent = frameLayout.Preview(m_hWnd, dock.dividerGuide, dock.draggingDivider, l, false);
+        dock.pendingDividerExtent = frameLayout.DividerExtent(m_hWnd, dock.draggingDivider, l);
         ApplyDividerExtent();
         ReleaseCapture();
         return 0;

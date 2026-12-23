@@ -3,6 +3,7 @@
 #include "shared/layout/window-placement.h"
 #include "shared/controls/icon-button.h"
 #include "shared/controls/sidebar.h"
+#include "shared/controls/list-view.h"
 #include "shared/theme/menu.h"
 #include "app/library/summary-bar.h"
 #include "shared/drawing/panel.h"
@@ -50,11 +51,6 @@ void MainWindow::CreateToolbar() {
 
 void MainWindow::ApplyTheme() {
     this->ApplyCaptionTheme();
-    acrylic.Apply(m_hWnd, AcrylicEnabled());
-    for (HWND child : { equalizer, reconnect.m_hWnd, navigation.search.m_hWnd, navigation.playlistEditor }) {
-        acrylic.Opaque(child);
-    }
-    const auto& palette = wtl::Theme::Current();
     wtl::Theme::ApplyNativeControls(this->m_hWnd);
 
     for (HWND list :
@@ -64,11 +60,9 @@ void MainWindow::ApplyTheme() {
             continue;
         }
 
-        ListView_SetBkColor(list, palette.surface);
-        ListView_SetTextBkColor(list, palette.surface);
-        ListView_SetTextColor(list, palette.foreground);
-        acrylic.Opaque(list);
+        wtl::ListView::ApplyTheme(list);
     }
+    frame.SetAcrylic(AcrylicEnabled());
 
     if (libraryChoice.IsWindow()) {
         tabs.Invalidate();
@@ -238,14 +232,6 @@ LRESULT MainWindow::OnMeasureItem(UINT, WPARAM id, LPARAM value, BOOL& handled) 
     return TRUE;
 }
 
-void MainWindow::DrawToolbarButton(HWND button, HDC dc, const RECT& bounds, UINT state) {
-    const auto id = ::GetDlgCtrlID(button);
-    const bool toggled = (id == Shuffle && transport.shuffleActive) || (id == Repeat && transport.repeatActive) ||
-        (id == Mute && transport.muteActive);
-
-    wtl::DrawIconButton(button, dc, bounds, state, transport.toolIcons.Size(button), toggled);
-}
-
 LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(value);
 
@@ -261,14 +247,14 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     if ((id >= IDC_SETTINGS && id <= IDC_VISUALIZERS) || (id >= Previous && id <= Next) || id == Shuffle ||
         id == Repeat || id == Mute)
     {
-        wtl::PaintOpaque(item->hwndItem, item->hDC, item->rcItem, [&](HDC dc) {
-            this->DrawToolbarButton(item->hwndItem, dc, item->rcItem, item->itemState);
-        });
+        const bool toggled = (id == Shuffle && transport.shuffleActive) || (id == Repeat && transport.repeatActive) ||
+            (id == Mute && transport.muteActive);
+        wtl::IconButton::Draw(*item, transport.toolIcons.Size(item->hwndItem), toggled);
 
         return TRUE;
     }
 
-    if (id == IDC_READOUT || id == IDC_CREDITS || id == IDC_NOW_PLAYING) {
+    if (id == IDC_CREDITS || id == IDC_NOW_PLAYING) {
         transport.DrawTrackInfo(*item, FontFor(item->hwndItem), FontFor(item->hwndItem, true));
 
         return TRUE;
@@ -300,18 +286,6 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     if (id != Sidebar) {
         handled = FALSE;
         return 0;
-    }
-
-    // Native size handling can draw rows before their siblings have finished moving.
-    if (navigation.sidebarSizing && !navigation.sidebarPrinting) {
-        return TRUE;
-    }
-
-    // Native selection changes can bypass WM_PAINT and write directly to
-    // the list box. Route those rows through the same alpha-aware buffer.
-    if (wtl::HasBackdrop(item->hwndItem) && !navigation.sidebarPrinting) {
-        navigation.sidebar.InvalidateRect(&item->rcItem, FALSE);
-        return TRUE;
     }
 
     const int row = static_cast<int>(item->itemID);
@@ -346,65 +320,10 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
             : row == navigation.hoverAddRow                              ? 1
                                                                          : 0,
         navigation.playlistEditor && row == navigation.playlistEditRow,
-        row == 3 && navigation.search.GetWindowTextLength() > 0, !navigation.sidebarPrinting);
-}
-
-LRESULT MainWindow::OnBackground(UINT, WPARAM dc, LPARAM, BOOL&) {
-    RECT bounds;
-    GetClientRect(&bounds);
-    const auto& palette = wtl::Theme::Current();
-    const auto output = reinterpret_cast<HDC>(dc);
-    const int saved = acrylic.Active() ? SaveDC(output) : 0;
-    if (saved) {
-        Acrylic::ExcludeLayeredChildren(m_hWnd, output);
-    }
-
-    wtl::FillPanel(m_hWnd, output, bounds, palette.background);
-    bounds.bottom = Scale(FrameLayout::ToolbarHeight);
-    wtl::PaintPanel(m_hWnd, output, bounds, [&](HDC buffer) {
-        tabs.PaintBackground(buffer, bounds);
-    });
-    if (saved) {
-        RestoreDC(output, saved);
-    }
-    return TRUE;
+        row == 3 && navigation.search.GetWindowTextLength() > 0);
 }
 
 LRESULT MainWindow::OnStaticColor(UINT, WPARAM dc, LPARAM control, BOOL&) {
-    if ((HWND) control == dock.dragLabel.m_hWnd) {
-        SetTextColor((HDC) dc, wtl::Theme::Current().dockText);
-        SetBkColor((HDC) dc, wtl::Theme::Current().dockActive);
-        SetDCBrushColor((HDC) dc, wtl::Theme::Current().dockActive);
-
-        return (LRESULT) GetStockObject(DC_BRUSH);
-    }
-
-    for (int i = 0; i < _countof(dock.targets); ++i) {
-        if ((HWND) control == dock.targets[i].m_hWnd) {
-            bool selected = dock.categoryDrag >= 0
-                ? dock.edgeHover && static_cast<int>(*dock.edgeHover) == i % DockController::EdgeCount &&
-                    dock.rootHover == (i >= DockController::EdgeCount)
-                : i < 2 && dock.hover && *dock.hover == (dock.activePane == DockPane::Playback ? i == 0 : i == 1);
-            SetTextColor((HDC) dc, wtl::Theme::Current().dockText);
-            SetBkColor((HDC) dc, selected ? wtl::Theme::Current().dockActive : wtl::Theme::Current().dockTarget);
-            SetDCBrushColor((HDC) dc, selected ? wtl::Theme::Current().dockActive : wtl::Theme::Current().dockTarget);
-
-            return (LRESULT) GetStockObject(DC_BRUSH);
-        }
-    }
-
-    HWND headings[] { categories.genreHeading, categories.artistHeading, categories.albumHeading };
-
-    if (dock.categoryDrag >= 0 && dock.categoryHover >= 0 && dock.categoryHover != dock.categoryDrag &&
-        (HWND) control == headings[dock.categoryHover])
-    {
-        SetTextColor((HDC) dc, wtl::Theme::Current().dockText);
-        SetBkColor((HDC) dc, wtl::Theme::Current().dockActive);
-        SetDCBrushColor((HDC) dc, wtl::Theme::Current().dockActive);
-
-        return (LRESULT) GetStockObject(DC_BRUSH);
-    }
-
     bool caption = (HWND) control == categories.artistHeading || (HWND) control == categories.albumHeading ||
         (HWND) control == categories.genreHeading || (HWND) control == equalizerHeading;
     auto color = caption ? wtl::Theme::Current().heading : wtl::Theme::Current().background;

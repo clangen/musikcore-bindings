@@ -4,6 +4,7 @@
 #include <atlwin.h>
 #include <atlctrls.h>
 #include <atlgdi.h>
+#include "list-view.h"
 #include <deque>
 #include <string>
 
@@ -39,7 +40,6 @@ namespace wtl {
         LRESULT OnKeyDown(int, LPNMHDR, BOOL&);
         LRESULT OnDpi(UINT, WPARAM, LPARAM, BOOL&);
         void UpdateFont();
-        void FitColumns();
         void CopySelection();
 
         struct Entry {
@@ -49,6 +49,7 @@ namespace wtl {
         static constexpr int ListId = 1;
         CFont font;
         CListViewCtrl view;
+        ListView list;
         Actions actions;
         std::deque<Entry> entries;
         size_t characters = 0;

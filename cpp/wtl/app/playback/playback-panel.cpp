@@ -234,14 +234,7 @@ void PlaybackPanel::DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFO
         SetBkMode(output, TRANSPARENT);
         SetTextColor(output, palette.foreground);
         constexpr UINT format = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
-        if (item.hwndItem != nowPlaying.m_hWnd && item.hwndItem != credits.m_hWnd) {
-            wchar_t label[64] {};
-            GetWindowTextW(item.hwndItem, label, _countof(label));
-            SelectObject(output, regular);
-            const UINT alignment = item.hwndItem == elapsed.m_hWnd ? DT_LEFT : DT_RIGHT;
-            wtl::DrawPanelText(item.hwndItem, output, label, -1, bounds, format | alignment);
-            return;
-        }
+
         RECT remaining = bounds;
         auto draw = [&](std::wstring_view text, HFONT font) {
             if (remaining.left >= remaining.right) {

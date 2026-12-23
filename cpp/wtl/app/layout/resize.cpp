@@ -1,24 +1,7 @@
 #include "app/main-window.h"
 #include "shared/layout/child-layout.h"
 
-LRESULT MainWindow::OnResizeStart(UINT, WPARAM, LPARAM, BOOL&) {
-    frameLayout.BeginResize();
-    return 0;
-}
-
-LRESULT MainWindow::OnWindowPosChanging(UINT, WPARAM, LPARAM value, BOOL& handled) {
-    // WM_SIZE arrives after Windows can already present a resized, blank
-    // list surface. Switch to the preview while the old frame is still intact.
-    const auto& position = *reinterpret_cast<const WINDOWPOS*>(value);
-    if (!(position.flags & SWP_NOSIZE)) {
-        frameLayout.PrepareResize(m_hWnd);
-    }
-    handled = FALSE;
-    return 0;
-}
-
 LRESULT MainWindow::OnResizeEnd(UINT, WPARAM, LPARAM, BOOL&) {
-    frameLayout.EndResize(m_hWnd);
     Relayout();
     return 0;
 }
@@ -130,7 +113,7 @@ LRESULT MainWindow::OnSplitter(UINT, WPARAM, LPARAM l, BOOL&) {
     const int top = frameLayout.playbackTop ? Scale(FrameLayout::ToolbarHeight)
                                             : bounds.bottom - Scale(FrameLayout::PlaybackHeight);
     if (!frameLayout.playbackFloating && pointer.y >= top && pointer.y < top + Scale(FrameLayout::PlaybackHeight)) {
-        dock.BeginDockGesture(m_hWnd, DockPane::Playback, -1, pointer);
+        dock.BeginDockGesture(m_hWnd, PaneIndex::Playback, pointer);
         return 0;
     }
 

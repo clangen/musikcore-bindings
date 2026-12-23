@@ -1,5 +1,6 @@
 #include "resources/resources.h"
 #include "shared/controls/dialog-input.h"
+#include "shared/controls/list-view.h"
 #include "shared/theme/caption-theme.h"
 #include "shared/layout/window-placement.h"
 #include "localization.h"
@@ -66,12 +67,7 @@ namespace {
                 return FALSE;
             }
 
-            if (message == WM_DPICHANGED) {
-                // Let the dialog manager resize the controls before fitting
-                // the single server column to the new client width.
-                PostMessageW(editor->list, LVM_SETCOLUMNWIDTH, 0, LVSCW_AUTOSIZE_USEHEADER);
-            }
-            else if (message == WM_NOTIFY) {
+            if (message == WM_NOTIFY) {
                 auto* header = reinterpret_cast<NMHDR*>(l);
                 if (header->idFrom == IDC_SERVER_LIST && header->code == LVN_ITEMCHANGED) {
                     editor->RowChanged(*reinterpret_cast<NMLISTVIEW*>(l));
@@ -113,14 +109,12 @@ namespace {
                 AddChoice(dialog, IDC_STREAMING_BITRATE, std::to_wstring(rate) + L" kbps", rate);
             }
 
-            const auto& palette = wtl::Theme::Current();
-            ListView_SetBkColor(list, palette.surface);
-            ListView_SetTextBkColor(list, palette.surface);
-            ListView_SetTextColor(list, palette.foreground);
-            ListView_SetExtendedListViewStyle(list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+            ListView_SetExtendedListViewStyle(list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
             LVCOLUMNW column {};
             column.mask = LVCF_WIDTH;
             ListView_InsertColumn(list, 0, &column);
+            serverList.Attach(list);
+            serverList.FillColumn(0);
 
             if (draft.empty()) {
                 Add();
@@ -144,10 +138,6 @@ namespace {
                 ListView_InsertItem(list, &item);
                 ListView_SetCheckState(list, i, draft[i].open);
             }
-
-            RECT bounds {};
-            GetClientRect(list, &bounds);
-            ListView_SetColumnWidth(list, 0, bounds.right);
 
             if (index >= 0) {
                 constexpr UINT state = LVIS_SELECTED | LVIS_FOCUSED;
@@ -315,6 +305,7 @@ namespace {
         ServerId nextId;
         HWND dialog = nullptr;
         HWND list = nullptr;
+        wtl::ListView serverList;
         int current = -1;
         bool loading = true;
     };

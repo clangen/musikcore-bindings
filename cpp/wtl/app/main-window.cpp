@@ -2,15 +2,25 @@
 #include "app/dialogs/dialogs.h"
 #include "entry-points.h"
 #include "shared/drawing/panel.h"
+#include "shared/controls/list-box.h"
 #include "shared/theme/caption-theme.h"
 #include "shared/layout/window-placement.h"
-#include <dwmapi.h>
 
 void MainWindow::ApplyCaptionTheme() {
     wtl::ApplyCaptionTheme(m_hWnd);
 }
 
 LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
+    if (!frame.Attach(m_hWnd,
+            [this](HDC dc, RECT bounds) {
+                bounds.bottom = Scale(FrameLayout::ToolbarHeight);
+                wtl::PaintPanel(m_hWnd, dc, bounds, [&](HDC buffer) {
+                    tabs.PaintBackground(buffer, bounds);
+                });
+            }))
+    {
+        return -1;
+    }
     ApplyCaptionTheme();
     frameLayout.LoadDocking();
 
@@ -23,11 +33,16 @@ LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
             LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
         0, Sidebar);
     SetWindowSubclass(navigation.sidebar, SidebarInput, 1, (DWORD_PTR) this);
+    wtl::ListBox::Attach(navigation.sidebar);
 
     CreateToolbar();
     CreateLibraryControls();
+    wtl::Frame::Opaque(reconnect);
+    wtl::Frame::Opaque(navigation.search);
     CreatePlayerControls();
-    CreateDockOverlays();
+    cover.revealChanged = [this] {
+        Relayout();
+    };
 
     for (HWND child = ::GetWindow(m_hWnd, GW_CHILD); child; child = ::GetWindow(child, GW_HWNDNEXT)) {
         CWindow(child).ModifyStyle(0, WS_CLIPSIBLINGS);
@@ -60,7 +75,7 @@ LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
         if (frameLayout.flexible && frameLayout.tree.Contains(DockItem::Equalizer)) {
             equalizer = CreateDockedEqualizer(*session.musikcore, m_hWnd);
 
-            acrylic.Opaque(equalizer);
+            wtl::Frame::Opaque(equalizer);
             if (!equalizer) {
                 frameLayout.tree.Remove(DockItem::Equalizer);
             }
@@ -157,7 +172,6 @@ LRESULT MainWindow::OnDestroy(UINT, WPARAM, LPARAM, BOOL&) {
     }
 
     KillTimer(CategoryRetryTimer);
-    KillTimer(ArtworkTimer);
 
     if (session.musikcore) {
         transport.StopTimers(*session.musikcore, m_hWnd);
@@ -192,10 +206,6 @@ LRESULT MainWindow::OnWake(UINT, WPARAM, LPARAM, BOOL&) {
 
 LRESULT MainWindow::OnTimer(UINT, WPARAM id, LPARAM, BOOL&) {
     switch (id) {
-        case ArtworkTimer:
-            UpdateArtworkAnimation();
-            break;
-
         case CategoryRetryTimer:
             KillTimer(CategoryRetryTimer);
             categories.RetryPages();
@@ -248,29 +258,7 @@ int RunMainWindow(int show, bool indexer, std::wstring remoteHost) {
     wtl::SizeInitialWindow(window, initialClient);
     wtl::CenterWindowInWorkArea(window);
 
-    // Hold back the first composed dark frame until the native children have painted.
-    BOOL cloak = TRUE;
-    const bool cloaked = wtl::Theme::IsDark() && show != SW_HIDE &&
-        SUCCEEDED(DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak)));
-    window.ShowWindow(show);
-
-    if (cloaked) {
-        constexpr UINT paint = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW;
-        window.RedrawWindow(nullptr, nullptr, paint);
-        if (wtl::HasBackdrop(window)) {
-            // The lists have separate surfaces. Let the compositor pick up
-            // their themed borders, headers and contents before revealing them.
-            for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
-                if ((GetWindowLongPtrW(child, GWL_EXSTYLE) & WS_EX_LAYERED) && IsWindowVisible(child)) {
-                    RedrawWindow(child, nullptr, nullptr, paint);
-                }
-            }
-            GdiFlush();
-            DwmFlush();
-        }
-        cloak = FALSE;
-        DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak));
-    }
+    window.Show(show);
 
     if (indexer) {
         window.PostMessage(WM_COMMAND, MainWindow::Folders);

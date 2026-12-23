@@ -2,6 +2,10 @@
 #include <windows.h>
 
 namespace wtl {
-    void ConfigureIconButton(HWND button);
-    void DrawIconButton(HWND button, HDC dc, const RECT& bounds, UINT state, int size, bool toggled);
+    class IconButton {
+    public:
+        // Set the icon with BM_SETIMAGE and forward WM_DRAWITEM to Draw.
+        static bool Attach(HWND button);
+        static void Draw(const DRAWITEMSTRUCT& item, int iconSize, bool toggled = false);
+    };
 }

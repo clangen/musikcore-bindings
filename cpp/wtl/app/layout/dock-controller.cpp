@@ -1,21 +1,10 @@
 #include "dock-controller.h"
+#include "shared/drawing/frame.h"
 
-void DockController::BeginDockGesture(HWND frame, DockPane pane, int category, POINT point) {
-    pendingDock = pane;
-    pendingCategory = category;
+void DockController::BeginDockGesture(HWND frame, int pane, POINT point) {
+    pendingPane = pane;
     dragOrigin = point;
     SetCapture(frame);
-}
-
-void DockController::PositionDragLabel(HWND frame, const FrameLayout& layout, POINT pointer) {
-    constexpr POINT cursorOffset { 12, 16 };
-    constexpr SIZE labelSize { 90, 26 };
-
-    const int left = pointer.x + layout.Pixels(frame, cursorOffset.x);
-    const int top = pointer.y + layout.Pixels(frame, cursorOffset.y);
-
-    dragLabel.SetWindowPos(HWND_TOP, left, top, layout.Pixels(frame, labelSize.cx), layout.Pixels(frame, labelSize.cy),
-        SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 void DockController::BeginResize(CWindow frame, FrameLayout& layout, POINT pointer, bool browseVisible) {
@@ -39,7 +28,7 @@ void DockController::BeginResize(CWindow frame, FrameLayout& layout, POINT point
         }
     }
 
-    layout.BeginResize();
+    wtl::Frame::BeginResize(frame);
     frame.SetCapture();
 }
 
@@ -56,12 +45,12 @@ bool DockController::ResizeTree(HWND frame, FrameLayout& layout, POINT pointer) 
     return true;
 }
 
-bool DockController::FinishResize(HWND frame, FrameLayout& layout) {
+bool DockController::FinishResize(HWND frame) {
     if (!treeResizing && draggingDivider == Divider::None) {
         return false;
     }
 
-    layout.EndResize(frame);
+    wtl::Frame::EndResize(frame);
     treeResizing = false;
     draggingDivider = Divider::None;
 
