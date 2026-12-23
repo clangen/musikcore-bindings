@@ -19,7 +19,8 @@ public:
     void Restore(const std::wstring& host = {});
     void Apply(Servers updated);
     void Select(ServerId id);
-    void Close(ServerId id);
+    enum class CloseAction { KeepConnected, Disconnect };
+    void Close(ServerId id, CloseAction action);
     void Move(ServerId id, ServerId destination);
     void Shutdown();
 
@@ -37,6 +38,7 @@ private:
         std::shared_ptr<musik::core::api::RemoteSession> session;
         std::optional<musik::core::api::Library> library;
         musik::core::api::Listener listener;
+        uint64_t attempt = 0;
         Status status = Status::Offline;
     };
 
@@ -44,6 +46,8 @@ private:
     void SyncOrder();
     void Open(const Server& profile, Selection selection);
     void Activate(ServerId id);
+    void ReleasePlayback(ServerId id);
+    void Disconnect(ServerId id);
     void Remove(ServerId id);
     void Disconnected(ServerId id, std::wstring detail);
     void Failed(ServerId id, std::wstring detail);

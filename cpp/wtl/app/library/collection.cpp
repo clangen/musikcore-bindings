@@ -35,6 +35,9 @@ void MainWindow::SaveLibraryView() {
     if (library) {
         navigation.RememberTabView();
         auto& view = savedViews[navigation.BrowsedLibrary()];
+        view.uuid = std::move(libraryUuid);
+        view.sources = std::move(navigation.sourceEntries);
+        view.playlists = std::move(navigation.playlists);
         view.categories = categories.TakeView();
         view.tracks = trackList.SaveView(navigation.showQueue);
         view.playlist = navigation.selectedPlaylist;
@@ -44,15 +47,26 @@ void MainWindow::SaveLibraryView() {
 
 void MainWindow::RestoreLibraryView() {
     auto saved = savedViews.extract(navigation.BrowsedLibrary());
+    // A server can switch databases while its tab is disconnected. Source
+    // and playlist IDs from the old database have no meaning in the new one.
+    if (saved && saved.mapped().uuid != libraryUuid) {
+        navigation.ForgetSource(navigation.BrowsedLibrary());
+        saved = {};
+    }
     if (!saved) {
         navigation.RestoreTabView(0);
         trackList.RestoreView({}, navigation.showQueue);
         return;
     }
 
+    // Populate the sidebar before its first paint. The two remote reads
+    // below can finish several frames apart, even on a fast connection.
+    auto& view = saved.mapped();
+    navigation.sourceEntries = std::move(view.sources);
+    navigation.playlists = std::move(view.playlists);
+
     // Restore the search before selecting a row. Editing a search while
     // Now Playing is active normally switches the sidebar to All Tracks.
-    auto& view = saved.mapped();
     navigation.search.SetWindowText(view.search.c_str());
     KillTimer(SearchTimer);
     searchRefreshPending = false;
@@ -120,7 +134,9 @@ void MainWindow::LoadCollection() {
         throw std::runtime_error("Library unavailable");
     }
 
-    const auto capabilities = library->GetStatus().capabilities;
+    auto libraryStatus = library->GetStatus();
+    libraryUuid = std::move(libraryStatus.uuid);
+    const auto capabilities = libraryStatus.capabilities;
     navigation.writable = (capabilities & MC_LIBRARY_CAPABILITY_WRITE) != 0;
     navigation.smartPlaylists = (capabilities & MC_LIBRARY_CAPABILITY_SMART_PLAYLISTS) != 0;
     EnableLibraryControls(true);
@@ -147,10 +163,13 @@ void MainWindow::LoadCollection() {
                 return;
             }
 
+            decltype(navigation.sourceEntries) sources;
+            sources.reserve(entries.size());
             for (const auto& entry : entries) {
-                navigation.sourceEntries.emplace_back(entry.id, wtl::Wide(entry.label));
+                sources.emplace_back(entry.id, wtl::Wide(entry.label));
             }
 
+            navigation.sourceEntries = std::move(sources);
             RebuildSidebar();
             LayoutBrowse();
         });

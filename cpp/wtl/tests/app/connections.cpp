@@ -367,19 +367,59 @@ namespace {
                 wait();
                 Check(manager.Active() == Home, "retry the corrected connection");
 
+                // The local queue owns this reference even while Home has no tab.
+                const int64_t id = 42;
+                const auto tracks = context.GetLibrary()->MakeTrackList(&id, 1);
+                Check(playback.InsertResult(tracks, MC_PLAYBACK_TRACK_APPEND) == MC_OK, "queue a remote track");
+                const auto online = playback.Queue();
+                Check(online && online->Size() == 1, "show the remote row in Now Playing");
+                const auto queued = online->Tracks().Ref(0).GetLibrary();
+                edited.back().open = false;
+                manager.Apply(edited);
+                Check(manager.Active() == LocalLibrary && !manager.IsOpen(Home) && manager.IsOpen(Studio),
+                    "unchecking a server disconnects only that session");
+                while (playback.Queue()->SameEntries(*online)) {
+                    Check(context.WaitAndDispatch() == MC_OK, "wait for the queue to report the disconnect");
+                }
+                const auto offline = playback.Queue();
+                Check(offline->Size() == 1 && queued.GetStatus().state != MC_LIBRARY_CONNECTED &&
+                        manager.ServerTitle(queued) == L"Home",
+                    "keep the disconnected row and its server name");
+
+                // Cancel a pending reconnect and reopen before it can deliver
+                // its old completion. Neither cancellation should report a failure.
+                edited.back().open = true;
+                manager.Apply(edited);
+                manager.Close(Home, Connections::CloseAction::Disconnect);
+                manager.Apply(edited);
+                wait();
+                while (playback.Queue()->SameEntries(*offline)) {
+                    Check(context.WaitAndDispatch() == MC_OK, "wait for the existing queue row to reconnect");
+                }
+                Check(queued.GetStatus().state == MC_LIBRARY_CONNECTED && queued.SameLibrary(*context.GetLibrary()),
+                    "rechecking the server restores the original queue entry");
+                Check(playback.ClearQueue() == MC_OK, "clear the restored queue");
+
                 manager.Select(Studio);
                 auto origin = context.GetLibrary();
                 Check(origin && manager.ServerTitle(*origin) == L"Office", "label a visible source");
                 manager.Select(LocalLibrary);
-                manager.Close(Studio);
+                manager.Close(Studio, Connections::CloseAction::KeepConnected);
+                manager.Apply(manager.Profiles());
                 Check(manager.ServerTitle(*origin) == L"Office", "retain the closed tab's source label");
-                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+                Check(manager.IsOpen(Studio) && origin->GetStatus().state == MC_LIBRARY_CONNECTED &&
+                        playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
                     "closing a tab keeps its playback destination connected");
                 Check(manager.IsOpen(Home), "closing a background tab keeps its neighbor");
+                manager.Apply(edited);
+                manager.Close(Studio, Connections::CloseAction::Disconnect);
+                Check(!manager.IsOpen(Studio) && playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+                    "disconnecting the controlling server restores local playback");
                 manager.Select(Home);
-                manager.Close(Home);
-                Check(manager.Active() == LocalLibrary && manager.Ready() && manager.TabOrder().size() == 1,
-                    "explicit close removes the tab and returns to Local");
+                manager.Close(Home, Connections::CloseAction::Disconnect);
+                Check(manager.Active() == LocalLibrary && manager.Ready() && manager.TabOrder().size() == 1 &&
+                        queued.GetStatus().state != MC_LIBRARY_CONNECTED,
+                    "explicit disconnect closes the tab and returns to Local");
                 const auto saved = LoadConnections();
                 Check(saved.profiles.size() == 2 && !saved.profiles[0].open && !saved.profiles[1].open,
                     "closed servers remain saved and unchecked");

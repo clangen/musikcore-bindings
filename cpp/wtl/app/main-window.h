@@ -424,6 +424,9 @@ private:
     // Only inactive tabs need a saved view. The displayed controls own the
     // active view until the next tab switch or disconnect.
     struct LibraryView {
+        std::string uuid;
+        decltype(Navigation::sourceEntries) sources;
+        decltype(Navigation::playlists) playlists;
         CategoryBrowser::View categories;
         TrackList::View tracks;
         std::wstring search;
@@ -442,6 +445,7 @@ private:
     std::array<std::optional<int>, 3> categorySelectionChanges;
     bool closing = false;
     std::optional<api::Library> library;
+    std::string libraryUuid;
 
     bool categoryTrackDrag = false;
     int64_t draggedPlaylist = 0;

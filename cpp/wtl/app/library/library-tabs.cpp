@@ -230,18 +230,32 @@ LRESULT MainWindow::OnCloseLibraryTab(UINT, WPARAM value, LPARAM, BOOL&) {
         return 0;
     }
 
-    const auto prompt = Localize(L"close_connection") + L" \u201c" + profile->Title() + L"\u201d?\n\n" +
-        Localize(L"close_connection_detail");
-    if (::MessageBoxW(m_hWnd, prompt.c_str(), Localize(L"connections").c_str(),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES)
-    {
-        try {
-            connections->Close(id);
-            connectionErrors.erase(id);
-        }
-        catch (const std::exception& error) {
-            ConnectionError(LocalLibrary, wtl::Wide(error.what()));
-        }
+    const auto title = Localize(L"connections");
+    const auto prompt = Localize(L"close_connection") + L" \u201c" + profile->Title() + L"\u201d?";
+    const auto closeTab = Localize(L"close_tab_action");
+    const auto disconnect = Localize(L"disconnect_action");
+    const TASKDIALOG_BUTTON buttons[] = { { IDYES, closeTab.c_str() }, { IDNO, disconnect.c_str() } };
+    TASKDIALOGCONFIG dialog { sizeof(dialog) };
+    dialog.hwndParent = m_hWnd;
+    dialog.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    dialog.pszWindowTitle = title.c_str();
+    dialog.pszMainInstruction = prompt.c_str();
+    dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    dialog.nDefaultButton = IDCANCEL;
+    dialog.cButtons = std::size(buttons);
+    dialog.pButtons = buttons;
+    int choice = IDCANCEL;
+    if (FAILED(TaskDialogIndirect(&dialog, &choice, nullptr, nullptr)) || (choice != IDYES && choice != IDNO)) {
+        return 0;
+    }
+
+    try {
+        using Action = Connections::CloseAction;
+        connections->Close(id, choice == IDNO ? Action::Disconnect : Action::KeepConnected);
+        connectionErrors.erase(id);
+    }
+    catch (const std::exception& error) {
+        ConnectionError(LocalLibrary, wtl::Wide(error.what()));
     }
 
     return 0;

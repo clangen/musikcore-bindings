@@ -1,4 +1,5 @@
 #include "app/main-window.h"
+#include "track-placeholders.h"
 #include "shared/layout/display-scale.h"
 #include "shared/drawing/icon-cache.h"
 #include <uxtheme.h>
@@ -205,6 +206,10 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
         auto savedFont = SelectObject(dc, FontFor(list, bold));
         const auto scale = wtl::DisplayScale::For(list, frameLayout.zoomPercent);
         auto header = list.GetHeader();
+        std::optional<TrackPlaceholders> placeholders;
+        if (hdr->idFrom == Tracks && !track) {
+            placeholders.emplace(row, scale);
+        }
 
         for (int column = 0; column < header.GetItemCount(); ++column) {
             RECT cell {};
@@ -213,6 +218,12 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
             cell.top = line.top;
             cell.bottom = line.bottom;
             InsetCell(cell, scale);
+
+            // Keep the library label visible while metadata is loading or offline.
+            if (placeholders && column != TrackSortRows::LibraryColumn) {
+                placeholders->Add(column, cell);
+                continue;
+            }
 
             if (track && column == RatingColumn) {
                 const auto rating = track->Rating().value_or(0);
@@ -246,7 +257,12 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
                 OnCategoryDisplayInfo(0, &info.hdr, handled);
             }
 
-            DrawTextW(dc, label, -1, &cell, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            const auto align = hdr->idFrom == Tracks && column == TrackSortRows::TimeColumn ? DT_RIGHT : DT_LEFT;
+            DrawTextW(dc, label, -1, &cell, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+
+        if (placeholders) {
+            placeholders->Draw(dc);
         }
 
         if (selected && ::GetFocus() == list && list.GetItemState(row, LVIS_FOCUSED) &&

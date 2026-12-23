@@ -243,6 +243,13 @@ void Navigation::Rebuild() {
 
     hoverSidebarRow = hoverAddRow = pressedAddRow = dropPlaylistRow = -1;
 
+    // The list box can draw synchronously after each deletion. Paint once
+    // when the new tab's rows, selection and scroll position agree.
+    const bool redraw = (sidebar.GetStyle() & WS_VISIBLE) != 0;
+    if (redraw) {
+        sidebar.SetRedraw(FALSE);
+    }
+
     while (sidebar.GetCount() > static_cast<int>(prefix + suffix)) {
         sidebar.DeleteString(static_cast<int>(prefix));
     }
@@ -259,15 +266,10 @@ void Navigation::Rebuild() {
         sidebar.SetTopIndex(top);
     }
 
-    RECT changed {};
-    sidebar.GetClientRect(&changed);
-    RECT first {};
-
-    if (sidebar.GetItemRect(static_cast<int>(prefix), &first) != LB_ERR) {
-        changed.top = std::max(changed.top, first.top);
+    if (redraw) {
+        sidebar.SetRedraw(TRUE);
+        sidebar.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_NOERASE);
     }
-
-    sidebar.InvalidateRect(&changed, FALSE);
 }
 
 void Navigation::RememberTabView() {

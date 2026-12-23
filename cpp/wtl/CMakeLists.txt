@@ -130,6 +130,11 @@ if(MUSIKCUBE_WTL_TESTS)
     target_link_libraries(musikcube-wtl-dock-test PRIVATE wtl-shared)
     add_test(NAME wtl-dock-tree COMMAND musikcube-wtl-dock-test)
 
+    add_executable(musikcube-wtl-placeholders-test tests/app/track-placeholders.cpp)
+    target_include_directories(musikcube-wtl-placeholders-test PRIVATE . "${MUSIKCORE_SDK}/include")
+    target_link_libraries(musikcube-wtl-placeholders-test PRIVATE wtl-shared)
+    add_test(NAME wtl-track-placeholders COMMAND musikcube-wtl-placeholders-test)
+
     add_executable(musikcube-wtl-connections-test tests/app/connections.cpp
         app/library/connections.cpp app/settings/server-store.cpp)
     target_include_directories(musikcube-wtl-connections-test PRIVATE . "${MUSIKCORE_SDK}/include")

@@ -139,9 +139,6 @@ void Connections::Apply(Servers updated) {
         }
 
         const auto* next = FindServer(updated, prior.id);
-        if (next && !next->open && pending == prior.id) {
-            pending = LocalLibrary;
-        }
         if (!next || !prior.SameConnection(*next)) {
             Remove(prior.id);
         }
@@ -153,6 +150,11 @@ void Connections::Apply(Servers updated) {
             }
 
             Remove(prior.id);
+        }
+        else if (prior.open && !next->open) {
+            // Only a newly unchecked box means disconnect. Applying an unrelated
+            // edit must leave sessions kept alive by Close Tab alone.
+            Disconnect(prior.id);
         }
         else if (next->open && active == prior.id && Ready() &&
             prior.controlPlaybackOnServer != next->controlPlaybackOnServer)
@@ -296,34 +298,35 @@ void Connections::Open(const Server& profile, Selection selection) {
             });
         }
 
-        // The profile may be closed, edited and reopened before dispatch.
-        // A weak reference distinguishes the attempt from its replacement
-        // and lets removing the profile release the session immediately.
-        std::weak_ptr<api::RemoteSession> attempt = tab.session;
-        tab.session->Connect(context, [this, id, attempt](mc_result result, mc_remote_state, std::string_view detail) {
-            const auto session = attempt.lock();
-            if (!session) {
-                return;
-            }
-
-            // The socket can drop or recover before the dispatcher delivers the first result.
-            if (session->State() != MC_REMOTE_CONNECTED) {
-                const auto message = detail.empty() ? L"Could not connect to the server." : wtl::Wide(detail);
-                Disconnected(id, result == MC_OK ? L"Disconnected." : message);
-                return;
-            }
-
-            tabs.at(id).status = Status::Connected;
-            // Completion order must never decide which library takes focus.
-            if (pending == id || active == id) {
-                if (pending == id) {
-                    pending = LocalLibrary;
+        // A reconnect reuses the session. Ignore the old completion even if
+        // the user has already rechecked the same server before dispatch.
+        const auto attempt = ++tab.attempt;
+        std::weak_ptr<api::RemoteSession> weak = tab.session;
+        tab.session->Connect(
+            context, [this, id, weak, attempt](mc_result result, mc_remote_state, std::string_view detail) {
+                const auto session = weak.lock();
+                if (!session || tabs.at(id).attempt != attempt) {
+                    return;
                 }
-                Activate(id);
-            }
 
-            tabsChanged();
-        });
+                // The socket can drop or recover before the dispatcher delivers the first result.
+                if (session->State() != MC_REMOTE_CONNECTED) {
+                    const auto message = detail.empty() ? L"Could not connect to the server." : wtl::Wide(detail);
+                    Disconnected(id, result == MC_OK ? L"Disconnected." : message);
+                    return;
+                }
+
+                tabs.at(id).status = Status::Connected;
+                // Completion order must never decide which library takes focus.
+                if (pending == id || active == id) {
+                    if (pending == id) {
+                        pending = LocalLibrary;
+                    }
+                    Activate(id);
+                }
+
+                tabsChanged();
+            });
     }
     catch (const std::exception& error) {
         Failed(id, wtl::Wide(error.what()));
@@ -357,11 +360,7 @@ void Connections::RememberSelection() {
     }
 }
 
-void Connections::Remove(ServerId id) {
-    if (pending == id) {
-        pending = LocalLibrary;
-    }
-
+void Connections::ReleasePlayback(ServerId id) {
     if (id == playbackServer) {
         if (playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
             Check(context.ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL));
@@ -369,7 +368,31 @@ void Connections::Remove(ServerId id) {
 
         playbackServer = LocalLibrary;
     }
+}
 
+void Connections::Disconnect(ServerId id) {
+    const auto found = tabs.find(id);
+    if (found == tabs.end()) {
+        return;
+    }
+
+    ReleasePlayback(id);
+    // Keep the session and library identity so existing queue entries become
+    // playable again when the user reconnects to the same database.
+    auto& tab = found->second;
+    Check(tab.session->Disconnect());
+    ++tab.attempt;
+    tab.status = Status::Offline;
+    if (pending == id) {
+        pending = LocalLibrary;
+    }
+}
+
+void Connections::Remove(ServerId id) {
+    if (pending == id) {
+        pending = LocalLibrary;
+    }
+    ReleasePlayback(id);
     tabs.erase(id);
     if (active == id) {
         Check(context.SelectLibrary(MC_LIBRARY_LOCAL));
@@ -399,7 +422,7 @@ void Connections::Move(ServerId id, ServerId destination) {
     tabsChanged();
 }
 
-void Connections::Close(ServerId id) {
+void Connections::Close(ServerId id, CloseAction action) {
     if (id == LocalLibrary) {
         return;
     }
@@ -407,7 +430,9 @@ void Connections::Close(ServerId id) {
     if (id == active) {
         Select(LocalLibrary);
     }
-    // A queue on another destination can still hold this connection.
+    if (action == CloseAction::Disconnect) {
+        Disconnect(id);
+    }
     if (pending == id) {
         pending = LocalLibrary;
     }

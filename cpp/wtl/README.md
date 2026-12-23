@@ -30,11 +30,11 @@ Open **Connections** with the **+** after the last visible tab, the settings men
 
 Each checked server has a tab. A connection started from the manager opens in the background until it succeeds. A failed connection keeps its tab, marked with a red slash. Select that tab to retry immediately. While it is selected, the server name and error replace the library panes, with **Reconnect** below the error. Playback and transport controls remain available while the selected library is connecting or offline. Right-click any server tab to edit its profile.
 
-Each open tab remembers its category and track list scroll positions, filters and sort order while the app is running. Closing a tab clears its saved view and leaves the session connected for playback. Reopening the tab reuses that connection. Removing the profile or quitting closes it.
+Each open tab remembers its scroll positions, filters and sort order. Use × or Ctrl+W to close a server tab. **Close Tab** keeps the server connected for playback. **Disconnect** also takes its tracks offline. Both choices clear the tab's view and keep the saved profile.
 
-A local playback queue can include tracks from several libraries. The **Library** column in Now Playing shows where each track comes from. Tinted rows with dashes are unavailable. Playback skips them until the library reconnects. To add tracks to a playlist, open the queue in the playlist's library tab and select only tracks from that library.
+A local playback queue can include tracks from several libraries. The **Library** column in Now Playing shows where each track comes from. Rounded bars stand in for metadata while it loads. Tinted rows are unavailable. Playback skips them until the library reconnects. To add tracks to a playlist, open the queue in the playlist's library tab and select only tracks from that library.
 
-Drag any tab, including Local, to reorder it. The player restores tab order, checked connections and the selected library on startup. Use × or Ctrl+W to close a tab and uncheck its server. **Remove** in Connections deletes the saved profile when you apply the changes.
+Drag any tab, including Local, to reorder it. The player restores tab order, checked connections and the selected library on startup. In **Connections**, uncheck a server and choose **Apply** to disconnect it. Check it again and choose **Apply** to reconnect its queued tracks. **Remove** deletes the saved profile when you apply the changes.
 
 Select **Control playback on server** to use that server's transport. Browsing Local keeps the current playback destination until you start local playback. Older daemon profiles appear as disconnected `localhost` entries. Enter the server ports and password before reconnecting.
 

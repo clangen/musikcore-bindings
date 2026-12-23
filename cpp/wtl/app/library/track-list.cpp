@@ -104,7 +104,8 @@ namespace {
                         text.right -= 10;
                     }
 
-                    DrawTextW(dc, label, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    const auto align = data.fmt & HDF_RIGHT ? DT_RIGHT : DT_LEFT;
+                    DrawTextW(dc, label, -1, &text, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
                 }
             });
 
@@ -122,13 +123,12 @@ namespace {
         const wchar_t* labelKey;
         int width;
         mc_track_search_order order;
-        size_t placeholderWidth = 0;
     };
 
-    constexpr Column columns[] = { { L"track_number_column", 6, MC_TRACK_SEARCH_ALBUM, 2 },
+    constexpr Column columns[] = { { L"track_number_column", 6, MC_TRACK_SEARCH_ALBUM },
         { L"title", 30, MC_TRACK_SEARCH_TITLE }, { L"artist", 19, MC_TRACK_SEARCH_ARTIST },
         { L"album", 19, MC_TRACK_SEARCH_ALBUM }, { L"genre", 10, MC_TRACK_SEARCH_GENRE },
-        { L"time", 7, MC_TRACK_SEARCH_DURATION, 5 }, { L"rating", 9, MC_TRACK_SEARCH_RATING_ASC, 5 } };
+        { L"time", 7, MC_TRACK_SEARCH_DURATION }, { L"rating", 9, MC_TRACK_SEARCH_RATING_ASC } };
 }
 
 TrackList::View TrackList::SaveView(bool queue) const {
@@ -156,7 +156,8 @@ void TrackList::RestoreView(const View& view, bool queue) {
 void TrackList::InsertColumns() {
     static_assert(std::size(columns) == TrackSortRows::LibraryColumn);
     for (int i = 0; i < std::size(columns); ++i) {
-        control.InsertColumn(i, Localize(columns[i].labelKey).c_str(), LVCFMT_LEFT, columns[i].width);
+        const auto align = i == TrackSortRows::TimeColumn ? LVCFMT_RIGHT : LVCFMT_LEFT;
+        control.InsertColumn(i, Localize(columns[i].labelKey).c_str(), align, columns[i].width);
     }
 
     SetWindowSubclass(control, PaintInput, 1, reinterpret_cast<DWORD_PTR>(this));
@@ -420,7 +421,7 @@ std::wstring TrackList::CellText(int index, int column, const std::optional<api:
             case 4:
                 text = wtl::Wide(row->Genre());
                 break;
-            case 5:
+            case TrackSortRows::TimeColumn:
                 if (auto duration = row->Duration(); duration && duration->count() < static_cast<double>(INT64_MAX)) {
                     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(*duration).count();
                     wchar_t buffer[32];
@@ -440,12 +441,6 @@ std::wstring TrackList::CellText(int index, int column, const std::optional<api:
                 }
                 break;
         }
-    }
-    else {
-        static constexpr size_t lengths[] = { 8, 5, 11, 7, 4 };
-        const auto slot = size_t(index) + size_t(column);
-        const auto width = columns[column].placeholderWidth;
-        text.assign(width ? width : lengths[slot % std::size(lengths)], L'-');
     }
 
     return text;
