@@ -474,7 +474,7 @@ impl Browser {
                         let available = !unavailable;
                         response.context_menu(|ui| {
                             let queue = self.library.browse.page == Page::Queue;
-                            let can_queue = !queue && self.library.can_queue();
+                            let can_queue = !queue && self.library.playback_ready();
                             ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                             if available
                                 && (!queue || self.selected.rows.len() == 1)

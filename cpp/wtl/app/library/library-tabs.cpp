@@ -79,6 +79,11 @@ void MainWindow::SyncLibraryTabs() {
     }
 
     tabs.SetItems(std::move(items), selected);
+    if (!this->connections->Ready()) {
+        /* an offline tab has no library refresh to update the transport. */
+        this->UpdatePlayback();
+        this->ReadCover();
+    }
     if (navigation.showQueue && trackList.control.IsWindow()) {
         trackList.control.Invalidate(FALSE);
     }

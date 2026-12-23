@@ -12,13 +12,13 @@ pub struct Manager {
 }
 
 impl Manager {
-    pub fn new(profiles: &Profiles) -> Self {
+    pub fn new(profiles: &Profiles, id: u64) -> Self {
         let mut editor = Self {
             profiles: profiles.clone(),
-            row: profiles.servers.iter().position(|s| s.id == profiles.selected).unwrap_or(0),
+            row: profiles.servers.iter().position(|s| s.id == id).unwrap_or(0),
             next_id: profiles.servers.iter().map(|s| s.id).max().unwrap_or(0).saturating_add(1),
             removing: false,
-            focus_name: false,
+            focus_name: id != crate::profiles::LOCAL,
             ports: Default::default(),
         };
         if profiles.servers.is_empty() {

@@ -87,9 +87,7 @@ bool MainWindow::CanQueueSelection() const {
         return false;
     }
     try {
-        const auto status = session.playback->Status();
-        return status.availability == MC_PLAYBACK_READY &&
-            (status.destination == MC_PLAYBACK_DESTINATION_LOCAL || navigation.BrowsingRemote());
+        return this->session.playback->Status().availability == MC_PLAYBACK_READY;
     }
     catch (const api::Error&) {
         return false;
@@ -230,7 +228,7 @@ LRESULT MainWindow::OnCategoryActivate(int, LPNMHDR header, BOOL&) {
         if (PrepareCategoryAction(header, row)) {
             QueryCategoryTracks([this](api::TrackList tracks) {
                 if (tracks.Size() && session.playback) {
-                    PlayLibraryTracks(tracks, 0);
+                    this->Report(this->session.playback->Play(tracks, 0));
                 }
             });
         }

@@ -29,6 +29,7 @@ public:
     const std::vector<ServerId>& TabOrder() const { return order; }
     ServerId Active() const { return active; }
     bool Ready() const { return active == LocalLibrary || (IsOpen(active) && !IsConnecting(active)); }
+    musik::core::api::Playback* PlaybackForTab() const;
     bool IsOpen(ServerId id) const;
     bool IsConnecting(ServerId id) const;
     std::wstring ServerTitle(const musik::core::api::Library& trackLibrary);
@@ -47,7 +48,7 @@ private:
     void SyncOrder();
     void Open(const Server& profile, Selection selection);
     void Activate(ServerId id);
-    void ReleasePlayback(ServerId id);
+    void UseLocalLibrary();
     void Remove(ServerId id);
     void Disconnected(ServerId id, std::wstring detail);
     void Failed(ServerId id, std::wstring detail);
@@ -63,5 +64,4 @@ private:
     std::vector<ServerId> order { LocalLibrary };
     ServerId pending = LocalLibrary;
     ServerId active = LocalLibrary;
-    ServerId playbackServer = LocalLibrary;
 };

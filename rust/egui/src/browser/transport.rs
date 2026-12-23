@@ -63,6 +63,10 @@ impl Browser {
     }
 
     pub(super) fn transport(&mut self, ui: &mut Ui) {
+        if !self.library.playback_ready() {
+            ui.centered_and_justified(|ui| ui.colored_label(MUTED, "Playback unavailable"));
+            return;
+        }
         let state = self.library.playback_state;
         let buffering = matches!(state.stream, StreamState::Buffering | StreamState::Buffered)
             && !matches!(

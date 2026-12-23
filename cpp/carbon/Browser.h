@@ -149,7 +149,7 @@ struct TrackRow {
     NSButton *reconnectButton;
     LibraryScrollPositions localScroll;
     NSMutableArray<RemoteTab *> *remoteTabs, *hiddenRemotes;
-    /* browsing Local can leave a server playing while another connection opens. */
+    /* a selected server may still be connecting when its tab becomes visible. */
     RemoteTab *activeRemote, *pendingRemote, *playbackRemote;
 
     std::optional<api::Library> library;
@@ -191,6 +191,7 @@ struct TrackRow {
     NSTextField *status, *song, *credits, *clockLabel, *durationLabel, *volumePercent;
     NSSlider *seek, *volume;
     NSButton *playButton, *shuffleButton, *repeatButton, *muteButton, *visualizerButton;
+    NSArray<NSControl *> *playbackControls;
     CALayer *art;
     NSLayoutConstraint *artWidth;
     uint64_t artVersion;
@@ -279,7 +280,7 @@ struct TrackRow {
 - (void)shutdownConnections;
 - (void)showConnections:(id)sender;
 - (void)localLibrary:(id)sender;
-- (BOOL)useLocalPlayback;
+- (BOOL)playbackMatchesTab;
 - (LibraryScrollPositions &)scrollPositions;
 - (void)syncTabs;
 - (void)chooseLibrary:(NSSegmentedControl *)sender;

@@ -90,44 +90,51 @@ void MainWindow::CancelStartupReveal() {
     revealStartupTrack = false;
 }
 
+void MainWindow::ControlPlayback(mc_playback_command command) {
+    if (this->closing || !this->connections) {
+        return;
+    }
+    if (auto* playback = this->connections->PlaybackForTab()) {
+        const auto result = playback->Control(command);
+        if (result == MC_OK && command == MC_PLAYBACK_STOP) {
+            this->cover.Dismiss(this->coverView);
+        }
+        this->Report(result);
+    }
+}
+
 LRESULT MainWindow::OnPrevious(WORD, WORD, HWND, BOOL&) {
-    Report(session.playback->Control(MC_PLAYBACK_PREVIOUS));
+    this->ControlPlayback(MC_PLAYBACK_PREVIOUS);
     return 0;
 }
 
 LRESULT MainWindow::OnPlayPause(WORD, WORD, HWND, BOOL&) {
-    Report(session.playback->Control(MC_PLAYBACK_TOGGLE_PAUSE));
+    this->ControlPlayback(MC_PLAYBACK_TOGGLE_PAUSE);
     return 0;
 }
 
 LRESULT MainWindow::OnStop(WORD, WORD, HWND, BOOL&) {
-    const auto result = session.playback->Control(MC_PLAYBACK_STOP);
-
-    if (result == MC_OK) {
-        this->cover.Dismiss(this->coverView);
-    }
-
-    Report(result);
+    this->ControlPlayback(MC_PLAYBACK_STOP);
     return 0;
 }
 
 LRESULT MainWindow::OnNext(WORD, WORD, HWND, BOOL&) {
-    Report(session.playback->Control(MC_PLAYBACK_NEXT));
+    this->ControlPlayback(MC_PLAYBACK_NEXT);
     return 0;
 }
 
 LRESULT MainWindow::OnShuffle(WORD, WORD, HWND, BOOL&) {
-    Report(session.playback->Control(MC_PLAYBACK_TOGGLE_SHUFFLE));
+    this->ControlPlayback(MC_PLAYBACK_TOGGLE_SHUFFLE);
     return 0;
 }
 
 LRESULT MainWindow::OnRepeat(WORD, WORD, HWND, BOOL&) {
-    Report(session.playback->Control(MC_PLAYBACK_TOGGLE_REPEAT));
+    this->ControlPlayback(MC_PLAYBACK_TOGGLE_REPEAT);
     return 0;
 }
 
 LRESULT MainWindow::OnMute(WORD, WORD, HWND, BOOL&) {
-    Report(session.playback->Control(MC_PLAYBACK_TOGGLE_MUTE));
+    this->ControlPlayback(MC_PLAYBACK_TOGGLE_MUTE);
     return 0;
 }
 
@@ -140,12 +147,16 @@ LRESULT MainWindow::OnScroll(UINT, WPARAM event, LPARAM control, BOOL&) {
         ::InvalidateRect((HWND) control, nullptr, FALSE);
     }
 
-    if (closing || !session.playback) {
+    if (this->closing || !this->connections) {
+        return 0;
+    }
+    auto* playback = this->connections->PlaybackForTab();
+    if (!playback) {
         return 0;
     }
 
     if ((HWND) control == transport.position.m_hWnd) {
-        auto playbackState = session.playback->State();
+        auto playbackState = playback->State();
 
         if (playbackState && playbackState->duration > 0) {
             double target = playbackState->duration * transport.position.GetPos() / double(PlaybackPanel::SeekSteps);
@@ -154,14 +165,14 @@ LRESULT MainWindow::OnScroll(UINT, WPARAM event, LPARAM control, BOOL&) {
                 transport.elapsed.SetWindowText(PlaybackPanel::Time(target).c_str());
             }
             else {
-                Report(session.playback->Seek(target));
+                this->Report(playback->Seek(target));
             }
         }
     }
     else if ((HWND) control == transport.volume.m_hWnd) {
         const int percent = transport.volume.GetPos();
         transport.DisplayVolume(percent);
-        this->Report(session.playback->SetVolume(percent / 100.0));
+        this->Report(playback->SetVolume(percent / 100.0));
     }
 
     return 0;
@@ -197,7 +208,12 @@ void MainWindow::ReadCover() {
     }
 
     try {
-        this->cover.Read(*session.musikcore, *session.playback, this->coverView);
+        if (auto* playback = this->connections->PlaybackForTab()) {
+            this->cover.Read(*this->session.musikcore, *playback, this->coverView);
+        }
+        else {
+            this->cover.Dismiss(this->coverView);
+        }
     }
     catch (const api::Error& error) {
         this->Report(error.Result());
@@ -213,7 +229,8 @@ void MainWindow::UpdatePlayback() {
         auto previousId = transport.playingId;
         auto hadActiveTrack = transport.hasActiveTrack;
         const bool hadTrackLine = transport.hasMetadata || transport.loadingTrack;
-        transport.Update(*session.musikcore, *session.playback, m_hWnd, status);
+        this->transport.Update(
+            *this->session.musikcore, this->connections->PlaybackForTab(), this->m_hWnd, this->status);
 
         if ((transport.hasMetadata || transport.loadingTrack) != hadTrackLine) {
             Relayout();
@@ -237,19 +254,6 @@ void MainWindow::UpdatePlayback() {
     }
 }
 
-void MainWindow::PlayLibraryTracks(const api::TrackList& tracks, size_t row) {
-    if (!navigation.BrowsingRemote() && session.playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE) {
-        const auto result = session.musikcore->ConfigurePlaybackDestination(MC_PLAYBACK_DESTINATION_LOCAL);
-
-        if (result != MC_OK) {
-            this->Report(result);
-            return;
-        }
-    }
-
-    this->Report(session.playback->Play(tracks, row));
-}
-
 void MainWindow::PlaySelection() {
     int row = trackList.control.GetNextItem(-1, LVNI_SELECTED);
 
@@ -269,7 +273,7 @@ void MainWindow::PlaySelection() {
         }
     }
     else {
-        PlayLibraryTracks(trackList.window->Result(), trackList.SourceRow(row));
+        this->Report(this->session.playback->Play(this->trackList.window->Result(), this->trackList.SourceRow(row)));
     }
 }
 
@@ -279,8 +283,10 @@ void MainWindow::UpdatePlaybackClock() {
     }
 
     try {
-        if (auto state = session.playback->State()) {
-            transport.DisplayTime(*state);
+        if (auto* playback = this->connections->PlaybackForTab()) {
+            if (auto state = playback->State()) {
+                this->transport.DisplayTime(*state);
+            }
         }
     }
     catch (const api::Error& error) {

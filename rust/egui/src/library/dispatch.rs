@@ -198,7 +198,7 @@ impl Library {
                             }
                         }
                         (Kind::QueuePlaylist, Payload::Tracks(tracks)) => {
-                            if !tracks.is_empty() && self.can_queue() {
+                            if !tracks.is_empty() && self.playback_ready() {
                                 let result =
                                     self.insert(&tracks, ::musikcore::InsertPosition::Append);
                                 self.playback_action(result);

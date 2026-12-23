@@ -453,7 +453,24 @@ pub fn run(
         until(c, ui, "embedded server stops playback", |c| {
             c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
         })?;
+        c.navigate(Page::Queue)?;
+        until(c, ui, "server queue", |c| c.count() == 72 && c.row(0).is_some())?;
+        assert!(playback.borrow().status().unwrap().remote);
+        c.select_tab(0)?;
+        assert!(!playback.borrow().status().unwrap().remote);
+        assert_eq!(c.browse.page, Page::Queue);
+        c.select_tab(1)?;
+        assert!(playback.borrow().status().unwrap().remote);
+        until(c, ui, "return to server queue", |c| c.count() == 72 && c.row(0).is_some())?;
+        c.disconnect(1)?;
+        assert!(!c.playback_ready());
+        c.reconnect(1)?;
+        until(c, ui, "restore server playback", |c| {
+            c.playback_ready() && c.count() == 72 && c.row(0).is_some()
+        })?;
+        assert!(playback.borrow().status().unwrap().remote);
         c.close_tab(1)?;
+        assert!(!playback.borrow().status().unwrap().remote);
         println!("ok: remote source selection is independent of local scope");
         println!(
             "ok: authenticated loopback metadata, contextual categories, HTTP audio, disk artwork cache and disconnect"

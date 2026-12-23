@@ -47,9 +47,16 @@ void PlaybackPanel::DisplayTime(const mc_playback_state& playbackState) {
     }
 }
 
-void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWindow frame, CWindow status) {
+void PlaybackPanel::Update(api::Context& context, api::Playback* playback, CWindow frame, CWindow status) {
+    const auto state = playback ? playback->State() : std::nullopt;
+    for (HWND control : { this->previous.m_hWnd, this->playPause.m_hWnd, this->stop.m_hWnd, this->next.m_hWnd,
+             this->shuffle.m_hWnd, this->repeat.m_hWnd, this->mute.m_hWnd, this->position.m_hWnd, this->volume.m_hWnd })
+    {
+        ::EnableWindow(control, state.has_value());
+    }
+
     const mc_playback_state stopped = MC_PLAYBACK_STATE_DEFAULT;
-    const auto playbackState = playback.State().value_or(stopped);
+    const auto playbackState = state.value_or(stopped);
     auto labelText = playbackState.transport_state == MC_PLAYBACK_PLAYING ? L"Pause" : L"Play";
 
     if (labelText != playbackLabel) {
@@ -114,7 +121,7 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
         playbackState.transport_state == MC_PLAYBACK_PAUSED || playbackState.transport_state == MC_PLAYBACK_PREPARED;
     const bool buffering = !waiting &&
         (playbackState.stream == MC_PLAYBACK_STREAM_BUFFERING || playbackState.stream == MC_PLAYBACK_STREAM_BUFFERED);
-    auto metadata = this->hasActiveTrack || buffering ? playback.CurrentTrackMetadata() : std::nullopt;
+    auto metadata = playback && (this->hasActiveTrack || buffering) ? playback->CurrentTrackMetadata() : std::nullopt;
 
     // A restored session can be ready to resume before the SDK exposes its metadata.
     const bool loading = buffering || (playing && !metadata);
@@ -143,7 +150,7 @@ void PlaybackPanel::Update(api::Context& context, api::Playback& playback, CWind
 
     // Only a track in the selected library can highlight a browser row.
     // The transport can still show display-only metadata or a foreign track.
-    const auto track = metadata ? playback.CurrentTrack() : std::nullopt;
+    const auto track = metadata ? playback->CurrentTrack() : std::nullopt;
     const auto selected = track ? context.GetLibrary() : std::nullopt;
     if (metadata && track && selected && track->GetLibrary().SameLibrary(*selected)) {
         playingId = track->Id();

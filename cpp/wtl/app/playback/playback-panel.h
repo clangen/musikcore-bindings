@@ -16,7 +16,7 @@ public:
     void StopTimers(musik::core::api::Context& context, CWindow frame);
     Spectrum spectrum;
     void Update(
-        musik::core::api::Context& context, musik::core::api::Playback& playback, CWindow frame, CWindow status);
+        musik::core::api::Context& context, musik::core::api::Playback* playback, CWindow frame, CWindow status);
     void DisplayTime(const mc_playback_state& playbackState);
     void DisplayVolume(int percent);
     void DrawTrackInfo(const DRAWITEMSTRUCT& item, HFONT regular, HFONT bold) const;

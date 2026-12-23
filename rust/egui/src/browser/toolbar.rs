@@ -3,6 +3,7 @@ use super::*;
 impl Browser {
     fn tab_action(&mut self, action: tabs::Action) {
         let result = match action {
+            tabs::Action::Edit(id) => return self.dialogs.edit_connection(&self.library, id),
             tabs::Action::Manage => return self.dialogs.connections(&self.library),
             tabs::Action::Close(id) => return self.dialogs.open(Editor::CloseTab(id)),
             tabs::Action::Move(from, to) => return self.library.move_tab(from, to),

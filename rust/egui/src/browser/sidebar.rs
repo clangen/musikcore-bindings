@@ -131,7 +131,7 @@ impl Browser {
                                 && drag.page == self.library.browse.page
                                 && drag.revision == self.library.browse.revision))
                 });
-            if !loading && valid && self.library.can_queue() {
+            if !loading && valid && self.library.playback_ready() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
                 ui.painter().rect_filled(queue.rect, 4, DROP_TARGET.gamma_multiply(0.15));
                 if playlist.is_some() {
@@ -299,7 +299,7 @@ impl Browser {
                     }
                     response.context_menu(|ui| {
                         ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
-                        if self.library.can_queue() && ui.button("Add to queue").clicked() {
+                        if self.library.playback_ready() && ui.button("Add to queue").clicked() {
                             let result = self.library.queue_playlist(playlist.id.as_raw());
                             self.library.playback_action(result);
                             ui.close();

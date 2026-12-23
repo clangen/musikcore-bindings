@@ -106,20 +106,22 @@ namespace {
         return profile;
     }
 
-    void CheckQueueEdits(api::Context& context, api::Playback& playback) {
-        const auto waitForSize = [&](size_t size) {
-            for (;;) {
-                auto queue = playback.Queue();
-                if (queue && queue->Size() == size) {
-                    return std::move(*queue);
-                }
-                Check(context.WaitAndDispatch() == MC_OK, "wait for the queue revision");
+    api::PlayQueue WaitForQueue(api::Context& context, api::Playback& playback, size_t size) {
+        for (;;) {
+            auto queue = playback.Queue();
+            if (queue && queue->Size() == size) {
+                return std::move(*queue);
             }
-        };
+            Check(context.WaitAndDispatch() == MC_OK, "wait for the queue revision");
+        }
+    }
+
+    void CheckQueueEdits(api::Context& context, api::Playback& playback) {
+        WaitForQueue(context, playback, 0);
         const int64_t ids[] { 10, 11, 10, 12, 13, 14 };
         const auto tracks = context.GetLibrary()->MakeTrackList(ids, std::size(ids));
         Check(playback.InsertResult(tracks, MC_PLAYBACK_TRACK_APPEND) == MC_OK, "append a block to Now Playing");
-        auto before = waitForSize(std::size(ids));
+        auto before = WaitForQueue(context, playback, std::size(ids));
 
         QueueRemoval removal;
         Check(removal.Start(playback, before, { 1, 1 }) == MC_ERROR_INVALID_ARGUMENT, "reject repeated positions");
@@ -128,7 +130,7 @@ namespace {
         while (removal.Pending()) {
             Check(context.WaitAndDispatch() == MC_OK && removal.Continue(playback) == MC_OK, "advance queue edits");
         }
-        auto after = waitForSize(3);
+        auto after = WaitForQueue(context, playback, 3);
         const auto kept = after.Tracks();
         Check(kept.Id(0) == 10 && kept.Id(1) == 12 && kept.Id(2) == 14, "keep the first duplicate and original order");
         Check(removal.Start(playback, before, { 0 }) == MC_ERROR_STALE_SNAPSHOT, "reject an outdated queue selection");
@@ -138,7 +140,7 @@ namespace {
         else {
             Check(playback.ClearQueue() == MC_OK, "clear Now Playing");
         }
-        waitForSize(0);
+        WaitForQueue(context, playback, 0);
     }
 
     void Exercise(api::Context& context, std::wstring_view mode, UINT firstPort, UINT secondPort) {
@@ -220,9 +222,39 @@ namespace {
             manager.Select(LocalLibrary);
             wait();
             Check(manager.Active() == LocalLibrary, "background completion cannot steal focus");
-            Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE, "Local keeps remote playback");
+            Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL, "Local restores local playback");
 
+            const int64_t ids[] { 21, 22 };
+            const auto localTracks = context.GetLibrary()->MakeTrackList(ids, std::size(ids));
+            Check(playback.InsertResult(localTracks, MC_PLAYBACK_TRACK_APPEND) == MC_OK, "fill the local queue");
             manager.Select(Home);
+            const auto shared = playback.Queue();
+            Check(shared && shared->Size() == 2, "a streaming tab shares the local queue");
+            home.controlPlaybackOnServer = true;
+            manager.Apply({ studio, home });
+            WaitForQueue(context, playback, 0);
+            const auto track = context.GetLibrary()->MakeTrackList(ids, 1);
+            Check(playback.InsertResult(track, MC_PLAYBACK_TRACK_APPEND) == MC_OK, "queue on Home");
+            WaitForQueue(context, playback, 1);
+            auto* controls = manager.PlaybackForTab();
+            Check(controls && controls->Control(MC_PLAYBACK_TOGGLE_MUTE) == MC_OK, "mute Home");
+            while (!playback.State()->muted) {
+                Check(context.WaitAndDispatch() == MC_OK, "wait for Home to confirm mute");
+            }
+            manager.Select(Studio);
+            WaitForQueue(context, playback, 0);
+            Check(!playback.State()->muted, "Studio has independent controls");
+            manager.Select(Home);
+            WaitForQueue(context, playback, 1);
+            Check(playback.State()->muted, "return to Home's controls");
+            Check(playback.ClearQueue() == MC_OK, "clear Home");
+            WaitForQueue(context, playback, 0);
+            home.controlPlaybackOnServer = false;
+            manager.Apply({ studio, home });
+            const auto restored = playback.Queue();
+            Check(restored && restored->Size() == 2, "streaming restores the local queue");
+            Check(!playback.State()->muted, "Home does not mute local playback");
+            Check(playback.ClearQueue() == MC_OK, "clear local playback");
             Check(manager.Active() == Home && playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
                 "switch to Home with local playback");
             home.transcodeMode = MC_REMOTE_TRANSCODE_ALWAYS;
@@ -235,6 +267,12 @@ namespace {
             manager.Select(Studio);
             Check(manager.Active() == Studio, "reuse the existing session");
             const auto beforeEncoding = reloads;
+            ++home.audio;
+            manager.Apply({ studio, home });
+            wait();
+            Check(manager.Active() == Studio && reloads == beforeEncoding &&
+                    playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+                "editing a background address keeps playback on the selected server");
             home.transcodeMode = MC_REMOTE_TRANSCODE_ORIGINAL;
             manager.Apply({ studio, home });
             Check(manager.IsConnecting(Home), "switch the background stream back to originals");
@@ -347,19 +385,18 @@ namespace {
                     "failed manager connection stays visible without taking focus");
                 failure.clear();
 
-                // Browsing an unavailable server must leave Studio's transport
-                // attached throughout the connection attempt and after failure.
                 manager.Select(Studio);
                 manager.Select(Home);
-                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
-                    "keep the current playback destination while connecting");
-                Check(manager.Active() == Home && !manager.Ready(), "retry selects the tab immediately");
+                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+                    "streaming uses local playback while connecting");
+                Check(manager.Active() == Home && !manager.Ready() && manager.PlaybackForTab() == &playback,
+                    "a streaming tab can still control local playback while connecting");
                 while (manager.IsConnecting(Home)) {
                     Check(context.WaitAndDispatch() == MC_OK, "dispatch failed retry");
                 }
                 Check(!failure.empty() && manager.Active() == Home && !manager.Ready(), "failed retry stays selected");
-                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
-                    "keep the current playback destination after a failed retry");
+                Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+                    "streaming uses local playback after a failed retry");
 
                 failure.clear();
                 edited.back().password = L"fixture-" + std::to_wstring(secondPort);
@@ -414,14 +451,16 @@ namespace {
                 Check(manager.Active() == LocalLibrary && manager.IsOpen(Studio), "background reconnect keeps focus");
                 manager.Select(Studio);
                 manager.Disconnect(Studio);
-                Check(manager.Active() == Studio && !manager.Ready(), "the selected disconnected tab stays visible");
+                Check(manager.Active() == Studio && !manager.Ready() && !manager.PlaybackForTab(),
+                    "the disconnected server tab cannot control local playback");
                 manager.Select(LocalLibrary);
                 manager.Select(Studio);
                 Check(!manager.Ready() && !manager.IsConnecting(Studio),
                     "selecting a disconnected tab leaves it offline");
                 manager.Reconnect(Studio);
                 wait();
-                Check(manager.Ready() && manager.Active() == Studio && origin->SameLibrary(*context.GetLibrary()),
+                Check(manager.Ready() && manager.Active() == Studio && origin->SameLibrary(*context.GetLibrary()) &&
+                        manager.PlaybackForTab() && playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
                     "reconnect restores the selected library");
                 manager.Select(LocalLibrary);
                 manager.Close(Studio);

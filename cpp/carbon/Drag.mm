@@ -327,7 +327,7 @@ static NSArray<NSNumber *> *categoryOrder() {
     return positions;
 }
 - (BOOL)canQueue {
-    if (!playback || !library || queueRemoval.Pending() || closing) {
+    if (!playback || !library || ![self playbackMatchesTab] || queueRemoval.Pending() || closing) {
         return NO;
     }
     try {
@@ -466,7 +466,7 @@ static NSArray<NSNumber *> *categoryOrder() {
     }
 }
 - (void)playSelection:(id)sender {
-    if (rows.pending || !rows.count) {
+    if (![self playbackMatchesTab] || rows.pending || !rows.count) {
         return;
     }
     NSInteger i = [rows sourceRow:MAX(0, tracks.selectedRow)];
@@ -474,10 +474,6 @@ static NSArray<NSNumber *> *categoryOrder() {
         [self reportQueueError:[self trackRow:MAX(0, tracks.selectedRow)].Unavailable()
                                    ? MC_ERROR_NOT_FOUND
                                    : playback->PlayQueueEntry(*queue, i)];
-        return;
-    }
-    /* only an explicit local play should take the transport away from a server. */
-    if (![self browsingRemote] && ![self useLocalPlayback]) {
         return;
     }
     if (!rows.reversed) {

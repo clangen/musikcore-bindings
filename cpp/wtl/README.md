@@ -28,15 +28,15 @@ A lightbulb marks smart playlists in the sidebar. Each section lists smart playl
 
 Open **Connections** with the **+** after the last visible tab, the settings menu, or Ctrl+Shift+K. When the tabs fill the row, use the arrows beside **+** to see more tabs without changing the selected library. Choose **New** for each server. A blank name uses the host. Give servers sharing a host distinct names. Check the profiles you want to connect and choose **Apply**. Cancel discards changes to the whole list.
 
-Each checked server has a tab. A connection started from the manager opens in the background until it succeeds. A failed connection keeps its tab, marked with a red slash. Select that tab to retry. Playback controls remain available while the selected library is connecting or offline.
+Each checked server has a tab. A connection started from the manager opens in the background until it succeeds. A failed connection keeps its tab, marked with a red slash. Select that tab to retry. Streaming tabs keep the local playback controls available while connecting or offline.
 
-Right-click a server tab to **Disconnect**, **Reconnect** or edit its profile. Disconnecting leaves the tab open and takes its queued tracks offline. Each open tab remembers its scroll positions, filters and sort order. To disconnect and hide the tab, click **×**, middle-click the tab or press Ctrl+W, then confirm **Close Tab**. The server stays saved in **Connections**.
+Right-click a server tab to **Disconnect**, **Reconnect** or **Edit connection…** without switching tabs. Disconnecting leaves the tab open and takes its queued tracks offline. Each open tab remembers its scroll positions, filters and sort order. To disconnect and hide the tab, click **×**, middle-click the tab or press Ctrl+W, then confirm **Close Tab**. The server stays saved in **Connections**.
 
 A local playback queue can include tracks from several libraries. The **Library** column in Now Playing shows where each track comes from. Rounded bars stand in for metadata while it loads. Tinted rows are unavailable. Playback skips them until the library reconnects. To add tracks to a playlist, open the queue in the playlist's library tab and select only tracks from that library.
 
 Drag any tab, including Local, to reorder it. The player restores tab order, checked connections and the selected library on startup. In **Connections**, uncheck a server and choose **Apply** to disconnect it. Check it again and choose **Apply** to reconnect its queued tracks. **Remove** deletes the saved profile when you apply the changes.
 
-Select **Control playback on server** to use that server's transport. Browsing Local keeps the current playback destination until you start local playback. Older daemon profiles appear as disconnected `localhost` entries. Enter the server ports and password before reconnecting.
+Local and streaming tabs share the local queue. A tab with **Control playback on server** shows and controls that server's queue. Switching tabs leaves playback running on each device. If the server disconnects, reconnect to use its controls again. Older daemon profiles appear as disconnected `localhost` entries. Enter the server ports and password before reconnecting.
 
 ### Layout
 

@@ -917,7 +917,7 @@ the keys for every matching value, including those outside the visible page. */
         return;
     }
     try {
-        auto next = playback->Queue();
+        auto next = [self playbackMatchesTab] ? playback->Queue() : std::nullopt;
         if (queue && next && rows.list && next->SameEntries(*queue)) {
             queue = std::move(next);
             tracks.needsDisplay = YES;

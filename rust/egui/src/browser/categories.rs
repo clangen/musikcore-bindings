@@ -249,7 +249,7 @@ impl Browser {
                                                 response.context_menu(|ui| {
                                                     ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                                                     for (label, action) in [("Play", CategoryAction::Play), ("Play next", CategoryAction::Queue(::musikcore::InsertPosition::PlayNext)), ("Add to queue", CategoryAction::Queue(::musikcore::InsertPosition::Append))] {
-                                                        if matches!(action, CategoryAction::Queue(_)) && !self.library.can_queue() {
+                                                        if matches!(action, CategoryAction::Queue(_)) && !self.library.playback_ready() {
                                                             continue;
                                                         }
                                                         if ui.button(label).clicked() {

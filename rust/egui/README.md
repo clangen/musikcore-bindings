@@ -84,8 +84,8 @@ default.
   open and choose **Apply**. The app restores open tabs, order and selection
   on launch. Command/Ctrl+K still reveals the playing track.
 - Drag tabs to reorder them. Use the arrows or scroll over the strip to reach
-  hidden tabs. Right-click a remote tab to **Disconnect** or **Reconnect**
-  without closing it. Click **×** or middle-click and confirm **Close tab**
+  hidden tabs. Right-click a remote tab to **Disconnect**, **Reconnect**,
+  or **Edit Connection…** without switching tabs. Click **×** or middle-click and confirm **Close tab**
   to disconnect and hide the tab. Reopen it from **Connections**. Queued
   tracks from that server stay unavailable until it reconnects.
 - Search is at the top of the sidebar. The source selector below it defaults
@@ -124,8 +124,10 @@ default.
   append their matching tracks, respecting the active search and category filters.
 - Drag tracks, categories or entire playlists onto **Play queue** in the sidebar
   to append them. You can also right-click a playlist and choose **Add to queue**.
-  Local playback can mix tracks from several libraries. The **Library** column
-  shows where each track comes from. Switching library tabs keeps the queue open.
+  Local and streaming tabs share one queue that can mix tracks from several
+  libraries. Each tab with **Control playback on server** shows and controls
+  its own server’s queue. Switching tabs keeps the queue view open and leaves
+  playback running. The **Library** column shows where each track comes from.
   Rows from disconnected libraries are shaded. If the library name is unknown,
   the column says **offline**. You can still move or remove these rows.
   Right-click **Play queue** to clear it.

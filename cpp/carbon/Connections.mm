@@ -533,7 +533,6 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                 [floating[part] orderFront:nil];
             }
         }
-        [self updateTransport];
     }
     if (!unavailable) {
         return;
@@ -560,6 +559,10 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     [text addAttribute:NSParagraphStyleAttributeName value:paragraph range:NSMakeRange(0, text.length)];
     connectionMessage.attributedStringValue = text;
 }
+- (BOOL)playbackMatchesTab {
+    RemoteTab *controller = activeRemote && [activeRemote->profile[@"playback"] boolValue] ? activeRemote : nil;
+    return playbackRemote == controller;
+}
 - (void)syncTabs {
     std::vector<LibraryTab> items{{@"local", @"Local"}};
     NSInteger selected = 0;
@@ -576,9 +579,15 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         items.push_back({tab->profile[@"id"], title, reason});
     }
     [libraryBar displayTabs:items selected:selected];
+    [self updateTransport];
 
-    /* the local queue remains usable if the tab we were browsing disconnects. */
-    if (showingQueue && !playbackRemote) {
+    /* streaming tabs share the local queue even while offline. a disconnected
+    controller must show its connection error instead of that queue. */
+    if (showingQueue && !playbackRemote && [self playbackMatchesTab]) {
+        if (!library) {
+            /* an offline streaming tab has no library refresh to load the local queue. */
+            [self refreshQueue];
+        }
         tracks.needsDisplay = YES;
         reconnectButton.hidden = YES;
         [self showConnectionMessage:nil detail:nil];
@@ -735,6 +744,10 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         return;
     }
     pendingRemote = nil;
+    if (![self useLocalPlayback]) {
+        [self syncTabs];
+        return;
+    }
     auto result = core->SelectLibrary(MC_LIBRARY_LOCAL);
     if (result != MC_OK) {
         [self syncTabs];
@@ -743,8 +756,15 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     [self selectTab:nil];
     [self syncTabs];
-    /* browsing Local leaves the remote playback destination and queue alone. */
     [self displayLibrary:core->GetLibrary()];
+}
+- (BOOL)selectUnavailableTab:(RemoteTab *)tab {
+    if (![self useLocalPlayback]) {
+        return NO;
+    }
+    [self selectTab:tab];
+    [self displayLibrary:std::nullopt];
+    return YES;
 }
 - (void)chooseLibrary:(NSSegmentedControl *)sender {
     if (sender.selectedSegment < 0) {
@@ -757,8 +777,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         RemoteTab *tab = remoteTabs[index - 1];
         if (tab->disconnectedByUser) {
             pendingRemote = nil;
-            [self selectTab:tab];
-            [self displayLibrary:std::nullopt];
+            [self selectUnavailableTab:tab];
             [self syncTabs];
             return;
         }
@@ -777,6 +796,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             [self report:result];
             return NO;
         }
+        queueRemoval = {};
     }
     playbackRemote = nil;
     return YES;
@@ -794,7 +814,10 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                 [self syncTabs];
                 return;
             }
-            playbackRemote = tab;
+            if (playbackRemote != tab) {
+                queueRemoval = {};
+                playbackRemote = tab;
+            }
         } else if (![self useLocalPlayback]) {
             [self syncTabs];
             return;
@@ -981,9 +1004,9 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     /* a click selects the tab even if the retry fails. opening a new server from
     the editor leaves the current library available until it connects. */
-    if (selection == TabSelection::Immediate && activeRemote != tab) {
-        [self selectTab:tab];
-        [self displayLibrary:std::nullopt];
+    if (selection == TabSelection::Immediate && activeRemote != tab && ![self selectUnavailableTab:tab]) {
+        [self syncTabs];
+        return;
     }
     if (selection != TabSelection::Background) {
         pendingRemote = tab;

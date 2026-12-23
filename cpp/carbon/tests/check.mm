@@ -1847,6 +1847,69 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     finish(@"cancel");
     checkLibraryScrolling(app);
 
+    /* keep Now Playing open across three distinct queues to catch stale rows after a tab switch. */
+    auto toggleHomePlayback = [&] {
+        openEditor();
+        select(1);
+        press(@"playback");
+        finish(@"apply");
+    };
+    auto showTab = [&](NSInteger index) {
+        libraryTabs(app).selectedSegment = index;
+        [app chooseLibrary:libraryTabs(app)];
+    };
+    auto expectQueue = [&](RemoteTab *controller, size_t count, const char *description) {
+        auto destination = controller ? MC_PLAYBACK_DESTINATION_REMOTE : MC_PLAYBACK_DESTINATION_LOCAL;
+        waitFor(app, description, ^bool {
+            auto status = app->playback->Status();
+            return app->showingQueue && !app->horizontal.hidden && app->playButton.enabled &&
+                   app->playbackRemote == controller && status.destination == destination &&
+                   status.availability == MC_PLAYBACK_READY && app->queue && app->queue->Size() == count &&
+                   app->tracks.numberOfRows == (NSInteger)count &&
+                   (!count || [trackCell(app, @"Title", 0) hasPrefix:@"Song "]);
+        });
+    };
+    RemoteTab *home = app->activeRemote;
+    waitFor(app, "Home tracks ready for streaming", ^bool {
+        return app->rows.count == 150 && !app->rows.pending;
+    });
+    check(dropRows(app, app->tracks, [NSIndexSet indexSetWithIndex:0], app->sidebar, carbon::queueRow),
+          "streaming adds to the local queue");
+    toggleHomePlayback();
+    waitFor(app, "Home controls its server", ^bool {
+        return app->playbackRemote == home && app->playback->Status().availability == MC_PLAYBACK_READY &&
+               app->rows.count == 150 && !app->rows.pending;
+    });
+    check(dropRows(app, app->tracks, [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, 2)], app->sidebar,
+                   carbon::queueRow),
+          "add two tracks to Home's server queue");
+    [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow] byExtendingSelection:NO];
+    expectQueue(home, 2, "Home shows its two server tracks");
+    [app->muteButton performClick:nil];
+    waitFor(app, "Home confirms mute", ^bool {
+        return app->muteButton.state == NSControlStateValueOn;
+    });
+    showTab(1);
+    expectQueue(updated, 0, "Office has an independent empty server queue");
+    check(!app->muteButton.state, "Office uses its own transport state");
+    showTab(0);
+    expectQueue(nil, 1, "Local restores the shared streaming queue after visiting Office");
+    check(!app->muteButton.state, "muting Home leaves the local player alone");
+    showTab(2);
+    expectQueue(home, 2, "returning to Home restores its server queue");
+    check(app->muteButton.state, "returning to Home restores its mute state");
+    [[app menuForLibraryTab:2] performActionForItemAtIndex:0];
+    check(app->horizontal.hidden && !app->reconnectButton.hidden && !app->playButton.enabled &&
+              !app->volume.enabled,
+          "a disconnected controller cannot show or operate the local player");
+    [[app menuForLibraryTab:2] performActionForItemAtIndex:0];
+    expectQueue(home, 2, "reconnecting Home restores the server queue");
+    clearQueue(app);
+    toggleHomePlayback();
+    expectQueue(nil, 1, "turning off server control returns Home to the shared local queue");
+    clearQueue(app);
+    [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::allTracksRow] byExtendingSelection:NO];
+
     auto tabMenu = [&](CGFloat x) {
         MiddleClick *event = [MiddleClick new];
         event.locationInWindow = [libraryTabs(app) convertPoint:NSMakePoint(x, 13) toView:nil];
@@ -1986,8 +2049,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         return !app->sources.empty() && [app tableView:app->sidebar shouldSelectRow:sourceRow];
     });
     check(test.sidebarReloads == 1, "sources and playlists replace the sidebar together");
-    check(app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
-          "browsing Local leaves server playback attached");
+    check(!app->playbackRemote && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+          "browsing Local restores local playback");
     closeTab(app, 1);
     respond(app->window, NSAlertFirstButtonReturn);
     check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
@@ -3256,14 +3319,14 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return !app->pendingRemote && libraryTabs(app).selectedSegment == 1;
         });
         [app localLibrary:nil];
-        waitFor(app, "local playlists and albums are ready while Office controls playback", ^bool {
+        waitFor(app, "local playlists and albums are ready after leaving Office", ^bool {
             return visible(@"Encore") && !app->playlists.empty() && !app->rows.pending &&
                    app->panes[2].numberOfRows > 1 && app->categoryStates[2].pages.count(0);
         });
-        check(app->playbackRemote && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
-              "browsing Local keeps Office in control");
-        check(!dropRows(app, app->panes[2], [NSIndexSet indexSetWithIndex:1], app->sidebar, carbon::queueRow),
-              "a server-controlled queue rejects local category IDs");
+        check(!app->playbackRemote && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+              "browsing Local releases Office immediately");
+        check(dropRows(app, app->panes[2], [NSIndexSet indexSetWithIndex:1], app->sidebar, carbon::queueRow),
+              "Local can queue categories immediately after leaving Office");
         for (NSInteger row = 0; row < app->sidebar.numberOfRows; ++row) {
             if ([sidebarTitle(app, row) isEqual:@"Encore"]) {
                 [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
@@ -3273,13 +3336,13 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         waitFor(app, "reload the local playlist", ^bool {
             return app->tracks.numberOfRows == 2 && !app->rows.pending;
         });
-        check(app->playbackRemote && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
-              "browsing a playlist leaves server playback alone");
+        check(!app->playbackRemote && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+              "browsing a local playlist keeps the local destination");
         [app playSelection:nil];
         waitFor(app, "play the local selection locally", ^bool {
-            return app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL;
+            auto state = app->playback->State();
+            return state && state->stream == MC_PLAYBACK_STREAM_PLAYING;
         });
-        check(!app->playbackRemote, "explicit local play releases the server playback target");
 
         /* switch before the dispatcher can deliver the sort page. */
         app->tracks.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"Title" ascending:NO] ];

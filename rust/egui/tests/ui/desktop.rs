@@ -1383,6 +1383,7 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
             .map(|id| Server {
                 id,
                 name: format!("Room {id}"),
+                control_playback_on_server: id == 3,
                 host: "127.0.0.1".into(),
                 metadata_port: port,
                 ..Default::default()
@@ -1414,6 +1415,33 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     assert_eq!(d.app.library.profiles().tabs, [0, 2, 3, 1, 4, 5, 6, 7]);
     d.click_at(d.point("Room 2")?, PointerButton::Secondary);
     d.until("offline tab menu", |d| d.text("Reconnect").is_some())?;
+    let wait_for_editor = |d: &mut Driver| -> Result<()> {
+        d.until("centered connection form", |d| {
+            let Ok(top) = d.point("Connections") else {
+                return false;
+            };
+            let Ok(bottom) = d.point("Apply") else {
+                return false;
+            };
+            ((top.y + bottom.y) / 2. - d.ctx.content_rect().center().y).abs() < 6.
+        })
+    };
+    assert!(d.point("Edit Connection…")?.y > d.point("Reconnect")?.y);
+    d.click("Edit Connection…")?;
+    wait_for_editor(d)?;
+    d.click("Remove…")?;
+    d.until("editor targets the clicked tab", |d| d.text("Remove “Room 2”?").is_some())?;
+    d.key(egui::Key::Escape);
+    d.until("back to connection editor", |d| d.text("Remove").is_none())?;
+    d.click("Apply")?;
+    d.until("background tab offline after Apply", |d| {
+        d.text("Connections").is_none()
+            && d.text("Room 2").is_some()
+            && d.app.library.offline_reason(2).is_some()
+    })?;
+    assert_eq!(d.app.library.profiles().selected, 0);
+    d.click_at(d.point("Room 2")?, PointerButton::Secondary);
+    d.until("reopen offline tab menu", |d| d.text("Reconnect").is_some())?;
     d.click("Reconnect")?;
     d.until("background retry", |d| d.app.library.offline_reason(2).is_some())?;
     assert_eq!(d.app.library.profiles().selected, 0);
@@ -1424,6 +1452,7 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     d.until("selected offline tab", |d| d.text("Room 3 is disconnected").is_some())?;
     assert_eq!(d.app.library.profiles().selected, 3);
     assert!(d.app.playlist_draft.is_none());
+    assert!(d.text("Playback unavailable").is_some());
     assert!(
         d.text("Sources").is_none() && d.text("Genres").is_none() && d.text("Reconnect").is_some()
     );
@@ -1446,15 +1475,7 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     assert_eq!(d.app.library.profiles().selected, 3);
     let open_manager = |d: &mut Driver| -> Result<()> {
         d.click_at(control(d, egui::Id::unique("new-tab")), PointerButton::Primary);
-        d.until("centered connection form", |d| {
-            let Ok(top) = d.point("Connections") else {
-                return false;
-            };
-            let Ok(bottom) = d.point("Apply") else {
-                return false;
-            };
-            ((top.y + bottom.y) / 2. - d.ctx.content_rect().center().y).abs() < 6.
-        })
+        wait_for_editor(d)
     };
     let remove = |d: &mut Driver| -> Result<()> {
         d.click("Remove…")?;

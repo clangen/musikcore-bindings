@@ -367,6 +367,8 @@ static constexpr NSTimeInterval coverTransition = 0.18;
             button(self, @"media-skip-forward", @"Next", @selector(command:), MC_PLAYBACK_NEXT)
         ],
         NO);
+    playbackControls = [@[ shuffleButton, repeatButton, muteButton, volume ]
+        arrayByAddingObjectsFromArray:actions.arrangedSubviews];
     constexpr CGFloat buttonGap = 2;
     for (NSStackView *group in @[ modes, actions ]) {
         group.distribution = NSStackViewDistributionFillEqually;
@@ -443,6 +445,9 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)entry {
     SEL action = entry.action;
+    if (action == @selector(command:)) {
+        return playButton.enabled;
+    }
     if (action == @selector(find:)) {
         return search.enabled;
     }
@@ -483,7 +488,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
 }
 - (void)command:(id)sender {
     const auto command = (mc_playback_command)[sender tag];
-    if (!playback) {
+    if (!playback || !playButton.enabled) {
         return;
     }
     if (command == MC_PLAYBACK_TOGGLE_PAUSE && !playback->CurrentTrack() && rows.count) {
@@ -498,12 +503,12 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     [self report:result];
 }
 - (void)seek:(id)sender {
-    if (playback) {
+    if (playback && seek.enabled) {
         [self report:playback->Seek(seek.doubleValue)];
     }
 }
 - (void)volume:(id)sender {
-    if (playback) {
+    if (playback && volume.enabled) {
         [self report:playback->SetVolume(volume.doubleValue)];
     }
 }
@@ -598,7 +603,10 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     if (!playback || closing) {
         return;
     }
-    auto playbackState = playback->State();
+    auto playbackState = [self playbackMatchesTab] ? playback->State() : std::nullopt;
+    for (NSControl *control in playbackControls) {
+        control.enabled = playbackState.has_value();
+    }
     const auto state = playbackState ? playbackState->transport_state : MC_PLAYBACK_STOPPED;
     BOOL playing = state == MC_PLAYBACK_PLAYING;
     [self displayTrack:state stream:playbackState ? playbackState->stream : MC_PLAYBACK_STREAM_STOPPED];
@@ -627,6 +635,11 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     muteButton.state = muted;
     muteButton.image = ThemeIcon(muted ? @"audio-volume-muted" : @"audio-volume-high");
     if (!playbackState) {
+        seek.enabled = NO;
+        seek.doubleValue = 0;
+        clockLabel.stringValue = durationLabel.stringValue = @"0:00";
+        volume.doubleValue = 0;
+        volumePercent.stringValue = @"—";
         return;
     }
     volume.doubleValue = playbackState->volume;

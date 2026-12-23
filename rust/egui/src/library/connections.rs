@@ -87,7 +87,6 @@ pub(super) struct Connections {
     /* the selected tab may still be offline. only bind the browser to
     a view once the server accepts the connection. */
     pub(super) bound: u64,
-    pub(super) controller: Option<u64>,
     pending: Option<u64>,
     dirty: bool,
 }
@@ -147,12 +146,6 @@ impl Library {
         }
         if self.connections.bound == id {
             self.bind_tab(LOCAL)?;
-        }
-        if self.connections.controller == Some(id) {
-            self.core()
-                .configure_playback_destination(PlaybackDestination::Local)
-                .map_err(|e| e.to_string())?;
-            self.connections.controller = None;
         }
         if self.connections.pending == Some(id) {
             self.connections.pending = None;
@@ -322,22 +315,19 @@ impl Library {
         Ok(())
     }
 
+    pub(super) fn controls_server(&self, id: u64) -> bool {
+        self.profiles().get(id).is_some_and(|server| server.control_playback_on_server)
+    }
+
     fn bind_tab(&mut self, id: u64) -> Result<()> {
         let view = self.view(id);
-        let controller = self.profiles().get(id).is_some_and(|s| s.control_playback_on_server);
-        /* browsing Local keeps the current playback service and queue. */
-        if controller || (id != LOCAL && self.connections.controller.is_some()) {
-            let destination = if controller {
-                PlaybackDestination::Remote(Some(view))
-            } else {
-                PlaybackDestination::Local
-            };
-            self.core().configure_playback_destination(destination).map_err(|e| e.to_string())?;
-        }
+        let destination = if self.controls_server(id) {
+            PlaybackDestination::Remote(Some(view))
+        } else {
+            PlaybackDestination::Local
+        };
+        self.core().configure_playback_destination(destination).map_err(|e| e.to_string())?;
         self.core().set_library(Some(view)).map_err(|e| e.to_string())?;
-        if id != LOCAL {
-            self.connections.controller = controller.then_some(id);
-        }
         self.connections.bound = id;
         self.requests.source_revision += 1;
         self.browse = Browsing {

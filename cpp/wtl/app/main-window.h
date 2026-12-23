@@ -363,7 +363,7 @@ private:
     LRESULT OnCoverReady(UINT, WPARAM, LPARAM, BOOL&);
     void ReadCover();
     void UpdatePlayback();
-    void PlayLibraryTracks(const api::TrackList& tracks, size_t row);
+    void ControlPlayback(mc_playback_command command);
     void PlaySelection();
 
     // Virtual lists

@@ -17,6 +17,7 @@ const IDLE: Color32 = Color32::from_rgb(47, 45, 45);
 pub(super) enum Action {
     Select(u64),
     Close(u64),
+    Edit(u64),
     Disconnect(u64),
     Reconnect(u64),
     Manage,
@@ -392,6 +393,10 @@ impl TabStrip {
                     };
                     if ui.button(label).clicked() {
                         action = Some(command);
+                        ui.close();
+                    }
+                    if ui.button("Edit Connection…").clicked() {
+                        action = Some(Action::Edit(id));
                         ui.close();
                     }
                 });

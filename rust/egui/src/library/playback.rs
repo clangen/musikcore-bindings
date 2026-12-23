@@ -9,7 +9,7 @@ impl Library {
         }
         if self.window.ids[index] == 0 {
             // Server queues can have display-only entries with no local ID.
-            return (None, self.connections.controller.is_none());
+            return (None, !self.controls_server(self.connections.bound));
         }
         let Some(library) = self
             .window
@@ -37,7 +37,13 @@ impl Library {
     }
 
     pub(super) fn refresh_queue(&mut self) -> Result<()> {
-        let queue = self.queue()?;
+        /* a newly selected server sends its first queue asynchronously.
+        the next playback or queue event will refresh the empty view. */
+        let queue = match self.playback()?.borrow().queue() {
+            Ok(queue) => queue,
+            Err(error) if error.kind == ::musikcore::ErrorKind::Busy => return Ok(()),
+            Err(error) => return Err(error.to_string()),
+        };
         if self.window.tracks.is_some()
             && self.queue_snapshot.as_ref().is_some_and(|old| queue.same_rows(old))
         {
@@ -127,12 +133,16 @@ impl Library {
         let tracks = self.selection(rows)?;
         self.play_result(&tracks)
     }
-    pub fn can_queue(&self) -> bool {
+    pub fn playback_ready(&self) -> bool {
+        let selected = self.profiles().selected;
+        let remote = self.controls_server(selected);
+        if remote && selected != self.connections.bound {
+            return false;
+        }
         self.playback().is_ok_and(|playback| {
             playback.borrow().status().is_ok_and(|status| {
                 status.availability == ::musikcore::PlaybackAvailability::Ready
-                    && (!status.remote
-                        || self.connections.controller == Some(self.connections.bound))
+                    && status.remote == remote
             })
         })
     }

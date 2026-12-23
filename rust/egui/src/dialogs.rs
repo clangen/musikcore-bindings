@@ -98,7 +98,10 @@ impl Dialogs {
         self.status = None;
     }
     pub fn connections(&mut self, library: &Library) {
-        self.open(Editor::Connections(Box::new(connections::Manager::new(library.profiles()))));
+        self.edit_connection(library, library.profiles().selected);
+    }
+    pub fn edit_connection(&mut self, library: &Library, id: u64) {
+        self.open(Editor::Connections(Box::new(connections::Manager::new(library.profiles(), id))));
     }
     pub fn local_server(&mut self, library: &mut Library) {
         match server::LocalServer::read(library.core()) {

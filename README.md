@@ -60,8 +60,12 @@ sidebar. Category drops respect the search and other filters. A playlist drop
 adds the entire playlist, including duplicate entries. You can also right-click
 a playlist and choose **Add to Queue**.
 
-Local playback can mix tracks from different libraries. **Now Playing** stays
-open as you switch tabs. The **Library** column identifies each track's source.
+**Now Playing** stays open as you switch tabs. Local and streaming tabs share
+one queue that can mix tracks from different libraries. When **Control playback
+on server** is enabled for a connection, its tab shows that server's queue and
+controls playback there. Switching tabs leaves playback running on each device.
+If that server disconnects, reconnect to use its queue and controls again.
+The **Library** column identifies each track's source.
 Offline tracks appear as tinted rows with dashes. You can move or delete them
 while disconnected. Playback skips them until their library reconnects.
 To add queue entries to a playlist, switch to that library's tab and select
