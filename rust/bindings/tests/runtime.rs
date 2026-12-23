@@ -13,6 +13,7 @@ use std::{
 };
 
 const NULL_OUTPUT: &str = "Null Output";
+const FIXTURE_FILENAME: &str = "Silence.wav";
 
 /* drive completions without an executor, with a bound for broken callbacks. */
 #[track_caller]
@@ -21,9 +22,10 @@ fn until(context: &Context, ready: impl Fn() -> bool) {
     while !ready() {
         context.dispatch().unwrap();
         assert!(Instant::now() < deadline, "runtime operation timed out");
-        if !ready() {
-            std::thread::park_timeout(Duration::from_millis(2));
+        if ready() {
+            return;
         }
+        std::thread::park_timeout(Duration::from_millis(2));
     }
 }
 /* the callback keeps the result slot alive without exposing native userdata. */
@@ -37,6 +39,27 @@ fn receive<T: 'static>(
     context.wait(&request)?;
     result.borrow_mut().take().expect("completion did not run")
 }
+
+fn take_scan_completion(indexer: &Indexer) -> bool {
+    indexer.take_events().iter().any(|event| matches!(event, IndexerEvent::Finished(_)))
+}
+
+fn fixture_indexed(context: &Context, library: &Library) -> bool {
+    let tracks = receive(context, |done| library.search(context, Search::default(), done)).unwrap();
+    if tracks.is_empty() {
+        return false;
+    }
+    let range = TrackRange {
+        limit: tracks.len(),
+        fields: &[track_fields::FILENAME],
+        ..Default::default()
+    };
+    let page = receive(context, |done| tracks.read(context, range, done)).unwrap();
+    page.rows().any(|row| {
+        row.get(0).unwrap().is_some_and(|name| Path::new(name).ends_with(FIXTURE_FILENAME))
+    })
+}
+
 /* generate silent PCM instead of downloading fixtures or requiring ffmpeg. */
 fn wav(path: &Path) {
     let samples = vec![0u8; 8000 * 2 * 3];
@@ -354,32 +377,29 @@ fn exercise(profile: &Path) {
     the first one's callback, and dropping a view permits opening another. */
     let media = profile.join("media");
     std::fs::create_dir_all(&media).unwrap();
-    wav(&media.join("Silence.wav"));
+    wav(&media.join(FIXTURE_FILENAME));
+    let library = context.library().unwrap();
     {
         let mut indexer = context.indexer().unwrap();
         let other_indexer = context.indexer().unwrap();
+
+        /* leave an earlier completion in the first view, as can happen when
+        the Windows CD source scans at startup. */
+        indexer.schedule(Scan::Local).unwrap();
+        until(&context, || take_scan_completion(&other_indexer));
+
         indexer.add_path(media.to_str().unwrap()).unwrap();
         assert!(!indexer.paths().unwrap().is_empty());
         indexer.schedule(Scan::Local).unwrap();
-        let finished = RefCell::new(false);
-        until(&context, || {
-            if indexer.take_events().iter().any(|e| matches!(e, IndexerEvent::Finished(_))) {
-                *finished.borrow_mut() = true;
-            }
-            /* another queued scan may already be running when a finished event arrives. */
-            *finished.borrow() && indexer.state().unwrap() == IndexerState::Idle
-        });
-        assert_eq!(indexer.state().unwrap(), IndexerState::Idle);
-        assert!(
-            other_indexer
-                .take_events()
-                .iter()
-                .any(|event| matches!(event, IndexerEvent::Finished(_)))
-        );
+
+        /* the indexer can be idle between queued scans. only proceed once
+        the fixture is visible to library queries. */
+        until(&context, || take_scan_completion(&indexer) && fixture_indexed(&context, &library));
+        until(&context, || take_scan_completion(&other_indexer));
+        until(&context, || indexer.state().unwrap() == IndexerState::Idle);
         indexer.cancel().unwrap();
     }
     drop(context.indexer().unwrap());
-    let library = context.library().unwrap();
     source_scopes(&context, &library);
     /* removable media may add tracks independently of this test's file fixture. */
     let sources = receive(&context, |done| library.sources(&context, done)).unwrap();
@@ -622,7 +642,7 @@ fn exercise(profile: &Path) {
     assert_eq!(musikcore::Volume::new(f64::NAN).unwrap_err().kind, ErrorKind::InvalidArgument);
     assert_eq!(musikcore::Volume::new(1.01).unwrap_err().kind, ErrorKind::InvalidArgument);
     player.set_volume(musikcore::Volume::new(0.5).unwrap()).unwrap();
-    player.play(media.join("Silence.wav").to_str().unwrap()).unwrap();
+    player.play(media.join(FIXTURE_FILENAME).to_str().unwrap()).unwrap();
     until(&context, || player.snapshot().unwrap().state == PlayerState::Playing);
     player.pause().unwrap();
     player.resume().unwrap();
