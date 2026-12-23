@@ -1631,7 +1631,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         NSImage *icon = [libraryTabs(app) imageForSegment:index];
         NSString *hint = [libraryTabs(app) toolTipForSegment:index];
         return icon && icon != ThemeIcon(@"network-server") && [hint containsString:@"Offline"] &&
-               [hint containsString:@"retry"];
+               [hint containsString:@"reconnect"];
     };
     check(offline(1) && [[libraryTabs(app) labelForSegment:1] isEqual:@"127.0.0.1"],
           "an offline tab keeps its name and shows a distinct icon and retry hint");
@@ -1888,6 +1888,24 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     middleClick(65);
     check(!app->window.attachedSheet, "middle click never closes Local");
     dragLibraryTab(app, 1, 0);
+    auto tabMenu = [&](CGFloat x) {
+        MiddleClick *event = [MiddleClick new];
+        event.locationInWindow = [libraryTabs(app) convertPoint:NSMakePoint(x, 13) toView:nil];
+        return [libraryTabs(app) menuForEvent:(NSEvent *)event];
+    };
+    check(!tabMenu(195), "Local has no connection menu after a reorder");
+    NSMenu *menu = tabMenu(65);
+    check([menu itemWithTitle:@"Disconnect"] != nil, "the connected background tab offers Disconnect");
+    [menu performActionForItemAtIndex:0];
+    check(offline(0) && libraryTabs(app).selectedSegment == 2 && libraryTabs(app).segmentCount == 3,
+          "disconnect leaves the background tab open and Home selected");
+    menu = tabMenu(65);
+    check([menu itemWithTitle:@"Reconnect"] != nil, "the disconnected tab offers Reconnect");
+    [menu performActionForItemAtIndex:0];
+    waitFor(app, "reconnect Office without switching away from Home", ^bool {
+        return [[libraryTabs(app) labelForSegment:0] isEqual:@"Office"] && !offline(0) &&
+               libraryTabs(app).selectedSegment == 2;
+    });
     middleClick(65);
     check(app->window.attachedSheet && libraryTabs(app).selectedSegment == 2,
           "middle click asks before closing a reordered background tab without selecting it");
@@ -1961,9 +1979,9 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     closeTab(app, 1);
     respond(app->window, NSAlertFirstButtonReturn);
     check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
-    check(!app->remoteTabs.count && app->playbackRemote == session &&
-              app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
-          "closing a tab leaves its playback destination connected");
+    check(!app->remoteTabs.count && !app->playbackRemote &&
+              app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+          "closing a tab releases its playback destination");
     checkTabPaging(app);
 }
 
@@ -2183,7 +2201,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                            [trackCell(app, @"Library", 1) isEqual:@"Local"];
                 });
                 closeTab(app, 0);
-                [app->window endSheet:app->window.attachedSheet returnCode:NSAlertThirdButtonReturn];
+                [app->window endSheet:app->window.attachedSheet returnCode:NSAlertFirstButtonReturn];
                 waitFor(app, "explicit disconnect retires Home without dropping its sorted queue entry", ^bool {
                     return !app->window.attachedSheet && app->remoteTabs.count == 1 && app->rows.count == 2 &&
                            !app->rows.sorting && [trackCell(app, @"Title", 0) isEqual:@"Disconnected"] &&

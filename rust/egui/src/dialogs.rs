@@ -209,7 +209,7 @@ impl Dialogs {
         };
         let title = match &editor {
             Editor::Connections(_) => "Connections",
-            Editor::CloseTab(_) => "Close connection?",
+            Editor::CloseTab(_) => "Close tab?",
             Editor::LocalServer(_) => "Local server",
             Editor::Advanced(_) => "Advanced settings",
             Editor::Delete(..) => "Delete playlist?",
@@ -261,7 +261,7 @@ impl Dialogs {
                             Editor::Advanced(fields) => preferences::fields(ui, fields),
                             Editor::CloseTab(id) => {
                                 ui.label(format!(
-                                    "Close the “{}” tab to keep playback connected. Disconnect to stop using this server and make its queued tracks unavailable.",
+                                    "Closing this tab disconnects “{}”. You can reopen it from Connections.",
                                     library.profiles().title(*id)
                                 ));
                             }
@@ -568,12 +568,9 @@ impl Dialogs {
                     let pair = (ui.available_width() - 8.0) / 2.0;
                     match &mut editor {
                         Editor::CloseTab(id) => {
-                            let width = (ui.available_width() - 16.) / 3.;
-                            let result = if action(ui, "Close tab", true, true, width) || enter {
+                            let result = if action(ui, "Close tab", true, true, pair) || enter {
                                 library.close_tab(*id)
-                            } else if action(ui, "Disconnect", false, true, width) {
-                                library.disconnect(*id)
-                            } else if action(ui, "Cancel", false, true, width) {
+                            } else if action(ui, "Cancel", false, true, pair) {
                                 Ok(())
                             } else {
                                 return;

@@ -1404,6 +1404,11 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     d.drag(d.point("Room 1")?, d.point("Room 3")?);
     d.frame(vec![]);
     assert_eq!(d.app.library.profiles().tabs, [0, 2, 3, 1, 4, 5, 6, 7]);
+    d.click_at(d.point("Room 2")?, PointerButton::Secondary);
+    d.until("offline tab menu", |d| d.text("Reconnect").is_some())?;
+    d.click("Reconnect")?;
+    d.until("background retry", |d| d.app.library.offline_reason(2).is_some())?;
+    assert_eq!(d.app.library.profiles().selected, 0);
     d.app.begin_playlist_edit(None, "Must not cross sources".into());
     d.frame(vec![]);
     assert!(d.app.playlist_draft.is_some());
@@ -1419,13 +1424,14 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     let close = egui::Id::unique(("tab", 2_u64)).with("close");
     d.click_at(control(d, close), PointerButton::Primary);
     d.frame(vec![]);
-    assert!(d.text("Close connection?").is_some());
+    assert!(d.text("Close tab?").is_some());
     d.click("Cancel")?;
     d.frame(vec![]);
     assert!(d.app.library.profiles().tabs.contains(&2));
     d.click_at(d.point("Room 2")?, PointerButton::Middle);
     d.frame(vec![]);
-    d.click("Disconnect")?;
+    assert!(d.text("Close tab?").is_some());
+    d.click("Close tab")?;
     d.frame(vec![]);
     assert!(!d.app.library.profiles().tabs.contains(&2));
     assert!(d.app.library.profiles().get(2).is_some());

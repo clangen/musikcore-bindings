@@ -8,6 +8,7 @@ pub(super) struct Remote {
     opening: ::musikcore::Request,
     view: Option<::musikcore::Library>,
     session: RemoteSession,
+    disconnected_by_user: bool,
     failure: Option<String>,
     pub(super) key: String,
 }
@@ -47,6 +48,7 @@ impl Remote {
             opening,
             view: None,
             session,
+            disconnected_by_user: false,
             failure: None,
             key: format!("remote:{id}:{}:{}", endpoint.identity(), endpoint.allow_untrusted),
         })
@@ -129,25 +131,20 @@ impl Library {
     }
 
     pub fn close_tab(&mut self, id: u64) -> Result<()> {
-        // A hidden local queue can still need this session while the user
-        // controls another destination. Keep it until explicit disconnect.
-        if self.connections.bound == id {
-            self.bind_tab(LOCAL)?;
-        }
-        if self.connections.pending == Some(id) {
-            self.connections.pending = None;
-        }
+        self.disconnect(id)?;
         self.connections.profiles.set_open(id, false);
         self.connections.dirty = true;
         Ok(())
     }
 
-    pub fn disconnect(&mut self, id: u64) -> Result<()> {
-        self.retire(id)?;
-        self.close_tab(id)
+    fn disconnected_by_user(&self, id: u64) -> bool {
+        matches!(self.connections.sessions.get(&id), Some(Ok(remote)) if remote.disconnected_by_user)
     }
 
-    fn retire(&mut self, id: u64) -> Result<()> {
+    pub fn disconnect(&mut self, id: u64) -> Result<()> {
+        if id == LOCAL {
+            return Ok(());
+        }
         if self.connections.bound == id {
             self.bind_tab(LOCAL)?;
         }
@@ -160,7 +157,23 @@ impl Library {
         if self.connections.pending == Some(id) {
             self.connections.pending = None;
         }
-        self.connections.sessions.remove(&id);
+        // Keep the session identity so reconnecting can revive queued tracks.
+        if let Some(Ok(remote)) = self.connections.sessions.get_mut(&id)
+            && !remote.disconnected_by_user
+        {
+            remote.session.disconnect().map_err(|e| e.to_string())?;
+            remote.disconnected_by_user = true;
+            remote.view = None;
+            remote.failure = Some("Reconnect to browse this library.".into());
+        }
+        Ok(())
+    }
+
+    pub fn reconnect(&mut self, id: u64) -> Result<()> {
+        if self.profiles().tabs.contains(&id) && self.offline_reason(id).is_some() {
+            let server = self.profiles().get(id).unwrap().clone();
+            self.open_session(&server)?;
+        }
         Ok(())
     }
 
@@ -168,7 +181,9 @@ impl Library {
         let id = server.id;
         if let Some(Ok(remote)) = self.connections.sessions.get_mut(&id) {
             // Retry on the original session so queued references can recover.
-            if remote.failure.is_some() && remote.opening.is_finished() {
+            if remote.disconnected_by_user
+                || (remote.failure.is_some() && remote.opening.is_finished())
+            {
                 remote.opening = Remote::connect(
                     &mut remote.session,
                     self.musikcore.core(),
@@ -177,6 +192,7 @@ impl Library {
                     remote.ticket,
                 )?;
                 remote.failure = None;
+                remote.disconnected_by_user = false;
             }
         } else {
             let started = Remote::start(self, server);
@@ -192,13 +208,14 @@ impl Library {
         for server in &old.servers {
             let id = server.id;
             if !profiles.get(id).is_some_and(|updated| server.same_session(updated)) {
-                self.retire(id)?;
+                self.disconnect(id)?;
+                self.connections.sessions.remove(&id);
             } else if old.tabs.contains(&id) && !profiles.tabs.contains(&id) {
                 self.close_tab(id)?;
             }
         }
         for &id in &profiles.tabs {
-            if id == LOCAL {
+            if id == LOCAL || (old.tabs.contains(&id) && self.disconnected_by_user(id)) {
                 continue;
             }
             self.open_session(profiles.get(id).unwrap())?;
@@ -230,9 +247,8 @@ impl Library {
             return Err("This connection is closed.".into());
         }
         self.connections.pending = None;
-        if self.offline_reason(id).is_some() {
-            let server = self.profiles().get(id).unwrap().clone();
-            self.open_session(&server)?;
+        if !self.disconnected_by_user(id) {
+            self.reconnect(id)?;
         }
         let bound = if self.ready(id) {
             id
@@ -256,7 +272,7 @@ impl Library {
         let Some(Ok(remote)) = self.connections.sessions.get_mut(&id) else {
             return Ok(());
         };
-        if remote.ticket != ticket || !remote.opening.is_finished() {
+        if remote.disconnected_by_user || remote.ticket != ticket || !remote.opening.is_finished() {
             return Ok(());
         }
         match remote.session.state() {

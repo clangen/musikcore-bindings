@@ -492,7 +492,7 @@ impl Browser {
                                 .add_sized(vec2(110., 28.), egui::Button::new("Reconnect"))
                                 .clicked()
                             {
-                                let result = self.library.select_tab(selected);
+                                let result = self.library.reconnect(selected);
                                 self.library.action(result);
                             }
                         } else {

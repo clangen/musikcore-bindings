@@ -28,9 +28,9 @@ A lightbulb marks smart playlists in the sidebar. Each section lists smart playl
 
 Open **Connections** with the **+** after the last visible tab, the settings menu, or Ctrl+Shift+K. When the tabs fill the row, use the arrows beside **+** to see more tabs without changing the selected library. Choose **New** for each server. A blank name uses the host. Give servers sharing a host distinct names. Check the profiles you want to connect and choose **Apply**. Cancel discards changes to the whole list.
 
-Each checked server has a tab. A connection started from the manager opens in the background until it succeeds. A failed connection keeps its tab, marked with a red slash. Select that tab to retry immediately. While it is selected, the server name and error replace the library panes, with **Reconnect** below the error. Playback and transport controls remain available while the selected library is connecting or offline. Right-click any server tab to edit its profile.
+Each checked server has a tab. A connection started from the manager opens in the background until it succeeds. A failed connection keeps its tab, marked with a red slash. Select that tab to retry. Playback controls remain available while the selected library is connecting or offline.
 
-Each open tab remembers its scroll positions, filters and sort order. Use × or Ctrl+W to close a server tab. **Close Tab** keeps the server connected for playback. **Disconnect** also takes its tracks offline. Both choices clear the tab's view and keep the saved profile.
+Right-click a server tab to **Disconnect**, **Reconnect** or edit its profile. Disconnecting leaves the tab open and takes its queued tracks offline. Each open tab remembers its scroll positions, filters and sort order. To disconnect and hide the tab, click **×**, middle-click the tab or press Ctrl+W, then confirm **Close Tab**. The server stays saved in **Connections**.
 
 A local playback queue can include tracks from several libraries. The **Library** column in Now Playing shows where each track comes from. Rounded bars stand in for metadata while it loads. Tinted rows are unavailable. Playback skips them until the library reconnects. To add tracks to a playlist, open the queue in the playlist's library tab and select only tracks from that library.
 

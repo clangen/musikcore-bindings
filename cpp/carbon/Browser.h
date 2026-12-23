@@ -283,6 +283,7 @@ struct TrackRow {
 - (LibraryScrollPositions &)scrollPositions;
 - (void)syncTabs;
 - (void)chooseLibrary:(NSSegmentedControl *)sender;
+- (NSMenu *)menuForLibraryTab:(NSInteger)tag;
 - (void)closeConnection:(NSButton *)sender;
 - (void)reconnect:(id)sender;
 @end

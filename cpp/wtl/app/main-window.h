@@ -301,6 +301,7 @@ private:
     void SizeLibraryTabs();
     void SyncLibraryTabs();
     void SelectLibraryTab(int index);
+    void ShowLibraryTabMenu(ServerId id);
     void MoveLibraryTab(int from, int to);
     void EnableLibraryControls(bool enabled);
     void ShowConnections(ServerId selected);

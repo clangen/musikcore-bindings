@@ -345,8 +345,8 @@ pub fn run(
         until(c, ui, "stop fixture stream", |c| {
             c.playback_state.transport_state == ::musikcore::PlaybackTransportState::Stopped
         })?;
-        c.close_tab(1)?;
-        assert!(c.ready(1), "a closed tab must retain its queue connection");
+        c.select_tab(0)?;
+        assert!(c.ready(1), "browsing Local keeps the remote available");
         until(c, ui, "restore fixture local", |c| {
             !c.using_remote() && !c.browse.searching && c.count() == 72
         })?;
@@ -376,11 +376,24 @@ pub fn run(
                 && c.row(2)
                     .is_some_and(|row| row.library_name.as_deref() == Some(c.profiles().title(1)))
         })?;
-        let mut reopened = c.profiles().clone();
-        reopened.set_open(1, true);
-        c.apply_profiles(reopened, false)?;
-        assert!(origin.same_library(c.library()), "reopening must reuse the session");
         c.disconnect(1)?;
+        assert!(c.profiles().tabs.contains(&1) && !c.ready(1));
+        c.apply_profiles(c.profiles().clone(), false)?;
+        c.reconnect(1)?;
+        until(c, ui, "background reconnect", |c| c.ready(1))?;
+        assert_eq!(c.profiles().selected, 0);
+        c.select_tab(1)?;
+        assert!(origin.same_library(c.library()), "reconnecting must reuse the session");
+        c.disconnect(1)?;
+        assert_eq!(c.profiles().selected, 1);
+        c.select_tab(0)?;
+        c.select_tab(1)?;
+        assert!(c.offline_reason(1).is_some(), "manual disconnect survives selection");
+        c.reconnect(1)?;
+        until(c, ui, "active tab reconnect", |c| c.ready(1) && c.using_remote())?;
+        c.close_tab(1)?;
+        assert!(!c.ready(1) && !c.profiles().tabs.contains(&1));
+        assert_eq!(c.profiles().selected, 0);
         assert_eq!(c.browse.page, Page::Queue);
         until(c, ui, "disconnected remote rows remain visible", |c| {
             c.row(0).is_some_and(|row| row.unavailable)

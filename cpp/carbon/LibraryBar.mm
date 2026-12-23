@@ -162,7 +162,24 @@ enum class TabSymbol { Add, Previous, Next, Close };
     }
     return -1;
 }
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    NSInteger index = [self tabAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+    if (!self.enabled || index < 0) {
+        return nil;
+    }
+    return [(Browser *)self.target menuForLibraryTab:[self tagForSegment:index]];
+}
+- (void)rightMouseDown:(NSEvent *)event {
+    NSMenu *menu = [self menuForEvent:event];
+    if (menu) {
+        [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+    }
+}
 - (void)mouseDown:(NSEvent *)event {
+    if (event.modifierFlags & NSEventModifierFlagControl) {
+        [self rightMouseDown:event];
+        return;
+    }
     NSPoint start = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger source = [self tabAtPoint:start];
     if (!self.enabled || source < 0) {
@@ -556,9 +573,9 @@ enum class TabSymbol { Add, Previous, Next, Close };
         }
         NSString *reason = items[indices[i]].offlineReason;
         NSImage *icon = reason ? offlineIcon() : ThemeIcon(indices[i] ? @"network-server" : @"computer");
-        NSString *hint =
-            reason ? [NSString stringWithFormat:@"%@ — Offline. Click to retry.\n%@", labels[i], reason]
-                   : labels[i];
+        NSString *hint = reason ? [NSString stringWithFormat:@"%@ — Offline. Right-click to reconnect.\n%@",
+                                                             labels[i], reason]
+                                : labels[i];
         [tabs setImage:icon forSegment:i];
         [tabs setToolTip:hint forSegment:i];
     }

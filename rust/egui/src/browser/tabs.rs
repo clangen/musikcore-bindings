@@ -17,6 +17,8 @@ const IDLE: Color32 = Color32::from_rgb(47, 45, 45);
 pub(super) enum Action {
     Select(u64),
     Close(u64),
+    Disconnect(u64),
+    Reconnect(u64),
     Manage,
     Move(usize, usize),
 }
@@ -381,6 +383,18 @@ impl TabStrip {
                 self.drag = Some((i, now + 0.24));
             }
             if remote {
+                hit.context_menu(|ui| {
+                    ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
+                    let (label, command) = if offline.is_some() {
+                        ("Reconnect", Action::Reconnect(id))
+                    } else {
+                        ("Disconnect", Action::Disconnect(id))
+                    };
+                    if ui.button(label).clicked() {
+                        action = Some(command);
+                        ui.close();
+                    }
+                });
                 let close = Rect::from_min_size(
                     tab.right_top() + vec2(-BUTTON - 9., (HEIGHT - BUTTON) * 0.5),
                     vec2(BUTTON, BUTTON),
@@ -401,7 +415,7 @@ impl TabStrip {
             }
             hit.on_hover_text(offline.map_or_else(
                 || label.into(),
-                |error| format!("{label} — Offline. Click to retry.\n{error}"),
+                |error| format!("{label} — Offline. Right-click to reconnect.\n{error}"),
             ));
         }
         /* paint the divider last so no inactive tab can cover it. leave

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <unordered_set>
+#include <utility>
 
 namespace api = musik::core::api;
 
@@ -25,7 +26,7 @@ Connections::Connections(
 
 bool Connections::IsOpen(ServerId id) const {
     const auto tab = tabs.find(id);
-    return tab != tabs.end() && tab->second.status != Status::Offline;
+    return tab != tabs.end() && (tab->second.status == Status::Connecting || tab->second.status == Status::Connected);
 }
 
 bool Connections::IsConnecting(ServerId id) const {
@@ -152,8 +153,6 @@ void Connections::Apply(Servers updated) {
             Remove(prior.id);
         }
         else if (prior.open && !next->open) {
-            // Only a newly unchecked box means disconnect. Applying an unrelated
-            // edit must leave sessions kept alive by Close Tab alone.
             Disconnect(prior.id);
         }
         else if (next->open && active == prior.id && Ready() &&
@@ -169,7 +168,7 @@ void Connections::Apply(Servers updated) {
     }
 
     SaveConnections(updated, active);
-    profiles = std::move(updated);
+    const auto previous = std::exchange(profiles, std::move(updated));
     SyncOrder();
     if (refreshDestination) {
         Activate(active);
@@ -181,7 +180,10 @@ void Connections::Apply(Servers updated) {
         }
 
         const auto tab = tabs.find(profile.id);
-        if (tab == tabs.end() || tab->second.status == Status::Offline) {
+        // Rechecking a closed server reconnects it. An unrelated edit must
+        // leave an explicitly disconnected tab offline.
+        const auto* prior = FindServer(previous, profile.id);
+        if (tab == tabs.end() || tab->second.status == Status::Offline || !prior || !prior->open) {
             const auto selection = profile.id == active    ? Selection::Immediate
                 : backgroundReplacements.count(profile.id) ? Selection::Background
                                                            : Selection::WhenConnected;
@@ -209,6 +211,17 @@ void Connections::Select(ServerId id) {
     }
 
     if (const auto* profile = FindServer(profiles, id); profile && profile->open) {
+        const auto tab = tabs.find(id);
+        if (tab != tabs.end() && tab->second.status == Status::DisconnectedByUser) {
+            if (active != id) {
+                Check(context.SelectLibrary(MC_LIBRARY_LOCAL));
+                active = id;
+                RememberSelection();
+                libraryChanged();
+                tabsChanged();
+            }
+            return;
+        }
         Open(*profile, Selection::Immediate);
     }
 }
@@ -372,7 +385,7 @@ void Connections::ReleasePlayback(ServerId id) {
 
 void Connections::Disconnect(ServerId id) {
     const auto found = tabs.find(id);
-    if (found == tabs.end()) {
+    if (found == tabs.end() || found->second.status == Status::DisconnectedByUser) {
         return;
     }
 
@@ -382,9 +395,21 @@ void Connections::Disconnect(ServerId id) {
     auto& tab = found->second;
     Check(tab.session->Disconnect());
     ++tab.attempt;
-    tab.status = Status::Offline;
+    tab.status = Status::DisconnectedByUser;
     if (pending == id) {
         pending = LocalLibrary;
+    }
+    if (id == active) {
+        Check(context.SelectLibrary(MC_LIBRARY_LOCAL));
+        libraryChanged();
+    }
+    tabsChanged();
+}
+
+void Connections::Reconnect(ServerId id) {
+    const auto* profile = FindServer(profiles, id);
+    if (profile && profile->open && !IsOpen(id)) {
+        Open(*profile, active == id ? Selection::Immediate : Selection::Background);
     }
 }
 
@@ -422,7 +447,7 @@ void Connections::Move(ServerId id, ServerId destination) {
     tabsChanged();
 }
 
-void Connections::Close(ServerId id, CloseAction action) {
+void Connections::Close(ServerId id) {
     if (id == LocalLibrary) {
         return;
     }
@@ -430,12 +455,7 @@ void Connections::Close(ServerId id, CloseAction action) {
     if (id == active) {
         Select(LocalLibrary);
     }
-    if (action == CloseAction::Disconnect) {
-        Disconnect(id);
-    }
-    if (pending == id) {
-        pending = LocalLibrary;
-    }
+    Disconnect(id);
 
     for (auto& profile : profiles) {
         if (profile.id == id) {

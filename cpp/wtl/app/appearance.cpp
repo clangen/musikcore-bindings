@@ -43,7 +43,7 @@ void MainWindow::CreateToolbar() {
         },
         [this](int index) {
             if (index >= 0 && static_cast<size_t>(index) < libraryTabs.size() && libraryTabs[index] != LocalLibrary) {
-                ShowConnections(libraryTabs[index]);
+                ShowLibraryTabMenu(libraryTabs[index]);
             }
         });
 }

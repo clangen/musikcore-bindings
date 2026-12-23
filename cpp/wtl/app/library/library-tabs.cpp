@@ -1,4 +1,5 @@
 #include "app/main-window.h"
+#include "shared/theme/menu.h"
 
 void MainWindow::SizeLibraryTabs() {
     constexpr int SingleWidth = 88;
@@ -201,7 +202,7 @@ LRESULT MainWindow::OnCollection(WORD, WORD command, HWND, BOOL&) {
     else if (command == IDC_RECONNECT) {
         if (!connections->Ready() && !connections->IsConnecting(connections->Active())) {
             libraryChoice.SetFocus();
-            SelectLibraryTab(libraryChoice.GetCurSel());
+            connections->Reconnect(connections->Active());
         }
     }
     else if (command == IDM_CLOSE_CONNECTION) {
@@ -223,6 +224,37 @@ LRESULT MainWindow::OnCollection(WORD, WORD command, HWND, BOOL&) {
     return 0;
 }
 
+void MainWindow::ShowLibraryTabMenu(ServerId id) {
+    enum { Disconnect = 1, Reconnect, Edit };
+    POINT point {};
+    GetCursorPos(&point);
+    HMENU menu = CreatePopupMenu();
+    if (connections->IsOpen(id)) {
+        AppendMenuW(menu, MF_STRING, Disconnect, Localize(L"disconnect_action").c_str());
+    }
+    else {
+        AppendMenuW(menu, MF_STRING, Reconnect, Localize(L"reconnect").c_str());
+    }
+    AppendMenuW(menu, MF_STRING, Edit, Localize(L"edit_connection").c_str());
+    const auto command = wtl::Theme::TrackMenu(menu, TPM_RETURNCMD, point.x, point.y, m_hWnd);
+    DestroyMenu(menu);
+
+    try {
+        if (command == Disconnect) {
+            connections->Disconnect(id);
+        }
+        else if (command == Reconnect) {
+            connections->Reconnect(id);
+        }
+        else if (command == Edit) {
+            ShowConnections(id);
+        }
+    }
+    catch (const std::exception& error) {
+        ConnectionError(id, wtl::Wide(error.what()));
+    }
+}
+
 LRESULT MainWindow::OnCloseLibraryTab(UINT, WPARAM value, LPARAM, BOOL&) {
     const auto id = static_cast<ServerId>(value);
     const auto* profile = FindServer(connections->Profiles(), id);
@@ -233,25 +265,25 @@ LRESULT MainWindow::OnCloseLibraryTab(UINT, WPARAM value, LPARAM, BOOL&) {
     const auto title = Localize(L"connections");
     const auto prompt = Localize(L"close_connection") + L" \u201c" + profile->Title() + L"\u201d?";
     const auto closeTab = Localize(L"close_tab_action");
-    const auto disconnect = Localize(L"disconnect_action");
-    const TASKDIALOG_BUTTON buttons[] = { { IDYES, closeTab.c_str() }, { IDNO, disconnect.c_str() } };
+    const auto detail = Localize(L"close_tab_detail");
+    const TASKDIALOG_BUTTON button { IDYES, closeTab.c_str() };
     TASKDIALOGCONFIG dialog { sizeof(dialog) };
     dialog.hwndParent = m_hWnd;
-    dialog.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     dialog.pszWindowTitle = title.c_str();
     dialog.pszMainInstruction = prompt.c_str();
+    dialog.pszContent = detail.c_str();
     dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
     dialog.nDefaultButton = IDCANCEL;
-    dialog.cButtons = std::size(buttons);
-    dialog.pButtons = buttons;
+    dialog.cButtons = 1;
+    dialog.pButtons = &button;
     int choice = IDCANCEL;
-    if (FAILED(TaskDialogIndirect(&dialog, &choice, nullptr, nullptr)) || (choice != IDYES && choice != IDNO)) {
+    if (FAILED(TaskDialogIndirect(&dialog, &choice, nullptr, nullptr)) || choice != IDYES) {
         return 0;
     }
 
     try {
-        using Action = Connections::CloseAction;
-        connections->Close(id, choice == IDNO ? Action::Disconnect : Action::KeepConnected);
+        connections->Close(id);
         connectionErrors.erase(id);
     }
     catch (const std::exception& error) {

@@ -390,7 +390,7 @@ namespace {
                 // its old completion. Neither cancellation should report a failure.
                 edited.back().open = true;
                 manager.Apply(edited);
-                manager.Close(Home, Connections::CloseAction::Disconnect);
+                manager.Close(Home);
                 manager.Apply(edited);
                 wait();
                 while (playback.Queue()->SameEntries(*offline)) {
@@ -404,22 +404,35 @@ namespace {
                 auto origin = context.GetLibrary();
                 Check(origin && manager.ServerTitle(*origin) == L"Office", "label a visible source");
                 manager.Select(LocalLibrary);
-                manager.Close(Studio, Connections::CloseAction::KeepConnected);
+                manager.Disconnect(Studio);
                 manager.Apply(manager.Profiles());
-                Check(manager.ServerTitle(*origin) == L"Office", "retain the closed tab's source label");
-                Check(manager.IsOpen(Studio) && origin->GetStatus().state == MC_LIBRARY_CONNECTED &&
-                        playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
-                    "closing a tab keeps its playback destination connected");
-                Check(manager.IsOpen(Home), "closing a background tab keeps its neighbor");
-                manager.Apply(edited);
-                manager.Close(Studio, Connections::CloseAction::Disconnect);
-                Check(!manager.IsOpen(Studio) && playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
-                    "disconnecting the controlling server restores local playback");
+                Check(manager.ServerTitle(*origin) == L"Office" && manager.TabOrder().size() == 3 &&
+                        !manager.IsOpen(Studio) && playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+                    "disconnecting keeps the tab but releases remote playback");
+                manager.Reconnect(Studio);
+                wait();
+                Check(manager.Active() == LocalLibrary && manager.IsOpen(Studio), "background reconnect keeps focus");
+                manager.Select(Studio);
+                manager.Disconnect(Studio);
+                Check(manager.Active() == Studio && !manager.Ready(), "the selected disconnected tab stays visible");
+                manager.Select(LocalLibrary);
+                manager.Select(Studio);
+                Check(!manager.Ready() && !manager.IsConnecting(Studio),
+                    "selecting a disconnected tab leaves it offline");
+                manager.Reconnect(Studio);
+                wait();
+                Check(manager.Ready() && manager.Active() == Studio && origin->SameLibrary(*context.GetLibrary()),
+                    "reconnect restores the selected library");
+                manager.Select(LocalLibrary);
+                manager.Close(Studio);
+                Check(!manager.IsOpen(Studio) && manager.IsOpen(Home) && manager.TabOrder().size() == 2 &&
+                        playback.Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
+                    "closing a background tab disconnects only that server");
                 manager.Select(Home);
-                manager.Close(Home, Connections::CloseAction::Disconnect);
+                manager.Close(Home);
                 Check(manager.Active() == LocalLibrary && manager.Ready() && manager.TabOrder().size() == 1 &&
                         queued.GetStatus().state != MC_LIBRARY_CONNECTED,
-                    "explicit disconnect closes the tab and returns to Local");
+                    "closing the selected tab disconnects it and returns to Local");
                 const auto saved = LoadConnections();
                 Check(saved.profiles.size() == 2 && !saved.profiles[0].open && !saved.profiles[1].open,
                     "closed servers remain saved and unchecked");

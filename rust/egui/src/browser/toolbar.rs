@@ -1,6 +1,18 @@
 use super::*;
 
 impl Browser {
+    fn tab_action(&mut self, action: tabs::Action) {
+        let result = match action {
+            tabs::Action::Manage => return self.dialogs.connections(&self.library),
+            tabs::Action::Close(id) => return self.dialogs.open(Editor::CloseTab(id)),
+            tabs::Action::Move(from, to) => return self.library.move_tab(from, to),
+            tabs::Action::Select(id) => self.library.select_tab(id),
+            tabs::Action::Disconnect(id) => self.library.disconnect(id),
+            tabs::Action::Reconnect(id) => self.library.reconnect(id),
+        };
+        self.library.action(result);
+    }
+
     pub(super) fn top_bar(&mut self, ui: &mut Ui) {
         let strip = ui.available_rect_before_wrap();
         const TOOL: f32 = 26.;
@@ -16,15 +28,7 @@ impl Browser {
             if let Some(action) =
                 self.tabs.show(ui, &self.library, self.reduced_motion, width, strip)
             {
-                match action {
-                    tabs::Action::Manage => self.dialogs.connections(&self.library),
-                    tabs::Action::Close(id) => self.dialogs.open(Editor::CloseTab(id)),
-                    tabs::Action::Move(from, to) => self.library.move_tab(from, to),
-                    tabs::Action::Select(id) => {
-                        let result = self.library.select_tab(id);
-                        self.library.action(result);
-                    }
-                }
+                self.tab_action(action);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(MARGIN);

@@ -84,11 +84,10 @@ default.
   open and choose **Apply**. The app restores open tabs, order and selection
   on launch. Command/Ctrl+K still reveals the playing track.
 - Drag tabs to reorder them. Use the arrows or scroll over the strip to reach
-  hidden tabs. Click **×** or middle-click a remote tab and confirm to close
-  it. **Close tab** keeps the session connected for queued tracks. Reopen the
-  tab to reuse the session or choose **Disconnect** to end it. Closed tabs
-  remain listed in Connections. Disconnected tabs show a reason
-  and a **Reconnect** button.
+  hidden tabs. Right-click a remote tab to **Disconnect** or **Reconnect**
+  without closing it. Click **×** or middle-click and confirm **Close tab**
+  to disconnect and hide the tab. Reopen it from **Connections**. Queued
+  tracks from that server stay unavailable until it reconnects.
 - Search is at the top of the sidebar. The source selector below it defaults
   to All sources. Each library keeps its own source during the session.
   Changing it resets category selections and refreshes tracks and playlists;

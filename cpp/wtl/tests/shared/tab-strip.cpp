@@ -17,6 +17,7 @@ int main() {
     wtl::TabStrip strip;
     std::vector<int> closed;
     int selected = -1;
+    int menu = -1;
     strip.Attach(
         tabs,
         [&](int index) {
@@ -25,7 +26,10 @@ int main() {
         [&](int index) {
             selected = index;
         },
-        {}, {});
+        {},
+        [&](int index) {
+            menu = index;
+        });
     TabCtrl_SetItemSize(tabs, 120, 28);
     strip.SetItems({ { L"Pinned" }, { L"Active", L"", true }, { L"Offline", L"", true, true } }, 1);
     RECT first {};
@@ -38,6 +42,11 @@ int main() {
         const auto point = MAKELPARAM((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2);
         SendMessageW(tabs, message, message == WM_MBUTTONDOWN ? MK_MBUTTON : 0, point);
     };
+
+    // Opening the menu on an offline tab must not select it or start a retry.
+    send(WM_RBUTTONDOWN, 2);
+    send(WM_RBUTTONUP, 2);
+    assert(menu == 2 && selected == -1 && TabCtrl_GetCurSel(tabs) == 1 && closed.empty());
 
     // A close request needs a matching press and release on a closable tab.
     send(WM_MBUTTONDOWN, 0);

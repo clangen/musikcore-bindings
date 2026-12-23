@@ -27,6 +27,8 @@ enum class TabSelection { Background, WhenConnected, Immediate };
     api::Listener listener;
     std::optional<api::Library> origin;
     BOOL connecting;
+    BOOL disconnectedByUser;
+    uint64_t attempt;
     NSString *failure;
 }
 - (BOOL)connected;
@@ -620,8 +622,8 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         }];
 }
 - (void)applyConnections:(NSArray<NSDictionary *> *)profiles checked:(NSSet<NSString *> *)checked {
-    /* Closing a tab hides the session. A different playback destination may
-       still have a queued stream that needs this connection. */
+    /* Closed tabs keep a disconnected session so rechecking the same server
+       can restore its queued tracks. */
     NSMutableSet *reopened = [NSMutableSet set];
     for (RemoteTab *tab in [hiddenRemotes copy]) {
         NSString *key = tab->profile[@"id"];
@@ -654,6 +656,9 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             }
         } else if (![checked containsObject:key]) {
             [self hideTab:tab];
+            if ([remoteTabs containsObject:tab]) {
+                return;
+            }
         }
     }
 
@@ -696,7 +701,8 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     for (NSDictionary *profile in profiles) {
         if ([checked containsObject:profile[@"id"]]) {
             RemoteTab *tab = [self tabForProfile:profile];
-            if (!tab || [reopened containsObject:profile[@"id"]] || (!tab->connecting && ![tab connected])) {
+            if (!tab || [reopened containsObject:profile[@"id"]] ||
+                (!tab->disconnectedByUser && !tab->connecting && ![tab connected])) {
                 [self openConnection:profile selection:TabSelection::WhenConnected];
             }
         }
@@ -746,6 +752,13 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [self localLibrary:sender];
     } else if (index > 0 && index <= (NSInteger)remoteTabs.count) {
         RemoteTab *tab = remoteTabs[index - 1];
+        if (tab->disconnectedByUser) {
+            pendingRemote = nil;
+            [self selectTab:tab];
+            [self displayLibrary:std::nullopt];
+            [self syncTabs];
+            return;
+        }
         [self openConnection:tab->profile selection:TabSelection::Immediate];
     }
 }
@@ -792,16 +805,72 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         [self report:error.Result()];
     }
 }
+- (BOOL)disconnectTab:(RemoteTab *)tab {
+    if (tab->disconnectedByUser) {
+        return YES;
+    }
+    if (tab == playbackRemote && ![self useLocalPlayback]) {
+        return NO;
+    }
+    if (tab->session) {
+        auto result = tab->session->Disconnect();
+        if (result != MC_OK) {
+            [self report:result];
+            return NO;
+        }
+    }
+    ++tab->attempt;
+    tab->connecting = NO;
+    tab->disconnectedByUser = YES;
+    tab->failure = @"Reconnect to browse this library.";
+    if (tab == pendingRemote) {
+        pendingRemote = nil;
+        status.stringValue = @"";
+    }
+    [self reloadQueueMetadata];
+    return YES;
+}
+- (NSMenu *)menuForLibraryTab:(NSInteger)tag {
+    if (tag < 1 || tag > (NSInteger)remoteTabs.count) {
+        return nil;
+    }
+    RemoteTab *tab = remoteTabs[tag - 1];
+    BOOL online = tab->connecting || [tab connected];
+    NSMenu *menu = [NSMenu new];
+    NSMenuItem *item =
+        [menu addItemWithTitle:online ? @"Disconnect" : @"Reconnect"
+                        action:online ? @selector(disconnectLibrary:) : @selector(reconnectLibrary:)
+                 keyEquivalent:@""];
+    item.target = self;
+    item.representedObject = tab;
+    return menu;
+}
+- (void)disconnectLibrary:(NSMenuItem *)sender {
+    RemoteTab *tab = sender.representedObject;
+    if (closing || ![remoteTabs containsObject:tab] || ![self disconnectTab:tab]) {
+        return;
+    }
+    if (tab == activeRemote) {
+        [self displayLibrary:std::nullopt];
+    }
+    [self syncTabs];
+}
+- (void)reconnectLibrary:(NSMenuItem *)sender {
+    RemoteTab *tab = sender.representedObject;
+    if (!closing && [remoteTabs containsObject:tab] && !tab->connecting && ![tab connected]) {
+        [self openConnection:tab->profile
+                   selection:tab == activeRemote ? TabSelection::Immediate : TabSelection::Background];
+    }
+}
 - (void)hideTab:(RemoteTab *)tab {
+    if (![self disconnectTab:tab]) {
+        return;
+    }
     if (tab == activeRemote) {
         [self localLibrary:nil];
         if (activeRemote) {
             return;
         }
-    }
-    if (tab == pendingRemote) {
-        pendingRemote = nil;
-        status.stringValue = @"";
     }
     [remoteTabs removeObjectIdenticalTo:tab];
     [hiddenRemotes addObject:tab];
@@ -825,21 +894,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     [tab close];
     [self syncTabs];
 }
-- (void)closeTab:(RemoteTab *)tab disconnect:(BOOL)disconnect {
-    if (disconnect) {
-        if (tab == playbackRemote && ![self useLocalPlayback]) {
-            return;
-        }
-        /* keep the library identity for queued rows and a later explicit reconnect. */
-        if (tab->session) {
-            auto result = tab->session->Disconnect();
-            if (result != MC_OK) {
-                [self report:result];
-                return;
-            }
-        }
-        [self reloadQueueMetadata];
-    }
+- (void)closeTab:(RemoteTab *)tab {
     [self hideTab:tab];
     if ([remoteTabs containsObject:tab]) {
         return;
@@ -855,21 +910,18 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     RemoteTab *tab = remoteTabs[sender.tag - 1];
     NSAlert *alert = [NSAlert new];
     alert.messageText = [NSString stringWithFormat:@"Close “%@”?", tab->profile[@"name"]];
-    alert.informativeText = @"Close Tab keeps playback connected. Disconnect makes this library’s queued "
-                            @"tracks unavailable until you reconnect. Both choices keep the saved server.";
+    alert.informativeText = @"Closing this tab disconnects the server. You can reopen it from Connections.";
     [alert addButtonWithTitle:@"Close Tab"];
     [alert addButtonWithTitle:@"Cancel"];
-    [alert addButtonWithTitle:@"Disconnect"];
 #ifdef CARBON_TEST
     PrepareBackgroundWindow(alert.window);
 #endif
     [alert beginSheetModalForWindow:window
                   completionHandler:^(NSModalResponse result) {
-                      if (closing || ![remoteTabs containsObject:tab] ||
-                          (result != NSAlertFirstButtonReturn && result != NSAlertThirdButtonReturn)) {
+                      if (closing || ![remoteTabs containsObject:tab] || result != NSAlertFirstButtonReturn) {
                           return;
                       }
-                      [self closeTab:tab disconnect:result == NSAlertThirdButtonReturn];
+                      [self closeTab:tab];
                   }];
 }
 - (void)connectionFailed:(RemoteTab *)tab message:(NSString *)message {
@@ -934,6 +986,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         return;
     }
     tab->failure = nil;
+    tab->disconnectedByUser = NO;
     try {
         if (!tab->session) {
             if (!validPort(profile[@"ws"]) || !validPort(profile[@"http"])) {
@@ -959,7 +1012,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                     Browser *app = weakSelf;
                     RemoteTab *remote = weakTab;
                     if (!app || app->closing || !remote || !remote->session || remote->connecting ||
-                        event.type != MC_REMOTE_SESSION_STATE_CHANGED ||
+                        remote->disconnectedByUser || event.type != MC_REMOTE_SESSION_STATE_CHANGED ||
                         event.payload.state != remote->session->State()) {
                         return;
                     }
@@ -976,18 +1029,20 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         tab->connecting = YES;
         [self syncTabs];
         /* a later click chooses which connection takes focus, regardless of reply order. */
-        tab->session->Connect(*core, [self, tab](mc_result result, mc_remote_state, std::string_view detail) {
-            if (closing || (![remoteTabs containsObject:tab] && ![hiddenRemotes containsObject:tab])) {
-                return;
-            }
-            /* The socket can drop or recover before the first result reaches the main thread. */
-            if (![tab connected]) {
-                NSString *message = detail.empty() ? @"Could not connect to the server." : Text(detail);
-                [self connectionFailed:tab message:result == MC_OK ? @"The server disconnected." : message];
-                return;
-            }
-            [self connectedTab:tab];
-        });
+        const auto attempt = ++tab->attempt;
+        tab->session->Connect(
+            *core, [self, tab, attempt](mc_result result, mc_remote_state, std::string_view detail) {
+                if (closing || tab->attempt != attempt || ![remoteTabs containsObject:tab]) {
+                    return;
+                }
+                /* The socket can drop or recover before the first result reaches the main thread. */
+                if (![tab connected]) {
+                    NSString *message = detail.empty() ? @"Could not connect to the server." : Text(detail);
+                    [self connectionFailed:tab message:result == MC_OK ? @"The server disconnected." : message];
+                    return;
+                }
+                [self connectedTab:tab];
+            });
     } catch (const api::Error &error) {
         [self connectionFailed:tab message:Text(error.what())];
     }
