@@ -1847,12 +1847,25 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     finish(@"cancel");
     checkLibraryScrolling(app);
 
+    auto tabMenu = [&](CGFloat x) {
+        MiddleClick *event = [MiddleClick new];
+        event.locationInWindow = [libraryTabs(app) convertPoint:NSMakePoint(x, 13) toView:nil];
+        return [libraryTabs(app) menuForEvent:(NSEvent *)event];
+    };
+    auto editTab = [&](CGFloat x, NSString *name) {
+        NSMenu *menu = tabMenu(x);
+        NSInteger index = [menu indexOfItemWithTitle:@"Edit Connection…"];
+        check(menu && index >= 0, "remote tab menu offers Edit Connection");
+        [menu performActionForItemAtIndex:index];
+        check([app->window.attachedSheet.title isEqual:@"Connections"] &&
+                  [field(@"name").stringValue isEqual:name],
+              "Edit Connection selects the right-clicked profile");
+    };
     /* editing the background stream must leave the controlling server selected. */
     libraryTabs(app).selectedSegment = 1;
     [app chooseLibrary:libraryTabs(app)];
     check(app->activeRemote == updated, "Office is selected before editing Home");
-    openEditor();
-    select(1);
+    editTab(NSMaxX(libraryTabs(app).bounds) - 70, @"Home");
     choose(@"transcode", @"Original");
     check(!field(@"format").enabled, "turning off transcoding disables the format picker");
     finish(@"apply");
@@ -1888,17 +1901,16 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     middleClick(65);
     check(!app->window.attachedSheet, "middle click never closes Local");
     dragLibraryTab(app, 1, 0);
-    auto tabMenu = [&](CGFloat x) {
-        MiddleClick *event = [MiddleClick new];
-        event.locationInWindow = [libraryTabs(app) convertPoint:NSMakePoint(x, 13) toView:nil];
-        return [libraryTabs(app) menuForEvent:(NSEvent *)event];
-    };
     check(!tabMenu(195), "Local has no connection menu after a reorder");
     NSMenu *menu = tabMenu(65);
     check([menu itemWithTitle:@"Disconnect"] != nil, "the connected background tab offers Disconnect");
     [menu performActionForItemAtIndex:0];
     check(offline(0) && libraryTabs(app).selectedSegment == 2 && libraryTabs(app).segmentCount == 3,
           "disconnect leaves the background tab open and Home selected");
+    editTab(65, @"Office");
+    finish(@"apply");
+    check(offline(0) && libraryTabs(app).selectedSegment == 2,
+          "editing a disconnected tab leaves it offline and keeps Home selected");
     menu = tabMenu(65);
     check([menu itemWithTitle:@"Reconnect"] != nil, "the disconnected tab offers Reconnect");
     [menu performActionForItemAtIndex:0];
@@ -2770,10 +2782,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         waitFor(app, "filtered album is available", ^bool {
             return app->panes[2].numberOfRows == 2 && !app->categoryStates[2].pages.empty();
         });
-        check(app->playbackRemote && !dropRows(app, app->panes[2], [NSIndexSet indexSetWithIndex:1],
-                                               app->sidebar, carbon::queueRow),
-              "a server-controlled queue rejects local category IDs");
-        check([app useLocalPlayback] && app->playback->ClearQueue() == MC_OK, "clear queue for category drop");
+        check(app->playback->ClearQueue() == MC_OK, "clear queue for category drop");
         check(dropRows(app, app->panes[2], [NSIndexSet indexSetWithIndex:1], app->sidebar, carbon::queueRow),
               "drop the filtered album onto Now Playing");
         waitFor(app, "album drop respects the search and leaves the library visible", ^bool {
@@ -3243,9 +3252,14 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return !app->pendingRemote && libraryTabs(app).selectedSegment == 1;
         });
         [app localLibrary:nil];
-        waitFor(app, "local playlists are ready for playback", ^bool {
-            return visible(@"Encore") && !app->playlists.empty() && !app->rows.pending;
+        waitFor(app, "local playlists and albums are ready while Office controls playback", ^bool {
+            return visible(@"Encore") && !app->playlists.empty() && !app->rows.pending &&
+                   app->panes[2].numberOfRows > 1 && app->categoryStates[2].pages.count(0);
         });
+        check(app->playbackRemote && app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
+              "browsing Local keeps Office in control");
+        check(!dropRows(app, app->panes[2], [NSIndexSet indexSetWithIndex:1], app->sidebar, carbon::queueRow),
+              "a server-controlled queue rejects local category IDs");
         for (NSInteger row = 0; row < app->sidebar.numberOfRows; ++row) {
             if ([sidebarTitle(app, row) isEqual:@"Encore"]) {
                 [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];

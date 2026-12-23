@@ -596,9 +596,6 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
 }
 - (void)showConnections:(id)sender {
-    if (!core || closing || window.attachedSheet) {
-        return;
-    }
     RemoteTab *selection = activeRemote;
     if (!selection) {
         for (RemoteTab *tab in remoteTabs) {
@@ -607,6 +604,12 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                 break;
             }
         }
+    }
+    [self showConnectionsForTab:selection];
+}
+- (void)showConnectionsForTab:(RemoteTab *)selection {
+    if (!core || closing || window.attachedSheet || (selection && ![remoteTabs containsObject:selection])) {
+        return;
     }
     ConnectionEditor *editor =
         [[ConnectionEditor alloc] initWithSelection:selection ? selection->profile[@"id"] : nil
@@ -837,13 +840,18 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     RemoteTab *tab = remoteTabs[tag - 1];
     BOOL online = tab->connecting || [tab connected];
     NSMenu *menu = [NSMenu new];
-    NSMenuItem *item =
-        [menu addItemWithTitle:online ? @"Disconnect" : @"Reconnect"
-                        action:online ? @selector(disconnectLibrary:) : @selector(reconnectLibrary:)
-                 keyEquivalent:@""];
-    item.target = self;
-    item.representedObject = tab;
+    [menu addItemWithTitle:online ? @"Disconnect" : @"Reconnect"
+                    action:online ? @selector(disconnectLibrary:) : @selector(reconnectLibrary:)
+             keyEquivalent:@""];
+    [menu addItemWithTitle:@"Edit Connection…" action:@selector(editConnection:) keyEquivalent:@""];
+    for (NSMenuItem *item in menu.itemArray) {
+        item.target = self;
+        item.representedObject = tab;
+    }
     return menu;
+}
+- (void)editConnection:(NSMenuItem *)sender {
+    [self showConnectionsForTab:sender.representedObject];
 }
 - (void)disconnectLibrary:(NSMenuItem *)sender {
     RemoteTab *tab = sender.representedObject;
