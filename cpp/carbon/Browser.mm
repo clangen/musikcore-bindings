@@ -106,13 +106,21 @@ id TrackRow::Value(NSString *column) const {
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     activity = [NSMutableArray array];
     ApplyCarbonTheme(CarbonThemeIndex());
-    /* set the Dock image directly so macOS keeps the cube's transparent outline. */
+    /* macOS supplies the Dock icon for an app bundle. the command-line build
+    draws its own and needs a little less padding to match the system frame. */
     NSBundle *bundle = NSBundle.mainBundle;
-    NSURL *icon = [bundle URLForResource:@"musikcube"
-                           withExtension:@"icns"
-                            subdirectory:bundle.bundleIdentifier ? nil : @"resources"];
-    if (icon) {
-        NSApp.applicationIconImage = [[NSImage alloc] initWithContentsOfURL:icon];
+    if (!bundle.bundleIdentifier) {
+        NSURL *url = [bundle URLForResource:@"musikcube" withExtension:@"icns" subdirectory:@"resources"];
+        NSImage *icon = url ? [[NSImage alloc] initWithContentsOfURL:url] : nil;
+        if (icon) {
+            auto drawIcon = ^BOOL(NSRect bounds) {
+                constexpr CGFloat dockScale = 1.025;
+                CGFloat inset = NSWidth(bounds) * (1 - dockScale) / 2;
+                [icon drawInRect:NSInsetRect(bounds, inset, inset)];
+                return YES;
+            };
+            NSApp.applicationIconImage = [NSImage imageWithSize:icon.size flipped:NO drawingHandler:drawIcon];
+        }
     }
     [self buildMenus];
     [self buildWindow];

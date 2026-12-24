@@ -5,13 +5,23 @@ set(runtime "${MUSIKCORE_SDK}/share/musikcube")
 if(NOT EXISTS "${runtime}/libmusikcore.dylib" OR NOT IS_DIRECTORY "${runtime}/plugins")
     message(FATAL_ERROR "Stage the macOS SDK first or set MUSIKCORE_SDK.")
 endif()
+
+add_executable(carbon-icon-render tools/RenderIcon.mm)
+set_target_properties(carbon-icon-render PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
+target_compile_options(carbon-icon-render PRIVATE -fobjc-arc)
+target_link_libraries(carbon-icon-render PRIVATE "-framework AppKit" "-framework CoreGraphics")
+set(icon_base "${CMAKE_CURRENT_SOURCE_DIR}/resources/musikcube-crt")
+set(icon_sources "${icon_base}.svg" "${icon_base}-16.svg" "${icon_base}-32.svg"
+    "${icon_base}-64.svg" "${icon_base}-128.svg")
+set(iconset "${CMAKE_CURRENT_BINARY_DIR}/musikcube.iconset")
 set(app_icon "${CMAKE_CURRENT_BINARY_DIR}/resources/musikcube.icns")
-set(wtl_icon "${CMAKE_CURRENT_SOURCE_DIR}/../wtl/icons/musikCube.ico")
 add_custom_command(OUTPUT "${app_icon}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/resources"
-    COMMAND sips -s format icns "${wtl_icon}" --out "${app_icon}"
-    DEPENDS "${wtl_icon}" VERBATIM)
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/resources" "${iconset}"
+    COMMAND carbon-icon-render "${icon_base}" "${iconset}"
+    COMMAND iconutil -c icns "${iconset}" -o "${app_icon}"
+    DEPENDS carbon-icon-render ${icon_sources} "${CMAKE_CURRENT_LIST_FILE}" VERBATIM)
 add_custom_target(carbon-icon DEPENDS "${app_icon}")
+
 include(CTest)
 add_subdirectory(../shared/smart-playlists smart-playlists)
 set(carbon_sources

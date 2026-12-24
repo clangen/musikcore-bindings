@@ -1,25 +1,22 @@
 use eframe::egui;
 
-/* artwork for the native window icon. */
-const PNG: &[u8] = include_bytes!("../assets/musikcube.png");
-
 pub fn window_icon() -> egui::IconData {
-    let image = image::load_from_memory(PNG)
+    /* Carbon's icon_256x256.png already includes the Dock margin. embed a
+    copy so other platforms can build without AppKit. */
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/musikcube.png"))
         .expect("the embedded musikcube icon must be a valid PNG")
-        .into_rgba8();
-    #[cfg(target_os = "macos")]
-    let image = {
-        /* Dock icons need transparent space around the artwork to match the
-        size of other applications. eframe applies this icon to the Dock. */
-        let margin = image.width() / 16;
-        let mut padded =
-            image::RgbaImage::new(image.width() + margin * 2, image.height() + margin * 2);
-        image::imageops::overlay(&mut padded, &image, margin.into(), margin.into());
-        padded
-    };
-    egui::IconData {
-        width: image.width(),
-        height: image.height(),
-        rgba: image.into_raw(),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::icon_data::IconDataExt;
+
+    #[test]
+    fn window_icon_keeps_the_crt_margin() {
+        let icon = window_icon().to_image().unwrap();
+        assert_eq!(icon.dimensions(), (256, 256));
+        assert_eq!(icon.get_pixel(24, 128)[3], 0);
+        assert_eq!(icon.get_pixel(25, 128)[3], 255);
     }
 }

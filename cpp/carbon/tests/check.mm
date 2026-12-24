@@ -1142,6 +1142,49 @@ static void dragDivider(Browser *app, NSView *first, bool vertical = true) {
     check(std::abs(edge() - before - 28) <= 2, "drag moves divider and retains new size");
 }
 
+static void checkDockIcon() {
+    /* AppKit can return a single snapshot for the running app. inspect the packaged sizes directly. */
+    NSURL *url = [NSBundle.mainBundle URLForResource:@"musikcube"
+                                       withExtension:@"icns"
+                                        subdirectory:@"resources"];
+    NSImage *icon = [[NSImage alloc] initWithContentsOfURL:url];
+    for (NSInteger pixels : {16, 32, 64, 128, 256, 512, 1024}) {
+        NSBitmapImageRep *bitmap = nil;
+        for (NSImageRep *rep in icon.representations) {
+            if (rep.pixelsWide == pixels && [rep isKindOfClass:NSBitmapImageRep.class]) {
+                bitmap = (NSBitmapImageRep *)rep;
+                break;
+            }
+        }
+        check(bitmap && bitmap.pixelsHigh == pixels, "native Finder and Dock icon sizes");
+        NSInteger mid = pixels / 2;
+        NSInteger inset = pixels >= 256 ? pixels * 25 / 256 : pixels * 3 / 32;
+        check([bitmap colorAtX:inset - 1 y:mid].alphaComponent == 0 &&
+                  [bitmap colorAtX:inset y:mid].alphaComponent == 1 &&
+                  [bitmap colorAtX:mid y:inset - 1].alphaComponent == 0 &&
+                  [bitmap colorAtX:mid y:inset].alphaComponent == 1,
+              "the CRT case starts on a whole pixel at the macOS icon margin");
+
+        if (pixels <= 64) {
+            /* the first note stem starts at the center. glow can obscure its edge at Finder sizes. */
+            NSColorSpace *space = NSColorSpace.sRGBColorSpace;
+            NSColor *screen = [[bitmap colorAtX:mid - 1 y:mid] colorUsingColorSpace:space];
+            NSColor *stem = [[bitmap colorAtX:mid y:mid] colorUsingColorSpace:space];
+            check(stem.greenComponent - screen.greenComponent > 0.65, "small CRT note stem stays distinct");
+        }
+        if (pixels >= 32) {
+            /* the note stem should alternate bright and dark rows even on Retina displays. */
+            auto green = [&](NSInteger y) {
+                NSColor *color = [bitmap colorAtX:mid + 1 y:y];
+                return [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace].greenComponent;
+            };
+            for (NSInteger y = mid - 3; y < mid + 2; ++y) {
+                check(std::abs(green(y) - green(y + 1)) > 0.3, "CRT scanlines repeat every two pixels");
+            }
+        }
+    }
+}
+
 static void checkDocking(Browser *app) {
     NSView *tracks = app->summaryPanel.superview;
     NSView *artist = app->panes[1].enclosingScrollView;
@@ -2550,6 +2593,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(NSContainsRect(trackPane.bounds, trackPane.visibleRect) &&
                   NSContainsRect(app->dockView.bounds, app->dockView.visibleRect),
               "the track background and splitters cannot paint over adjacent panes or tabs");
+        checkDockIcon();
         checkDocking(app);
         checkConnections(test, interactive);
         [app showAppearance:nil];
