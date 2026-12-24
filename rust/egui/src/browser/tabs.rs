@@ -1,6 +1,6 @@
 use super::*;
 use crate::profiles::LOCAL;
-use eframe::egui::{Painter, Response, Shape, TextureHandle};
+use eframe::egui::{Painter, Shape};
 
 const WIDTH: f32 = 144.0;
 const HEIGHT: f32 = 32.0;
@@ -11,7 +11,6 @@ const FOOT: f32 = 4.0;
 const SIDE: f32 = 3.5;
 const BUTTON: f32 = 20.0;
 const BUTTON_GAP: f32 = 3.;
-pub(super) const OUTLINE: Color32 = Color32::from_rgb(102, 92, 84);
 const IDLE: Color32 = Color32::from_rgb(47, 45, 45);
 
 pub(super) enum Action {
@@ -20,6 +19,7 @@ pub(super) enum Action {
     Edit(u64),
     Disconnect(u64),
     Reconnect(u64),
+    TogglePlayback(u64),
     Manage,
     Move(usize, usize),
 }
@@ -34,79 +34,6 @@ pub(super) struct TabStrip {
     wheel: f32,
     repeat: Option<(f64, bool)>,
     drag: Option<(usize, f64)>,
-    icons: Option<[TextureHandle; 2]>,
-}
-
-fn icon(ctx: &egui::Context, name: &str, bytes: &[u8]) -> TextureHandle {
-    let image = image::load_from_memory(bytes).expect("bundled library icon").into_rgba8();
-    ctx.load_texture(
-        name,
-        egui::ColorImage::from_rgba_unmultiplied(
-            [image.width() as usize, image.height() as usize],
-            &image,
-        ),
-        Default::default(),
-    )
-}
-
-#[derive(Clone, Copy)]
-enum Symbol {
-    Add,
-    Close,
-    Arrow(i32),
-}
-
-fn button(ui: &Ui, rect: Rect, symbol: Symbol, name: &str, enabled: bool, id: Id) -> Response {
-    let response = ui.interact(
-        rect,
-        id,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
-    let p = ui.painter();
-    let c = rect.center();
-    if enabled && (response.hovered() || response.has_focus()) {
-        p.circle_filled(
-            c,
-            9.0,
-            if response.is_pointer_button_down_on() {
-                SELECTED
-            } else {
-                LINE
-            },
-        );
-    }
-    let color = if enabled {
-        TEXT
-    } else {
-        OUTLINE
-    };
-    match symbol {
-        Symbol::Add => {
-            for size in [vec2(10.0, 2.0), vec2(2.0, 10.0)] {
-                p.rect_filled(Rect::from_center_size(c, size), 0, color);
-            }
-        }
-        Symbol::Close => {
-            for x in [-3.0, 3.0] {
-                let d = vec2(x, 3.0);
-                p.line_segment([c - d, c + d], Stroke::new(1.75, color));
-            }
-        }
-        Symbol::Arrow(direction) => {
-            let x = direction as f32;
-            p.add(Shape::convex_polygon(
-                vec![c + vec2(-2.0 * x, -5.0), c + vec2(3.0 * x, 0.0), c + vec2(-2.0 * x, 5.0)],
-                color,
-                Stroke::NONE,
-            ));
-        }
-    }
-    response.on_hover_text(name)
 }
 
 /* trace Carbon's open outline from the left foot to the right foot.
@@ -241,7 +168,9 @@ impl TabStrip {
             vec2(BUTTON, BUTTON),
         );
         let mut action = None;
-        if button(ui, control, Symbol::Add, "Connections", true, Id::unique("new-tab")).clicked() {
+        if round_button(ui, control, Symbol::Add, "Connections", true, Id::unique("new-tab"))
+            .clicked()
+        {
             action = Some(Action::Manage);
         }
         if max > 0 {
@@ -251,7 +180,7 @@ impl TabStrip {
                 (1, self.first < max, "Scroll tabs right"),
             ] {
                 control = control.translate(vec2(BUTTON + BUTTON_GAP, 0.));
-                let arrow = button(
+                let arrow = round_button(
                     ui,
                     control,
                     Symbol::Arrow(direction),
@@ -299,20 +228,6 @@ impl TabStrip {
                 vec2(step, HEIGHT),
             )
         };
-        let icons = self.icons.get_or_insert_with(|| {
-            [
-                icon(
-                    ui.ctx(),
-                    "computer",
-                    include_bytes!("../../../../cpp/wtl/themes/gruvbox/icons/computer.ico"),
-                ),
-                icon(
-                    ui.ctx(),
-                    "network-server",
-                    include_bytes!("../../../../cpp/wtl/themes/gruvbox/icons/network-server.ico"),
-                ),
-            ]
-        });
         let first = offset.floor() as usize;
         let end = (offset.ceil() as usize + self.capacity).min(tabs.len());
         for i in (first..end)
@@ -357,16 +272,19 @@ impl TabStrip {
             let galley = p.layout_job(job);
             let x = (content.center().x - (22. + galley.size().x) / 2.).floor();
             let image = Rect::from_min_size(pos2(x, tab.center().y - 8.), vec2(16., 16.));
-            p.image(
-                icons[remote as usize].id(),
-                image,
-                Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-                if offline.is_some() {
-                    Color32::from_white_alpha(165)
-                } else {
-                    Color32::WHITE
-                },
-            );
+            let icon = if !remote {
+                Icon::Desktop
+            } else if library.controls_server(id) {
+                Icon::Server
+            } else {
+                Icon::Live
+            };
+            let tint = if offline.is_some() {
+                TEXT.gamma_multiply(0.65)
+            } else {
+                TEXT
+            };
+            glyph(p, image.center(), icon, tint, image.width());
             if offline.is_some() {
                 let slash = image.shrink(2.);
                 for (width, color) in [(3.5, BASE), (1.75, RED)] {
@@ -395,6 +313,15 @@ impl TabStrip {
                         action = Some(command);
                         ui.close();
                     }
+                    let mode = if library.controls_server(id) {
+                        "Stream to this computer"
+                    } else {
+                        "Control playback on the server"
+                    };
+                    if ui.button(mode).clicked() {
+                        action = Some(Action::TogglePlayback(id));
+                        ui.close();
+                    }
                     if ui.button("Edit Connection…").clicked() {
                         action = Some(Action::Edit(id));
                         ui.close();
@@ -404,7 +331,7 @@ impl TabStrip {
                     tab.right_top() + vec2(-BUTTON - 9., (HEIGHT - BUTTON) * 0.5),
                     vec2(BUTTON, BUTTON),
                 );
-                if button(
+                if round_button(
                     ui,
                     close,
                     Symbol::Close,

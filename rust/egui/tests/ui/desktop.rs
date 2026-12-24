@@ -89,7 +89,11 @@ impl Driver {
     }
 
     fn choose_playlist_type(&mut self, name: &str) -> Result<()> {
-        self.click_icon(crate::icons::Icon::Add)?;
+        let add = self
+            .ctx
+            .read_response(egui::Id::unique("new-playlist"))
+            .ok_or("Missing playlist button")?;
+        self.click_at(add.rect.center(), PointerButton::Primary);
         self.until("playlist menu", |d| {
             d.text("Regular playlist").is_some() && d.text("Smart playlist").is_some()
         })?;
@@ -1415,6 +1419,16 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     assert_eq!(d.app.library.profiles().tabs, [0, 2, 3, 1, 4, 5, 6, 7]);
     d.click_at(d.point("Room 2")?, PointerButton::Secondary);
     d.until("offline tab menu", |d| d.text("Reconnect").is_some())?;
+    d.click("Control playback on the server")?;
+    d.until("change background playback mode", |d| d.app.library.controls_server(2))?;
+    assert_eq!(d.app.library.profiles().selected, 0);
+    assert!(d.app.library.offline_reason(2).is_some());
+    d.click_at(d.point("Room 2")?, PointerButton::Secondary);
+    d.until("offer streaming", |d| d.text("Stream to this computer").is_some())?;
+    d.click("Stream to this computer")?;
+    d.until("restore streaming", |d| !d.app.library.controls_server(2))?;
+    d.click_at(d.point("Room 2")?, PointerButton::Secondary);
+    d.until("reopen tab menu", |d| d.text("Edit Connection…").is_some())?;
     let wait_for_editor = |d: &mut Driver| -> Result<()> {
         d.until("centered connection form", |d| {
             let Ok(top) = d.point("Connections") else {

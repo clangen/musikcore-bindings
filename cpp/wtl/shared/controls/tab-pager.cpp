@@ -1,39 +1,21 @@
 #include "tab-strip.h"
+#include "icon-button.h"
 #include "drawing/panel.h"
 #include "layout/child-layout.h"
 #include "theme/theme.h"
 #include <algorithm>
 #include <commctrl.h>
-#include <objidl.h>
-#include <gdiplus.h>
 
 namespace wtl {
     namespace {
         constexpr int GroupButtons = 3;
         constexpr int TabEndPadding = 6;
         constexpr int ButtonGap = 3;
-        constexpr int ButtonSide = 18;
-
-        // Center whole-pixel strokes instead of scaling a bitmap between icon sizes.
-        void DrawPlus(HDC dc, const RECT& button) {
-            constexpr int PlusSize = 10;
-            constexpr int StrokeWidth = 2;
-            const int side = button.right - button.left;
-            const int inset = MulDiv(side, ButtonSide - PlusSize, 2 * ButtonSide);
-            const int stroke = std::max(1, MulDiv(side, StrokeWidth, ButtonSide));
-            const int offset = (side - stroke) / 2;
-            const RECT horizontal { inset, offset, side - inset, offset + stroke };
-            const RECT vertical { offset, inset, offset + stroke, side - inset };
-            const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-            SetDCBrushColor(dc, Theme::Current().foreground);
-            FillRect(dc, &horizontal, brush);
-            FillRect(dc, &vertical, brush);
-        }
 
         void DrawArrow(HDC dc, const RECT& button, bool right, bool enabled) {
             constexpr int ArrowWidth = 5;
             const int side = button.right - button.left;
-            const int width = std::max(2, MulDiv(side, ArrowWidth, ButtonSide));
+            const int width = std::max(2, MulDiv(side, ArrowWidth, IconButton::RoundSize));
             const int left = button.left + (side - width + (right ? 1 : 0)) / 2;
             const auto& palette = Theme::Current();
             SetDCBrushColor(dc, enabled ? palette.foreground : palette.mutedForeground);
@@ -57,18 +39,7 @@ namespace wtl {
             }
 
             const auto color = pressed ? palette.controlPressed : palette.controlHover;
-            Gdiplus::Graphics graphics(dc);
-            graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-            const Gdiplus::Rect circle(button.left, button.top, button.right - button.left, button.bottom - button.top);
-            Gdiplus::SolidBrush fill(Gdiplus::Color(GetRValue(color), GetGValue(color), GetBValue(color)));
-            graphics.FillEllipse(&fill, circle);
-
-            if (focused) {
-                const auto accent = palette.accent;
-                Gdiplus::Pen outline(Gdiplus::Color(GetRValue(accent), GetGValue(accent), GetBValue(accent)));
-                graphics.DrawEllipse(&outline, circle);
-            }
+            IconButton::DrawCircle(dc, button, color, CLR_INVALID, focused);
         }
 
         void DrawPager(HWND arrows, HDC dc, const RECT& bounds) {
@@ -147,7 +118,7 @@ namespace wtl {
     }
 
     int TabStrip::ButtonSize() const {
-        return Scale(ButtonSide);
+        return Scale(IconButton::RoundSize);
     }
 
     void TabStrip::DrawAddButton(const DRAWITEMSTRUCT& item) const {
@@ -159,7 +130,7 @@ namespace wtl {
         const bool focused = (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT);
         PaintPanel(item.hwndItem, item.hDC, bounds, [&](HDC dc) {
             DrawButtonBackground(item.hwndItem, dc, bounds, hot, item.itemState & ODS_SELECTED, focused);
-            DrawPlus(dc, bounds);
+            IconButton::DrawPlus(dc, bounds);
         });
     }
 

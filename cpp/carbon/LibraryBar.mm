@@ -36,15 +36,16 @@ constexpr CGFloat tabFoot = 4;
 constexpr CGFloat toolbarHeight = toolbarOuterInset + tabHeight + tabPageInset;
 } // namespace
 
-static NSImage *offlineIcon() {
-    static NSImage *icon = [] {
+static NSImage *offlineIcon(NSString *name) {
+    static NSMutableDictionary<NSString *, NSImage *> *icons = [NSMutableDictionary dictionary];
+    if (!icons[name]) {
         NSImage *image = [NSImage imageWithSize:NSMakeSize(carbon::iconSize, carbon::iconSize)
                                         flipped:NO
                                  drawingHandler:^BOOL(NSRect rect) {
-                                     [ThemeIcon(@"network-server") drawInRect:rect
-                                                                     fromRect:NSZeroRect
-                                                                    operation:NSCompositingOperationSourceOver
-                                                                     fraction:offlineImageOpacity];
+                                     [ThemeIcon(name) drawInRect:rect
+                                                        fromRect:NSZeroRect
+                                                       operation:NSCompositingOperationSourceOver
+                                                        fraction:offlineImageOpacity];
                                      NSBezierPath *slash = [NSBezierPath bezierPath];
                                      [slash moveToPoint:NSMakePoint(slashInset, carbon::iconSize - slashInset)];
                                      [slash lineToPoint:NSMakePoint(carbon::iconSize - slashInset, slashInset)];
@@ -58,18 +59,21 @@ static NSImage *offlineIcon() {
                                      return YES;
                                  }];
         image.accessibilityDescription = @"Offline";
-        return image;
-    }();
-    return icon;
+        icons[name] = image;
+    }
+    return icons[name];
 }
 
-enum class TabSymbol { Add, Previous, Next, Close };
+enum class ButtonSymbol { Add, Previous, Next, Close };
 
-@interface TabButton : NSButton
-@property(nonatomic) TabSymbol symbol;
+@interface RoundButton : NSButton
+@property(nonatomic) ButtonSymbol symbol;
 @end
-@implementation TabButton
-- (instancetype)initWithSymbol:(TabSymbol)symbol label:(NSString *)label target:(id)owner action:(SEL)action {
+@implementation RoundButton
+- (instancetype)initWithSymbol:(ButtonSymbol)symbol
+                         label:(NSString *)label
+                        target:(id)owner
+                        action:(SEL)action {
     self = [super initWithFrame:NSMakeRect(0, 0, buttonSize, buttonSize)];
     if (self) {
         self.symbol = symbol;
@@ -81,7 +85,8 @@ enum class TabSymbol { Add, Previous, Next, Close };
         [self setAccessibilityLabel:label];
         [self addTrackingArea:[[NSTrackingArea alloc]
                                   initWithRect:self.bounds
-                                       options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp
+                                       options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp |
+                                               NSTrackingInVisibleRect
                                          owner:self
                                       userInfo:nil]];
     }
@@ -95,19 +100,21 @@ enum class TabSymbol { Add, Previous, Next, Close };
 }
 - (void)drawRect:(NSRect)dirty {
     NSPoint mouse = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    CGFloat cx = floor(NSMidX(self.bounds)), cy = floor(NSMidY(self.bounds));
     if (self.enabled && (self.highlighted || (NSApp.active && NSPointInRect(mouse, self.bounds)))) {
         [ThemeColor(self.highlighted ? @"controlPressed" : @"controlHover") setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:self.bounds] fill];
+        NSRect circle = NSMakeRect(cx - buttonSize / 2, cy - buttonSize / 2, buttonSize, buttonSize);
+        [[NSBezierPath bezierPathWithOvalInRect:circle] fill];
     }
     [ThemeColor(self.enabled ? @"foreground" : @"mutedForeground") set];
     NSBezierPath *path = [NSBezierPath bezierPath];
     constexpr CGFloat center = buttonSize / 2;
-    if (self.symbol == TabSymbol::Add) {
+    if (self.symbol == ButtonSymbol::Add) {
         constexpr CGFloat arm = 5;
         constexpr CGFloat stroke = 2;
-        NSRectFill(NSMakeRect(center - arm, center - stroke / 2, 2 * arm, stroke));
-        NSRectFill(NSMakeRect(center - stroke / 2, center - arm, stroke, 2 * arm));
-    } else if (self.symbol == TabSymbol::Close) {
+        NSRectFill(NSMakeRect(cx - arm, cy - stroke / 2, 2 * arm, stroke));
+        NSRectFill(NSMakeRect(cx - stroke / 2, cy - arm, stroke, 2 * arm));
+    } else if (self.symbol == ButtonSymbol::Close) {
         path.lineWidth = glyphStroke;
         path.lineCapStyle = NSLineCapStyleRound;
         constexpr CGFloat arm = 3;
@@ -119,7 +126,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
         [path stroke];
     } else {
         constexpr CGFloat arrowRadius = 5, backOffset = 2;
-        CGFloat direction = self.symbol == TabSymbol::Next ? 1 : -1;
+        CGFloat direction = self.symbol == ButtonSymbol::Next ? 1 : -1;
         CGFloat back = center - direction * backOffset;
         [path moveToPoint:NSMakePoint(back, center - arrowRadius)];
         [path lineToPoint:NSMakePoint(back + direction * arrowRadius, center)];
@@ -128,6 +135,10 @@ enum class TabSymbol { Add, Previous, Next, Close };
     }
 }
 @end
+
+NSButton *MakeAddButton(NSString *label, id target, SEL action) {
+    return [[RoundButton alloc] initWithSymbol:ButtonSymbol::Add label:label target:target action:action];
+}
 
 @interface LibraryBar ()
 - (void)pageDuringDrag:(NSPoint)location;
@@ -300,7 +311,7 @@ enum class TabSymbol { Add, Previous, Next, Close };
     paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
     NSImage *icon = [self imageForSegment:index];
     NSColor *text = ThemeColor(@"foreground");
-    if (icon == offlineIcon()) {
+    if (icon == offlineIcon(@"network-live") || icon == offlineIcon(@"network-server")) {
         text = [text colorWithAlphaComponent:offlineTextOpacity];
     }
     NSDictionary *style = @{
@@ -371,18 +382,15 @@ enum class TabSymbol { Add, Previous, Next, Close };
     viewport.clipsToBounds = YES;
     [strip addSubview:viewport];
 
-    add = [[TabButton alloc] initWithSymbol:TabSymbol::Add
-                                      label:@"Connections (⌘K)"
-                                     target:browser
-                                     action:@selector(showConnections:)];
-    previous = [[TabButton alloc] initWithSymbol:TabSymbol::Previous
-                                           label:@"Scroll tabs left"
-                                          target:self
-                                          action:@selector(page:)];
-    next = [[TabButton alloc] initWithSymbol:TabSymbol::Next
-                                       label:@"Scroll tabs right"
-                                      target:self
-                                      action:@selector(page:)];
+    add = MakeAddButton(@"Connections (⌘K)", browser, @selector(showConnections:));
+    previous = [[RoundButton alloc] initWithSymbol:ButtonSymbol::Previous
+                                             label:@"Scroll tabs left"
+                                            target:self
+                                            action:@selector(page:)];
+    next = [[RoundButton alloc] initWithSymbol:ButtonSymbol::Next
+                                         label:@"Scroll tabs right"
+                                        target:self
+                                        action:@selector(page:)];
     for (NSButton *arrow in @[ previous, next ]) {
         arrow.continuous = YES;
         [arrow setPeriodicDelay:repeatDelay interval:repeatInterval];
@@ -568,10 +576,10 @@ enum class TabSymbol { Add, Previous, Next, Close };
             [tabs setTag:indices[i] forSegment:i];
             if (indices[i]) {
                 NSButton *close =
-                    [[TabButton alloc] initWithSymbol:TabSymbol::Close
-                                                label:[@"Close " stringByAppendingString:labels[i]]
-                                               target:target
-                                               action:@selector(closeConnection:)];
+                    [[RoundButton alloc] initWithSymbol:ButtonSymbol::Close
+                                                  label:[@"Close " stringByAppendingString:labels[i]]
+                                                 target:target
+                                                 action:@selector(closeConnection:)];
                 close.tag = indices[i];
                 close.frame = NSMakeRect(NSMaxX(rect) - buttonSize - closeInset,
                                          ceil((tabHeight - buttonSize) / 2), buttonSize, buttonSize);
@@ -588,8 +596,10 @@ enum class TabSymbol { Add, Previous, Next, Close };
             close.toolTip = [@"Close " stringByAppendingString:labels[i]];
             [close setAccessibilityLabel:close.toolTip];
         }
-        NSString *reason = items[indices[i]].offlineReason;
-        NSImage *icon = reason ? offlineIcon() : ThemeIcon(indices[i] ? @"network-server" : @"computer");
+        const auto &item = items[indices[i]];
+        NSString *reason = item.offlineReason;
+        NSString *name = !indices[i] ? @"computer" : item.controlsServer ? @"network-server" : @"network-live";
+        NSImage *icon = reason ? offlineIcon(name) : ThemeIcon(name);
         NSString *hint = reason ? [NSString stringWithFormat:@"%@ — Offline. Right-click to reconnect.\n%@",
                                                              labels[i], reason]
                                 : labels[i];

@@ -157,6 +157,7 @@ public sealed partial class MainWindow : Window
                 HandleIndexUpdate(IndexerEvent.Started, 0);
             }
             Try(() => SetToolActive(EqualizerButton, "Equalizer", core.Equalizer().Enabled));
+            UpdateRemoteMode(await ServerSettings.Load());
             await LoadTrackDragIcon();
             UpdatePlayer();
             await RefreshLibrary();

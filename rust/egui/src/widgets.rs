@@ -3,6 +3,7 @@ use eframe::egui::{
     vec2,
 };
 
+pub const OUTLINE: Color32 = Color32::from_rgb(102, 92, 84);
 pub const BASE: Color32 = Color32::from_rgb(40, 40, 40);
 pub const PANEL: Color32 = Color32::from_rgb(50, 48, 47);
 pub const TILE: Color32 = Color32::from_rgb(60, 56, 54);
@@ -16,6 +17,74 @@ pub const DROP_TARGET: Color32 = Color32::from_rgb(254, 128, 25);
 pub const RED: Color32 = Color32::from_rgb(251, 73, 52);
 
 pub use crate::icons::{Icon, glyph};
+
+#[derive(Clone, Copy)]
+pub enum Symbol {
+    Add,
+    Close,
+    Arrow(i32),
+}
+
+pub fn round_button(
+    ui: &Ui,
+    rect: Rect,
+    symbol: Symbol,
+    name: &str,
+    enabled: bool,
+    id: egui::Id,
+) -> Response {
+    let enabled = enabled && ui.is_enabled();
+    let response = ui.interact(
+        rect,
+        id,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    let p = ui.painter();
+    let c = rect.center();
+    if enabled && (response.hovered() || response.has_focus()) {
+        p.circle_filled(
+            c,
+            9.0,
+            if response.is_pointer_button_down_on() {
+                SELECTED
+            } else {
+                LINE
+            },
+        );
+    }
+    let color = if enabled {
+        TEXT
+    } else {
+        OUTLINE
+    };
+    match symbol {
+        Symbol::Add => {
+            for size in [vec2(10.0, 2.0), vec2(2.0, 10.0)] {
+                p.rect_filled(Rect::from_center_size(c, size), 0, color);
+            }
+        }
+        Symbol::Close => {
+            for x in [-3.0, 3.0] {
+                let d = vec2(x, 3.0);
+                p.line_segment([c - d, c + d], Stroke::new(1.75, color));
+            }
+        }
+        Symbol::Arrow(direction) => {
+            let x = direction as f32;
+            p.add(egui::Shape::convex_polygon(
+                vec![c + vec2(-2.0 * x, -5.0), c + vec2(3.0 * x, 0.0), c + vec2(-2.0 * x, 5.0)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+    }
+    response.on_hover_text(name)
+}
 
 /* custom-painted controls still publish widget metadata for keyboard focus and
 accessibility. geometry is shared with rows to avoid mismatched hit targets. */

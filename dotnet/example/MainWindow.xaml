@@ -57,6 +57,39 @@
                 <Setter Property="VerticalContentAlignment" Value="Center"/>
                 <Setter Property="CornerRadius" Value="5"/>
             </Style>
+            <Style x:Key="PlaylistAction" TargetType="Button" BasedOn="{StaticResource TopBarButton}">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid Background="Transparent">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal"/>
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Circle.Fill" Value="{StaticResource Line}"/>
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Circle.Fill" Value="#62632E"/>
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Glyph.Opacity" Value="0.4"/>
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Ellipse x:Name="Circle" Width="18" Height="18" Fill="Transparent"/>
+                                <ContentPresenter x:Name="Glyph" Content="{TemplateBinding Content}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Storyboard x:Key="IndexLogoAnimation">
                 <DoubleAnimation Storyboard.TargetName="LogoNote" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
                 <DoubleAnimation Storyboard.TargetName="LogoSpinner" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18"/>
@@ -129,10 +162,27 @@
         <Grid Grid.Row="0" Height="38" Padding="12,6" Background="#282828" ColumnDefinitions="170,*,Auto">
             <Border CornerRadius="13" Background="#282828" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="3">
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="2">
-                    <Button x:Name="LocalSourceButton" Content="Local" AutomationProperties.Name="Local library"
-                            Click="SwitchToLocal" Style="{StaticResource SourceSwitchButton}" Background="#62632E"/>
-                    <Button x:Name="RemoteSourceButton" Grid.Column="1" Content="Remote" AutomationProperties.Name="Remote library"
-                            Click="SwitchToRemote" Style="{StaticResource SourceSwitchButton}" Background="Transparent"/>
+                    <Button x:Name="LocalSourceButton" AutomationProperties.Name="Local library"
+                            Click="SwitchToLocal" Style="{StaticResource SourceSwitchButton}" Background="#62632E">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/computer.ico" Width="14" Height="14"/>
+                            <TextBlock Text="Local" FontSize="13"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="RemoteSourceButton" Grid.Column="1" AutomationProperties.Name="Remote library"
+                            Click="SwitchToRemote" Style="{StaticResource SourceSwitchButton}" Background="Transparent">
+                        <Button.ContextFlyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem x:Name="SwitchPlayback" Click="ToggleServerPlayback" Visibility="Collapsed"/>
+                                <MenuFlyoutItem Text="Server settings…" Click="RemoteDialog"/>
+                            </MenuFlyout>
+                        </Button.ContextFlyout>
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <BitmapIcon x:Name="RemoteIcon" ShowAsMonochrome="False" Width="14" Height="14"
+                                        UriSource="ms-appx:///Assets/Fluent/network-server.ico"/>
+                            <TextBlock Text="Remote" FontSize="13"/>
+                        </StackPanel>
+                    </Button>
                 </Grid>
             </Border>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
@@ -191,12 +241,12 @@
                     <Grid Grid.Row="2" RowDefinitions="Auto,*" RowSpacing="8">
                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                             <TextBlock Text="Playlists" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="4,0"/>
-                            <Button Grid.Column="1" x:Name="NewSmartPlaylist" Click="CreateSmartPlaylist" IsEnabled="False"
+                            <Button Grid.Column="1" x:Name="NewSmartPlaylist" Style="{StaticResource PlaylistAction}" Click="CreateSmartPlaylist" IsEnabled="False"
                                     ToolTipService.ToolTip="New smart playlist" AutomationProperties.Name="New smart playlist">
                                 <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/lightbulb.ico" Width="16" Height="16"/>
                             </Button>
-                            <Button Grid.Column="2" Click="CreatePlaylist" ToolTipService.ToolTip="New playlist" AutomationProperties.Name="New playlist">
-                                <BitmapIcon ShowAsMonochrome="False" UriSource="ms-appx:///Assets/Fluent/list-add.ico" Width="16" Height="16"/>
+                            <Button Grid.Column="2" Style="{StaticResource PlaylistAction}" Click="CreatePlaylist" ToolTipService.ToolTip="New playlist" AutomationProperties.Name="New playlist">
+                                <Path Data="M0,5 H10 M5,0 V10" Stroke="#EBDBB2" StrokeThickness="2" Width="10" Height="10"/>
                             </Button>
                         </Grid>
                         <ListView Grid.Row="1" x:Name="PlaylistList" SelectionChanged="PlaylistSelected"

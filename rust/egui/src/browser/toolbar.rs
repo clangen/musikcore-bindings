@@ -10,6 +10,7 @@ impl Browser {
             tabs::Action::Select(id) => self.library.select_tab(id),
             tabs::Action::Disconnect(id) => self.library.disconnect(id),
             tabs::Action::Reconnect(id) => self.library.reconnect(id),
+            tabs::Action::TogglePlayback(id) => self.library.toggle_server_playback(id),
         };
         self.library.action(result);
     }

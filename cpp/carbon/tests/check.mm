@@ -1820,8 +1820,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     auto offline = [&](NSInteger index) {
         NSImage *icon = [libraryTabs(app) imageForSegment:index];
         NSString *hint = [libraryTabs(app) toolTipForSegment:index];
-        return icon && icon != ThemeIcon(@"network-server") && [hint containsString:@"Offline"] &&
-               [hint containsString:@"reconnect"];
+        return icon && icon != ThemeIcon(@"network-server") && icon != ThemeIcon(@"network-live") &&
+               [hint containsString:@"Offline"] && [hint containsString:@"reconnect"];
     };
     check(offline(1) && [[libraryTabs(app) labelForSegment:1] isEqual:@"127.0.0.1"],
           "an offline tab keeps its name and shows a distinct icon and retry hint");
@@ -2014,7 +2014,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     waitFor(app, "connect Home", ^bool {
         return !app->pendingRemote && libraryTabs(app).selectedSegment == 2 && app->rows.list;
     });
-    check([libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-server") &&
+    check([libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-live") &&
               [[libraryTabs(app) toolTipForSegment:2] isEqual:@"Home"],
           "correcting the offline server restores its regular icon and tooltip");
     check(app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL, "Home streams locally");
@@ -2083,6 +2083,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
           "add two tracks to Home's server queue");
     [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow] byExtendingSelection:NO];
     expectQueue(home, 2, "Home shows its two server tracks");
+    check([libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-server"),
+          "Home switches to the server icon when it controls playback");
     [app->muteButton performClick:nil];
     waitFor(app, "Home confirms mute", ^bool {
         return app->muteButton.state == NSControlStateValueOn;
@@ -2103,8 +2105,13 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     [[app menuForLibraryTab:2] performActionForItemAtIndex:0];
     expectQueue(home, 2, "reconnecting Home restores the server queue");
     clearQueue(app);
-    toggleHomePlayback();
+    NSMenu *homeMenu = [app menuForLibraryTab:2];
+    NSInteger stream = [homeMenu indexOfItemWithTitle:@"Stream to this computer"];
+    check(stream >= 0, "Home offers local streaming in the tab menu");
+    [homeMenu performActionForItemAtIndex:stream];
     expectQueue(nil, 1, "turning off server control returns Home to the shared local queue");
+    check([libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-live"),
+          "Home switches back to the streaming icon");
     clearQueue(app);
     [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::allTracksRow] byExtendingSelection:NO];
 
@@ -2126,12 +2133,20 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     libraryTabs(app).selectedSegment = 1;
     [app chooseLibrary:libraryTabs(app)];
     check(app->activeRemote == updated, "Office is selected before editing Home");
+    for (NSString *action in @[ @"Control playback on the server", @"Stream to this computer" ]) {
+        NSMenu *menu = [app menuForLibraryTab:2];
+        NSInteger index = [menu indexOfItemWithTitle:action];
+        check(index >= 0, "Home offers the other playback mode");
+        [menu performActionForItemAtIndex:index];
+        check(app->activeRemote == updated && app->playbackRemote == updated,
+              "changing Home's mode leaves Office in control");
+    }
     editTab(NSMaxX(libraryTabs(app).bounds) - 70, @"Home");
     choose(@"transcode", @"Original");
     check(!field(@"format").enabled, "turning off transcoding disables the format picker");
     finish(@"apply");
     waitFor(app, "Home reconnects in the background", ^bool {
-        return [libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-server") &&
+        return [libraryTabs(app) imageForSegment:2] == ThemeIcon(@"network-live") &&
                [[libraryTabs(app) labelForSegment:2] isEqual:@"Home"] && !app->pendingRemote;
     });
     check(app->activeRemote == updated && app->playbackRemote == updated,
@@ -2340,7 +2355,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                        [[libraryTabs(app) labelForSegment:1] isEqual:@"Office"] &&
                        [[libraryTabs(app) labelForSegment:0] isEqual:@"Home"] &&
                        [libraryTabs(app) imageForSegment:1] == ThemeIcon(@"network-server") &&
-                       [libraryTabs(app) imageForSegment:0] == ThemeIcon(@"network-server") &&
+                       [libraryTabs(app) imageForSegment:0] == ThemeIcon(@"network-live") &&
                        !app->pendingRemote && app->rows.list && !app->sources.empty();
             });
             check(libraryTabs(app).selectedSegment == (restoreRemote ? 1 : 2) &&

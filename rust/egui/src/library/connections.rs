@@ -315,7 +315,19 @@ impl Library {
         Ok(())
     }
 
-    pub(super) fn controls_server(&self, id: u64) -> bool {
+    pub fn toggle_server_playback(&mut self, id: u64) -> Result<()> {
+        let Some(server) = self.connections.profiles.servers.iter_mut().find(|s| s.id == id) else {
+            return Err("This connection is closed.".into());
+        };
+        server.control_playback_on_server = !server.control_playback_on_server;
+        self.connections.dirty = true;
+        if self.connections.bound == id {
+            self.bind_tab(id)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn controls_server(&self, id: u64) -> bool {
         self.profiles().get(id).is_some_and(|server| server.control_playback_on_server)
     }
 

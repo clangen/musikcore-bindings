@@ -379,6 +379,23 @@ api::Playback* Connections::PlaybackForTab() const {
     return &this->playback;
 }
 
+void Connections::ToggleServerPlayback(ServerId id) {
+    // A mode change needs no new session, even if the tab is offline.
+    auto updated = profiles;
+    for (auto& server : updated) {
+        if (server.id == id && server.open) {
+            server.controlPlaybackOnServer = !server.controlPlaybackOnServer;
+            SaveConnections(updated, active);
+            profiles = std::move(updated);
+            if (active == id && Ready()) {
+                Activate(id);
+            }
+            tabsChanged();
+            return;
+        }
+    }
+}
+
 void Connections::Disconnect(ServerId id) {
     const auto found = tabs.find(id);
     if (found == tabs.end() || found->second.status == Status::DisconnectedByUser) {

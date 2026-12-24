@@ -616,14 +616,9 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
     search.autoresizingMask = NSViewWidthSizable;
     [sidebar addSubview:search];
     for (NSUInteger i = 0; i < 2; ++i) {
-        NSButton *add = [NSButton buttonWithImage:ThemeIcon(@"list-add")
-                                           target:self
-                                           action:@selector(choosePlaylistType:)];
-        add.bordered = NO;
-        add.showsBorderOnlyWhileMouseInside = YES;
+        NSString *label = i ? @"New source playlist" : @"New global playlist";
+        NSButton *add = MakeAddButton(label, self, @selector(choosePlaylistType:));
         add.autoresizingMask = NSViewMinXMargin;
-        add.toolTip = i ? @"New source playlist" : @"New global playlist";
-        [add setAccessibilityLabel:add.toolTip];
         add.hidden = YES;
         [sidebar addSubview:add];
         if (i) {

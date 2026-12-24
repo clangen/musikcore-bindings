@@ -20,6 +20,7 @@ If a sibling `milkdrop2-musikcube` checkout is present, the native build include
 
 - Open **Settings → Music folders** in the local library to add or remove folders and see scan progress. The folder editor opens automatically on startup if no folders are configured.
 - **Local** and **Remote** switch libraries. **Remote** asks for a server on first use, and **Server settings** changes the connection. Enter the metadata WebSocket and HTTP audio ports and password. The default ports are 7905 and 7906. The last successful connection is saved using Windows user encryption. Remote reconnects to that server after a restart.
+- Right-click **Remote** to switch between **Stream to this computer** and **Control playback on the server**. The radio waves mean streaming and the server rack means remote playback. Changing this setting while **Local** is selected keeps the local player active.
 - Pick a genre, then optionally an artist and album. Search combines with the selected categories. Double-click a track or press Enter to play it. Scroll the full result, click a header to sort the library, or drag a header to move its column. Right-click for playback and playlist actions.
 - Drag a track onto **Play queue** or choose **Add to play queue**. Local playback can mix local and remote tracks. The **Library** column shows where each track comes from. Switching libraries keeps the queue open.
 - Select queue entries with Ctrl or Shift and press Delete to remove them. When controlling a server queue, remove one entry at a time. Right-click **Play queue** to clear it.

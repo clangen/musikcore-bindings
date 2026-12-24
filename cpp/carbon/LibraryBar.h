@@ -8,7 +8,10 @@ struct LibraryTab {
     NSString *identifier;
     NSString *title;
     NSString *offlineReason = nil;
+    bool controlsServer = false;
 };
+
+NSButton *MakeAddButton(NSString *label, id target, SEL action);
 
 @interface LibraryBar : NSStackView
 @property(nonatomic) BOOL dockedAtBottom;

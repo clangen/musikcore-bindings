@@ -230,8 +230,9 @@ namespace {
             manager.Select(Home);
             const auto shared = playback.Queue();
             Check(shared && shared->Size() == 2, "a streaming tab shares the local queue");
-            home.controlPlaybackOnServer = true;
-            manager.Apply({ studio, home });
+            manager.ToggleServerPlayback(Home);
+            Check(FindServer(LoadConnections().profiles, Home)->controlPlaybackOnServer,
+                "the tab action saves the server playback preference");
             WaitForQueue(context, playback, 0);
             const auto track = context.GetLibrary()->MakeTrackList(ids, 1);
             Check(playback.InsertResult(track, MC_PLAYBACK_TRACK_APPEND) == MC_OK, "queue on Home");
@@ -249,8 +250,7 @@ namespace {
             Check(playback.State()->muted, "return to Home's controls");
             Check(playback.ClearQueue() == MC_OK, "clear Home");
             WaitForQueue(context, playback, 0);
-            home.controlPlaybackOnServer = false;
-            manager.Apply({ studio, home });
+            manager.ToggleServerPlayback(Home);
             const auto restored = playback.Queue();
             Check(restored && restored->Size() == 2, "streaming restores the local queue");
             Check(!playback.State()->muted, "Home does not mute local playback");
@@ -267,6 +267,11 @@ namespace {
             manager.Select(Studio);
             Check(manager.Active() == Studio, "reuse the existing session");
             const auto beforeEncoding = reloads;
+            manager.ToggleServerPlayback(Home);
+            Check(manager.Active() == Studio && reloads == beforeEncoding && manager.IsOpen(Home) &&
+                    FindServer(manager.Profiles(), Home)->controlPlaybackOnServer,
+                "the background tab changes mode without switching libraries");
+            manager.ToggleServerPlayback(Home);
             ++home.audio;
             manager.Apply({ studio, home });
             wait();

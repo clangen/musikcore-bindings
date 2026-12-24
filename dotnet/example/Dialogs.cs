@@ -70,6 +70,55 @@ public sealed partial class MainWindow
         }
     }
 
+    private void UpdateRemoteMode(ServerSettings? settings)
+    {
+        if (settings is null)
+        {
+            return;
+        }
+        SwitchPlayback.Visibility = Visibility.Visible;
+        SwitchPlayback.Text = settings.ControlPlaybackOnServer
+            ? "Stream to this computer" : "Control playback on the server";
+        var icon = settings.ControlPlaybackOnServer ? "network-server" : "network-live";
+        RemoteIcon.UriSource = new Uri($"ms-appx:///Assets/Fluent/{icon}.ico");
+    }
+
+    private async void ToggleServerPlayback(object sender, RoutedEventArgs args)
+    {
+        if (connectingRemote || core is not { } runtime)
+        {
+            return;
+        }
+        connectingRemote = true;
+        try
+        {
+            await Run(async () =>
+            {
+                if (await ServerSettings.Load() is not { } saved)
+                {
+                    Report("Open Server settings to configure a connection first.");
+                    return;
+                }
+                var updated = saved with { ControlPlaybackOnServer = !saved.ControlPlaybackOnServer };
+                runtime.SetServerPlayback(updated.ControlPlaybackOnServer);
+                UpdateRemoteMode(updated);
+                if (runtime.IsRemote)
+                {
+                    UpdatePlayer();
+                    if (page == Page.Queue)
+                    {
+                        await RefreshTracks();
+                    }
+                }
+                await updated.Save();
+            });
+        }
+        finally
+        {
+            connectingRemote = false;
+        }
+    }
+
     private async Task ShowSelectedLibrary()
     {
         var selected = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 98, 99, 46));
@@ -185,6 +234,7 @@ public sealed partial class MainWindow
                 InfoBarSeverity.Informational);
             requestRevision++;
             await runtime.Connect(settings);
+            UpdateRemoteMode(settings);
             Exception? saveError = null;
             if (remember)
             {

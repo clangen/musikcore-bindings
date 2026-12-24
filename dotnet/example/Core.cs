@@ -123,6 +123,15 @@ internal sealed class Core : IDisposable
         LibraryKey = "local";
     }
 
+    internal void SetServerPlayback(bool enabled)
+    {
+        if (IsRemote)
+        {
+            SelectRemote(remote!, enabled);
+        }
+        controlPlaybackOnServer = enabled;
+    }
+
     internal void UseRemote()
     {
         SelectRemote(remote ?? throw new MusikcoreException(Status.NotFound, "Connect to a server first."),

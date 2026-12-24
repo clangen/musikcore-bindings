@@ -84,7 +84,9 @@ default.
   open and choose **Apply**. The app restores open tabs, order and selection
   on launch. Command/Ctrl+K still reveals the playing track.
 - Drag tabs to reorder them. Use the arrows or scroll over the strip to reach
-  hidden tabs. Right-click a remote tab to **Disconnect**, **Reconnect**,
+  hidden tabs. Right-click a remote tab to switch between **Stream to this computer**
+  and **Control playback on the server**. Each tab remembers its mode.
+  You can also **Disconnect**, **Reconnect**,
   or **Edit Connection…** without switching tabs. Click **×** or middle-click and confirm **Close tab**
   to disconnect and hide the tab. Reopen it from **Connections**. Queued
   tracks from that server stay unavailable until it reconnects.

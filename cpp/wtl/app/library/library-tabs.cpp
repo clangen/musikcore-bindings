@@ -39,7 +39,8 @@ void MainWindow::SyncLibraryTabs() {
         }
 
         const auto* profile = FindServer(connections->Profiles(), id);
-        wtl::TabStrip::Item item { profile->Title(), L"network-server", true };
+        const auto* icon = profile->controlPlaybackOnServer ? L"network-server" : L"network-live";
+        wtl::TabStrip::Item item { profile->Title(), icon, true };
         const bool connecting = connections->IsConnecting(id);
         item.muted = !connections->IsOpen(id);
         if (!item.muted) {
@@ -218,7 +219,11 @@ LRESULT MainWindow::OnCollection(WORD, WORD command, HWND, BOOL&) {
 }
 
 void MainWindow::ShowLibraryTabMenu(ServerId id) {
-    enum { Disconnect = 1, Reconnect, Edit };
+    const auto* profile = FindServer(connections->Profiles(), id);
+    if (!profile) {
+        return;
+    }
+    enum { Disconnect = 1, Reconnect, TogglePlayback, Edit };
     POINT point {};
     GetCursorPos(&point);
     HMENU menu = CreatePopupMenu();
@@ -228,6 +233,8 @@ void MainWindow::ShowLibraryTabMenu(ServerId id) {
     else {
         AppendMenuW(menu, MF_STRING, Reconnect, Localize(L"reconnect").c_str());
     }
+    const auto* action = profile->controlPlaybackOnServer ? L"stream_to_computer" : L"control_playback_on_server";
+    AppendMenuW(menu, MF_STRING, TogglePlayback, Localize(action).c_str());
     AppendMenuW(menu, MF_STRING, Edit, Localize(L"edit_connection").c_str());
     const auto command = wtl::Theme::TrackMenu(menu, TPM_RETURNCMD, point.x, point.y, m_hWnd);
     DestroyMenu(menu);
@@ -238,6 +245,9 @@ void MainWindow::ShowLibraryTabMenu(ServerId id) {
         }
         else if (command == Reconnect) {
             connections->Reconnect(id);
+        }
+        else if (command == TogglePlayback) {
+            connections->ToggleServerPlayback(id);
         }
         else if (command == Edit) {
             ShowConnections(id);

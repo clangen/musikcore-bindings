@@ -10,7 +10,6 @@ macro_rules! fluent {
 
 #[derive(Clone, Copy, Hash, Debug)]
 pub enum Icon {
-    Add,
     Playlist,
     SmartPlaylist,
     Note,
@@ -22,6 +21,8 @@ pub enum Icon {
     RepeatOne,
     Muted,
     Queue,
+    Desktop,
+    Live,
     Server,
     Play,
     Pause,
@@ -34,7 +35,6 @@ pub enum Icon {
 impl Icon {
     fn bytes(self) -> &'static [u8] {
         match self {
-            Self::Add => fluent!("list-add"),
             Self::Playlist => fluent!("view-media-playlist"),
             Self::SmartPlaylist => fluent!("lightbulb"),
             Self::Note => fluent!("view-media-track"),
@@ -46,6 +46,8 @@ impl Icon {
             Self::RepeatOne => fluent!("media-playlist-repeat-song"),
             Self::Muted => fluent!("audio-volume-muted"),
             Self::Queue => fluent!("view-media-queue"),
+            Self::Desktop => fluent!("computer"),
+            Self::Live => fluent!("network-live"),
             Self::Server => fluent!("network-server"),
             Self::Play => fluent!("media-playback-start"),
             Self::Pause => fluent!("media-playback-pause"),

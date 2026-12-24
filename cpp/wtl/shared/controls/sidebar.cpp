@@ -1,6 +1,6 @@
 #include "sidebar.h"
 #include "theme/theme.h"
-#include "drawing/icon-cache.h"
+#include "icon-button.h"
 #include "drawing/panel.h"
 #include <algorithm>
 #include <string>
@@ -71,21 +71,17 @@ namespace wtl {
             RECT button = item.rcItem;
             button.left = std::max(button.left, button.right - iconSize * 2);
 
+            // Keep the whole end of the heading clickable, even outside the circle.
+            const int side = std::min<int>(button.bottom - button.top, MulDiv(iconSize, IconButton::RoundSize, 16));
+            const int left = (button.left + button.right - side) / 2;
+            const int top = (button.top + button.bottom - side) / 2;
+            const RECT glyph { left, top, left + side, top + side };
             if (addState) {
-                const int side = std::min(static_cast<int>(button.bottom - button.top) - 4, iconSize + 4);
-                const int left = (button.left + button.right - side) / 2;
-                const int top = (button.top + button.bottom - side) / 2;
-                RECT highlight { left, top, left + side, top + side };
                 const auto& palette = Theme::Current();
-                SetDCBrushColor(item.hDC, addState == 2 ? palette.sidebarAddPressed : palette.sidebarAddHover);
-                FillRect(item.hDC, &highlight, brush);
-                SetDCBrushColor(item.hDC, Theme::Current().border);
-                FrameRect(item.hDC, &highlight, brush);
+                IconButton::DrawCircle(item.hDC, glyph,
+                    addState == 2 ? palette.sidebarAddPressed : palette.sidebarAddHover, palette.panel);
             }
-
-            DrawIconEx(item.hDC, (button.left + button.right - iconSize) / 2,
-                (button.top + button.bottom - iconSize) / 2, LoadThemedIcon(L"list-add", iconSize), iconSize, iconSize,
-                0, nullptr, DI_NORMAL);
+            IconButton::DrawPlus(item.hDC, glyph);
             rect.right = button.left;
         }
 

@@ -1,10 +1,12 @@
-#include "drawing/buffered-paint.h"
+#include "drawing/panel.h"
 #include "animation/bitmap-slide.h"
 #include "animation/animation.h"
 #include "drawing/frame.h"
 #include "layout/child-layout.h"
 #include "controls/sidebar.h"
 #include "theme/theme.h"
+#include <objidl.h>
+#include <gdiplus.h>
 #undef NDEBUG
 #include <cassert>
 
@@ -184,6 +186,50 @@ int main() {
     for (int x = whole.left; x < whole.right; ++x) {
         assert(GetPixel(target, x, whole.top) == wtl::Theme::Current().dropBorder);
     }
+
+    // An offset heading has a centered 10px plus and a round hover target.
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token {};
+    assert(Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok);
+    wtl::Theme::Initialize(wtl::Theme::Mode::Dark);
+    row.itemState = 0;
+    row.rcItem = { 0, 2, 32, 24 };
+    const auto& palette = wtl::Theme::Current();
+    for (int state : { 0, 1, 2 }) {
+        assert(wtl::DrawSidebarItem(row, true, nullptr, nullptr, 16, false, false, true, state, false, false));
+        assert(GetPixel(target, 7, 4) == palette.panel);
+        assert(GetPixel(target, 11, 12) == palette.foreground);
+        const auto fill = state == 2 ? palette.sidebarAddPressed : state ? palette.sidebarAddHover : palette.panel;
+        assert(GetPixel(target, 10, 12) == fill);
+        assert(GetPixel(target, 16, 7) == fill);
+    }
+
+    // Acrylic must not bleed through the antialiased edge on an opaque heading.
+    assert(SUCCEEDED(BufferedPaintInit()));
+    assert(SetPropW(row.hwndItem, wtl::BackdropProperty, row.hwndItem));
+    BP_PAINTPARAMS params { sizeof(params), BPPF_NOCLIP | BPPF_ERASE };
+    auto buffer = BeginBufferedPaint(target, &whole, BPBF_TOPDOWNDIB, &params, &row.hDC);
+    assert(buffer && row.hDC);
+    assert(wtl::DrawSidebarItem(row, true, nullptr, nullptr, 16, false, false, true, 1, false, false));
+    wtl::FinishPanel(buffer, whole);
+    RGBQUAD* pixels = nullptr;
+    int stride = 0;
+    assert(SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
+    bool blendedEdge = false;
+    for (int y = row.rcItem.top; y < row.rcItem.bottom; ++y) {
+        for (int x = 0; x < row.rcItem.right; ++x) {
+            const auto& pixel = pixels[y * stride + x];
+            assert(pixel.rgbReserved == 255);
+            const auto color = RGB(pixel.rgbRed, pixel.rgbGreen, pixel.rgbBlue);
+            if (color != palette.panel && color != palette.sidebarAddHover && color != palette.foreground) {
+                blendedEdge = true;
+            }
+        }
+    }
+    assert(blendedEdge);
+    EndBufferedPaint(buffer, FALSE);
+    BufferedPaintUnInit();
+    Gdiplus::GdiplusShutdown(token);
     DestroyWindow(row.hwndItem);
 
     SelectObject(target, previous);

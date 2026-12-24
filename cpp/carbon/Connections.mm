@@ -576,7 +576,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         }
         NSString *name = tab->profile[@"name"];
         NSString *title = tab->connecting ? [name stringByAppendingString:@"…"] : name;
-        items.push_back({tab->profile[@"id"], title, reason});
+        items.push_back({tab->profile[@"id"], title, reason, [tab->profile[@"playback"] boolValue] != NO});
     }
     [libraryBar displayTabs:items selected:selected];
     [self updateTransport];
@@ -632,6 +632,13 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                 [self applyConnections:editor.profiles checked:editor.checked];
             }
         }];
+}
+- (void)updatePlaybackForTab:(RemoteTab *)tab profile:(NSDictionary *)updated {
+    BOOL changed = [tab->profile[@"playback"] boolValue] != [updated[@"playback"] boolValue];
+    tab->profile = updated;
+    if (changed && tab == activeRemote && [tab connected]) {
+        [self activateTab:tab];
+    }
 }
 - (void)applyConnections:(NSArray<NSDictionary *> *)profiles checked:(NSSet<NSString *> *)checked {
     /* Closed tabs keep a disconnected session so rechecking the same server
@@ -703,11 +710,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
             [tab close];
             continue;
         }
-        BOOL playbackChanged = ![tab->profile[@"playback"] isEqual:updated[@"playback"]];
-        tab->profile = updated;
-        if (playbackChanged && tab == activeRemote && [tab connected]) {
-            [self activateTab:tab];
-        }
+        [self updatePlaybackForTab:tab profile:updated];
     }
     [self syncTabs];
     for (NSDictionary *profile in profiles) {
@@ -866,12 +869,32 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     [menu addItemWithTitle:online ? @"Disconnect" : @"Reconnect"
                     action:online ? @selector(disconnectLibrary:) : @selector(reconnectLibrary:)
              keyEquivalent:@""];
+    NSString *mode =
+        [tab->profile[@"playback"] boolValue] ? @"Stream to this computer" : @"Control playback on the server";
+    [menu addItemWithTitle:mode action:@selector(toggleServerPlayback:) keyEquivalent:@""];
     [menu addItemWithTitle:@"Edit Connection…" action:@selector(editConnection:) keyEquivalent:@""];
     for (NSMenuItem *item in menu.itemArray) {
         item.target = self;
         item.representedObject = tab;
     }
     return menu;
+}
+- (void)toggleServerPlayback:(NSMenuItem *)sender {
+    RemoteTab *tab = sender.representedObject;
+    if (closing || ![remoteTabs containsObject:tab]) {
+        return;
+    }
+    NSMutableArray *profiles = [connections() mutableCopy];
+    NSDictionary *saved = profileWithID(profiles, tab->profile[@"id"]);
+    if (!saved) {
+        return;
+    }
+    NSMutableDictionary *updated = [saved mutableCopy];
+    updated[@"playback"] = @(![saved[@"playback"] boolValue]);
+    [profiles replaceObjectAtIndex:[profiles indexOfObject:saved] withObject:updated];
+    [NSUserDefaults.standardUserDefaults setObject:profiles forKey:profilesKey];
+    [self updatePlaybackForTab:tab profile:updated];
+    [self syncTabs];
 }
 - (void)editConnection:(NSMenuItem *)sender {
     [self showConnectionsForTab:sender.representedObject];

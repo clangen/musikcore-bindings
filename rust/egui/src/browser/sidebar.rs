@@ -185,8 +185,15 @@ impl Browser {
                 if !can_create {
                     ui.disable();
                 }
-                let add =
-                    icon_button_size(ui, Icon::Add, "New playlist", false, false, vec2(36.0, 26.0));
+                let (_, rect) = ui.allocate_space(vec2(36.0, 26.0));
+                let add = round_button(
+                    ui,
+                    rect,
+                    Symbol::Add,
+                    "New playlist",
+                    can_create,
+                    Id::unique("new-playlist"),
+                );
                 egui::Popup::menu(&add).align(egui::RectAlign::BOTTOM_END).show(|ui| {
                     ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                     if ui.button("Regular playlist").clicked() {

@@ -1,6 +1,7 @@
 #include "icon-button.h"
 #include "drawing/panel.h"
 #include "theme/theme.h"
+#include <algorithm>
 #include <commctrl.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -99,6 +100,45 @@ namespace wtl {
             SetDCBrushColor(dc, palette.accent);
             FrameRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         }
+    }
+
+    void IconButton::DrawCircle(HDC dc, const RECT& button, COLORREF color, COLORREF background, bool focused) {
+        Gdiplus::Graphics graphics(dc);
+        const Gdiplus::Rect circle(button.left, button.top, button.right - button.left, button.bottom - button.top);
+        if (background != CLR_INVALID) {
+            // GDI clears alpha on solid fills. Restore the opaque surface before
+            // blending the edge so acrylic cannot show through the circle's rim.
+            Gdiplus::SolidBrush base(
+                Gdiplus::Color(GetRValue(background), GetGValue(background), GetBValue(background)));
+            graphics.FillRectangle(&base, circle);
+        }
+        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        Gdiplus::SolidBrush fill(Gdiplus::Color(GetRValue(color), GetGValue(color), GetBValue(color)));
+        graphics.FillEllipse(&fill, circle);
+
+        if (focused) {
+            const auto accent = Theme::Current().accent;
+            Gdiplus::Pen outline(Gdiplus::Color(GetRValue(accent), GetGValue(accent), GetBValue(accent)));
+            graphics.DrawEllipse(&outline, circle);
+        }
+    }
+
+    // Center whole-pixel strokes instead of scaling a bitmap between icon sizes.
+    void IconButton::DrawPlus(HDC dc, const RECT& button) {
+        constexpr int PlusSize = 10;
+        constexpr int StrokeWidth = 2;
+        const int side = button.right - button.left;
+        const int inset = MulDiv(side, RoundSize - PlusSize, 2 * RoundSize);
+        const int stroke = std::max(1, MulDiv(side, StrokeWidth, RoundSize));
+        const int x = button.left + (side - stroke) / 2;
+        const int y = button.top + (side - stroke) / 2;
+        const RECT horizontal { button.left + inset, y, button.right - inset, y + stroke };
+        const RECT vertical { x, button.top + inset, x + stroke, button.bottom - inset };
+        const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, Theme::Current().foreground);
+        FillRect(dc, &horizontal, brush);
+        FillRect(dc, &vertical, brush);
     }
 
     void IconButton::Draw(const DRAWITEMSTRUCT& item, int iconSize, bool toggled) {

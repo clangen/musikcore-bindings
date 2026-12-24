@@ -20,6 +20,7 @@ public:
     void Apply(Servers updated);
     void Select(ServerId id);
     void Close(ServerId id);
+    void ToggleServerPlayback(ServerId id);
     void Disconnect(ServerId id);
     void Reconnect(ServerId id);
     void Move(ServerId id, ServerId destination);

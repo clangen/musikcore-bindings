@@ -25,6 +25,8 @@ media-playlist-repeat.ico  assets/Arrow Repeat All/SVG/ic_fluent_arrow_repeat_al
 media-playlist-shuffle.ico  assets/Arrow Shuffle/SVG/ic_fluent_arrow_shuffle_16_regular.svg
 media-skip-backward.ico  assets/Previous/SVG/ic_fluent_previous_16_regular.svg
 media-skip-forward.ico  assets/Next/SVG/ic_fluent_next_16_regular.svg
+network-live.ico  assets/Live/SVG/ic_fluent_live_16_regular.svg
+gruvbox/icons/network-live-active.ico  Purple variant for the selected streaming tab.
 network-server.ico  assets/Server/SVG/ic_fluent_server_16_regular.svg
 gruvbox/icons/network-server-active.ico  Purple recolor of network-server-gruvbox.ico for the selected Remote tab.
 pan-down.ico  assets/Chevron Down/SVG/ic_fluent_chevron_down_16_regular.svg
