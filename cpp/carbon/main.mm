@@ -380,7 +380,7 @@ static void drawPlaceholder(NSString *column, NSInteger index, NSRect frame, NSC
         [accent setFill];
         NSFrameRectWithWidth(rect, 2);
     } else if (glass && (selected || hover)) {
-        DrawGlassHighlight(NSInsetRect(rect, 5, 1), selected);
+        DrawGlassHighlight(NSInsetRect(rect, carbon::sidebarGlassInset, 1), selected);
     } else if (selected || hover) {
         [ThemeColor(@"sidebarSelectionBorder") setFill];
         NSFrameRectWithWidth(rect, 1);
@@ -417,7 +417,9 @@ static void drawPlaceholder(NSString *column, NSInteger index, NSRect frame, NSC
         NSParagraphStyleAttributeName : style
     };
     CGFloat h = [title sizeWithAttributes:attrs].height;
-    [title drawInRect:NSMakeRect(left, floor(NSMidY(rect) - h / 2), std::max(0., NSWidth(rect) - left - 4), h)
+    NSButton *add = [app playlistButtonForEntry:entry];
+    CGFloat right = add ? NSMinX(add.frame) : NSMaxX(rect);
+    [title drawInRect:NSMakeRect(left, floor(NSMidY(rect) - h / 2), std::max(0., right - left - iconGap), h)
         withAttributes:attrs];
 }
 @end

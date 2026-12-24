@@ -27,6 +27,7 @@ constexpr size_t categoryPageSize = 64;
 constexpr size_t categoryCount = 3;
 constexpr CGFloat searchHeight = 26;
 constexpr CGFloat searchInset = 6;
+constexpr CGFloat sidebarGlassInset = 5;
 constexpr NSInteger searchRow = 3;
 constexpr NSInteger allTracksRow = 1;
 constexpr NSInteger queueRow = 2;
@@ -238,6 +239,8 @@ struct TrackRow {
 - (void)refreshSidebar;
 - (void)reloadSidebar;
 - (void)layoutSearch;
+- (void)layoutPlaylistControls;
+- (NSButton *)playlistButtonForEntry:(const SourcePaneRow &)entry;
 - (void)prepareForSearch;
 - (void)refresh;
 - (void)refreshTracks;

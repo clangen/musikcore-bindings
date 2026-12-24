@@ -3501,6 +3501,23 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return app->source == owner && playlistInSection(app, @"Source test", true) &&
                    playlistInSection(app, @"Encore", false);
         });
+        if (CarbonSupportsGlass()) {
+            auto checkAddButtons = [&](CGFloat inset) {
+                NSRect row = [app->sidebar rectOfRow:app->sidebar.selectedRow];
+                NSRect add = app->sourcePlaylistAdd.frame;
+                check(!app->sourcePlaylistAdd.hidden && !app->globalPlaylistAdd.hidden &&
+                          NSMidY(add) == NSMidY(row) && NSMidX(add) == NSMidX(app->globalPlaylistAdd.frame),
+                      "the selected source and Playlists heading share one add button column");
+                check(NSMaxX(row) - NSMaxX(add) == inset, "the add button clears the selection's right edge");
+            };
+            checkAddButtons(2);
+            [app toggleLiquidGlass:nil];
+            checkAddButtons(7);
+            [app reloadSidebar];
+            checkAddButtons(7);
+            [app toggleLiquidGlass:nil];
+            checkAddButtons(2);
+        }
         [app find:nil];
         check(app->source == owner && app->search.currentEditor, "Find respects a searchable source");
         [app->window makeFirstResponder:app->sidebar];

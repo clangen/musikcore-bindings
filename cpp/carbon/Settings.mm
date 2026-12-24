@@ -125,6 +125,7 @@ static void redraw(NSView *view) {
     sidebar.enclosingScrollView.drawsBackground = !enabled;
     [self redrawTheme];
     [self layoutSearch];
+    [self layoutPlaylistControls];
 }
 - (void)toggleLiquidGlass:(id)sender {
     BOOL enabled = !CarbonLiquidGlass();

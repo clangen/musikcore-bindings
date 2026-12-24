@@ -553,6 +553,22 @@ id TrackRow::Value(NSString *column) const {
     suppress = true;
     [sidebar reloadData];
     [self layoutSearch];
+    [self layoutPlaylistControls];
+    [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];
+    suppress = false;
+}
+- (NSButton *)playlistButtonForEntry:(const SourcePaneRow &)entry {
+    if (entry.kind == SourcePaneRow::Heading && entry.index == carbon::playlistHeading) {
+        return globalPlaylistAdd;
+    }
+    if (entry.kind == SourcePaneRow::Source && source == sources[entry.index].id) {
+        return sourcePlaylistAdd;
+    }
+    return nil;
+}
+- (void)layoutPlaylistControls {
+    using Row = SourcePaneRow;
+    CGFloat inset = addButtonInset + (CarbonLiquidGlass() ? carbon::sidebarGlassInset : 0);
     sourcePlaylistAdd.hidden = YES;
     for (size_t row = 0; row < sourcePaneRows.size(); ++row) {
         const auto &entry = sourcePaneRows[row];
@@ -561,22 +577,14 @@ id TrackRow::Value(NSString *column) const {
              (entry.kind == Row::Playlist && playlists[entry.index].id == playlistEditor.playlistID))) {
             [playlistEditor positionIn:sidebar row:row];
         }
-        NSButton *button = nil;
-        if (entry.kind == Row::Heading && entry.index == carbon::playlistHeading) {
-            button = globalPlaylistAdd;
-        }
-        if (entry.kind == Row::Source && source == sources[entry.index].id) {
-            button = sourcePlaylistAdd;
-        }
+        NSButton *button = [self playlistButtonForEntry:entry];
         if (button) {
             NSRect rect = [sidebar rectOfRow:row];
-            button.frame = NSMakeRect(NSMaxX(rect) - addButtonWidth - addButtonInset, NSMinY(rect),
-                                      addButtonWidth, NSHeight(rect));
+            button.frame = NSMakeRect(NSMaxX(rect) - addButtonWidth - inset, NSMinY(rect), addButtonWidth,
+                                      NSHeight(rect));
             button.hidden = NO;
         }
     }
-    [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];
-    suppress = false;
 }
 - (BOOL)handleCategoryKeyInTable:(NSTableView *)table event:(NSEvent *)event {
     NSUInteger i = [panes indexOfObjectIdenticalTo:table];
