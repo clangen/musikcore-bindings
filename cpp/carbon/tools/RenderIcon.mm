@@ -2,32 +2,15 @@
 #include <initializer_list>
 
 namespace {
-NSImageRep *loadArtwork(NSString *base, NSInteger pixels, NSInteger side) {
-    if (pixels <= 128) {
-        NSString *source = [base stringByAppendingFormat:@"-%ld.svg", (long)pixels];
-        return [NSImageRep imageRepWithContentsOfFile:source];
-    }
-
-    /* keep the dash pattern in pixel units as the same 128-unit drawing scales to larger sizes. */
-    NSURL *source = [NSURL fileURLWithPath:[base stringByAppendingString:@".svg"]];
-    NSError *error = nil;
-    NSXMLDocument *art = [[NSXMLDocument alloc] initWithContentsOfURL:source options:0 error:&error];
-    NSArray<NSXMLNode *> *scale = [art nodesForXPath:@"//*[@id='scanlines']/@transform" error:&error];
-    if (scale.count != 1) {
-        NSLog(@"Cannot read scanline transform in %@: %@", source.path, error.localizedDescription);
-        return nil;
-    }
-    scale.firstObject.stringValue = [NSString stringWithFormat:@"scale(1 %.10f)", 128.0 / side];
-    NSImage *image = [[NSImage alloc] initWithData:art.XMLData];
-    return image.representations.firstObject;
-}
-
 NSData *renderIcon(NSString *base, NSInteger pixels) {
     /* match the macOS icon inset, rounded down to whole pixels at smaller sizes. */
     NSInteger inset = pixels * 100 / 1024;
     NSInteger side = pixels - 2 * inset;
-    NSImageRep *svg = loadArtwork(base, pixels, side);
+    NSString *source = pixels <= 128 ? [base stringByAppendingFormat:@"-%ld.svg", (long)pixels]
+                                     : [base stringByAppendingString:@".svg"];
+    NSImageRep *svg = [NSImageRep imageRepWithContentsOfFile:source];
     if (!svg) {
+        NSLog(@"Cannot load %@", source);
         return nil;
     }
 

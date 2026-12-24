@@ -1173,13 +1173,18 @@ static void checkDockIcon() {
             check(stem.greenComponent - screen.greenComponent > 0.65, "small CRT note stem stays distinct");
         }
         if (pixels >= 32) {
-            /* the note stem should alternate bright and dark rows even on Retina displays. */
+            /* average the note stem down to 64 pixels. fine stripes can disappear in the Dock. */
+            NSInteger step = std::max<NSInteger>(1, pixels / 64);
             auto green = [&](NSInteger y) {
-                NSColor *color = [bitmap colorAtX:mid + 1 y:y];
-                return [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace].greenComponent;
+                CGFloat sum = 0;
+                for (NSInteger row = y; row < y + step; ++row) {
+                    NSColor *color = [bitmap colorAtX:mid + 1 y:row];
+                    sum += [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace].greenComponent;
+                }
+                return sum / step;
             };
-            for (NSInteger y = mid - 3; y < mid + 2; ++y) {
-                check(std::abs(green(y) - green(y + 1)) > 0.3, "CRT scanlines repeat every two pixels");
+            for (NSInteger y = mid - 3 * step; y < mid + 2 * step; y += step) {
+                check(std::abs(green(y) - green(y + step)) > 0.3, "CRT scanlines stay distinct at Dock size");
             }
         }
     }

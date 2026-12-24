@@ -19,4 +19,16 @@ mod tests {
         assert_eq!(icon.get_pixel(24, 128)[3], 0);
         assert_eq!(icon.get_pixel(25, 128)[3], 255);
     }
+
+    #[test]
+    fn scanlines_survive_dock_scaling() {
+        use image::imageops::{FilterType, resize};
+
+        let icon = window_icon().to_image().unwrap();
+        let dock = resize(&icon, 76, 76, FilterType::Triangle);
+        /* sample the green channel along the first note stem at 38 points on Retina. */
+        let green = |y| dock.get_pixel(39, y)[1];
+        let edges = (30..45).filter(|&y| green(y).abs_diff(green(y + 1)) > 40).count();
+        assert!(edges >= 5, "expected visible scanlines, found {edges} edges");
+    }
 }

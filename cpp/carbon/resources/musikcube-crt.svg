@@ -32,8 +32,8 @@
       <stop offset="1" stop-color="#99ff29"/>
     </linearGradient>
     <radialGradient id="bloom">
-      <stop stop-color="#99ff29" stop-opacity="0.216"/>
-      <stop offset=".42" stop-color="#99ff29" stop-opacity=".1035"/>
+      <stop stop-color="#99ff29" stop-opacity=".34"/>
+      <stop offset=".42" stop-color="#99ff29" stop-opacity=".18"/>
       <stop offset="1" stop-color="#99ff29" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="glint" gradientUnits="userSpaceOnUse" cx="13" cy="13" r="35">
@@ -75,8 +75,8 @@
     <ellipse fill="url(#bloom)" cx="54" cy="86" rx="28" ry="20"/>
     <ellipse fill="url(#bloom)" cx="92" cy="74" rx="28" ry="20"/>
     <ellipse fill="url(#bloom)" cx="83" cy="41" rx="39" ry="24"/>
-    <ellipse fill="url(#bloom)" cx="32" cy="62" rx="22" ry="25" opacity=".6"/>
-    <g opacity="0.45" stroke="#bcff45" stroke-linejoin="round">
+    <ellipse fill="url(#bloom)" cx="32" cy="62" rx="22" ry="25" opacity=".85"/>
+    <g opacity=".82" stroke="#bcff45" stroke-linejoin="round">
       <use xlink:href="#mark" opacity="0.007" stroke-width="17"/>
       <use xlink:href="#mark" opacity="0.009" stroke-width="14"/>
       <use xlink:href="#mark" opacity="0.012" stroke-width="11.4"/>
@@ -90,9 +90,9 @@
       <use xlink:href="#mark" opacity="0.16" stroke-width="0.7"/>
     </g>
     <use xlink:href="#mark" stroke="#afff44" stroke-width=".65" stroke-linejoin="round"/>
-    <!-- a vertical dashed stroke spans the glass. the icon renderer scales its pitch to the output grid. -->
-    <path id="scanlines" fill="none" stroke="#010500" opacity=".8" stroke-width="128"
-          stroke-dasharray=".65 1.35" d="M64 .175V1024" transform="scale(1 .25)"/>
+    <!-- keep 25 periods across the artwork so the scanlines survive scaling down to Dock size. -->
+    <path id="scanlines" fill="none" stroke="#010500" opacity=".67" stroke-width="128"
+          stroke-dasharray=".76 1.24" d="M64 .12V50" transform="scale(1 2.56)"/>
     <use xlink:href="#glass" fill="url(#reflection)"/>
     <path fill="none" stroke="url(#glint)" stroke-opacity=".32" stroke-width="1.1" stroke-linecap="round"
           d="M9 50C9 13 16 9 50 9"/>
