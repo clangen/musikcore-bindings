@@ -212,14 +212,15 @@ namespace wtl {
         POINT origin {};
         ClientToScreen(frame, &origin);
 
+        const auto sameRect = [](const RECT& a, const RECT& b) {
+            return EqualRect(&a, &b);
+        };
+
         // Only the small badge moves between targets. Keep the large overlay
         // intact unless the target, window dimensions or preview changed.
         if (!overlay || last.active != targets.active || !EqualRect(&client, &last.client) ||
             !EqualRect(&targets.bounds, &last.bounds) ||
-            !std::equal(targets.arrows.begin(), targets.arrows.end(), last.arrows.begin(),
-                [](const RECT& a, const RECT& b) {
-                    return EqualRect(&a, &b);
-                }))
+            !std::equal(targets.arrows.begin(), targets.arrows.end(), last.arrows.begin(), sameRect))
         {
             Draw(overlay, frame, origin, { client.right, client.bottom }, [&](Gdiplus::Graphics& g) {
                 if (!IsRectEmpty(&targets.bounds)) {

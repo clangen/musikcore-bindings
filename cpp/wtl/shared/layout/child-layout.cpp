@@ -116,11 +116,11 @@ namespace wtl {
         // visible until they all have their new size, just as for a live drag.
         RECT* previewBounds = Frame::Preview(parent);
         RECT oneShot {};
+        const auto movesOpaqueLayer = [](const Placement& item) {
+            return item.pauseRedraw && Frame::IsOpaqueLayer(item.child);
+        };
         if (!previewBounds && HasBackdrop(parent) &&
-            std::any_of(placements.begin(), placements.end(),
-                [](const Placement& item) {
-                    return item.pauseRedraw && Frame::IsOpaqueLayer(item.child);
-                }))
+            std::any_of(placements.begin(), placements.end(), movesOpaqueLayer))
         {
             previewBounds = &oneShot;
         }

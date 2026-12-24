@@ -11,14 +11,13 @@ void MainWindow::ApplyCaptionTheme() {
 }
 
 LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
-    if (!frame.Attach(m_hWnd,
-            [this](HDC dc, RECT) {
-                const RECT bounds = frameLayout.TabBar(m_hWnd).Bounds(!frameLayout.tabsBottom);
-                wtl::PaintPanel(m_hWnd, dc, bounds, [&](HDC buffer) {
-                    tabs.PaintBackground(buffer, bounds);
-                });
-            }))
-    {
+    const auto paintTabs = [this](HDC dc, RECT) {
+        const RECT bounds = frameLayout.TabBar(m_hWnd).Bounds(!frameLayout.tabsBottom);
+        wtl::PaintPanel(m_hWnd, dc, bounds, [&](HDC buffer) {
+            tabs.PaintBackground(buffer, bounds);
+        });
+    };
+    if (!frame.Attach(m_hWnd, paintTabs)) {
         return -1;
     }
     ApplyCaptionTheme();

@@ -91,14 +91,13 @@ private:
     }
 
     LRESULT CreateControls(UINT, WPARAM, LPARAM, BOOL&) {
-        if (!frame.Attach(m_hWnd,
-                [this](HDC dc, RECT area) {
-                    area = TabBar().Bounds(!tabsBottom);
-                    wtl::PaintPanel(m_hWnd, dc, area, [&](HDC buffer) {
-                        themes.PaintBackground(buffer, area);
-                    });
-                }))
-        {
+        const auto paintTabs = [this](HDC dc, RECT) {
+            const RECT bounds = TabBar().Bounds(!tabsBottom);
+            wtl::PaintPanel(m_hWnd, dc, bounds, [&](HDC buffer) {
+                themes.PaintBackground(buffer, bounds);
+            });
+        };
+        if (!frame.Attach(m_hWnd, paintTabs)) {
             return -1;
         }
         tree.Move(Pane::Speed, Pane::Presets, wtl::DockEdge::Left, { 140, 0 });
