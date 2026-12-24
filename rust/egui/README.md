@@ -166,10 +166,13 @@ on the server or stream to this computer. For streaming, choose original files,
 transcode only unrecognized formats, or always transcode. Pick an encoder and,
 for lossy formats, a bitrate.
 
-**Apply** saves profiles and tab state as JSON in `server.conf`, including
-offline connections. Passwords are saved as plain text. Existing single-server
-files are read on startup and converted on the next save. Set
-`MUSIKCUBE_GUI_CONFIG` to isolate frontend settings from the engine profile.
+**Apply** saves connections, tab order and selection in
+`~/.config/musikcube/apps/connections.json`, shared with Carbon. The config
+root respects `XDG_CONFIG_HOME` and defaults to `APPDATA` on Windows.
+Passwords are plain text. Unix builds create the file with owner-only access.
+If the file is missing, egui reads the old `musikcube-egui/server.conf` and
+writes the shared file on the next save. Set `MUSIKCUBE_GUI_CONFIG` to use
+an isolated directory with its own `server.conf` instead.
 
 **Server settings** controls incoming connections to this computer. Enable
 both listeners together, set their ports and password, and configure IPv6,

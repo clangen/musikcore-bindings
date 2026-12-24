@@ -126,11 +126,11 @@ impl Browser {
         }
         #[cfg(feature = "ui-tests")]
         crate::capture::prepare(&mut library, ctx)?;
-        let mut dialogs = Dialogs::new(ctx);
         let mut profiles = crate::profiles::Profiles::load().unwrap_or_else(|error| {
             library.report(format!("Could not load connections. {error}"), true, false);
             Default::default()
         });
+        let mut dialogs = Dialogs::new(ctx, profiles.clone());
         if let Some(host) = remote {
             let id = profiles.servers.iter().find(|s| s.host == host).map(|s| s.id).unwrap_or_else(
                 || {

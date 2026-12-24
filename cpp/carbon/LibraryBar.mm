@@ -252,7 +252,7 @@ NSButton *MakeAddButton(NSString *label, id target, SEL action) {
             NSMutableArray *order = [self.identifiers mutableCopy];
             [order removeObjectAtIndex:source];
             [order insertObject:self.identifiers[source] atIndex:destination];
-            [NSUserDefaults.standardUserDefaults setObject:order forKey:tabOrderKey];
+            carbon::SetPreference(tabOrderKey, order);
             [(Browser *)self.target syncTabs];
         }
     } else if (source == destination && self.window) {
@@ -529,7 +529,7 @@ NSButton *MakeAddButton(NSString *label, id target, SEL action) {
 }
 - (void)displayTabs:(const std::vector<LibraryTab> &)items selected:(NSInteger)selected {
     /* tags refer to the browser's original positions. new tabs follow the saved order. */
-    NSArray *order = [NSUserDefaults.standardUserDefaults stringArrayForKey:tabOrderKey];
+    NSArray *order = carbon::Preferences()[tabOrderKey];
     std::vector<NSInteger> indices(items.size());
     std::iota(indices.begin(), indices.end(), 0);
     std::stable_sort(indices.begin(), indices.end(), [&](NSInteger a, NSInteger b) {

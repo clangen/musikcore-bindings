@@ -143,11 +143,9 @@ static CGFloat ratingSlotWidth(NSRect frame) {
 @end
 @implementation TrackHeaderCell
 - (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
-    /* leave the native column divider and sort indicator to AppKit. */
-    NSRect background = frame;
-    background.size.width -= 1;
-    [ThemeColor(@"surfaceAlt") setFill];
-    NSRectFill(background);
+    /* AppKit draws an inset separator over the fill. cover its transparent ends too. */
+    [ListHeaderColor(ListHeader::Track) setFill];
+    NSRectFill(frame);
     [super drawWithFrame:frame inView:view];
 }
 @end
@@ -528,7 +526,7 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
                                      NSMaxY(available) - NSHeight(target));
         [window setFrame:target display:YES];
     }
-    [NSUserDefaults.standardUserDefaults setInteger:content.zoomStep forKey:@"CarbonZoomStep"];
+    carbon::SetPreference(@"CarbonZoomStep", @(content.zoomStep));
 }
 - (void)buildWindow {
     window = [[NSWindow alloc] initWithContentRect:initialFrame
@@ -541,7 +539,10 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
     window.title = @"musikcube";
     window.backgroundColor = ThemeColor(@"background");
     window.minSize = minimumWindowSize;
-    [window setFrameAutosaveName:@"CarbonLibraryWindow"];
+    NSString *savedFrame = carbon::Preferences()[@"WindowFrame"];
+    if (savedFrame.length) {
+        [window setFrameFromString:savedFrame];
+    }
     root = [FrameStack new];
     root.orientation = NSUserInterfaceLayoutOrientationVertical;
     root.alignment = NSLayoutAttributeLeading;
@@ -560,7 +561,7 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
         [root.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
         [root.bottomAnchor constraintEqualToAnchor:content.bottomAnchor]
     ]];
-    content.zoomStep = [NSUserDefaults.standardUserDefaults integerForKey:@"CarbonZoomStep"];
+    content.zoomStep = [carbon::Preferences()[@"CarbonZoomStep"] integerValue];
     [self buildTransport];
     transport = [NSView new];
     playbackBackdrop = addBackdrop(transport, transportContent);
@@ -642,8 +643,16 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
         ]);
     tracks = list.documentView;
     tracks.allowsColumnReordering = YES;
-    tracks.autosaveName = @"CarbonTracks";
-    tracks.autosaveTableColumns = YES;
+    NSInteger position = 0;
+    for (NSDictionary *saved in carbon::Preferences()[@"TrackColumns"]) {
+        NSInteger index = [tracks columnWithIdentifier:saved[@"Identifier"]];
+        if (index < position) {
+            continue;
+        }
+        NSTableColumn *column = tracks.tableColumns[index];
+        column.width = std::clamp([saved[@"Width"] doubleValue], column.minWidth, column.maxWidth);
+        [tracks moveColumn:index toColumn:position++];
+    }
     [tracks tableColumnWithIdentifier:@"Library"].hidden = YES;
     tracks.target = self;
     tracks.doubleAction = @selector(playSelection:);

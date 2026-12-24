@@ -246,6 +246,14 @@ id TrackRow::Value(NSString *column) const {
     }
     [CATransaction flush];
 
+    NSMutableArray *columns = [NSMutableArray array];
+    for (NSTableColumn *column in tracks.tableColumns) {
+        [columns addObject:@{@"Identifier" : column.identifier, @"Width" : @(column.width)}];
+    }
+    carbon::SetPreference(@"TrackColumns", columns);
+    carbon::SetPreference(@"WindowFrame", window.stringWithSavedFrame);
+    carbon::SavePreferences();
+
     [smartEditor invalidate];
     [self cancelPlaylistEdit];
     [spectrumTimer invalidate];

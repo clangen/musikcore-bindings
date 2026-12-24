@@ -278,30 +278,39 @@ impl Profiles {
         Ok(())
     }
 
-    fn path() -> PathBuf {
-        let base = std::env::var_os("MUSIKCUBE_GUI_CONFIG")
-            .map(PathBuf::from)
+    fn paths() -> (PathBuf, Option<PathBuf>) {
+        let directory =
+            |name| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+        if let Some(base) = directory("MUSIKCUBE_GUI_CONFIG") {
+            return (base.join("server.conf"), None);
+        }
+        let base = directory("XDG_CONFIG_HOME")
             .or_else(|| {
-                std::env::var_os("XDG_CONFIG_HOME").map(|p| PathBuf::from(p).join("musikcube-egui"))
-            })
-            .or_else(|| {
-                if cfg!(target_os = "windows") {
-                    std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("musikcube-egui"))
+                if cfg!(windows) {
+                    directory("APPDATA")
                 } else {
                     None
                 }
             })
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                    .join(".config/musikcube-egui")
-            });
-        base.join("server.conf")
+            .unwrap_or_else(|| directory("HOME").unwrap_or_default().join(".config"));
+        (
+            base.join("musikcube/apps/connections.json"),
+            Some(base.join("musikcube-egui/server.conf")),
+        )
     }
 
     pub fn load() -> Result<Self> {
-        match std::fs::read_to_string(Self::path()) {
+        let (path, legacy) = Self::paths();
+        Self::load_from(&path, legacy.as_deref())
+    }
+
+    fn load_from(path: &Path, legacy: Option<&Path>) -> Result<Self> {
+        match std::fs::read_to_string(path) {
             Ok(data) => Self::decode(&data),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => match legacy {
+                Some(old) => Self::load_from(old, None),
+                None => Ok(Self::default()),
+            },
             Err(error) => Err(error.to_string()),
         }
     }
@@ -318,17 +327,21 @@ impl Profiles {
         profiles.validate()?;
         Ok(profiles)
     }
-    pub fn save(&self) -> Result<()> {
-        self.save_to(&Self::path())
+    pub fn save(&self, previous: &Self) -> Result<()> {
+        let (path, legacy) = Self::paths();
+        self.save_to(&path, legacy.as_deref(), previous)
     }
-    fn save_to(&self, path: &Path) -> Result<()> {
+    fn save_to(&self, path: &Path, legacy: Option<&Path>, previous: &Self) -> Result<()> {
         self.validate()?;
+        if Self::load_from(path, legacy)? != *previous {
+            return Err("Connections changed in another app. Restart to load those changes.".into());
+        }
         let directory = path.parent().ok_or("Invalid settings directory")?;
         std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
         let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
         let result = (|| {
             let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
+            options.write(true).create_new(true);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::OpenOptionsExt;
@@ -418,7 +431,10 @@ mod persistence_tests {
             control_playback_on_server: true,
             ..Default::default()
         };
-        let mut profiles = Profiles::decode(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let legacy = path;
+        let path = directory.join("musikcube/apps/connections.json");
+        let mut profiles = Profiles::load_from(&path, Some(&legacy)).unwrap();
+        let original = profiles.clone();
         assert_eq!(profiles.title(1), "old.example");
         profiles.servers.push(Server {
             id: 2,
@@ -429,14 +445,17 @@ mod persistence_tests {
         });
         profiles.tabs = vec![2, LOCAL, 1];
         profiles.selected = 2;
-        profiles.save_to(&path).unwrap();
+        profiles.save_to(&path, Some(&legacy), &original).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(saved.contains("fixture-secret"));
-        assert!(Profiles::decode(&saved).unwrap() == profiles);
+        assert!(Profiles::load_from(&path, Some(&legacy)).unwrap() == profiles);
+        assert_eq!(Profiles::load_from(&legacy, None).unwrap().servers.len(), 1);
+        let current = profiles.clone();
         profiles.set_open(2, false);
         assert_eq!(profiles.selected, LOCAL);
+        assert!(profiles.save_to(&path, Some(&legacy), &original).is_err());
         profiles.servers[1].name = "OLD.example".into();
-        assert!(profiles.save_to(&path).is_err());
+        assert!(profiles.save_to(&path, Some(&legacy), &current).is_err());
         assert_eq!(saved, std::fs::read_to_string(path).unwrap());
     }
 }

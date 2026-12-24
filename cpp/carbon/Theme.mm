@@ -17,18 +17,27 @@ static NSArray<NSString *> *themeNames() {
     return @[ @"", NSAppearanceNameAqua, NSAppearanceNameDarkAqua, @"gruvbox" ];
 }
 NSInteger CarbonThemeIndex() {
-    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"CarbonAppearance"];
+    NSString *saved = carbon::Preferences()[@"CarbonAppearance"];
     NSUInteger index = [themeNames() indexOfObject:saved ?: @""];
     return index == NSNotFound ? 0 : index;
 }
 void ApplyCarbonTheme(NSInteger index) {
     NSString *name = themeNames()[index];
-    [NSUserDefaults.standardUserDefaults setObject:name forKey:@"CarbonAppearance"];
+    carbon::SetPreference(@"CarbonAppearance", name);
     /* Gruvbox uses dark AppKit controls with the WTL palette and icons. */
     gruvbox = [name isEqual:@"gruvbox"];
     [colors removeAllObjects];
     NSApp.appearance =
         name.length ? [NSAppearance appearanceNamed:gruvbox ? NSAppearanceNameDarkAqua : name] : nil;
+}
+
+static NSString *paletteName(NSAppearance *appearance) {
+    if (gruvbox) {
+        return @"gruvbox";
+    }
+    NSString *match =
+        [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [match isEqual:NSAppearanceNameDarkAqua] ? @"dark" : @"light";
 }
 
 static NSString *themeDirectory(NSAppearance *appearance) {
@@ -38,19 +47,14 @@ static NSString *themeDirectory(NSAppearance *appearance) {
         std::string path(size, '\0');
         _NSGetExecutablePath(path.data(), &size);
         auto dir = std::filesystem::canonical(path.c_str()).parent_path();
-        return Text((dir.filename() == "MacOS" ? dir.parent_path() / "Resources/wtl/themes"
-                                               : dir / "resources/wtl/themes")
-                        .string());
+        return Text(
+            (dir.filename() == "MacOS" ? dir.parent_path() / "Resources/themes" : dir / "resources/wtl/themes")
+                .string());
     }();
-    if (gruvbox) {
-        return [root stringByAppendingPathComponent:@"gruvbox"];
-    }
-    NSString *match =
-        [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
-    return [root stringByAppendingPathComponent:[match isEqual:NSAppearanceNameDarkAqua] ? @"dark" : @"light"];
+    return [root stringByAppendingPathComponent:paletteName(appearance)];
 }
 NSColor *CarbonTint() {
-    NSArray *rgb = [NSUserDefaults.standardUserDefaults arrayForKey:@"CarbonTint"];
+    NSArray *rgb = carbon::Preferences()[@"CarbonTint"];
     if (rgb.count != 3) {
         return nil;
     }
@@ -62,11 +66,10 @@ NSColor *CarbonTint() {
 void SetCarbonTint(NSColor *color) {
     NSColor *rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     if (rgb) {
-        [NSUserDefaults.standardUserDefaults
-            setObject:@[ @(rgb.redComponent), @(rgb.greenComponent), @(rgb.blueComponent) ]
-               forKey:@"CarbonTint"];
+        carbon::SetPreference(@"CarbonTint",
+                              @[ @(rgb.redComponent), @(rgb.greenComponent), @(rgb.blueComponent) ]);
     } else {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"CarbonTint"];
+        carbon::SetPreference(@"CarbonTint", nil);
     }
     [colors removeAllObjects];
 }
@@ -103,13 +106,21 @@ NSColor *ThemeColor(NSString *key) {
                              if (!tint || [key isEqual:@"foreground"] || [key isEqual:@"headingText"]) {
                                  return base;
                              }
+                             BOOL strong = [key isEqual:@"heading"] || [key isEqual:@"categoryHeading"] ||
+                                           [key isEqual:@"selection"];
                              CGFloat amount = [key isEqual:@"accent"] ? 1
-                                              : [key isEqual:@"heading"] || [key isEqual:@"selection"]
-                                                  ? selectionTint
-                                                  : backgroundTint;
+                                              : strong                ? selectionTint
+                                                                      : backgroundTint;
                              return [base blendedColorWithFraction:amount ofColor:tint];
                          }];
     return colors[key];
+}
+NSColor *ListHeaderColor(ListHeader header) {
+    BOOL dark = [paletteName(NSAppearance.currentDrawingAppearance) isEqual:@"dark"];
+    if (header == ListHeader::Category) {
+        return ThemeColor(dark ? @"categoryHeading" : @"heading");
+    }
+    return ThemeColor(dark ? @"listHeader" : @"surfaceAlt");
 }
 void DrawGlassHighlight(NSRect rect, BOOL selected) {
     NSColor *color = ThemeColor(selected ? @"accent" : @"foreground");

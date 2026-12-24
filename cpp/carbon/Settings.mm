@@ -17,9 +17,7 @@ BOOL CarbonSupportsGlass() {
 #endif
     return NO;
 }
-BOOL CarbonLiquidGlass() {
-    return CarbonSupportsGlass() && [NSUserDefaults.standardUserDefaults boolForKey:glassPreference];
-}
+BOOL CarbonLiquidGlass() { return CarbonSupportsGlass() && [carbon::Preferences()[glassPreference] boolValue]; }
 
 void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size) {
     NSRect frame = NSMakeRect(floor(NSMidX(parent.frame)) - floor(size.width / 2),
@@ -103,7 +101,7 @@ static void redraw(NSView *view) {
     for (auto &name : api::ListVisualizers(*core)) {
         [visualizerChoice addItemWithTitle:Text(name)];
     }
-    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"CarbonVisualizer"];
+    NSString *saved = carbon::Preferences()[@"CarbonVisualizer"];
     if (saved) {
         [visualizerChoice selectItemWithTitle:saved];
     }
@@ -130,7 +128,7 @@ static void redraw(NSView *view) {
 }
 - (void)toggleLiquidGlass:(id)sender {
     BOOL enabled = !CarbonLiquidGlass();
-    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:glassPreference];
+    carbon::SetPreference(glassPreference, @(enabled));
     glassChoice.state = enabled;
     [self applyLiquidGlass];
 }
@@ -168,7 +166,7 @@ static void redraw(NSView *view) {
     [self showAppearance:nil];
 }
 - (void)providerChanged:(NSPopUpButton *)sender {
-    [NSUserDefaults.standardUserDefaults setObject:sender.titleOfSelectedItem forKey:@"CarbonVisualizer"];
+    carbon::SetPreference(@"CarbonVisualizer", sender.titleOfSelectedItem);
 }
 - (void)configureOutput:(id)sender {
     auto output = api::ReadOutputConfiguration(*core);

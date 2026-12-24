@@ -12,6 +12,11 @@
 namespace api = musik::core::api;
 
 namespace carbon {
+NSDictionary *Preferences();
+NSString *NewConnectionID();
+void SetPreference(NSString *key, id value);
+void SavePreferences();
+
 constexpr CGFloat iconSize = 16;
 constexpr CGFloat bodyFontSize = 12;
 constexpr CGFloat secondaryFontSize = 11;
@@ -72,6 +77,8 @@ void DrawGlassHighlight(NSRect rect, BOOL selected);
 NSColor *CarbonTint();
 void SetCarbonTint(NSColor *color);
 NSColor *ThemeColor(NSString *key);
+enum class ListHeader { Category, Track };
+NSColor *ListHeaderColor(ListHeader header);
 NSImage *ThemeIcon(NSString *name);
 
 struct SourcePaneRow {

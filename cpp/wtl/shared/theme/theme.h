@@ -19,6 +19,9 @@ namespace wtl { namespace Theme {
         COLORREF sectionHeading, filterText, checkmark, searchHighlight;
         std::filesystem::path icons;
         std::wstring selectedTabIconSuffix;
+        COLORREF listHeader = panel;
+        COLORREF listHeaderHover = hover;
+        COLORREF listHeaderSeparator = border;
     };
 
     // Applications can map existing theme keys onto the shared palette.

@@ -23,14 +23,14 @@ namespace wtl { namespace Theme {
             RGB(53, 68, 87), RGB(45, 112, 181), RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255),
             RGB(125, 125, 125), RGB(255, 255, 255), RGB(162, 158, 149), RGB(234, 231, 223), RGB(174, 171, 163),
             RGB(20, 40, 84), RGB(255, 255, 255), RGB(25, 25, 25), RGB(157, 110, 0), {}, {} };
-        Palette dark { RGB(32, 32, 32), RGB(235, 235, 235), RGB(39, 39, 39), RGB(28, 28, 28), RGB(34, 34, 34),
-            RGB(71, 71, 71), RGB(51, 51, 51), RGB(45, 83, 118), RGB(255, 255, 255), RGB(58, 105, 146),
-            RGB(130, 180, 235), RGB(43, 43, 43), RGB(245, 245, 245), RGB(40, 40, 40), RGB(60, 60, 60), RGB(75, 75, 75),
-            RGB(50, 50, 50), RGB(17, 20, 18), RGB(32, 35, 33), RGB(51, 54, 52), RGB(43, 47, 44), RGB(59, 62, 60),
-            RGB(52, 55, 53), RGB(47, 74, 101), RGB(117, 170, 220), RGB(53, 68, 87), RGB(45, 112, 181),
-            RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125), RGB(255, 255, 255),
-            RGB(71, 71, 71), RGB(60, 60, 60), RGB(75, 75, 75), RGB(43, 43, 43), RGB(245, 245, 245), RGB(235, 235, 235),
-            RGB(250, 189, 47), {}, {} };
+        Palette dark { RGB(40, 40, 40), RGB(220, 220, 220), RGB(48, 48, 48), RGB(48, 48, 48), RGB(54, 54, 54),
+            RGB(74, 74, 74), RGB(57, 57, 57), RGB(96, 96, 96), RGB(220, 220, 220), RGB(199, 199, 199),
+            RGB(180, 180, 180), RGB(57, 57, 57), RGB(220, 220, 220), RGB(57, 57, 57), RGB(74, 74, 74), RGB(96, 96, 96),
+            RGB(74, 74, 74), RGB(40, 40, 40), RGB(57, 57, 57), RGB(74, 74, 74), RGB(74, 74, 74), RGB(94, 94, 94),
+            RGB(94, 94, 94), RGB(64, 64, 64), RGB(163, 163, 163), RGB(63, 63, 63), RGB(97, 97, 97), RGB(84, 84, 84),
+            RGB(97, 97, 97), RGB(40, 40, 40), RGB(176, 176, 176), RGB(220, 220, 220), RGB(180, 180, 180),
+            RGB(84, 84, 84), RGB(97, 97, 97), RGB(94, 94, 94), RGB(179, 179, 179), RGB(199, 199, 199),
+            RGB(199, 199, 199), {}, {}, RGB(84, 84, 84), RGB(96, 96, 96), RGB(176, 176, 176) };
         // Gruvbox Dark Medium colors mirror the Rust client's palette.
         Palette gruvbox { RGB(40, 40, 40), RGB(235, 219, 178), RGB(50, 48, 47), RGB(50, 48, 47), RGB(56, 53, 51),
             RGB(80, 73, 69), RGB(60, 56, 54), RGB(98, 99, 46), RGB(235, 219, 178), RGB(250, 189, 47), RGB(184, 187, 38),
@@ -79,6 +79,9 @@ namespace wtl { namespace Theme {
                 { L"sidebarAddHover", &Palette::sidebarAddHover },
                 { L"sidebarAddPressed", &Palette::sidebarAddPressed },
                 { L"sectionHeading", &Palette::sectionHeading },
+                { L"listHeader", &Palette::listHeader },
+                { L"listHeaderHover", &Palette::listHeaderHover },
+                { L"listHeaderSeparator", &Palette::listHeaderSeparator },
                 { L"filterText", &Palette::filterText },
                 { L"checkmark", &Palette::checkmark },
                 { L"searchHighlight", &Palette::searchHighlight },

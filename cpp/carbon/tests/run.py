@@ -110,7 +110,24 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
                 'CARBON_TEST_HOME_PORT': str(home[0]), 'CARBON_TEST_HOME_PASSWORD': home[1],
                 'CARBON_TEST_HOME_AUDIO_PORT': str(home[2]),
             }
+            env.pop('MUSIKCUBE_GUI_CONFIG', None)
             subprocess.run([str(executable), str(music)], env=env, check=True, timeout=50)
+        ui = json.loads((settings / 'apps/carbon.json').read_text())
+        shared = settings / 'apps/connections.json'
+        profiles = json.loads(shared.read_text())
+        if not ui.get('TabsAtBottom') or not ui.get('WindowFrame') or not ui.get('TrackColumns'):
+            raise RuntimeError('Carbon did not save its layout in the active profile')
+        if 'CarbonConnections' in ui or shared.stat().st_mode & 0o077:
+            raise RuntimeError('Connection settings must stay in the private profile file')
+        if not any(s['id'] == profiles['selected'] and s['name'] == 'Office' for s in profiles['servers']):
+            raise RuntimeError('The shared profile lost the selected remote tab')
+        # egui can resolve a daemon from its plugin settings. Carbon should leave that tab alone.
+        daemon = dict(id=77, name='Daemon', host='', password='', tls=False, allow_untrusted=False,
+                      connect_local=True, control_playback_on_server=True, metadata_port=7905,
+                      audio_port=7906, streaming='Original', encoder='Mp3', bitrate=128)
+        profiles['servers'].append(daemon)
+        profiles['tabs'].insert(1, daemon['id'])
+        shared.write_text(json.dumps(profiles))
         saved = json.loads(preferences.read_text())
         if saved.get('SaveSessionOnExit') is not True or saved.get('ResumePlaybackOnStartup') is not False:
             raise RuntimeError('Carbon did not persist the selected queue settings')
@@ -139,3 +156,6 @@ with tempfile.TemporaryDirectory(prefix='musikcube-carbon-') as root:
                 raise RuntimeError('Automatic mode should stream recognized WAV files directly')
         if not any(path.stat().st_size for path in cache.glob('*-128.flac')):
             raise RuntimeError('Home did not transcode the WAV fixture using the requested FLAC profile')
+        restored = json.loads(shared.read_text())
+        if daemon not in restored['servers'] or daemon['id'] not in restored['tabs']:
+            raise RuntimeError('Editing shared connections dropped the egui local daemon')

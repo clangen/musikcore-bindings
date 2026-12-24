@@ -81,8 +81,7 @@ class Layout : public Tree {
 
     void Save() const {
         auto text = Serialize();
-        [NSUserDefaults.standardUserDefaults setObject:Text(std::string(text.begin(), text.end()))
-                                                forKey:@"CarbonDockLayout"];
+        carbon::SetPreference(@"CarbonDockLayout", Text(std::string(text.begin(), text.end())));
     }
 };
 } // namespace
@@ -128,16 +127,16 @@ class Layout : public Tree {
         view.clipsToBounds = YES;
         [self addSubview:view];
     }
-    auto prefs = NSUserDefaults.standardUserDefaults;
+    auto prefs = carbon::Preferences();
     _showsCategories = YES;
-    _showsGenres = ![prefs boolForKey:@"HideGenres"];
-    if (!_tree.Restore([prefs stringForKey:@"CarbonDockLayout"])) {
-        NSArray *order = [prefs arrayForKey:@"CategoryOrder"];
+    _showsGenres = ![prefs[@"HideGenres"] boolValue];
+    if (!_tree.Restore(prefs[@"CarbonDockLayout"])) {
+        NSArray *order = prefs[@"CategoryOrder"];
         if (order.count != carbon::categoryCount || ![order containsObject:@0] || ![order containsObject:@1] ||
             ![order containsObject:@2]) {
             order = @[ @0, @1, @2 ];
         }
-        _tree.Reset([prefs boolForKey:@"SourcesPosition"], order);
+        _tree.Reset([prefs[@"SourcesPosition"] boolValue], order);
     }
     self.needsLayout = YES;
 }
@@ -169,7 +168,7 @@ class Layout : public Tree {
 }
 - (void)setShowsGenres:(BOOL)show {
     _showsGenres = show;
-    [NSUserDefaults.standardUserDefaults setBool:!show forKey:@"HideGenres"];
+    carbon::SetPreference(@"HideGenres", @(!show));
     self.needsLayout = YES;
 }
 - (Tree::HiddenPanes)hiddenPanes {
@@ -477,7 +476,7 @@ class Layout : public Tree {
     if (!self.tableView && ![_part isEqual:@"equalizer"]) {
         return;
     }
-    [ThemeColor(@"heading") setFill];
+    [(self.tableView ? ListHeaderColor(ListHeader::Category) : ThemeColor(@"heading")) setFill];
     NSRectFill(dirty);
     BOOL filtered = NO;
     NSString *title =
@@ -584,7 +583,7 @@ class Layout : public Tree {
     tabGrip.part = @"tabs";
     tabGrip.toolTip = @"Drag the tab bar to the top or bottom";
     [libraryBar installDragHandle:tabGrip];
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"TabsAtBottom"]) {
+    if ([carbon::Preferences()[@"TabsAtBottom"] boolValue]) {
         [self dockTabsAtBottom:YES];
     }
     LayoutHandle *grip = [[LayoutHandle alloc] initWithFrame:song.bounds];
@@ -593,7 +592,7 @@ class Layout : public Tree {
     grip.toolTip = @"Drag playback to the top or bottom";
     grip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [song addSubview:grip];
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"PlaybackAtTop"]) {
+    if ([carbon::Preferences()[@"PlaybackAtTop"] boolValue]) {
         [self dockPlaybackAtTop:YES];
     }
 }
@@ -700,10 +699,10 @@ class Layout : public Tree {
     [root insertArrangedSubview:pane atIndex:bottom ? root.arrangedSubviews.count : 0];
     [pane.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
     libraryBar.dockedAtBottom = bottom;
-    [NSUserDefaults.standardUserDefaults setBool:bottom forKey:@"TabsAtBottom"];
+    carbon::SetPreference(@"TabsAtBottom", @(bottom));
 }
 - (void)dockPlaybackAtTop:(BOOL)top {
-    [NSUserDefaults.standardUserDefaults setBool:top forKey:@"PlaybackAtTop"];
+    carbon::SetPreference(@"PlaybackAtTop", @(top));
     [self detachPanel:@"player"];
     [transport removeFromSuperview];
     NSUInteger index = [root.arrangedSubviews indexOfObject:dockView];
@@ -776,7 +775,7 @@ class Layout : public Tree {
         return;
     }
     if ([part isEqual:@"player"]) {
-        [self dockPlaybackAtTop:[NSUserDefaults.standardUserDefaults boolForKey:@"PlaybackAtTop"]];
+        [self dockPlaybackAtTop:[carbon::Preferences()[@"PlaybackAtTop"] boolValue]];
         return;
     }
     [self detachPanel:part];

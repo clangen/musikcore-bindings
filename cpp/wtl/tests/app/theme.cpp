@@ -67,6 +67,15 @@ int wmain() {
         return 1;
     }
 
+    if (!highContrast) {
+        const auto& palette = wtl::Theme::Current();
+        if (GetRValue(palette.listHeader) < GetRValue(palette.background) + 16 ||
+            GetRValue(palette.sectionHeading) <= GetRValue(palette.listHeader))
+        {
+            return 1;
+        }
+    }
+
     InitializeTheme();
 
     if (wtl::Theme::GetMode() != wtl::Theme::Mode::Dark || AcrylicEnabled()) {

@@ -45,13 +45,9 @@ enum class TabSelection { Background, WhenConnected, Immediate };
 }
 @end
 
-static NSArray<NSDictionary *> *connections() {
-    return [NSUserDefaults.standardUserDefaults arrayForKey:profilesKey] ?: @[];
-}
+static NSArray<NSDictionary *> *connections() { return carbon::Preferences()[profilesKey] ?: @[]; }
 
-static NSArray<NSString *> *checkedConnections() {
-    return [NSUserDefaults.standardUserDefaults arrayForKey:checkedKey] ?: @[];
-}
+static NSArray<NSString *> *checkedConnections() { return carbon::Preferences()[checkedKey] ?: @[]; }
 
 static NSString *trim(NSString *text) {
     return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -352,6 +348,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     draft[@"format"] = @(format.selectedTag);
     /* a saved password belongs to the original endpoint only. */
     if (!sameEndpoint(old, draft)) {
+        draft[@"allow_untrusted"] = @NO;
         NSDictionary *stored = profileWithID(connections(), draft[@"id"]);
         if (stored) {
             password.stringValue = sameEndpoint(stored, draft) ? stored[@"password"] : @"";
@@ -373,7 +370,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     bitrate.hidden = format.selectedTag == MC_REMOTE_TRANSCODER_FLAC;
     bitrate.enabled = format.enabled && !bitrate.hidden;
     NSString *error = nil;
-    NSMutableSet *names = [NSMutableSet set];
+    NSMutableSet *names = [NSMutableSet setWithObject:@"local"];
     for (NSDictionary *profile in profiles) {
         NSString *title = connectionName(profile).lowercaseString;
         if (!trim(profile[@"host"]).length || !validPort(profile[@"ws"]) || !validPort(profile[@"http"])) {
@@ -392,7 +389,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     message.toolTip = message.stringValue;
 }
 - (void)addProfile:(id)sender {
-    NSString *key = NSUUID.UUID.UUIDString;
+    NSString *key = carbon::NewConnectionID();
     [profiles addObject:@{
         @"id" : key,
         @"name" : @"",
@@ -450,35 +447,35 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
 - (void)restoreConnections {
     remoteTabs = [NSMutableArray array];
     hiddenRemotes = [NSMutableArray array];
-    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    NSString *host = [prefs stringForKey:@"ServerHost"];
-    if (host.length && ![prefs objectForKey:profilesKey]) {
-        NSString *key = NSUUID.UUID.UUIDString;
+    NSDictionary *prefs = carbon::Preferences();
+    NSString *host = prefs[@"ServerHost"];
+    if (host.length && !prefs[profilesKey]) {
+        NSString *key = carbon::NewConnectionID();
         NSDictionary *profile = @{
             @"id" : key,
             @"name" : host,
             @"host" : host,
-            @"password" : [prefs stringForKey:@"ServerPassword"] ?: @"",
-            @"ws" : [prefs stringForKey:@"WebSocketPort"] ?: @(MC_REMOTE_DEFAULT_WEBSOCKET_PORT).stringValue,
-            @"http" : [prefs stringForKey:@"AudioPort"] ?: @(MC_REMOTE_DEFAULT_HTTP_PORT).stringValue,
-            @"tls" : @([prefs boolForKey:@"ServerTLS"]),
-            @"playback" : @([prefs boolForKey:@"RemotePlayback"])
+            @"password" : prefs[@"ServerPassword"] ?: @"",
+            @"ws" : prefs[@"WebSocketPort"] ?: @(MC_REMOTE_DEFAULT_WEBSOCKET_PORT).stringValue,
+            @"http" : prefs[@"AudioPort"] ?: @(MC_REMOTE_DEFAULT_HTTP_PORT).stringValue,
+            @"tls" : @([prefs[@"ServerTLS"] boolValue]),
+            @"playback" : @([prefs[@"RemotePlayback"] boolValue])
         };
-        [prefs setObject:@[ profile ] forKey:profilesKey];
-        if ([prefs boolForKey:@"RemoteLibrarySelected"]) {
-            [prefs setObject:key forKey:selectedKey];
+        carbon::SetPreference(profilesKey, @[ profile ]);
+        if ([prefs[@"RemoteLibrarySelected"] boolValue]) {
+            carbon::SetPreference(selectedKey, key);
         }
         for (NSString *old in @[
                  @"ServerHost", @"ServerPassword", @"WebSocketPort", @"AudioPort", @"ServerTLS",
                  @"RemotePlayback", @"RemoteLibrarySelected"
              ]) {
-            [prefs removeObjectForKey:old];
+            carbon::SetPreference(old, nil);
         }
     }
-    NSString *selected = [prefs stringForKey:selectedKey];
+    NSString *selected = prefs[selectedKey];
     /* older profiles only recorded the selected server. */
-    if (selected && ![prefs objectForKey:checkedKey]) {
-        [prefs setObject:@[ selected ] forKey:checkedKey];
+    if (selected && !prefs[checkedKey]) {
+        carbon::SetPreference(checkedKey, @[ selected ]);
     }
     NSArray *checked = checkedConnections();
     for (NSDictionary *profile in connections()) {
@@ -681,11 +678,11 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         }
     }
 
-    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    [prefs setObject:profiles forKey:profilesKey];
-    [prefs setObject:checked.allObjects forKey:checkedKey];
-    if (![checked containsObject:[prefs stringForKey:selectedKey]]) {
-        [prefs removeObjectForKey:selectedKey];
+    NSDictionary *prefs = carbon::Preferences();
+    carbon::SetPreference(profilesKey, profiles);
+    carbon::SetPreference(checkedKey, checked.allObjects);
+    if (![checked containsObject:prefs[selectedKey]]) {
+        carbon::SetPreference(selectedKey, nil);
     }
     for (NSUInteger i = 0; i < remoteTabs.count; ++i) {
         RemoteTab *tab = remoteTabs[i];
@@ -737,9 +734,9 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     activeRemote = tab;
     if (tab) {
-        [NSUserDefaults.standardUserDefaults setObject:tab->profile[@"id"] forKey:selectedKey];
+        carbon::SetPreference(selectedKey, tab->profile[@"id"]);
     } else {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:selectedKey];
+        carbon::SetPreference(selectedKey, nil);
     }
 }
 - (void)localLibrary:(id)sender {
@@ -892,7 +889,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     NSMutableDictionary *updated = [saved mutableCopy];
     updated[@"playback"] = @(![saved[@"playback"] boolValue]);
     [profiles replaceObjectAtIndex:[profiles indexOfObject:saved] withObject:updated];
-    [NSUserDefaults.standardUserDefaults setObject:profiles forKey:profilesKey];
+    carbon::SetPreference(profilesKey, profiles);
     [self updatePlaybackForTab:tab profile:updated];
     [self syncTabs];
 }
@@ -955,7 +952,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
     }
     NSMutableArray *checked = [checkedConnections() mutableCopy];
     [checked removeObject:tab->profile[@"id"]];
-    [NSUserDefaults.standardUserDefaults setObject:checked forKey:checkedKey];
+    carbon::SetPreference(checkedKey, checked);
 }
 - (void)closeConnection:(NSButton *)sender {
     if (sender.tag < 1 || sender.tag > (NSInteger)remoteTabs.count) {

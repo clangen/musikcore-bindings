@@ -455,7 +455,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     NSMenu *layout = submenu(menu, @"Layout");
     item(layout, @"Genre Pane", self, @selector(toggleGenres:)).state = dockView.showsGenres;
     BOOL right = dockView.sourcesRight;
-    BOOL top = [NSUserDefaults.standardUserDefaults boolForKey:@"PlaybackAtTop"];
+    BOOL top = [carbon::Preferences()[@"PlaybackAtTop"] boolValue];
     item(layout, @"Dock Sources on Right", self, @selector(positionPane:), @"",
          right ? SourcesLeft : SourcesRight)
         .state = right;
@@ -782,7 +782,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
             [self presentError:@"No visualizer installed"];
             return;
         }
-        NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"CarbonVisualizer"];
+        NSString *saved = carbon::Preferences()[@"CarbonVisualizer"];
         auto it =
             std::find_if(names.begin(), names.end(), [&](auto &name) { return [Text(name) isEqual:saved]; });
         result = api::ShowVisualizer(*core, it == names.end() ? 0 : it - names.begin());

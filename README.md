@@ -53,6 +53,23 @@ cargo run --locked --release -p musikcube-egui
 executables embed the SDK runtime path, so rebuild after relocating that SDK.
 SDK and build output are ignored; they are recreated locally rather than committed.
 
+### Carbon settings
+
+Run `node cpp/script/build.js` from the repository root to stage
+`bin/musikcube.app` and `bin/musikcube-carbon`. Both use
+`~/.config/musikcube/apps/carbon.json` for appearance, pane layout, window
+position and track columns. Carbon and egui share saved connections, streaming
+options, open tabs and the selected library in `apps/connections.json`.
+Passwords are plain text. Both files are created with owner-only access.
+Restart the other frontend to pick up changes.
+
+On first use, Carbon imports the command-line build’s preferences, falling
+back to the bundle’s preferences. It keeps Carbon’s selection and adds any
+other named egui connections as closed tabs. The original files stay in place.
+Set `XDG_CONFIG_HOME` to use a separate config root without importing macOS
+preferences. `MUSIKCUBE_GUI_CONFIG` overrides just the frontend directory
+and uses `server.conf` for connections.
+
 ### Arranging panes in Carbon
 
 Drag **Library**, **Genres**, **Artists**, **Albums**, or **Equalizer** by its

@@ -214,6 +214,16 @@ namespace {
         assert(dc && bitmap);
         auto previous = SelectObject(dc, bitmap);
         const auto& palette = wtl::Theme::Current();
+        if (wtl::Theme::IsDark()) {
+            /* the offscreen header has one column and a trailing gutter. */
+            SendMessageW(ListView_GetHeader(list), WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+            const int middle = row.top / 2;
+            assert(GetPixel(dc, 50, middle) == palette.listHeader);
+            assert(GetPixel(dc, 300, middle) == palette.listHeader);
+            assert(GetPixel(dc, 99, middle) == palette.listHeaderSeparator);
+            assert(palette.listHeader != palette.listHeaderSeparator);
+            assert(palette.listHeader != palette.listHeaderHover);
+        }
         constexpr COLORREF stripe = RGB(23, 84, 156);
         PatBlt(dc, 0, 0, 360, 130, WHITENESS);
         view.PaintGutter(dc,

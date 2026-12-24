@@ -1491,12 +1491,29 @@ static void checkTheme(Browser *app) {
         [header drawRect:header.bounds];
     });
     [header.effectiveAppearance performAsCurrentDrawingAppearance:^{
-        check(
-            matchesColor([categoryHeading colorAtX:2 y:categoryHeading.pixelsHigh / 2], ThemeColor(@"heading")),
-            "category headings use the standard theme heading color");
-        check(
-            matchesColor([heading colorAtX:NSMidX(frame) y:heading.pixelsHigh / 2], ThemeColor(@"surfaceAlt")),
-            "track column headings use a neutral theme surface");
+        NSColor *category = [categoryHeading colorAtX:2 y:categoryHeading.pixelsHigh / 2];
+        NSColor *track = [heading colorAtX:NSMidX(frame) y:heading.pixelsHigh / 2];
+        NSInteger divider = NSMinX(frame) - 1;
+        check(matchesColor([heading colorAtX:divider y:3], track) &&
+                  matchesColor([heading colorAtX:divider y:heading.pixelsHigh - 4], track),
+              "the column separator ends inside the header without dark gaps");
+        check(!matchesColor([heading colorAtX:divider y:heading.pixelsHigh / 2], track),
+              "the column separator stays visible between headings");
+        if (CarbonThemeIndex() == 2) {
+            auto brightness = [](NSColor *color) {
+                return [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace].brightnessComponent;
+            };
+            for (NSString *key in @[ @"background", @"surface", @"surfaceAlt" ]) {
+                CGFloat minimum = brightness(ThemeColor(key)) + 0.06;
+                check(brightness(track) >= minimum, "dark track headings stand out from the window and rows");
+                check(brightness(category) >= minimum,
+                      "dark category headings stand out from the window and rows");
+            }
+        } else {
+            check(matchesColor(category, ThemeColor(@"heading")),
+                  "category headings use the theme heading color");
+            check(matchesColor(track, ThemeColor(@"surfaceAlt")), "track headings use the alternate surface");
+        }
     }];
     for (NSSlider *slider in @[ app->seek, app->volume ]) {
         double value = slider.doubleValue;
@@ -1646,10 +1663,21 @@ static void checkSettingsMenu(Browser *app) {
     checkTheme(app);
     choose(@"Appearance", @"Dark");
     checkTheme(app);
-    NSColor *dark = [ThemeColor(@"background") colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSColorSpace *rgb = NSColorSpace.sRGBColorSpace;
+    NSColor *darkBackground = [ThemeColor(@"background") colorUsingColorSpace:rgb];
+    NSColor *darkText = [ThemeColor(@"foreground") colorUsingColorSpace:rgb];
+    for (NSString *key in @[
+             @"surface", @"surfaceAlt", @"heading", @"listHeader", @"categoryHeading", @"foreground",
+             @"tabSurface", @"selection", @"playing", @"accent"
+         ]) {
+        NSColor *color = [ThemeColor(key) colorUsingColorSpace:rgb];
+        check(color.redComponent == color.greenComponent && color.greenComponent == color.blueComponent,
+              "the untinted dark palette uses neutral grays");
+    }
     choose(@"Appearance", @"Gruvbox Dark Medium");
-    check(![dark isEqual:[ThemeColor(@"background") colorUsingColorSpace:NSColorSpace.sRGBColorSpace]],
-          "switching between dark themes loads a different palette");
+    check(matchesColor(darkBackground, ThemeColor(@"background")) &&
+              !matchesColor(darkText, ThemeColor(@"foreground")),
+          "dark and Gruvbox share a background but use distinct text colors");
     check([NSApp.appearance.name isEqual:NSAppearanceNameDarkAqua] &&
               entry(@"Appearance", @"Gruvbox Dark Medium").state &&
               app->appearanceChoice.indexOfSelectedItem == 3,
@@ -1770,7 +1798,7 @@ static void closeTab(Browser *app, NSInteger index) {
 
 static void checkConnections(TestBrowser *test, bool interactive) {
     Browser *app = test;
-    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSDictionary *prefs = carbon::Preferences();
     auto field = [&](NSString *key) {
         NSControl *control = findControl(app->window.attachedSheet.contentView, key);
         check(control != nil, key.UTF8String);
@@ -1831,9 +1859,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     check(libraryTabs(app).selectedSegment == 0 && libraryTabs(app).segmentCount == 1 &&
               !app->window.attachedSheet,
           "a saved server does not override Local on startup");
-    NSArray *saved = [prefs arrayForKey:@"CarbonConnections"];
-    check(saved.count == 1 && [saved[0][@"password"] isEqual:@"test-only"] &&
-              ![prefs objectForKey:@"ServerPassword"],
+    NSArray *saved = prefs[@"CarbonConnections"];
+    check(saved.count == 1 && [saved[0][@"password"] isEqual:@"test-only"] && !prefs[@"ServerPassword"],
           "the original server and password migrate into a single saved profile");
     openEditor();
     check(list().numberOfRows == 1 && [field(@"password").stringValue isEqual:@"test-only"],
@@ -1851,7 +1878,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     type(@"password", @"discard");
     toggle(0);
     finish(@"cancel");
-    check(!app->remoteTabs.count && [saved isEqual:[prefs arrayForKey:@"CarbonConnections"]],
+    check(!app->remoteTabs.count && [saved isEqual:prefs[@"CarbonConnections"]],
           "cancel discards connection and credential changes");
     openEditor();
     toggle(0);
@@ -1859,8 +1886,8 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     waitFor(app, "failed attempt completes", ^bool {
         return !app->pendingRemote;
     });
-    check(!app->window.attachedSheet && ![prefs objectForKey:@"SelectedConnectionID"] &&
-              libraryTabs(app).segmentCount == 2 && libraryTabs(app).selectedSegment == 0,
+    check(!app->window.attachedSheet && !prefs[@"SelectedConnectionID"] && libraryTabs(app).segmentCount == 2 &&
+              libraryTabs(app).selectedSegment == 0,
           "a failed connection keeps its tab and leaves Local usable");
     auto offline = [&](NSInteger index) {
         NSImage *icon = [libraryTabs(app) imageForSegment:index];
@@ -1937,8 +1964,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     toggle(0);
     type(@"password", @"");
     finish(@"apply");
-    check([[[prefs arrayForKey:@"CarbonConnections"] firstObject][@"password"] length] == 0 &&
-              !app->remoteTabs.count,
+    check([[prefs[@"CarbonConnections"] firstObject][@"password"] length] == 0 && !app->remoteTabs.count,
           "save credentials without connecting");
     check(message.hidden && reconnect.hidden && !app->sidebar.hiddenOrHasHiddenAncestor &&
               !app->tracks.hiddenOrHasHiddenAncestor,
@@ -1951,7 +1977,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     respond(app->window.attachedSheet, NSAlertFirstButtonReturn);
     check(list().numberOfRows == 0 && !field(@"host").enabled, "removing the last row clears the editor");
     finish(@"apply");
-    check(![prefs arrayForKey:@"CarbonConnections"].count, "apply removes the saved profile");
+    check(![prefs[@"CarbonConnections"] count], "apply removes the saved profile");
 
     auto configure = [&](NSString *name, const char *portKey, const char *passwordKey) {
         type(@"name", name);
@@ -1982,7 +2008,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     waitFor(app, "connect only the checked server", ^bool {
         return !app->pendingRemote && [app browsingRemote] && app->rows.list && !app->sources.empty();
     });
-    check(app->remoteTabs.count == 1 && [prefs arrayForKey:@"CarbonConnections"].count == 2 &&
+    check(app->remoteTabs.count == 1 && [prefs[@"CarbonConnections"] count] == 2 &&
               app->playback->Status().destination == MC_PLAYBACK_DESTINATION_REMOTE,
           "Studio controls its server");
     for (NSString *name in @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]) {
@@ -2258,7 +2284,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     closeTab(app, 1);
     respond(app->window, NSAlertFirstButtonReturn);
     check(![app browsingRemote] && libraryTabs(app).segmentCount == 1 &&
-              [prefs arrayForKey:@"CarbonConnections"].count == 2,
+              [prefs[@"CarbonConnections"] count] == 2,
           "closing the active tab returns to Local and preserves saved servers");
     openEditor();
     toggle(0);
@@ -2295,7 +2321,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     [app localLibrary:nil];
     check(session && libraryTabs(app).selectedSegment == 0 && libraryTabs(app).segmentCount == 2,
           "browsing Local keeps the remote session alive without selecting Remote");
-    check(![prefs objectForKey:@"SelectedConnectionID"], "choosing Local saves the library selection");
+    check(!prefs[@"SelectedConnectionID"], "choosing Local saves the library selection");
     for (const auto &entry : app->sourcePaneRows) {
         check(entry.kind != SourcePaneRow::Source && entry.kind != SourcePaneRow::Playlist,
               "switching libraries retires old source and playlist actions immediately");
@@ -2311,7 +2337,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
           "browsing Local restores local playback");
     closeTab(app, 1);
     respond(app->window, NSAlertFirstButtonReturn);
-    check(![prefs arrayForKey:@"OpenConnectionIDs"].count, "closing a tab also unchecks it for startup");
+    check(![prefs[@"OpenConnectionIDs"] count], "closing a tab also unchecks it for startup");
     check(!app->remoteTabs.count && !app->playbackRemote &&
               app->playback->Status().destination == MC_PLAYBACK_DESTINATION_LOCAL,
           "closing a tab releases its playback destination");
@@ -2322,11 +2348,6 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     @autoreleasepool {
         const bool restoreRemote = std::string_view(fixture) == "--restore-remote";
         const bool restoreLocal = std::string_view(fixture) == "--restore-local";
-        if (!restoreRemote && !restoreLocal) {
-            /* divider drags and column widths from a previous fixture affect this window. */
-            [NSUserDefaults.standardUserDefaults
-                removePersistentDomainForName:NSProcessInfo.processInfo.processName];
-        }
         mouseEvents = [NSMutableArray array];
         NSApplication *application = TestApplication.sharedApplication;
         const bool interactive = [NSProcessInfo.processInfo.environment[@"CARBON_TEST_INTERACTIVE"] boolValue];
@@ -2361,12 +2382,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                                        bytes:0] hasSuffix:@"running time: 2w 3d 1h 01m 05s"],
               "long running times show weeks and remaining days, hours, minutes and seconds");
         /* an unused loopback endpoint lets the real session fail without a server. */
-        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
         if (!restoreRemote && !restoreLocal) {
-            [prefs setObject:@"127.0.0.1" forKey:@"ServerHost"];
-            [prefs setBool:NO forKey:@"RemoteLibrarySelected"];
-            [prefs setObject:@"1" forKey:@"WebSocketPort"];
-            [prefs setObject:@"test-only" forKey:@"ServerPassword"];
+            carbon::SetPreference(@"ServerHost", @"127.0.0.1");
+            carbon::SetPreference(@"RemoteLibrarySelected", @(NO));
+            carbon::SetPreference(@"WebSocketPort", @"1");
+            carbon::SetPreference(@"ServerPassword", @"test-only");
         }
         TestBrowser *test = [TestBrowser new];
         Browser *app = test;
@@ -2582,10 +2602,6 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             [app applicationWillTerminate:[NSNotification
                                               notificationWithName:NSApplicationWillTerminateNotification
                                                             object:application]];
-            if (restoreLocal) {
-                [prefs removePersistentDomainForName:NSProcessInfo.processInfo.processName];
-            }
-            [prefs synchronize];
             return 0;
         }
         check([app->window.title isEqual:@"musikcube"] &&
@@ -3660,7 +3676,6 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         if (CarbonSupportsGlass()) {
             [app toggleLiquidGlass:nil];
         }
-        [prefs synchronize];
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
                                                                    object:application]];

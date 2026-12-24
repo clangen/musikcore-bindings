@@ -51,7 +51,7 @@ namespace wtl {
                 wtl::PaintBuffered(output, bounds, [&](HDC dc) {
                     const auto& palette = wtl::Theme::Current();
                     HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-                    SetDCBrushColor(dc, palette.panel);
+                    SetDCBrushColor(dc, palette.listHeader);
                     FillRect(dc, &bounds, brush);
                     SetBkMode(dc, TRANSPARENT);
                     SetTextColor(dc, palette.foreground);
@@ -68,12 +68,12 @@ namespace wtl {
                         }
 
                         if (PtInRect(&item, cursor) && GetCapture() != window) {
-                            SetDCBrushColor(dc, palette.hover);
+                            SetDCBrushColor(dc, palette.listHeaderHover);
                             FillRect(dc, &item, brush);
                         }
 
                         RECT separator { item.right - 1, item.top + 4, item.right, item.bottom - 4 };
-                        SetDCBrushColor(dc, palette.border);
+                        SetDCBrushColor(dc, palette.listHeaderSeparator);
                         FillRect(dc, &separator, brush);
                         wchar_t label[256] {};
                         HDITEMW data {};

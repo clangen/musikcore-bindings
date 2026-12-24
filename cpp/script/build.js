@@ -14,7 +14,8 @@ try {
         const build = join(root, 'build/carbon');
         const out = join(root, 'bin');
         const name = 'musikcube-carbon';
-        const contents = join(out, name + '.app', 'Contents');
+        const app = join(out, 'musikcube.app');
+        const contents = join(app, 'Contents');
         const runtime = join(sdk, 'share/musikcube');
         run('cmake', ['-S', source, '-B', build, '-DCMAKE_BUILD_TYPE=Release', '-DMUSIKCORE_SDK=' + sdk], root);
         run('cmake', ['--build', build, '--config', 'Release', '--parallel'], root);
@@ -25,14 +26,17 @@ try {
         const executable = join(out, name);
         run('strip', ['-o', executable, join(build, name)], root);
         run('codesign', ['--force', '--sign', '-', executable], root);
-        copyFileSync(executable, join(contents, 'MacOS', name));
-        for (const resources of [join(out, 'resources'), join(contents, 'Resources')]) {
-            cpSync(join(example, 'themes'), join(resources, 'wtl/themes'), { recursive: true });
+        copyFileSync(executable, join(contents, 'MacOS', 'musikcube'));
+        const standalone = join(out, 'resources');
+        const bundled = join(contents, 'Resources');
+        cpSync(join(example, 'themes'), join(standalone, 'wtl/themes'), { recursive: true });
+        cpSync(join(example, 'themes'), join(bundled, 'themes'), { recursive: true });
+        for (const resources of [standalone, bundled]) {
             copyFileSync(join(build, 'resources/musikcube.icns'), join(resources, 'musikcube.icns'));
         }
         copyFileSync(join(source, 'Info.plist'), join(contents, 'Info.plist'));
-        run('codesign', ['--force', '--sign', '-', join(out, name + '.app')], root);
-        console.log('Staged ' + join(out, name) + ' and standalone .app');
+        run('codesign', ['--force', '--sign', '-', app], root);
+        console.log('Staged ' + executable + ' and ' + app);
     } else if (process.platform !== 'win32') {
         console.log('WTL sample requires Windows; skipping.');
     } else {
