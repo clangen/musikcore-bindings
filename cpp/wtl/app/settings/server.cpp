@@ -63,17 +63,25 @@ namespace {
             }
 
             auto* editor = reinterpret_cast<Editor*>(GetWindowLongPtrW(window, DWLP_USER));
-            if (!editor || editor->loading) {
+            if (!editor) {
                 return FALSE;
             }
 
             if (message == WM_NOTIFY) {
                 auto* header = reinterpret_cast<NMHDR*>(l);
-                if (header->idFrom == IDC_SERVER_LIST && header->code == LVN_ITEMCHANGED) {
+                if (header->idFrom != IDC_SERVER_LIST) {
+                    return FALSE;
+                }
+                if (header->code == NM_CUSTOMDRAW) {
+                    const auto result = wtl::ListView::DrawCheckList(*reinterpret_cast<NMCUSTOMDRAW*>(l));
+                    SetWindowLongPtrW(window, DWLP_MSGRESULT, result);
+                    return TRUE;
+                }
+                if (!editor->loading && header->code == LVN_ITEMCHANGED) {
                     editor->RowChanged(*reinterpret_cast<NMLISTVIEW*>(l));
                 }
             }
-            else if (message == WM_COMMAND) {
+            else if (!editor->loading && message == WM_COMMAND) {
                 return editor->Command(LOWORD(w), HIWORD(w));
             }
 

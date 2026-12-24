@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <commctrl.h>
 #include <functional>
 #include <vector>
 
@@ -40,6 +41,9 @@ namespace wtl {
 
         // Return this from CDDS_PREPAINT when painting your own rows.
         static LRESULT BeginRowPaint(const RECT& bounds);
+
+        // Forward NM_CUSTOMDRAW for a single-column report with LVS_EX_CHECKBOXES.
+        static LRESULT DrawCheckList(const NMCUSTOMDRAW& draw);
 
         // For custom rows, finish each item with the focus and drop indicators.
         // At CDDS_POSTPAINT, extend the same drawing past the last column.

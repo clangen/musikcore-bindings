@@ -344,9 +344,12 @@ namespace wtl {
             self.ResizeColumn();
             return result;
         }
-        else if (message == WM_PAINT && self.fill < 0 && GetCapture() != ListView_GetHeader(window)) {
+        else if (message == WM_PAINT && GetCapture() != ListView_GetHeader(window)) {
             RECT dirty {};
-            if (GetUpdateRect(window, &dirty, FALSE)) {
+            // The checklist paints through the space reserved for a scrollbar.
+            // Native selection changes only invalidate up to the column edge.
+            const bool checklist = self.fill == 0 && (ListView_GetExtendedListViewStyle(window) & LVS_EX_CHECKBOXES);
+            if ((self.fill < 0 || checklist) && GetUpdateRect(window, &dirty, FALSE)) {
                 // Extend only the damaged rows into the unoccupied strip. Invalidating
                 // the full height turns a one-row scroll into a full list repaint.
                 RECT gutter = self.Gutter();
@@ -369,6 +372,56 @@ namespace wtl {
             return CDRF_DODEFAULT;
         }
         return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+    }
+
+    LRESULT ListView::DrawCheckList(const NMCUSTOMDRAW& item) {
+        HWND list = item.hdr.hwndFrom;
+        if (item.dwDrawStage == CDDS_PREPAINT) {
+            return BeginRowPaint(item.rc);
+        }
+        if (item.dwDrawStage == CDDS_POSTPAINT) {
+            PaintEmptyArea(list, item.hdc);
+        }
+        if (item.dwDrawStage != CDDS_ITEMPREPAINT) {
+            return CDRF_DODEFAULT;
+        }
+
+        const int row = static_cast<int>(item.dwItemSpec);
+        RECT label {}, line {};
+        auto images = ListView_GetImageList(list, LVSIL_STATE);
+        int width = 0, height = 0;
+        if (!images || !ImageList_GetIconSize(images, &width, &height) ||
+            !ListView_GetItemRect(list, row, &label, LVIR_LABEL))
+        {
+            return CDRF_DODEFAULT;
+        }
+
+        // Keep the native checkbox and its hit target. Draw the selection
+        // ourselves so Windows doesn't replace it when focus moves to an edit.
+        GetClientRect(list, &line);
+        line.top = label.top;
+        line.bottom = label.bottom;
+        const bool selected = ListView_GetItemState(list, row, LVIS_SELECTED) != 0;
+        const bool hot = (item.uItemState & CDIS_HOT) || ListView_GetHotItem(list) == row;
+        const auto& palette = Theme::Current();
+        HDC dc = item.hdc;
+        const int saved = SaveDC(dc);
+        SetDCBrushColor(dc, selected ? palette.selection : hot ? palette.hover : palette.surface);
+        FillRect(dc, &line, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        ImageList_Draw(images, ListView_GetCheckState(list, row), dc, (label.left - width) / 2,
+            (label.top + label.bottom - height) / 2, ILD_TRANSPARENT);
+
+        wchar_t text[512] {};
+        ListView_GetItemText(list, row, 0, text, static_cast<int>(std::size(text)));
+        const int padding = MulDiv(3, GetDpiForWindow(list), USER_DEFAULT_SCREEN_DPI);
+        label.left += padding;
+        label.right = line.right - padding;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, selected ? palette.selectionText : palette.foreground);
+        DrawTextW(dc, text, -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        FinishRow(list, dc, line, row, selected, {});
+        RestoreDC(dc, saved);
+        return CDRF_SKIPDEFAULT;
     }
 
     void ListView::PaintEmptyArea(HWND window, HDC dc, int contentTop) {

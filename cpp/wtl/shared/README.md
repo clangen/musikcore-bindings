@@ -34,6 +34,7 @@ Acrylic is optional. `SetAcrylic` checks system support and user preferences. Ca
 | Control | What the application supplies |
 | --- | --- |
 | `ListView` | Attach to an `LVS_REPORT` list. Use `FillColumn(i)` to stretch one column, or `FitColumns(width)` after layout to preserve proportions. Call `RedrawVisible(first, count)` when an async page arrives. |
+| Single-column checklist | Use `ListView` with `LVS_EX_CHECKBOXES` and forward `NM_CUSTOMDRAW` to `ListView::DrawCheckList`. The selected row keeps its theme color while you edit fields outside the list. |
 | `ListBox` | Attach to an owner-drawn list box. Draw complete rows in the parent's `WM_DRAWITEM` handler. |
 | `Label` | Attach to a text static and update it with `SetWindowText`. Supply a painter for an opaque custom heading. An `SS_OWNERDRAW` label keeps the parent's drawing handler. |
 | `Slider` | Attach to a trackbar and forward `NM_CUSTOMDRAW` to `Slider::Draw`. |

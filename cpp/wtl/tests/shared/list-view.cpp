@@ -8,12 +8,16 @@ namespace {
     struct Damage {
         int first = -1;
         int last = -1;
+        RECT paint {};
     };
 
     LRESULT CALLBACK WatchRedraw(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         if (message == LVM_REDRAWITEMS) {
             auto& damage = *reinterpret_cast<Damage*>(data);
             damage = { static_cast<int>(w), static_cast<int>(l) };
+        }
+        else if (message == WM_PAINT) {
+            GetUpdateRect(list, &reinterpret_cast<Damage*>(data)->paint, FALSE);
         }
         return DefSubclassProc(list, message, w, l);
     }
@@ -125,6 +129,71 @@ namespace {
         assert(ListView::BeginRowPaint({ 0, 24, 300, 130 }) == callbacks);
     }
 
+    LRESULT CALLBACK DrawCheckList(HWND host, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        if (message == WM_NOTIFY) {
+            const auto* header = reinterpret_cast<NMHDR*>(l);
+            if (header->hwndFrom == reinterpret_cast<HWND>(data) && header->code == NM_CUSTOMDRAW) {
+                return wtl::ListView::DrawCheckList(*reinterpret_cast<NMCUSTOMDRAW*>(l));
+            }
+        }
+        return DefSubclassProc(host, message, w, l);
+    }
+
+    void CheckSelection(HWND host) {
+        HWND list = CreateWindowW(WC_LISTVIEWW, L"",
+            WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_NOCOLUMNHEADER, 0, 0, 200, 90,
+            host, nullptr, GetModuleHandleW(nullptr), nullptr);
+        assert(list);
+        wtl::Theme::ApplyNativeControl(list);
+        ListView_SetExtendedListViewStyle(list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+        Insert(list, 0, 0);
+        Damage damage;
+        assert(SetWindowSubclass(list, WatchRedraw, 1, reinterpret_cast<DWORD_PTR>(&damage)));
+        wtl::ListView view;
+        assert(view.Attach(list));
+        view.FillColumn(0);
+        assert(SetWindowSubclass(host, DrawCheckList, 1, reinterpret_cast<DWORD_PTR>(list)));
+        wchar_t label[] = L"Example";
+        LVITEMW item {};
+        item.mask = LVIF_TEXT;
+        item.pszText = label;
+        assert(ListView_InsertItem(list, &item) == 0);
+        constexpr auto state = LVIS_SELECTED | LVIS_FOCUSED;
+        ListView_SetItemState(list, 0, state, state);
+        SendMessageW(list, WM_UPDATEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
+        RECT row {};
+        assert(ListView_GetItemRect(list, 0, &row, LVIR_BOUNDS));
+        HDC screen = GetDC(list);
+        HDC dc = CreateCompatibleDC(screen);
+        HBITMAP bitmap = CreateCompatibleBitmap(screen, 200, 90);
+        ReleaseDC(list, screen);
+        assert(dc && bitmap);
+        auto previous = SelectObject(dc, bitmap);
+
+        // Editing a field must leave the selected row and its edges unchanged.
+        for (HWND focus : { list, host }) {
+            SetFocus(focus);
+            SendMessageW(list, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+            for (int y = row.top; y < row.bottom; ++y) {
+                assert(GetPixel(dc, 150, y) == wtl::Theme::Current().selection);
+            }
+        }
+        SelectObject(dc, previous);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+
+        // A native click invalidates only the column. Repaint the reserved
+        // scrollbar space on that row too, leaving other rows alone.
+        ValidateRect(list, nullptr);
+        row.right = ListView_GetColumnWidth(list, 0);
+        InvalidateRect(list, &row, FALSE);
+        UpdateWindow(list);
+        assert(damage.paint.right == 200 && damage.paint.bottom == row.bottom);
+        RemoveWindowSubclass(list, WatchRedraw, 1);
+        RemoveWindowSubclass(host, DrawCheckList, 1);
+        DestroyWindow(list);
+    }
+
     void CheckGutter(HWND host) {
         HWND list = CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_OWNERDATA, 0, 0, 360, 130,
             host, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -180,6 +249,7 @@ int main() {
     // Destroying a list must release the decorator for reuse.
     CheckProportions(host, view);
     CheckRowPaint();
+    CheckSelection(host);
     CheckGutter(host);
     DestroyWindow(host);
 }
