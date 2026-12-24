@@ -188,14 +188,12 @@ private:
     static constexpr int RatingColumn = 6;
     static constexpr int RatingSlotWidth = 14;
     static constexpr UINT SearchTimer = 1;
-    static constexpr UINT SummaryTimer = 4;
+    static constexpr UINT SummaryRetryTimer = 4;
     static constexpr UINT DividerTimer = 6;
     static constexpr UINT CategoryRetryTimer = 7;
 
     static constexpr UINT SearchDebounceMs = 300;
     static constexpr UINT CategoryRetryMs = 250;
-    static constexpr UINT SummaryDebounceMs = 350;
-    static constexpr UINT SummarySliceMs = 15;
     static constexpr UINT SummaryRetryMs = 250;
     static constexpr UINT FrameIntervalMs = 16;
 

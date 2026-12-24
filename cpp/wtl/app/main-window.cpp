@@ -226,8 +226,8 @@ LRESULT MainWindow::OnTimer(UINT, WPARAM id, LPARAM, BOOL&) {
             transport.TickSpectrum(*session.musikcore, m_hWnd, status);
             break;
 
-        case SummaryTimer:
-            KillTimer(SummaryTimer);
+        case SummaryRetryTimer:
+            KillTimer(SummaryRetryTimer);
             ReadSummaryPage();
             break;
 

@@ -213,7 +213,7 @@ void MainWindow::ClearDisplayedResult() {
 }
 
 void MainWindow::ResetSummary() {
-    KillTimer(SummaryTimer);
+    KillTimer(SummaryRetryTimer);
 
     if (session.musikcore) {
         summary.Reset(*session.musikcore);
@@ -356,13 +356,7 @@ void MainWindow::InstallResult(api::TrackList found) {
     trackList.Install(*session.musikcore, std::move(found), [this](mc_result error) {
         Report(error);
     });
-    auto message = summary.Caption(count);
-
-    if (count) {
-        SetTimer(SummaryTimer, SummaryDebounceMs);
-    }
-
-    status.SetWindowText(message.c_str());
+    status.SetWindowText(summary.Caption(count).c_str());
 
     // Submit the visible page before lower-priority category and playlist work.
     auto result = trackList.LoadVisible();
@@ -372,6 +366,9 @@ void MainWindow::InstallResult(api::TrackList found) {
     }
 
     RequestVisible();
+    if (count) {
+        ReadSummaryPage();
+    }
 }
 
 void MainWindow::ReadSummaryPage() {
@@ -379,12 +376,12 @@ void MainWindow::ReadSummaryPage() {
         return;
     }
 
-    // Leave time between pages for visible rows and user input. A full
-    // request queue needs a longer pause before we submit the same page.
+    // Each page completes asynchronously. Keep one read in flight and
+    // wait only when the SDK can't accept another request.
     try {
         summary.Read(*session.musikcore, trackList.window->Result(), [this](bool complete) {
             if (!complete) {
-                SetTimer(SummaryTimer, SummarySliceMs);
+                ReadSummaryPage();
             }
             else if (trackList.window) {
                 status.SetWindowText(summary.Caption(trackList.window->Result().Size()).c_str());
@@ -393,7 +390,7 @@ void MainWindow::ReadSummaryPage() {
     }
     catch (const api::Error& error) {
         if (error.Result() == MC_ERROR_BUSY || error.Result() == MC_ERROR_QUEUE_FULL) {
-            SetTimer(SummaryTimer, SummaryRetryMs);
+            SetTimer(SummaryRetryTimer, SummaryRetryMs);
         }
     }
 }
