@@ -134,7 +134,7 @@ LRESULT MainWindow::OnStripe(int, LPNMHDR hdr, BOOL&) {
     auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(hdr);
 
     if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-        return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+        return wtl::ListView::BeginRowPaint(draw->nmcd.rc);
     }
 
     const wtl::ListView::DropMarker marker { hdr->idFrom == Tracks ? dropTrackRow : -1, dropAfter, Scale(2) };

@@ -38,6 +38,9 @@ namespace wtl {
         };
         using RowColor = std::function<COLORREF(int row, bool selected)>;
 
+        // Return this from CDDS_PREPAINT when painting your own rows.
+        static LRESULT BeginRowPaint(const RECT& bounds);
+
         // For custom rows, finish each item with the focus and drop indicators.
         // At CDDS_POSTPAINT, extend the same drawing past the last column.
         static void FinishRow(HWND list, HDC dc, RECT line, int row, bool selected, DropMarker marker);

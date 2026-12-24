@@ -114,6 +114,17 @@ namespace {
         DestroyWindow(list);
     }
 
+    void CheckRowPaint() {
+        // An empty hover notification must bypass both row and gutter painting.
+        // Even a one-pixel invalidation needs both during a real paint.
+        using wtl::ListView;
+        assert(ListView::BeginRowPaint({}) == CDRF_DODEFAULT);
+        assert(ListView::BeginRowPaint({ 0, 24, 300, 24 }) == CDRF_DODEFAULT);
+        const auto callbacks = CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+        assert(ListView::BeginRowPaint({ 50, 24, 51, 25 }) == callbacks);
+        assert(ListView::BeginRowPaint({ 0, 24, 300, 130 }) == callbacks);
+    }
+
     void CheckGutter(HWND host) {
         HWND list = CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_OWNERDATA, 0, 0, 360, 130,
             host, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -168,6 +179,7 @@ int main() {
     CheckFill(host, view);
     // Destroying a list must release the decorator for reuse.
     CheckProportions(host, view);
+    CheckRowPaint();
     CheckGutter(host);
     DestroyWindow(host);
 }

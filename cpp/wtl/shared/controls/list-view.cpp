@@ -361,6 +361,16 @@ namespace wtl {
         return DefSubclassProc(window, message, w, l);
     }
 
+    LRESULT ListView::BeginRowPaint(const RECT& bounds) {
+        // During hover, the native list can send CDDS_PREPAINT with an empty
+        // rectangle. Requesting item callbacks then would draw directly
+        // onto the visible row, bypassing the list's double buffer.
+        if (IsRectEmpty(&bounds)) {
+            return CDRF_DODEFAULT;
+        }
+        return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+    }
+
     void ListView::PaintEmptyArea(HWND window, HDC dc, int contentTop) {
         RECT client {};
         GetClientRect(window, &client);
