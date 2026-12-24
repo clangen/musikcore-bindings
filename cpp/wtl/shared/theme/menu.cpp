@@ -16,6 +16,8 @@ namespace wtl { namespace Theme {
             ULONG_PTR previousData;
             UINT dpi;
             std::wstring label;
+            std::wstring shortcut;
+            int shortcutWidth = 0;
             bool separator;
             bool submenu;
             RECT bounds {};
@@ -88,6 +90,12 @@ namespace wtl { namespace Theme {
                 entry->previousData = info.dwItemData;
                 entry->dpi = dpi;
                 entry->label = std::move(text);
+                // Win32 menu strings use a tab to separate the shortcut from the command.
+                const auto tab = entry->label.find(L'\t');
+                if (tab != std::wstring::npos) {
+                    entry->shortcut = entry->label.substr(tab + 1);
+                    entry->label.resize(tab);
+                }
                 entry->separator = (info.fType & MFT_SEPARATOR) != 0;
                 entry->submenu = info.hSubMenu != nullptr;
                 MENUITEMINFOW update { sizeof(update) };
@@ -244,13 +252,13 @@ namespace wtl { namespace Theme {
             return false;
         }
 
-        const auto* found = FindEntry(item.itemData);
+        auto* found = FindEntry(item.itemData);
 
         if (!found) {
             return false;
         }
 
-        const auto& entry = *found;
+        auto& entry = *found;
         const int dpi = entry.dpi ? entry.dpi : 96;
 
         if (entry.separator) {
@@ -265,6 +273,13 @@ namespace wtl { namespace Theme {
         HGDIOBJ previous = font ? SelectObject(dc, font) : nullptr;
         SIZE size {};
         GetTextExtentPoint32W(dc, entry.label.c_str(), static_cast<int>(entry.label.size()), &size);
+        if (!entry.shortcut.empty()) {
+            SIZE shortcut {};
+            GetTextExtentPoint32W(dc, entry.shortcut.c_str(), static_cast<int>(entry.shortcut.size()), &shortcut);
+            entry.shortcutWidth = shortcut.cx + MulDiv(20, dpi, USER_DEFAULT_SCREEN_DPI);
+            size.cx += entry.shortcutWidth;
+            size.cy = std::max(size.cy, shortcut.cy);
+        }
 
         if (previous) {
             SelectObject(dc, previous);
@@ -328,7 +343,14 @@ namespace wtl { namespace Theme {
 
         RECT text = item.rcItem;
         text.left += MulDiv(30, dpi, USER_DEFAULT_SCREEN_DPI);
-        text.right -= MulDiv(20, dpi, USER_DEFAULT_SCREEN_DPI);
+        text.right -= MulDiv(24, dpi, USER_DEFAULT_SCREEN_DPI);
+        if (!entry.shortcut.empty()) {
+            RECT shortcut = text;
+            shortcut.left = text.right - entry.shortcutWidth;
+            DrawTextW(
+                item.hDC, entry.shortcut.c_str(), -1, &shortcut, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+            text.right = shortcut.left;
+        }
         DrawTextW(item.hDC, entry.label.c_str(), -1, &text,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | ((item.itemState & ODS_NOACCEL) ? DT_HIDEPREFIX : 0));
         if (item.itemState & ODS_CHECKED) {

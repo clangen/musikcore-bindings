@@ -71,7 +71,7 @@ LRESULT MainWindow::OnTools(WORD, WORD id, HWND, BOOL&) {
             AppendMenuW(menu, MF_STRING, IDM_SERVER_SETTINGS, Localize(L"server_settings_action").c_str());
             AppendMenuW(menu, MF_STRING, IDM_ADVANCED_SETTINGS, Localize(L"advanced_settings_action").c_str());
             AppendMenuW(menu, MF_STRING, IDM_PLUGINS, Localize(L"plugins_action").c_str());
-            AppendMenuW(menu, MF_STRING, IDM_REMOTE_LIBRARY, (Localize(L"connections") + L"...\tCtrl+Shift+K").c_str());
+            AppendMenuW(menu, MF_STRING, IDM_REMOTE_LIBRARY, (Localize(L"connections") + L"...").c_str());
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             UINT flags = MF_STRING | (navigation.BrowsingRemote() ? MF_GRAYED : MF_ENABLED);
             AppendMenuW(menu, flags, Folders, Localize(L"music_folders_action").c_str());
