@@ -202,9 +202,32 @@ namespace wtl {
         }
     }
 
+    Frame::ScopedUpdate::ScopedUpdate(Frame& frame) {
+        if (!frame.window || frame.resizing || !IsRectEmpty(&frame.preview) || !IsWindowVisible(frame.window)) {
+            return;
+        }
+        if (HasBackdrop(frame.window)) {
+            ChildLayout::BeginPreview(frame.window, frame.preview);
+        }
+        else {
+            // Solid windows retain their old pixels. Only the incoming
+            // layout needs to be painted into a single buffer.
+            GetClientRect(frame.window, &frame.preview);
+        }
+        if (!IsRectEmpty(&frame.preview)) {
+            owner = &frame;
+        }
+    }
+
+    Frame::ScopedUpdate::~ScopedUpdate() {
+        if (owner) {
+            ChildLayout::FinishPreview(owner->window, owner->preview);
+        }
+    }
+
     RECT* Frame::Preview(HWND host) {
         auto frame = Find(host);
-        return frame && frame->resizing ? &frame->preview : nullptr;
+        return frame && (frame->resizing || !IsRectEmpty(&frame->preview)) ? &frame->preview : nullptr;
     }
 
     LRESULT CALLBACK Frame::Input(HWND host, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {

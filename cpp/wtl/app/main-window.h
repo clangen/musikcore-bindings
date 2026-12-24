@@ -397,6 +397,7 @@ private:
     enum class QueueRefresh { Update, Metadata, TabChange };
     void RefreshQueue(QueueRefresh reason = QueueRefresh::Update);
     void ClearDisplayedResult();
+    bool ShowingAllTracks() const;
     void ResetSummary();
     void ReadSummaryPage();
     void FinishSourceRefresh(int64_t revealTrack = 0);
@@ -439,6 +440,7 @@ private:
     std::unordered_map<ServerId, std::wstring> connectionErrors;
     unsigned collectionTicket = 0;
     std::optional<api::PlayQueue> visibleQueue;
+    std::unique_ptr<api::TrackListWindow> previousAllTracks;
     QueueRemoval queueRemoval;
     bool writePending = false;
     std::array<std::optional<int>, 3> categorySelectionChanges;

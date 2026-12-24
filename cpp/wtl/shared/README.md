@@ -46,6 +46,8 @@ Use `PaintPanel` with `FillPanel` and `DrawPanelText` for custom controls over t
 
 Create one `ChildLayout` per parent on each layout pass. Queue sibling positions with `Place` and call `Apply()` once. The frame handles live window resizing. For a custom splitter, call `Frame::BeginResize(hwnd)` on drag start and `Frame::EndResize(hwnd)` on release or capture loss. Defer expensive column fitting until `layout.Resizing()` is false.
 
+When one command changes both the contents and positions of native controls, create a `Frame::ScopedUpdate` before changing the first control and keep it alive through `layout.Apply()`. For example, switching views can add a list column while hiding the panes above it. The acrylic preview keeps the previous view visible until the new layout is ready. Keep the scope within the command handler so it ends before any asynchronous work returns.
+
 ### Docking
 
 Keep one `wtl::Docking` per frame. On a left click, choose what the user grabbed and call `Begin` with the pointer in frame client pixels. The toolkit captures the mouse, draws the drop targets and commits the highlighted layout on release. If a child has keyboard focus, forward Escape to `Cancel()` from the message loop.

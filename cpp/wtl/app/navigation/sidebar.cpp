@@ -368,6 +368,25 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
     }
 
     try {
+        // Capture the outgoing view before the queue changes the columns
+        // and the category panels move out of the way.
+        std::optional<wtl::Frame::ScopedUpdate> update;
+        if (navigation.showQueue != (row == Navigation::NowPlayingRow)) {
+            update.emplace(frame);
+        }
+
+        // Keep the unfiltered result only for a round trip through Now Playing.
+        // Keep loaded pages, but don't let a pending read repaint the queue.
+        if (row == Navigation::NowPlayingRow && ShowingAllTracks()) {
+            if (trackList.window->Pending()) {
+                trackList.window->Clear();
+            }
+            previousAllTracks = std::move(trackList.window);
+        }
+        else if (row != 1 || !navigation.showQueue || !resetSearch) {
+            previousAllTracks.reset();
+        }
+
         // A delayed search must not switch back from a newly selected playlist.
         KillTimer(SearchTimer);
         searchRefreshPending = false;
@@ -431,6 +450,14 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
                 RebuildSidebar();
             }
 
+            // Always run a fresh search. In the meantime, the first frame
+            // can already show the library rows under the restored headers.
+            if (previousAllTracks) {
+                trackList.window = std::move(previousAllTracks);
+                trackList.ShowWindowRows();
+                trackList.UpdateSortHeader(trackList.sortColumn, trackList.reverseOrder);
+                status.SetWindowText(summary.Caption(trackList.window->Result().Size()).c_str());
+            }
             pendingSourceRefresh = true;
             Refresh(revealTrack);
 

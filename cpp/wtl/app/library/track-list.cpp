@@ -1,4 +1,5 @@
 #include "track-list.h"
+#include "shared/controls/dialog-input.h"
 #include "shared/theme/theme.h"
 #include "shared/text/encoding.h"
 #include "app/settings/localization.h"
@@ -60,6 +61,8 @@ void TrackList::ShowLibraryColumn(bool show) {
     }
 
     const int width = list.FittedWidth();
+    // Insert or remove the header and fit the remaining columns in one paint.
+    wtl::ScopedRedrawPause pause(control);
     if (show) {
         const int initialWidth = width ? std::max(1, width / 7) : 15;
         control.InsertColumn(
@@ -152,7 +155,6 @@ mc_result TrackList::LoadVisible() {
 }
 
 void TrackList::Install(api::Context& context, api::TrackList found, std::function<void(mc_result)> report) {
-    auto count = found.Size();
     window = std::make_unique<api::TrackListWindow>(context, std::move(found),
         std::vector<std::string> { MC_TRACK_FIELD_TRACK, MC_TRACK_FIELD_TITLE, MC_TRACK_FIELD_ARTIST,
             MC_TRACK_FIELD_ALBUM, MC_TRACK_FIELD_GENRE, MC_TRACK_FIELD_DURATION, MC_TRACK_FIELD_RATING,
@@ -166,7 +168,11 @@ void TrackList::Install(api::Context& context, api::TrackList found, std::functi
                 report(statusCode);
             }
         });
-    control.SetItemCountEx((int) std::min<size_t>(count, INT_MAX), LVSICF_NOSCROLL);
+    ShowWindowRows();
+}
+
+void TrackList::ShowWindowRows() {
+    control.SetItemCountEx((int) std::min<size_t>(window->Result().Size(), INT_MAX), LVSICF_NOSCROLL);
 
     // Restore before LoadVisible chooses the first page of metadata.
     if (pendingPosition) {

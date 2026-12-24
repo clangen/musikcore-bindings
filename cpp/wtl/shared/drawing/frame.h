@@ -29,6 +29,19 @@ namespace wtl {
         static void BeginResize(HWND window);
         static void EndResize(HWND window);
 
+        // Keep the old layout visible while a command changes both the
+        // contents and positions of native controls.
+        class ScopedUpdate {
+        public:
+            explicit ScopedUpdate(Frame& frame);
+            ~ScopedUpdate();
+            ScopedUpdate(const ScopedUpdate&) = delete;
+            ScopedUpdate& operator=(const ScopedUpdate&) = delete;
+
+        private:
+            Frame* owner = nullptr;
+        };
+
     private:
         friend class ChildLayout;
         static Frame* Find(HWND window);

@@ -51,7 +51,7 @@ namespace {
         ReleaseDC(frame, screen);
     }
 
-    void CheckLayeredResize(HWND frame, HWND list) {
+    void CheckLayeredResize(wtl::Frame& host, HWND frame, HWND list) {
         SetWindowLongPtrW(list, GWL_EXSTYLE, GetWindowLongPtrW(list, GWL_EXSTYLE) | WS_EX_LAYERED);
         assert(SetLayeredWindowAttributes(list, 0, 255, LWA_ALPHA));
         ShowWindow(list, SW_SHOWNOACTIVATE);
@@ -92,6 +92,27 @@ namespace {
         assert(!drop.Resizing());
         drop.Apply();
         assert(prints == 2 && Alpha(list) == 255);
+
+        // A view switch changes the columns before it moves the track list.
+        // Keep both the old list and the incoming category pane behind the
+        // same preview until the new layout has finished painting.
+        HWND pane = CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | LVS_REPORT, 0, 0, 160, 32, frame, nullptr,
+            GetModuleHandleW(nullptr), nullptr);
+        assert(pane);
+        wtl::Frame::Opaque(pane);
+        prints = 0;
+        {
+            wtl::Frame::ScopedUpdate update(host);
+            assert(prints == 1 && Alpha(list) == 0 && Alpha(pane) == 0);
+            wtl::ChildLayout layout(frame);
+            assert(!layout.Resizing());
+            layout.Place(pane, 15, 5, 240, 60, true);
+            layout.Place(list, 15, 70, 240, 120);
+            layout.Apply();
+            assert(prints == 2 && Alpha(list) == 0 && Alpha(pane) == 0);
+        }
+        assert(IsWindowVisible(pane) && Alpha(pane) == 255 && Alpha(list) == 255);
+        DestroyWindow(pane);
         RemoveWindowSubclass(list, WatchList, 1);
         ShowWindow(frame, SW_HIDE);
     }
@@ -121,7 +142,7 @@ int main() {
     // Exercise the real panel buffer even when the test desktop disables
     // transparency. Inspect the same pixels that WM_PRINT sends to a preview.
     assert(SetPropW(frame, wtl::BackdropProperty, frame));
-    CheckLayeredResize(frame, list);
+    CheckLayeredResize(acrylic, frame, list);
     constexpr int width = 160;
     constexpr int height = 32;
     RECT bounds { 0, 0, width, height };

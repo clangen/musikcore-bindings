@@ -191,6 +191,13 @@ void MainWindow::RefreshQueue(QueueRefresh reason) {
     }
 }
 
+bool MainWindow::ShowingAllTracks() const {
+    return !navigation.showQueue && !navigation.selectedPlaylist && !navigation.SelectedSource() &&
+        !searchRefreshPending && !navigation.search.GetWindowTextLength() && categories.constraints.empty() &&
+        !categories.HasNameFilter(CategoryField::Genre) && !categories.HasNameFilter(CategoryField::Artist) &&
+        !categories.HasNameFilter(CategoryField::Album) && trackResultReady && trackList.window;
+}
+
 void MainWindow::ClearDisplayedResult() {
     trackList.CancelScrollRestore();
     pendingPlaylistSelection.reset();

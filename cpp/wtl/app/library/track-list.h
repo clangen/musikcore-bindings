@@ -32,6 +32,7 @@ public:
     void FitColumns(int available) { list.FitColumns(available); }
     static COLORREF RowColor(int row, bool playing, bool selected, bool unavailable);
     void Install(musik::core::api::Context&, musik::core::api::TrackList, std::function<void(mc_result)>);
+    void ShowWindowRows();
     mc_result LoadVisible();
     std::wstring CellText(int index, int column, const std::optional<musik::core::api::Track>& row) const;
     std::vector<int> SelectedRows(int anchor) const;

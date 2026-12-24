@@ -70,12 +70,7 @@ void MainWindow::RevealPlayingTrack() {
     CancelStartupReveal();
     const auto id = transport.hasActiveTrack ? transport.playingId : 0;
 
-    if (!navigation.showQueue && !navigation.selectedPlaylist && !navigation.SelectedSource() &&
-        !searchRefreshPending && !navigation.search.GetWindowTextLength() && categories.constraints.empty() &&
-        !categories.HasNameFilter(CategoryField::Genre) && !categories.HasNameFilter(CategoryField::Artist) &&
-        !categories.HasNameFilter(CategoryField::Album) && trackResultReady && trackList.window &&
-        (!id || RevealTrackRow(id)))
-    {
+    if (ShowingAllTracks() && (!id || RevealTrackRow(id))) {
         KillTimer(SearchTimer);
 
         if (id) {

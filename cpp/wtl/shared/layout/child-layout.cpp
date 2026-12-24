@@ -11,8 +11,9 @@ namespace wtl {
             for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
                 BYTE alpha = 0;
                 DWORD flags = 0;
-                if (!Frame::IsOpaqueLayer(child) || !IsWindowVisible(child) ||
-                    !GetLayeredWindowAttributes(child, nullptr, &alpha, &flags) || flags != LWA_ALPHA || alpha != 255)
+                // Hidden lists can become visible in the middle of the same batch.
+                if (!Frame::IsOpaqueLayer(child) || !GetLayeredWindowAttributes(child, nullptr, &alpha, &flags) ||
+                    flags != LWA_ALPHA || alpha != 255)
                 {
                     continue;
                 }
@@ -29,8 +30,10 @@ namespace wtl {
             for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
                 if (RemovePropW(child, PreviewLayer)) {
                     // Repopulate the resized surface before making it visible.
-                    RedrawWindow(child, nullptr, nullptr,
-                        RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    if (IsWindowVisible(child)) {
+                        RedrawWindow(child, nullptr, nullptr,
+                            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    }
                     SetLayeredWindowAttributes(child, 0, 255, LWA_ALPHA);
                 }
             }
@@ -104,7 +107,8 @@ namespace wtl {
     }
 
     bool ChildLayout::Resizing() const {
-        return Frame::Preview(parent) != nullptr;
+        auto frame = Frame::Find(parent);
+        return frame && frame->resizing;
     }
 
     void ChildLayout::Apply() {
@@ -130,10 +134,16 @@ namespace wtl {
         }
 
         // Some controls paint directly in WM_SIZE despite SWP_NOREDRAW.
-        // Resume them before WM_PRINT so they can draw into the shared bitmap.
-        SetRedraw(FALSE);
+        // On a solid buffered switch, restoring redraw would itself paint
+        // the new list border over the outgoing view.
+        const bool pause = !preview || Resizing() || HasBackdrop(parent);
+        if (pause) {
+            SetRedraw(FALSE);
+        }
         MoveChildren();
-        SetRedraw(TRUE);
+        if (pause) {
+            SetRedraw(TRUE);
+        }
 
         RECT client {};
         GetClientRect(parent, &client);
@@ -143,16 +153,16 @@ namespace wtl {
             return;
         }
 
-        if (preview && PaintPreview()) {
-            // The bitmap already contains every child in this rectangle. A queued
-            // erase or child paint would expose an intermediate frame again.
-            UnionRect(previewBounds, previewBounds, &dirty);
-            RedrawWindow(parent, &dirty, nullptr, RDW_VALIDATE | RDW_NOERASE | RDW_NOFRAME | RDW_ALLCHILDREN);
-            FinishPreview(parent, oneShot);
-            return;
-        }
-
         if (preview) {
+            // The native list can call UpdateWindow on its header during
+            // WM_PRINT. Retire those paints before drawing the whole batch,
+            // or the new header appears on top of the previous layout.
+            RedrawWindow(parent, &dirty, nullptr, RDW_VALIDATE | RDW_NOERASE | RDW_NOFRAME | RDW_ALLCHILDREN);
+            if (PaintPreview()) {
+                UnionRect(previewBounds, previewBounds, &dirty);
+                FinishPreview(parent, oneShot);
+                return;
+            }
             FinishPreview(parent, *previewBounds);
         }
         RedrawWindow(parent, &dirty, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);

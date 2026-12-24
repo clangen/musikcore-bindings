@@ -86,6 +86,7 @@ void MainWindow::RestoreLibraryView() {
 
 void MainWindow::LoadCollection() {
     SaveLibraryView();
+    previousAllTracks.reset();
 
     // Invalidate every outstanding read before releasing the previous view.
     // A queued page, search or playlist reply must not refill an offline tab.

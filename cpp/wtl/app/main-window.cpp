@@ -122,6 +122,7 @@ void MainWindow::ListenForUpdates() {
         this->status.SetWindowText(text.c_str());
 
         if (notification.type == MC_INDEXER_FINISHED || notification.type == MC_INDEXER_CANCELLED) {
+            previousAllTracks.reset();
             this->RefreshCategories();
 
             if (navigation.selectedPlaylist && !navigation.BrowsingRemote()) {
@@ -180,6 +181,7 @@ LRESULT MainWindow::OnDestroy(UINT, WPARAM, LPARAM, BOOL&) {
     ++categories.categoryGeneration;
     ++trackList.generation;
     ResetSummary();
+    previousAllTracks.reset();
     trackList.window.reset();
     queueRemoval = {};
     visibleQueue.reset();
