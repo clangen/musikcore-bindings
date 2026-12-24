@@ -94,7 +94,6 @@
     "track_library_offline": "offline",
     "apply": "Apply",
     "server_disconnected": "{name} is disconnected",
-    "disconnected_tab_hint": "Offline. Right-click to reconnect or edit.",
     "reconnect": "Reconnect",
     "server_connecting": "Connecting to {name}…",
     "control_playback_on_server": "Control playback on the server",

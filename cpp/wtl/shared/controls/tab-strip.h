@@ -17,7 +17,6 @@ namespace wtl {
             std::wstring icon;
             bool closable = false;
             bool muted = false;
-            std::wstring tooltip;
         };
 
         void Attach(HWND tabs, std::function<void(int)> close, std::function<void(int)> select,

@@ -41,39 +41,27 @@ void MainWindow::SyncLibraryTabs() {
         const auto* profile = FindServer(connections->Profiles(), id);
         wtl::TabStrip::Item item { profile->Title(), L"network-server", true };
         const bool connecting = connections->IsConnecting(id);
-        if (connections->IsOpen(id)) {
+        item.muted = !connections->IsOpen(id);
+        if (!item.muted) {
             connectionErrors.erase(id);
         }
 
-        const auto error = connectionErrors.find(id);
-        if (!connections->IsOpen(id)) {
-            item.muted = true;
-            item.tooltip = item.text + L" \u2014 " + Localize(L"disconnected_tab_hint");
-            if (error != connectionErrors.end()) {
-                item.tooltip += L"\n" + error->second;
-            }
-        }
-
-        if (connecting || item.muted) {
+        if (id == connections->Active() && (connecting || item.muted)) {
+            const auto error = connectionErrors.find(id);
             auto title = Localize(connecting ? L"server_connecting" : L"server_disconnected");
             constexpr wchar_t NameToken[] = L"{name}";
             const auto placeholder = title.find(NameToken);
             if (placeholder != std::wstring::npos) {
                 title.replace(placeholder, std::size(NameToken) - 1, item.text);
             }
-            if (connecting) {
-                item.tooltip = title;
-            }
 
-            if (id == connections->Active()) {
-                connectionMessage.connecting = connecting;
-                connectionMessage.title = title;
-                connectionMessage.detail = !connecting && error != connectionErrors.end() ? error->second : L"";
-                const auto text = title + (connectionMessage.detail.empty() ? L"" : L"\n" + connectionMessage.detail);
-                status.SetWindowText(text.c_str());
-                status.Invalidate(FALSE);
-                reconnect.EnableWindow(!connecting);
-            }
+            connectionMessage.connecting = connecting;
+            connectionMessage.title = title;
+            connectionMessage.detail = !connecting && error != connectionErrors.end() ? error->second : L"";
+            const auto text = title + (connectionMessage.detail.empty() ? L"" : L"\n" + connectionMessage.detail);
+            status.SetWindowText(text.c_str());
+            status.Invalidate(FALSE);
+            reconnect.EnableWindow(!connecting);
         }
         items.push_back(std::move(item));
     }

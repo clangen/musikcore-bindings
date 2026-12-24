@@ -246,16 +246,6 @@ namespace wtl {
             return self.Scale(logical);
         };
 
-        if (message == WM_NOTIFY) {
-            auto* header = reinterpret_cast<NMHDR*>(l);
-            if (header->code == TTN_GETDISPINFOW && header->idFrom < self.items.size()) {
-                auto* tip = reinterpret_cast<NMTTDISPINFOW*>(l);
-                auto& item = self.items[header->idFrom];
-                tip->lpszText = item.tooltip.empty() ? item.text.data() : item.tooltip.data();
-                return 0;
-            }
-        }
-
         if (message == TCM_GETITEMRECT) {
             return DefSubclassProc(hwnd, message, w, l);
         }
