@@ -24,7 +24,7 @@ endif()
 if(MUSIKCUBE_WTL_TESTS)
     enable_testing()
 
-    foreach(test IN ITEMS display-scale tab-strip list-position activity-log child-layout buffered-paint frame labels dock-guide list-view animation)
+    foreach(test IN ITEMS display-scale tab-strip list-position activity-log child-layout buffered-paint frame labels dock-guide list-view animation menu)
         add_executable(wtl-${test}-test tests/shared/${test}.cpp shared/controls.manifest)
         target_link_libraries(wtl-${test}-test PRIVATE wtl-shared)
         add_test(NAME wtl-${test} COMMAND wtl-${test}-test)

@@ -17,11 +17,14 @@ namespace wtl { namespace Theme {
             UINT dpi;
             std::wstring label;
             bool separator;
+            bool submenu;
+            RECT bounds {};
+            UINT state = 0;
         };
 
         thread_local std::vector<std::unique_ptr<MenuEntry>>* activeEntries = nullptr;
 
-        const MenuEntry* FindEntry(ULONG_PTR data) {
+        MenuEntry* FindEntry(ULONG_PTR data) {
             if (!activeEntries || !data) {
                 return nullptr;
             }
@@ -86,6 +89,7 @@ namespace wtl { namespace Theme {
                 entry->dpi = dpi;
                 entry->label = std::move(text);
                 entry->separator = (info.fType & MFT_SEPARATOR) != 0;
+                entry->submenu = info.hSubMenu != nullptr;
                 MENUITEMINFOW update { sizeof(update) };
                 update.fMask = MIIM_FTYPE | MIIM_DATA;
                 update.fType = info.fType | MFT_OWNERDRAW;
@@ -100,7 +104,7 @@ namespace wtl { namespace Theme {
 
         thread_local unsigned menuPaintRevision = 0;
 
-        void PaintPopupChrome(HWND window, HDC dc) {
+        POINT PaintPopupFrame(HWND window, HDC dc) {
             RECT bounds {}, client {};
             GetWindowRect(window, &bounds);
             GetClientRect(window, &client);
@@ -116,28 +120,30 @@ namespace wtl { namespace Theme {
             SetDCBrushColor(dc, palette.border);
             FrameRect(dc, &frame, brush);
             RestoreDC(dc, saved);
+            return { client.left, client.top };
+        }
 
-            // USER32 paints its submenu arrows after WM_DRAWITEM. Replace them once it is done.
+        // USER32 paints its own arrows after WM_DRAWITEM. Use the row bounds
+        // from that draw, even before the popup has its final screen position.
+        void PaintSubmenuArrows(HWND window, HDC dc, POINT origin) {
             constexpr UINT GetPopupMenu = 0x01E1;
             HMENU menu = reinterpret_cast<HMENU>(SendMessageW(window, GetPopupMenu, 0, 0));
+            const auto& palette = Current();
+            auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
             const int dpi = GetDpiForWindow(window);
+            const int saved = SaveDC(dc);
 
-            for (int i = 0; i < GetMenuItemCount(menu); ++i) {
-                MENUITEMINFOW info { sizeof(info) };
-                info.fMask = MIIM_SUBMENU | MIIM_STATE;
-                RECT item {};
-
-                if (!GetMenuItemInfoW(menu, i, TRUE, &info) || !info.hSubMenu ||
-                    !GetMenuItemRect(nullptr, menu, i, &item))
-                {
+            for (const auto& entry : *activeEntries) {
+                if (entry->menu != menu || !entry->submenu || IsRectEmpty(&entry->bounds)) {
                     continue;
                 }
 
-                OffsetRect(&item, -bounds.left, -bounds.top);
-                const bool disabled = (info.fState & MFS_DISABLED) != 0;
+                RECT item = entry->bounds;
+                OffsetRect(&item, origin.x, origin.y);
+                const bool disabled = (entry->state & (ODS_DISABLED | ODS_GRAYED)) != 0;
                 RECT gutter = item;
                 gutter.left = item.right - MulDiv(24, dpi, USER_DEFAULT_SCREEN_DPI);
-                SetDCBrushColor(dc, (info.fState & MFS_HILITE) && !disabled ? palette.hover : palette.panel);
+                SetDCBrushColor(dc, (entry->state & ODS_SELECTED) && !disabled ? palette.hover : palette.panel);
                 FillRect(dc, &gutter, brush);
                 const int x = item.right - MulDiv(10, dpi, USER_DEFAULT_SCREEN_DPI);
                 const int y = (item.top + item.bottom) / 2;
@@ -150,27 +156,37 @@ namespace wtl { namespace Theme {
                 SelectObject(dc, previous);
                 DeleteObject(pen);
             }
+            RestoreDC(dc, saved);
         }
 
         LRESULT CALLBACK PopupInput(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
-            if (!activeEntries && message != WM_NCDESTROY) {
+            if (message == WM_NCDESTROY) {
+                RemoveWindowSubclass(window, PopupInput, 1);
+                return DefSubclassProc(window, message, w, l);
+            }
+            if (!activeEntries) {
                 return DefSubclassProc(window, message, w, l);
             }
 
             const auto revision = menuPaintRevision;
-
-            if (message == WM_NCDESTROY) {
-                RemoveWindowSubclass(window, PopupInput, 1);
-            }
-
             const auto result = DefSubclassProc(window, message, w, l);
 
-            if (message == WM_PRINT && (l & PRF_NONCLIENT)) {
-                PaintPopupChrome(window, reinterpret_cast<HDC>(w));
+            // Windows can build the opening frame in a client-only bitmap.
+            // Correct that bitmap directly, before it reaches the screen.
+            if (message == WM_PRINTCLIENT || (message == WM_PAINT && w)) {
+                PaintSubmenuArrows(window, reinterpret_cast<HDC>(w), {});
+            }
+            else if (message == WM_PRINT) {
+                auto dc = reinterpret_cast<HDC>(w);
+                const POINT origin = (l & PRF_NONCLIENT) ? PaintPopupFrame(window, dc) : POINT {};
+                if (l & PRF_CLIENT) {
+                    PaintSubmenuArrows(window, dc, origin);
+                }
             }
             else if (message == WM_NCPAINT || message == WM_PAINT || revision != menuPaintRevision) {
                 if (HDC dc = GetWindowDC(window)) {
-                    PaintPopupChrome(window, dc);
+                    const POINT origin = PaintPopupFrame(window, dc);
+                    PaintSubmenuArrows(window, dc, origin);
                     ReleaseDC(window, dc);
                 }
             }
@@ -270,13 +286,15 @@ namespace wtl { namespace Theme {
             return false;
         }
 
-        const auto* found = FindEntry(item.itemData);
+        auto* found = FindEntry(item.itemData);
 
         if (!found) {
             return false;
         }
 
-        const auto& entry = *found;
+        auto& entry = *found;
+        entry.bounds = item.rcItem;
+        entry.state = item.itemState;
         ++menuPaintRevision;
         const auto& palette = Current();
         const int dpi = entry.dpi ? entry.dpi : 96;
