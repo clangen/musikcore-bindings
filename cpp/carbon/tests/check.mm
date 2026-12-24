@@ -1498,9 +1498,6 @@ static void checkTheme(Browser *app) {
             matchesColor([heading colorAtX:NSMidX(frame) y:heading.pixelsHigh / 2], ThemeColor(@"surfaceAlt")),
             "track column headings use a neutral theme surface");
     }];
-    for (NSTableView *table in [app->panes arrayByAddingObject:app->tracks]) {
-        check(table.rowHeight >= 18, "track and category rows have room above and below the text");
-    }
     for (NSSlider *slider in @[ app->seek, app->volume ]) {
         double value = slider.doubleValue;
         BOOL enabled = slider.enabled;
@@ -2751,6 +2748,16 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             return app->tracks.numberOfRows == 150;
         });
         [app->window layoutIfNeeded];
+        for (NSTableView *table in [app->panes arrayByAddingObject:app->tracks]) {
+            NSInteger column = table == app->tracks ? [table columnWithIdentifier:@"Title"] : 0;
+            NSRect row = [table rectOfRow:0];
+            NSRect frame = [table frameOfCellAtColumn:column row:0];
+            NSTextFieldCell *cell = [table.tableColumns[column].dataCell copy];
+            cell.stringValue = @"Track 12";
+            check(NSMidY(frame) == NSMidY(row), "list cells are centered in the painted row");
+            check(NSHeight(frame) >= ceil(cell.cellSize.height) + 6,
+                  "track and category rows leave three points above and below the text");
+        }
         checkLoadingRows(test);
         auto waitForKey = [&](NSWindow *window) {
             waitFor(app, "window receives key status", ^{

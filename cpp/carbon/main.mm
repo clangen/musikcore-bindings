@@ -6,12 +6,13 @@ constexpr NSTimeInterval scrollIdleDelay = 0.65;
 constexpr CGFloat selectionBandPixels = 12;
 constexpr CGFloat playlistIndent = 12;
 constexpr CGFloat iconGap = 4;
-constexpr CGFloat rowHeight = 18;
+/* center the 15-point line in the full row. vertical cell spacing leaves a gap below the text. */
+constexpr CGFloat rowHeight = 21;
+constexpr NSSize cellSpacing = {4, 0};
 constexpr CGFloat sidebarRowHeight = 26;
 constexpr CGFloat searchVerticalInset = 5;
 constexpr CGFloat columnMinWidth = 42;
 constexpr CGFloat initialSidebarWidth = 150, initialCategoryWidth = 180;
-constexpr NSSize cellSpacing = {4, 1};
 constexpr CGFloat titleWidth = 232, albumWidth = 147, artistWidth = 146;
 constexpr CGFloat genreWidth = 78, ratingWidth = 67, durationWidth = 52;
 constexpr CGFloat zoomIncrement = 0.1;
