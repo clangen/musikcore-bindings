@@ -8,7 +8,7 @@ namespace wtl {
         explicit SidebarMetrics(int iconSize)
         : stripe(MulDiv(iconSize, StripeWidth, IconWidth))
         , iconLeft(stripe + iconSize / 4)
-        , textLeft(iconLeft + iconSize + iconSize / 4) {}
+        , textLeft(iconLeft + iconSize + MulDiv(iconSize, 6, IconWidth)) {}
 
         int stripe, iconLeft, textLeft;
 
@@ -18,5 +18,5 @@ namespace wtl {
     };
 
     bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize,
-        bool dropTarget, bool hovered, bool showAddButton, int addState, bool editing, bool searchActive);
+        bool dropTarget, bool hovered, bool showAddButton, int addState, bool editing, bool editingSearch);
 }

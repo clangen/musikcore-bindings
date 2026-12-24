@@ -83,6 +83,29 @@ namespace {
 
         navigation.SelectSource(0);
         Check(order() == std::vector<int64_t> { 2, 5, 4, 6, 3, 1 }, "source and global sections sort independently");
+
+        navigation.selectedPlaylist = 0;
+        navigation.Rebuild();
+        const int sourceRow = navigation.sidebar.GetCurSel();
+        navigation.search.SetWindowText(L"test");
+        navigation.Rebuild();
+        Check(navigation.sidebar.GetCurSel() == sourceRow, "searching within a source keeps it selected");
+
+        navigation.SelectSource(std::nullopt);
+        navigation.searchVisible = true;
+        navigation.Rebuild();
+        navigation.Rebuild();
+        Check(navigation.sidebar.GetCurSel() == -1, "background refresh leaves the search editor active");
+        navigation.searchVisible = false;
+        navigation.Rebuild();
+        Check(navigation.sidebar.GetCurSel() == Navigation::SearchRow, "a committed search selects its results");
+        navigation.showQueue = true;
+        navigation.Rebuild();
+        Check(navigation.sidebar.GetCurSel() == Navigation::NowPlayingRow, "a saved query does not override the queue");
+        navigation.showQueue = false;
+        navigation.search.SetWindowText(L"");
+        navigation.Rebuild();
+        Check(navigation.sidebar.GetCurSel() == 1, "clearing the search restores All tracks");
         navigation.search.DestroyWindow();
         navigation.sidebar.DestroyWindow();
     }

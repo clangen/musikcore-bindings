@@ -18,6 +18,7 @@ struct SidebarRow {
 class Navigation {
 public:
     static constexpr int NowPlayingRow = 2;
+    static constexpr int SearchRow = 3;
     bool IsSidebarHeading(int row) const;
     int PlaylistIndex(int row) const;
     bool CanAddPlaylist(int row) const;

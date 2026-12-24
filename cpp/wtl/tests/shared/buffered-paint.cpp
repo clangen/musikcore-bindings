@@ -228,6 +228,23 @@ int main() {
     }
     assert(blendedEdge);
     EndBufferedPaint(buffer, FALSE);
+
+    // The edit control paints only the text area. The icon gutter and right
+    // margin must match it even when the mouse hovers over the acrylic row.
+    for (bool hovered : { false, true }) {
+        buffer = BeginBufferedPaint(target, &whole, BPBF_TOPDOWNDIB, &params, &row.hDC);
+        assert(buffer && row.hDC);
+        assert(wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, false, hovered, false, 0, false, true));
+        wtl::FinishPanel(buffer, whole);
+        assert(SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
+        for (int x : { 2, 29 }) {
+            const auto& pixel = pixels[12 * stride + x];
+            assert(pixel.rgbReserved == 255);
+            assert(RGB(pixel.rgbRed, pixel.rgbGreen, pixel.rgbBlue) == palette.background);
+        }
+        assert(GetPixel(row.hDC, 4, row.rcItem.top) == wtl::Theme::SearchHighlight());
+        EndBufferedPaint(buffer, FALSE);
+    }
     BufferedPaintUnInit();
     Gdiplus::GdiplusShutdown(token);
     DestroyWindow(row.hwndItem);

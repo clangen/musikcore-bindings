@@ -287,6 +287,8 @@ private:
     int SidebarRowAt(POINT point);
     void ChangeSidebarHighlight(int& current, int next);
     static LRESULT CALLBACK SidebarInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
+    void BeginSearch();
+    void ApplySearch();
     void PositionSearch();
     RECT InlineEditBounds(RECT row) const;
     static LRESULT CALLBACK SearchInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);

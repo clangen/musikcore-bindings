@@ -7,7 +7,7 @@
 
 namespace wtl {
     bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon, int iconSize,
-        bool dropTarget, bool hovered, bool showAddButton, int addState, bool editing, bool searchActive) {
+        bool dropTarget, bool hovered, bool showAddButton, int addState, bool editing, bool editingSearch) {
         if (item.itemID == UINT(-1) || IsRectEmpty(&item.rcItem)) {
             return true;
         }
@@ -17,8 +17,16 @@ namespace wtl {
         const int saved = SaveDC(item.hDC);
         RECT rect = item.rcItem;
         HBRUSH brush = (HBRUSH) GetStockObject(DC_BRUSH);
-        const bool plain = !heading && !selected && !dropTarget && !hovered;
-        if (plain) {
+        const bool plain = !heading && !selected && !dropTarget && !hovered && !editingSearch;
+        if (editingSearch) {
+            // The native edit is opaque. Continue its background behind the
+            // icon and both margins so acrylic never splits the field in two.
+            SetDCBrushColor(item.hDC, Theme::Current().background);
+            FillRect(item.hDC, &rect, brush);
+            SetDCBrushColor(item.hDC, Theme::SearchHighlight());
+            FrameRect(item.hDC, &rect, brush);
+        }
+        else if (plain) {
             FillPanel(item.hwndItem, item.hDC, rect, Theme::Current().background);
         }
         else {
@@ -36,7 +44,7 @@ namespace wtl {
             FillRect(item.hDC, &stripe, brush);
         }
 
-        if (hovered && !heading && !selected && !dropTarget) {
+        if (hovered && !heading && !selected && !dropTarget && !editingSearch) {
             SetDCBrushColor(item.hDC, Theme::Current().hover);
             FillRect(item.hDC, &rect, brush);
             SetDCBrushColor(item.hDC, Theme::Current().border);
@@ -47,11 +55,6 @@ namespace wtl {
             SetDCBrushColor(item.hDC, Theme::Current().dropTarget);
             FillRect(item.hDC, &rect, brush);
             SetDCBrushColor(item.hDC, Theme::Current().dropBorder);
-            FrameRect(item.hDC, &rect, brush);
-        }
-
-        if (searchActive) {
-            SetDCBrushColor(item.hDC, Theme::SearchHighlight());
             FrameRect(item.hDC, &rect, brush);
         }
 
@@ -87,11 +90,10 @@ namespace wtl {
 
         const auto length = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID, 0);
 
-        if (length >= 0 && !editing) {
+        if (length >= 0 && !editing && !editingSearch) {
             std::wstring text(size_t(length) + 1, L'\0');
             SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, (LPARAM) text.data());
-            SelectObject(item.hDC,
-                heading || selected || searchActive ? bold : (HFONT) SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
+            SelectObject(item.hDC, heading || selected ? bold : (HFONT) SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));
             SetBkMode(item.hDC, TRANSPARENT);
             SetTextColor(item.hDC, Theme::Current().foreground);
             constexpr UINT format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;

@@ -17,20 +17,35 @@ bool MainWindow::ResetTrackSearch() {
 }
 
 LRESULT MainWindow::OnSearchChanged(WORD, WORD, HWND, BOOL&) {
-    RECT row {};
-
-    if (navigation.sidebar.GetItemRect(3, &row) != LB_ERR) {
-        navigation.sidebar.InvalidateRect(&row, FALSE);
+    if (navigation.showQueue || navigation.selectedPlaylist) {
+        ApplySearch();
     }
-
-    if ((navigation.showQueue || navigation.selectedPlaylist) && navigation.search.GetWindowTextLength() > 0) {
-        navigation.sidebar.SetCurSel(1);
-        this->SelectSidebar(false);
+    else {
+        SetTimer(SearchTimer, SearchDebounceMs);
+        searchRefreshPending = true;
     }
-
-    SetTimer(SearchTimer, SearchDebounceMs);
-    searchRefreshPending = true;
     return 0;
+}
+
+void MainWindow::ApplySearch() {
+    KillTimer(SearchTimer);
+    const bool pending = searchRefreshPending;
+    searchRefreshPending = false;
+
+    // Enter can reopen an existing query from Now Playing or a playlist
+    // without a text change. Switching back to the library runs it once.
+    if (navigation.showQueue || navigation.selectedPlaylist) {
+        if (!navigation.search.GetWindowTextLength()) {
+            return;
+        }
+        navigation.sidebar.SetCurSel(1);
+        SelectSidebar(false);
+        navigation.sidebar.SetCurSel(navigation.ActiveRow());
+    }
+    else if (pending) {
+        RefreshCategories();
+        Refresh();
+    }
 }
 
 int MainWindow::SidebarRowAt(POINT point) {
@@ -166,11 +181,8 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         const int row = self.SidebarRowAt(pointer);
 
-        if (row == 3) {
-            self.navigation.searchVisible = true;
-            self.PositionSearch();
-            self.navigation.search.SetFocus();
-            self.navigation.sidebar.SetCurSel(-1);
+        if (row == Navigation::SearchRow) {
+            self.BeginSearch();
             return 0;
         }
 
@@ -211,13 +223,6 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
             return 0;
         }
 
-        if (row == 1 && self.navigation.sidebar.GetCurSel() == row && self.navigation.search.GetWindowTextLength() > 0)
-        {
-            self.navigation.sidebar.SetFocus();
-            self.SelectSidebar();
-            return 0;
-        }
-
         if (row < 0 || heading(row)) {
             ::MapWindowPoints(hwnd, self.m_hWnd, &pointer, 1);
             self.BeginPaneDrag(PaneIndex::Sources, pointer);
@@ -237,7 +242,7 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
             : 1;
         int next = w == VK_HOME ? 0 : w == VK_END ? count - 1 : std::clamp(row + step * distance, 0, count - 1);
 
-        while (next >= 0 && next < count && (heading(next) || next == 3)) {
+        while (next >= 0 && next < count && (heading(next) || next == Navigation::SearchRow)) {
             next += step;
         }
 
@@ -252,6 +257,17 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
     return DefSubclassProc(hwnd, message, w, l);
 }
 
+void MainWindow::BeginSearch() {
+    navigation.searchVisible = true;
+    PositionSearch();
+    navigation.search.SetFocus();
+    navigation.sidebar.SetCurSel(-1);
+    RECT row {};
+    if (navigation.sidebar.GetItemRect(Navigation::SearchRow, &row) != LB_ERR) {
+        navigation.sidebar.InvalidateRect(&row, FALSE);
+    }
+}
+
 void MainWindow::PositionSearch() {
     if (!navigation.search.IsWindow() || !navigation.sidebar.IsWindow()) {
         return;
@@ -259,8 +275,8 @@ void MainWindow::PositionSearch() {
 
     RECT row {}, client {};
     navigation.sidebar.GetClientRect(&client);
-    bool visible = navigation.searchVisible && navigation.sidebar.GetItemRect(3, &row) != LB_ERR && row.top >= 0 &&
-        row.bottom <= client.bottom;
+    bool visible = navigation.searchVisible && navigation.sidebar.GetItemRect(Navigation::SearchRow, &row) != LB_ERR &&
+        row.top >= 0 && row.bottom <= client.bottom;
     if (visible) {
         RECT edit = InlineEditBounds(row);
         const int inset = std::max(1, frameLayout.Pixels(navigation.sidebar, 1));
@@ -307,6 +323,7 @@ LRESULT CALLBACK MainWindow::SearchInput(HWND hwnd, UINT message, WPARAM w, LPAR
             self.navigation.search.SetWindowText(L"");
         }
 
+        self.ApplySearch();
         self.navigation.sidebar.SetFocus();
         return 0;
     }
@@ -340,11 +357,8 @@ LRESULT MainWindow::OnSidebar(WORD, WORD, HWND, BOOL&) {
 LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
     int row = navigation.sidebar.GetCurSel();
 
-    if (row == 3) {
-        navigation.searchVisible = true;
-        PositionSearch();
-        navigation.search.SetFocus();
-        navigation.sidebar.SetCurSel(-1);
+    if (row == Navigation::SearchRow) {
+        BeginSearch();
         return 0;
     }
 
@@ -354,6 +368,10 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
     }
 
     try {
+        // A delayed search must not switch back from a newly selected playlist.
+        KillTimer(SearchTimer);
+        searchRefreshPending = false;
+
         // A playlist load is asynchronous. Retire its predecessor before changing the edit target.
         ClearDisplayedResult();
         visibleQueue.reset();
@@ -389,7 +407,6 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
             categories.ClearFilters();
             categorySelectionChanges = {};
             const bool searchCleared = row == 1 && resetSearch && this->ResetTrackSearch();
-            KillTimer(SearchTimer);
             ++categories.categoryGeneration;
             ++playlistTicket;
 

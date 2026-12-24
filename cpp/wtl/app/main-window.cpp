@@ -230,10 +230,9 @@ LRESULT MainWindow::OnTimer(UINT, WPARAM id, LPARAM, BOOL&) {
             break;
 
         case SearchTimer:
-            KillTimer(SearchTimer);
-            searchRefreshPending = false;
-            RefreshCategories();
-            Refresh();
+            if (searchRefreshPending) {
+                ApplySearch();
+            }
             break;
     }
 

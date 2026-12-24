@@ -56,6 +56,10 @@ bool Navigation::CanEditPlaylistRows() const {
 }
 
 int Navigation::ActiveRow() const {
+    if (searchVisible) {
+        return -1;
+    }
+
     if (showQueue) {
         return NowPlayingRow;
     }
@@ -78,7 +82,9 @@ int Navigation::ActiveRow() const {
         }
     }
 
-    return 1;
+    // A source-specific search keeps its source selected. A library-wide
+    // search takes the place of All tracks until the filter is cleared.
+    return search.IsWindow() && search.GetWindowTextLength() ? SearchRow : 1;
 }
 
 std::wstring Navigation::SearchText() const {
@@ -124,10 +130,7 @@ void Navigation::Rebuild() {
     add(Localize(L"library"), { -1, -1, true });
     add(Localize(L"all_tracks"), {});
     add(Localize(L"now_playing"), {});
-    int searchLength = search.GetWindowTextLength();
-    std::wstring searchText(searchLength + 1, L'\0');
-    search.GetWindowText(searchText.data(), searchLength + 1);
-    searchText.resize(searchLength);
+    const auto searchText = SearchText();
     add(searchText.empty() ? Localize(L"search_prompt") : Localize(L"active_search_prefix") + searchText, {});
     add(Localize(L"browse_by_source"), { -1, -1, true });
     auto selectedSource = SelectedSource();
@@ -260,7 +263,7 @@ void Navigation::Rebuild() {
         sidebar.InsertString(static_cast<int>(i), labels[i].c_str());
     }
 
-    sidebar.SetCurSel(searchVisible && ::GetFocus() == search ? -1 : ActiveRow());
+    sidebar.SetCurSel(ActiveRow());
 
     if (top >= 0 && top < sidebar.GetCount()) {
         sidebar.SetTopIndex(top);

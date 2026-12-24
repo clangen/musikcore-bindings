@@ -298,7 +298,7 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     else if (row == Navigation::NowPlayingRow) {
         kind = L"view-media-queue";
     }
-    else if (row == 3) {
+    else if (row == Navigation::SearchRow) {
         kind = L"edit-find";
     }
     else if (row >= 0 && size_t(row) < navigation.sidebarRows.size() && navigation.sidebarRows[row].source >= 0) {
@@ -320,7 +320,7 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
             : row == navigation.hoverAddRow                              ? 1
                                                                          : 0,
         navigation.playlistEditor && row == navigation.playlistEditRow,
-        row == 3 && navigation.search.GetWindowTextLength() > 0);
+        row == Navigation::SearchRow && navigation.searchVisible);
 }
 
 LRESULT MainWindow::OnStaticColor(UINT, WPARAM dc, LPARAM control, BOOL&) {

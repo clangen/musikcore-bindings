@@ -16,10 +16,7 @@ LRESULT MainWindow::OnView(WORD, WORD id, HWND, BOOL&) {
 
     if (id == IDM_TOGGLE_SEARCH) {
         navigation.sidebar.SetTopIndex(0);
-        navigation.searchVisible = true;
-        PositionSearch();
-        navigation.search.SetFocus();
-        navigation.sidebar.SetCurSel(-1);
+        BeginSearch();
         navigation.search.SetSelAll();
         return 0;
     }
