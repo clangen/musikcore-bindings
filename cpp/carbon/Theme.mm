@@ -1,4 +1,5 @@
 #import "Browser.h"
+#include <algorithm>
 #include <filesystem>
 #include <mach-o/dyld.h>
 
@@ -115,6 +116,50 @@ NSColor *ThemeColor(NSString *key) {
                          }];
     return colors[key];
 }
+
+/* tint the material once, below all the controls in the pane. */
+@interface GlassPanelTint : NSView
+@property(nonatomic, copy) NSString *colorKey;
+@end
+
+@implementation GlassPanelTint
+- (NSView *)hitTest:(NSPoint)point {
+    return nil;
+}
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    self.needsDisplay = YES;
+}
+- (void)drawRect:(NSRect)dirty {
+    if (![paletteName(self.effectiveAppearance) isEqual:@"light"]) {
+        return;
+    }
+    NSColor *base = [ThemeColor(self.colorKey) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    /* WTL adds 15 to each premultiplied channel at alpha 128. AppKit takes
+    straight RGB, so add 15/128 and stop before any channel clips. */
+    CGFloat lift = std::min(15.0 / 128, 1.0 - base.brightnessComponent);
+    [[NSColor colorWithSRGBRed:base.redComponent + lift
+                         green:base.greenComponent + lift
+                          blue:base.blueComponent + lift
+                         alpha:128.0 / 255] setFill];
+    NSRectFillUsingOperation(dirty, NSCompositingOperationSourceOver);
+}
+@end
+
+NSVisualEffectView *GlassBackdrop(NSRect frame, NSString *colorKey) {
+    NSVisualEffectView *backdrop = [[NSVisualEffectView alloc] initWithFrame:frame];
+    backdrop.material = NSVisualEffectMaterialSidebar;
+    backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    backdrop.state = NSVisualEffectStateActive;
+    backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    GlassPanelTint *tint = [[GlassPanelTint alloc] initWithFrame:backdrop.bounds];
+    tint.identifier = @"glassPanelTint";
+    tint.colorKey = colorKey;
+    tint.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [backdrop addSubview:tint];
+    return backdrop;
+}
+
 NSColor *ListHeaderColor(ListHeader header) {
     BOOL dark = [paletteName(NSAppearance.currentDrawingAppearance) isEqual:@"dark"];
     if (header == ListHeader::Category) {

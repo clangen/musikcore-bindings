@@ -1578,6 +1578,35 @@ static void checkGlassThumbs(Browser *app, NSString *expected) {
     }
 }
 
+static void checkGlassTint(Browser *app, BOOL light) {
+    for (NSView *backdrop in @[ app->tabBackdrop, app->sidebarBackdrop, app->playbackBackdrop ]) {
+        NSView *tint = findView(backdrop, @"glassPanelTint");
+        check(tint && NSEqualRects(tint.frame, backdrop.bounds), "the tint covers the entire glass pane");
+        NSRect sample = NSMakeRect(0, 0, 4, 4);
+        NSBitmapImageRep *bitmap = render(tint, sample, ^{
+            [NSColor.clearColor setFill];
+            NSRectFill(sample);
+            [tint drawRect:sample];
+        });
+        NSColor *pixel = [bitmap colorAtX:2 y:2];
+        if (!light) {
+            check(pixel.alphaComponent == 0, "dark glass keeps its native backdrop");
+            continue;
+        }
+        [tint.effectiveAppearance performAsCurrentDrawingAppearance:^{
+            NSColorSpace *rgb = NSColorSpace.sRGBColorSpace;
+            NSString *key = backdrop == app->tabBackdrop ? @"tabStrip" : @"background";
+            NSColor *base = [ThemeColor(key) colorUsingColorSpace:rgb];
+            NSColor *actual = [pixel colorUsingColorSpace:rgb];
+            CGFloat lift = actual.redComponent - base.redComponent;
+            check(std::abs(actual.alphaComponent - 0.5) < 0.01 && lift > 0 &&
+                      std::abs(actual.greenComponent - base.greenComponent - lift) < 0.02 &&
+                      std::abs(actual.blueComponent - base.blueComponent - lift) < 0.02,
+                  "light glass brightens the theme color equally across all channels");
+        }];
+    }
+}
+
 static void checkGlassPanes(Browser *app) {
     for (NSView *pane in @[ app->libraryBar.superview, app->sideView, app->transport ]) {
         NSVisualEffectView *backdrop = (NSVisualEffectView *)pane.subviews.firstObject;
@@ -1707,6 +1736,7 @@ static void checkSettingsMenu(Browser *app) {
     if (CarbonSupportsGlass()) {
         choose(@"Appearance", @"Liquid Glass");
         checkGlassThumbs(app, @"foreground");
+        checkGlassTint(app, NO);
         check(rowHasColor(app->sidebar, app->sidebar.selectedRow, @"accent",
                           carbon::ControlStyle::current().sidebarInset + 3),
               "the glass selection keeps the blue Sources accent");
@@ -1735,6 +1765,7 @@ static void checkSettingsMenu(Browser *app) {
         choose(@"Layout", @"Dock Sources on Right");
         choose(@"Appearance", @"Light");
         checkGlassThumbs(app, @"surface");
+        checkGlassTint(app, YES);
         check(rowHasColor(app->sidebar, app->sidebar.selectedRow, @"surface",
                           carbon::ControlStyle::current().sidebarInset + 3),
               "the light glass selection uses the same surface as the solid Sources selection");

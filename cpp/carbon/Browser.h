@@ -96,6 +96,7 @@ BOOL CarbonLiquidGlass();
 NSColor *CarbonTint();
 void SetCarbonTint(NSColor *color);
 NSColor *ThemeColor(NSString *key);
+NSVisualEffectView *GlassBackdrop(NSRect frame, NSString *colorKey);
 enum class ListHeader { Category, Track };
 NSColor *ListHeaderColor(ListHeader header);
 NSImage *ThemeIcon(NSString *name);

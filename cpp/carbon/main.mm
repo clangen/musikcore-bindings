@@ -455,12 +455,8 @@ static NSScrollView *tablePane(Browser *app, NSArray<NSString *> *headers, NSArr
 
 /* keep the controls in place when the effect changes. the backdrop travels
 with its pane when the user drags it into a separate window. */
-static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
-    NSVisualEffectView *backdrop = [[NSVisualEffectView alloc] initWithFrame:pane.bounds];
-    backdrop.material = NSVisualEffectMaterialSidebar;
-    backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    backdrop.state = NSVisualEffectStateActive;
-    backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content, NSString *colorKey) {
+    NSVisualEffectView *backdrop = GlassBackdrop(pane.bounds, colorKey);
     [pane addSubview:backdrop];
 
     content.translatesAutoresizingMaskIntoConstraints = NO;
@@ -553,11 +549,11 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
     content.zoomStep = [carbon::Preferences()[@"CarbonZoomStep"] integerValue];
     [self buildTransport];
     transport = [NSView new];
-    playbackBackdrop = addBackdrop(transport, transportContent);
+    playbackBackdrop = addBackdrop(transport, transportContent, @"background");
 
     libraryBar = [self buildLibraryBar];
     NSView *tabPane = [NSView new];
-    tabBackdrop = addBackdrop(tabPane, libraryBar);
+    tabBackdrop = addBackdrop(tabPane, libraryBar, @"tabStrip");
     [root addArrangedSubview:tabPane];
     [tabPane.widthAnchor constraintEqualToAnchor:root.widthAnchor].active = YES;
 
@@ -598,7 +594,7 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content) {
     sidebar.allowsMultipleSelection = NO;
     sidebar.usesAlternatingRowBackgroundColors = NO;
     sideView = [[NSView alloc] initWithFrame:side.frame];
-    sidebarBackdrop = addBackdrop(sideView, side);
+    sidebarBackdrop = addBackdrop(sideView, side, @"background");
     search = [LibrarySearch new];
     search.placeholderString = @"Search music";
     search.delegate = self;
