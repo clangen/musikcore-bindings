@@ -368,33 +368,20 @@ static void drawPlaceholder(NSString *column, NSInteger index, NSRect frame, NSC
                  row == hoveredRow;
     CGFloat bandWidth = [self convertSizeFromBacking:NSMakeSize(selectionBandPixels, 0)].width;
     NSRect rect = [self rectOfRow:row];
-    BOOL glass = CarbonLiquidGlass();
-    if (!glass) {
-        [ThemeColor(heading ? @"panel" : selected ? @"surface" : hover ? @"hover" : @"background") setFill];
-        NSRectFill(rect);
-    }
-    if (entry.kind == SourcePaneRow::Queue && app.queueDropTarget) {
+    BOOL dropTarget = entry.kind == SourcePaneRow::Queue && app.queueDropTarget;
+    CGFloat left = carbon::ControlStyle::current().drawRow(
+        rect, {heading, selected, hover, dropTarget, bandWidth, iconGap});
+    if (dropTarget) {
         NSColor *accent = ThemeColor(@"accent");
         [[accent colorWithAlphaComponent:.22] setFill];
         NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
         [accent setFill];
         NSFrameRectWithWidth(rect, 2);
-    } else if (glass && (selected || hover)) {
-        DrawGlassHighlight(NSInsetRect(rect, carbon::sidebarGlassInset, 1), selected);
-    } else if (selected || hover) {
-        [ThemeColor(@"sidebarSelectionBorder") setFill];
-        NSFrameRectWithWidth(rect, 1);
-        if (selected) {
-            [ThemeColor(@"accent") setFill];
-            NSRectFill(NSMakeRect(NSMinX(rect), NSMinY(rect), bandWidth, NSHeight(rect)));
-        }
     }
     if (entry.kind == SourcePaneRow::Search) {
         return;
     }
     NSString *title = entry.title;
-    /* reserve the band on every selectable row so icons stay aligned when selection moves. */
-    CGFloat left = glass ? 12 : heading ? 8 : bandWidth + iconGap;
     if (entry.indented) {
         left += playlistIndent;
     }

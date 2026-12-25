@@ -568,7 +568,7 @@ id TrackRow::Value(NSString *column) const {
 }
 - (void)layoutPlaylistControls {
     using Row = SourcePaneRow;
-    CGFloat inset = addButtonInset + (CarbonLiquidGlass() ? carbon::sidebarGlassInset : 0);
+    CGFloat inset = addButtonInset + carbon::ControlStyle::current().sidebarInset;
     sourcePlaylistAdd.hidden = YES;
     for (size_t row = 0; row < sourcePaneRows.size(); ++row) {
         const auto &entry = sourcePaneRows[row];

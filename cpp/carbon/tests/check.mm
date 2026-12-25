@@ -1561,6 +1561,23 @@ static void checkTheme(Browser *app) {
     }
 }
 
+static void checkGlassThumbs(Browser *app, NSString *expected) {
+    for (NSSlider *slider in @[ app->seek, app->volume ]) {
+        double value = slider.doubleValue;
+        slider.doubleValue = (slider.minValue + slider.maxValue) / 2;
+        NSBitmapImageRep *bitmap = render(slider, slider.bounds, ^{
+            [slider drawRect:slider.bounds];
+        });
+        NSSliderCell *cell = slider.cell;
+        NSInteger center = NSMidX([cell knobRectFlipped:slider.flipped]);
+        [slider.effectiveAppearance performAsCurrentDrawingAppearance:^{
+            check(matchesColor([bitmap colorAtX:center y:bitmap.pixelsHigh / 2], ThemeColor(expected)),
+                  "glass seek and volume handles stay light in both appearances");
+        }];
+        slider.doubleValue = value;
+    }
+}
+
 static void checkGlassPanes(Browser *app) {
     for (NSView *pane in @[ app->libraryBar.superview, app->sideView, app->transport ]) {
         NSVisualEffectView *backdrop = (NSVisualEffectView *)pane.subviews.firstObject;
@@ -1689,7 +1706,9 @@ static void checkSettingsMenu(Browser *app) {
           "dark Sources selection has a blue accent band");
     if (CarbonSupportsGlass()) {
         choose(@"Appearance", @"Liquid Glass");
-        check(rowHasColor(app->sidebar, app->sidebar.selectedRow, @"accent", carbon::sidebarGlassInset + 3),
+        checkGlassThumbs(app, @"foreground");
+        check(rowHasColor(app->sidebar, app->sidebar.selectedRow, @"accent",
+                          carbon::ControlStyle::current().sidebarInset + 3),
               "the glass selection keeps the blue Sources accent");
         choose(@"Appearance", @"Liquid Glass");
     }
@@ -1715,6 +1734,7 @@ static void checkSettingsMenu(Browser *app) {
         choose(@"Layout", @"Dock Tabs at Bottom");
         choose(@"Layout", @"Dock Sources on Right");
         choose(@"Appearance", @"Light");
+        checkGlassThumbs(app, @"surface");
         checkGlassPanes(app);
         check(glass.state && entry(@"Appearance", @"Liquid Glass").state &&
                   app->sidebar.selectedRow == selection,

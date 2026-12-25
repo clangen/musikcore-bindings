@@ -27,11 +27,30 @@ constexpr size_t categoryPageSize = 64;
 constexpr size_t categoryCount = 3;
 constexpr CGFloat searchHeight = 26;
 constexpr CGFloat searchInset = 6;
-constexpr CGFloat sidebarGlassInset = 5;
 constexpr NSInteger searchRow = 3;
 constexpr NSInteger allTracksRow = 1;
 constexpr NSInteger queueRow = 2;
 constexpr size_t playlistHeading = 2;
+
+struct ControlStyle {
+    static const ControlStyle &current();
+    virtual void drawButton(NSButton *button, BOOL hovering) const = 0;
+    virtual void drawTrack(NSRect bounds, CGFloat center, BOOL enabled) const = 0;
+    virtual void drawThumb(NSRect thumb, BOOL dark, BOOL pressed) const = 0;
+
+    struct SidebarRow {
+        BOOL heading, selected, hovered, dropTarget;
+        CGFloat bandWidth, iconGap;
+    };
+    /* returns the leading inset for the heading or icon. */
+    virtual CGFloat drawRow(NSRect bounds, const SidebarRow &row) const = 0;
+    const CGFloat sidebarInset;
+
+  protected:
+    explicit ControlStyle(CGFloat inset) : sidebarInset(inset) {}
+    ~ControlStyle() = default;
+};
+
 } // namespace carbon
 
 inline NSString *Text(std::string_view value) {
@@ -74,7 +93,6 @@ NSInteger CarbonThemeIndex();
 void ApplyCarbonTheme(NSInteger index);
 BOOL CarbonSupportsGlass();
 BOOL CarbonLiquidGlass();
-void DrawGlassHighlight(NSRect rect, BOOL selected);
 NSColor *CarbonTint();
 void SetCarbonTint(NSColor *color);
 NSColor *ThemeColor(NSString *key);

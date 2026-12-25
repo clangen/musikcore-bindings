@@ -122,11 +122,6 @@ NSColor *ListHeaderColor(ListHeader header) {
     }
     return ThemeColor(dark ? @"listHeader" : @"surfaceAlt");
 }
-void DrawGlassHighlight(NSRect rect, BOOL selected) {
-    NSColor *color = ThemeColor(selected ? @"accent" : @"foreground");
-    [[color colorWithAlphaComponent:selected ? 0.22 : 0.10] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:9 yRadius:9] fill];
-}
 NSImage *ThemeIcon(NSString *name) {
     static NSMutableDictionary *icons = [NSMutableDictionary dictionary];
     if (!icons[name]) {
