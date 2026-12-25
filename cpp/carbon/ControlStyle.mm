@@ -100,9 +100,24 @@ class SolidStyle final : public carbon::ControlStyle {
     }
 };
 
-void DrawGlassHighlight(NSRect rect, BOOL selected) {
-    NSColor *color = ThemeColor(selected ? @"accent" : @"foreground");
-    [[color colorWithAlphaComponent:selected ? 0.22 : 0.10] setFill];
+enum class Highlight { Hover, Pressed, Selection };
+
+NSColor *highlightColor(Highlight highlight) {
+    if (highlight == Highlight::Hover) {
+        return [ThemeColor(@"foreground") colorWithAlphaComponent:0.10];
+    }
+    if (highlight == Highlight::Selection) {
+        NSString *appearance = [NSAppearance.currentDrawingAppearance
+            bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+        if ([appearance isEqual:NSAppearanceNameAqua]) {
+            return [ThemeColor(@"surface") colorWithAlphaComponent:0.80];
+        }
+    }
+    return [ThemeColor(@"accent") colorWithAlphaComponent:0.22];
+}
+
+void DrawGlassHighlight(NSRect rect, Highlight highlight) {
+    [highlightColor(highlight) setFill];
     [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:9 yRadius:9] fill];
 }
 
@@ -113,7 +128,8 @@ class GlassStyle final : public carbon::ControlStyle {
     void drawButton(NSButton *button, BOOL hovering) const override {
         BOOL active = button.state == NSControlStateValueOn;
         if (active || (button.enabled && (hovering || button.highlighted))) {
-            DrawGlassHighlight(button.bounds, active || button.highlighted);
+            DrawGlassHighlight(button.bounds,
+                               active || button.highlighted ? Highlight::Pressed : Highlight::Hover);
         }
         drawIcon(button, NO);
     }
@@ -149,7 +165,8 @@ class GlassStyle final : public carbon::ControlStyle {
 
     CGFloat drawRow(NSRect rect, const SidebarRow &row) const override {
         if (!row.dropTarget && (row.selected || row.hovered)) {
-            DrawGlassHighlight(NSInsetRect(rect, sidebarInset, 1), row.selected);
+            DrawGlassHighlight(NSInsetRect(rect, sidebarInset, 1),
+                               row.selected ? Highlight::Selection : Highlight::Hover);
         }
         return 12;
     }

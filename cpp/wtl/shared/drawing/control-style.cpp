@@ -128,7 +128,8 @@ namespace wtl {
             void DrawButton(HWND window, HDC dc, RECT bounds, const Button& button) const override {
                 FillPanel(window, dc, bounds, Theme::Current().background);
                 if (button.pressed || button.hovered || button.focused) {
-                    DrawPanelHighlight(window, dc, bounds, button.pressed, button.focused);
+                    const auto highlight = button.pressed ? PanelHighlight::Pressed : PanelHighlight::Hover;
+                    DrawPanelHighlight(window, dc, bounds, highlight, button.focused);
                 }
                 const int x = (bounds.left + bounds.right - button.size) / 2;
                 const int y = (bounds.top + bounds.bottom - button.size) / 2;
@@ -140,7 +141,8 @@ namespace wtl {
                 FillPanel(window, dc, bounds, Theme::Current().background);
                 if (!row.heading && (row.selected || row.hovered || row.focused)) {
                     InflateRect(&bounds, -inset, -MulDiv(row.iconSize, 1, 16));
-                    DrawPanelHighlight(window, dc, bounds, row.selected, row.focused);
+                    const auto highlight = row.selected ? PanelHighlight::Selection : PanelHighlight::Hover;
+                    DrawPanelHighlight(window, dc, bounds, highlight, row.focused);
                 }
                 return { SidebarMetrics(row.iconSize).iconLeft, inset, CLR_INVALID };
             }

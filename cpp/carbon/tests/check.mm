@@ -1735,6 +1735,9 @@ static void checkSettingsMenu(Browser *app) {
         choose(@"Layout", @"Dock Sources on Right");
         choose(@"Appearance", @"Light");
         checkGlassThumbs(app, @"surface");
+        check(rowHasColor(app->sidebar, app->sidebar.selectedRow, @"surface",
+                          carbon::ControlStyle::current().sidebarInset + 3),
+              "the light glass selection uses the same surface as the solid Sources selection");
         checkGlassPanes(app);
         check(glass.state && entry(@"Appearance", @"Liquid Glass").state &&
                   app->sidebar.selectedRow == selection,

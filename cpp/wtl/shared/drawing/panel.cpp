@@ -43,14 +43,20 @@ namespace wtl {
         PanelBrush(window, background).Fill(dc, bounds);
     }
 
-    void DrawPanelHighlight(HWND window, HDC dc, RECT bounds, bool selected, bool focused) {
+    void DrawPanelHighlight(HWND window, HDC dc, RECT bounds, PanelHighlight highlight, bool focused) {
         const auto& colors = Theme::Current();
+        auto fill = Tint(colors.accent, 56);
+        if (highlight == PanelHighlight::Hover) {
+            fill = Tint(colors.foreground, 26);
+        }
+        else if (highlight == PanelHighlight::Selection && !Theme::IsDark()) {
+            fill = Tint(colors.surface, 204);
+        }
         const float scale = GetDpiForWindow(window) / float(USER_DEFAULT_SCREEN_DPI);
         Gdiplus::Graphics graphics(dc);
         graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-        RoundedBox(graphics, bounds, 9 * scale, selected ? Tint(colors.accent, 56) : Tint(colors.foreground, 26),
-            Tint(colors.accent), focused ? scale : 0);
+        RoundedBox(graphics, bounds, 9 * scale, fill, Tint(colors.accent), focused ? scale : 0);
     }
 
     void DrawPanelText(HWND window, HDC dc, const wchar_t* text, int length, RECT bounds, UINT format) {

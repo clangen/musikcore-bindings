@@ -204,7 +204,7 @@ namespace {
             return pixels[y * stride + x].rgbReserved;
         };
 
-        // A toggle and a selected source share the accent tint. Both must
+        // In dark mode a toggle and a selected source share the accent tint. Both must
         // leave the corners translucent so the backdrop continues across rows.
         const auto button = Child(parent, WC_BUTTONW, BS_OWNERDRAW | BS_ICON);
         assert(wtl::IconButton::Attach(button));
@@ -221,6 +221,15 @@ namespace {
         wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, false, false, false, 0, false, false);
         GdiFlush();
         assert(alpha(0, 16) == base && alpha(30, 16) == selected);
+
+        // Light selections use the white surface with a little backdrop showing through.
+        wtl::Theme::SetMode(wtl::Theme::Mode::Light);
+        wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, false, false, false, 0, false, false);
+        GdiFlush();
+        const auto& pill = pixels[16 * stride + 30];
+        assert(alpha(0, 16) == base && pill.rgbReserved < 255);
+        assert(pill.rgbRed > 210 && pill.rgbGreen > 210 && pill.rgbBlue > 210);
+        wtl::Theme::SetMode(wtl::Theme::Mode::Dark);
         DestroyWindow(list);
 
         const auto slider = Child(parent, TRACKBAR_CLASSW, TBS_NOTICKS);
