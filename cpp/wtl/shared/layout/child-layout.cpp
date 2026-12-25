@@ -2,6 +2,7 @@
 #include "drawing/panel.h"
 #include "drawing/frame.h"
 #include <algorithm>
+#include <dwmapi.h>
 
 namespace wtl {
     namespace {
@@ -27,13 +28,25 @@ namespace wtl {
         }
 
         void RestoreLayers(HWND parent) {
+            bool painted = false;
+            for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+                if (GetPropW(child, PreviewLayer) && IsWindowVisible(child)) {
+                    RedrawWindow(child, nullptr, nullptr,
+                        RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    painted = true;
+                }
+            }
+
+            // Windows can apply the opacity change before it presents the new
+            // list pixels, exposing white strips where the lists moved. Keep
+            // the preview up for one presentation after the whole batch paints.
+            if (painted) {
+                GdiFlush();
+                DwmFlush();
+            }
+
             for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
                 if (RemovePropW(child, PreviewLayer)) {
-                    // Repopulate the resized surface before making it visible.
-                    if (IsWindowVisible(child)) {
-                        RedrawWindow(child, nullptr, nullptr,
-                            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
-                    }
                     SetLayeredWindowAttributes(child, 0, 255, LWA_ALPHA);
                 }
             }

@@ -28,6 +28,14 @@ namespace {
         return DefSubclassProc(list, message, w, l);
     }
 
+    LRESULT CALLBACK WatchRestore(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR sibling) {
+        // Both lists must finish painting before either one replaces the preview.
+        if (message == WM_PAINT) {
+            assert(Alpha(list) == 0 && Alpha(reinterpret_cast<HWND>(sibling)) == 0);
+        }
+        return DefSubclassProc(list, message, w, l);
+    }
+
     void CheckBackgroundClip(HWND frame) {
         HDC screen = GetDCEx(frame, nullptr, DCX_CACHE);
         HDC preview = CreateCompatibleDC(screen);
@@ -110,8 +118,12 @@ namespace {
             layout.Place(list, 15, 70, 240, 120);
             layout.Apply();
             assert(prints == 2 && Alpha(list) == 0 && Alpha(pane) == 0);
+            assert(SetWindowSubclass(list, WatchRestore, 1, reinterpret_cast<DWORD_PTR>(pane)));
+            assert(SetWindowSubclass(pane, WatchRestore, 1, reinterpret_cast<DWORD_PTR>(list)));
         }
         assert(IsWindowVisible(pane) && Alpha(pane) == 255 && Alpha(list) == 255);
+        RemoveWindowSubclass(list, WatchRestore, 1);
+        RemoveWindowSubclass(pane, WatchRestore, 1);
         DestroyWindow(pane);
         RemoveWindowSubclass(list, WatchList, 1);
         ShowWindow(frame, SW_HIDE);
