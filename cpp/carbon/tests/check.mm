@@ -1668,11 +1668,30 @@ static void checkSettingsMenu(Browser *app) {
     NSColor *darkText = [ThemeColor(@"foreground") colorUsingColorSpace:rgb];
     for (NSString *key in @[
              @"surface", @"surfaceAlt", @"heading", @"listHeader", @"categoryHeading", @"foreground",
-             @"tabSurface", @"selection", @"playing", @"accent"
+             @"tabSurface"
          ]) {
         NSColor *color = [ThemeColor(key) colorUsingColorSpace:rgb];
         check(color.redComponent == color.greenComponent && color.greenComponent == color.blueComponent,
-              "the untinted dark palette uses neutral grays");
+              "dark surfaces, headers and ordinary text stay neutral");
+    }
+    NSColor *selection = [ThemeColor(@"selection") colorUsingColorSpace:rgb];
+    NSColor *playing = [ThemeColor(@"playing") colorUsingColorSpace:rgb];
+    NSColor *accent = [ThemeColor(@"accent") colorUsingColorSpace:rgb];
+    check(selection.blueComponent > selection.greenComponent &&
+              selection.greenComponent > selection.redComponent &&
+              playing.blueComponent > selection.blueComponent &&
+              playing.blueComponent > playing.greenComponent &&
+              matchesColor(ThemeColor(@"selectionText"), NSColor.whiteColor) &&
+              matchesColor(ThemeColor(@"playingText"), NSColor.whiteColor),
+          "dark selections and playing rows use distinct blues with white text");
+    check(accent.blueComponent > accent.redComponent &&
+              rowHasColor(app->sidebar, app->sidebar.selectedRow, @"accent", 0),
+          "dark Sources selection has a blue accent band");
+    if (CarbonSupportsGlass()) {
+        choose(@"Appearance", @"Liquid Glass");
+        check(rowHasColor(app->sidebar, app->sidebar.selectedRow, @"accent", carbon::sidebarGlassInset + 3),
+              "the glass selection keeps the blue Sources accent");
+        choose(@"Appearance", @"Liquid Glass");
     }
     choose(@"Appearance", @"Gruvbox Dark Medium");
     check(matchesColor(darkBackground, ThemeColor(@"background")) &&
