@@ -98,6 +98,13 @@ impl Editor {
         }
     }
 
+    pub fn create(library: &Library, source: Option<SourceId>) -> Self {
+        let mut editor = Self::blank(library);
+        editor.source = source;
+        editor.load(library);
+        editor
+    }
+
     pub fn new(library: &Library, target: Option<PlaylistId>) -> Self {
         let mut editor = Self::blank(library);
         editor.target = target;
@@ -465,6 +472,7 @@ impl Editor {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, library: &mut Library) -> bool {
+        let colors = palette(ctx);
         if self.library_revision != library.source_revision() || self.poll(library) {
             return true;
         }
@@ -491,8 +499,8 @@ impl Editor {
         let modal = egui::Modal::new(egui::Id::unique("smart-playlist"))
             .frame(
                 egui::Frame::new()
-                    .fill(BASE)
-                    .stroke(egui::Stroke::new(1.0, LINE))
+                    .fill(colors.base)
+                    .stroke(egui::Stroke::new(1.0, colors.line))
                     .corner_radius(6)
                     .inner_margin(16),
             )
@@ -529,9 +537,9 @@ impl Editor {
                     && (copy || self.query.is_some());
                 let message = self.message();
                 let color = if self.error.is_some() {
-                    RED
+                    colors.red
                 } else {
-                    MUTED
+                    colors.muted
                 };
                 ui.horizontal(|ui| {
                     let reserve = if copy {

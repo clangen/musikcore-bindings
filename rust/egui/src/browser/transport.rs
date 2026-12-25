@@ -4,6 +4,7 @@ use ::musikcore::{PlaybackCommand as Command, PlaybackTransportState, RepeatMode
 
 impl Browser {
     pub(super) fn meter(&mut self, ui: &mut Ui) {
+        let colors = palette(ui.ctx());
         let now = Instant::now();
         let elapsed = now.duration_since(self.spectrum_at);
         let playing = self.library.playback_state.transport_state
@@ -38,11 +39,11 @@ impl Browser {
                 let left = snap(rect.left() + band as f32 * width + (width - segment_width) / 2.0);
                 for row in 0..SEGMENTS {
                     let color = if row == 7 {
-                        RED
+                        colors.red
                     } else if row >= 5 {
-                        PLAYING
+                        colors.amber
                     } else {
-                        ACCENT
+                        colors.accent
                     };
                     let min = pos2(left, baseline - segment_height - row as f32 * pitch);
                     ui.painter().rect_filled(
@@ -63,8 +64,9 @@ impl Browser {
     }
 
     pub(super) fn transport(&mut self, ui: &mut Ui) {
+        let colors = palette(ui.ctx());
         if !self.library.playback_ready() {
-            ui.centered_and_justified(|ui| ui.colored_label(MUTED, "Playback unavailable"));
+            ui.centered_and_justified(|ui| ui.colored_label(colors.muted, "Playback unavailable"));
             return;
         }
         let state = self.library.playback_state;
@@ -100,7 +102,7 @@ impl Browser {
             } else {
                 "nothing playing"
             };
-            clipped_text(ui.painter(), layout.metadata, label, MUTED, 13.0, false);
+            clipped_text(ui.painter(), layout.metadata, label, colors.muted, 13.0, false);
         }
     }
 
@@ -133,6 +135,7 @@ impl Browser {
     }
 
     fn track_details(&self, ui: &Ui, rect: Rect, loading: bool) {
+        let colors = palette(ui.ctx());
         let now = &self.library.playing;
         let title = if loading {
             "loading"
@@ -145,12 +148,16 @@ impl Browser {
             if !job.text.is_empty() {
                 job.append("  ", 0.0, egui::TextFormat::default());
             }
-            job.append(label, 0.0, egui::TextFormat::simple(FontId::proportional(13.0), MUTED));
+            job.append(
+                label,
+                0.0,
+                egui::TextFormat::simple(FontId::proportional(13.0), colors.muted),
+            );
             if !value.is_empty() {
                 job.append(
                     &format!(" {value}"),
                     0.0,
-                    egui::TextFormat::simple(widgets::bold(13.0), TEXT),
+                    egui::TextFormat::simple(widgets::bold(13.0), colors.text),
                 );
             }
         };
@@ -167,7 +174,7 @@ impl Browser {
             job.wrap.break_anywhere = true;
             let galley = ui.painter().layout_job(job);
             let origin = pos2(rect.left(), center - galley.size().y / 2.0);
-            ui.painter().with_clip_rect(rect).galley(origin, galley, TEXT);
+            ui.painter().with_clip_rect(rect).galley(origin, galley, colors.text);
         };
         let tooltip = if credits.text.is_empty() {
             song.text.clone()
@@ -281,10 +288,11 @@ impl Browser {
     }
 
     fn volume_slider(&mut self, ui: &mut Ui, rect: Rect) {
+        let colors = palette(ui.ctx());
         let label = rect.with_max_x(rect.left() + 24.0);
         let percent = rect.with_min_x(rect.right() - 36.0);
         let rail = rect.with_min_x(label.right()).with_max_x(percent.left());
-        clipped_text(ui.painter(), label, "vol:", MUTED, 12.0, true);
+        clipped_text(ui.painter(), label, "vol:", colors.muted, 12.0, true);
         let mut value = self.library.playback_state.volume;
         ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| {
             if widgets::slider(ui, rail.width(), &mut value, 1.0, true, "Volume").changed() {
@@ -294,10 +302,18 @@ impl Browser {
                 }
             }
         });
-        clipped_text(ui.painter(), percent, &format!("{:.0}%", value * 100.0), TEXT, 12.0, true);
+        clipped_text(
+            ui.painter(),
+            percent,
+            &format!("{:.0}%", value * 100.0),
+            colors.text,
+            12.0,
+            true,
+        );
     }
 
     fn seek_slider(&mut self, ui: &mut Ui, rect: Rect) {
+        let colors = palette(ui.ctx());
         let state = self.library.playback_state;
         let duration = state.duration.unwrap_or(0.0);
         let label_width = if duration.max(state.position) >= 3600.0 {
@@ -326,7 +342,7 @@ impl Browser {
                 }
             }
         });
-        clipped_text(ui.painter(), elapsed, &model::time(position), MUTED, 12.0, false);
-        clipped_text(ui.painter(), total, &model::time(duration), MUTED, 12.0, true);
+        clipped_text(ui.painter(), elapsed, &model::time(position), colors.muted, 12.0, false);
+        clipped_text(ui.painter(), total, &model::time(duration), colors.muted, 12.0, true);
     }
 }

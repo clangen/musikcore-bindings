@@ -11,6 +11,8 @@ macro_rules! fluent {
 #[derive(Clone, Copy, Hash, Debug)]
 pub enum Icon {
     Playlist,
+    Folder,
+    Disc,
     SmartPlaylist,
     Note,
     Settings,
@@ -36,6 +38,8 @@ impl Icon {
     fn bytes(self) -> &'static [u8] {
         match self {
             Self::Playlist => fluent!("view-media-playlist"),
+            Self::Folder => fluent!("folder"),
+            Self::Disc => fluent!("media-optical-audio"),
             Self::SmartPlaylist => fluent!("lightbulb"),
             Self::Note => fluent!("view-media-track"),
             Self::Settings => fluent!("configure"),
@@ -63,7 +67,7 @@ impl Icon {
     fn frame(self, pixels: u32) -> (u8, &'static [u8]) {
         let ico = self.bytes();
         let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
-        let entries = ico[6..].chunks_exact(16).take(count);
+        let entries = ico[6..].as_chunks::<16>().0.iter().take(count);
         let entry = entries
             .min_by_key(|entry| {
                 let width = u32::from(entry[0]);

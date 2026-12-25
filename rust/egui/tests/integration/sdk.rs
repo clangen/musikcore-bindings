@@ -107,7 +107,7 @@ pub fn run(plugins: &Path, fixture: &Path) -> Result<()> {
     until(&mut c, &ui, "restore library", |c| !c.browse.searching && c.count() == 72)?;
     crate::library::adapter_checks::run(&mut c, &ui)?;
     let ids = c.ids()[..3].to_vec();
-    c.create_playlist("Integration playlist", &[ids[0], ids[1], ids[0], ids[2]], "Created.")?;
+    c.create_playlist(None, "Integration playlist", &[ids[0], ids[1], ids[0], ids[2]], "Created.")?;
     until(&mut c, &ui, "create playlist", |c| {
         !c.writing() && c.browse.playlists.iter().any(|p| p.name == "Integration playlist")
     })?;

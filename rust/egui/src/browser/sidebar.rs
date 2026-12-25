@@ -1,20 +1,36 @@
+mod style;
 use super::*;
+use ::musikcore::{Playlist, SourceId};
+use style::{HEIGHT, INDENT, Row, Style};
 
 impl Browser {
-    pub(super) fn begin_playlist_edit(&mut self, target: Option<i64>, name: String) {
+    pub(super) fn begin_playlist_edit(
+        &mut self,
+        target: Option<i64>,
+        name: String,
+        source: Option<SourceId>,
+    ) {
         self.category_focus = None;
         self.playlist_draft = Some(PlaylistDraft {
             target,
             name,
             revision: self.library.source_revision(),
-            source: self.library.browse.source.clone(),
+            source,
             first_frame: true,
         });
     }
-    pub(super) fn playlist_editor(&mut self, ui: &mut Ui) {
+    fn playlist_editor(&mut self, ui: &mut Ui) {
         let draft = self.playlist_draft.as_mut().expect("playlist draft");
-        let response = ui.add_sized(
-            vec2(ui.available_width(), 34.0),
+        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), HEIGHT));
+        let left = rect.left()
+            + 6.
+            + if draft.source.is_some() {
+                INDENT
+            } else {
+                0.
+            };
+        let response = ui.put(
+            rect.with_min_x(left).with_max_x(rect.right() - 6.),
             egui::TextEdit::singleline(&mut draft.name)
                 .id(Id::unique("inline-playlist"))
                 .align(egui::Align2::LEFT_CENTER)
@@ -38,87 +54,66 @@ impl Browser {
             let result = if let Some(id) = draft.target {
                 self.library.rename(id, draft.name.trim())
             } else {
-                self.library.create_playlist(draft.name.trim(), &[], "Playlist created.")
+                self.library.create_playlist(
+                    draft.source.clone(),
+                    draft.name.trim(),
+                    &[],
+                    "Playlist created.",
+                )
             };
             if result.is_ok() {
+                if draft.target.is_none()
+                    && let Some(owner) = &draft.source
+                {
+                    self.library.browse.expanded.insert(owner.as_raw());
+                }
                 self.playlist_draft = None;
             }
             self.library.action(result);
         }
     }
+
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        self.search_field(ui, self.library.remote_loading());
-        ui.add_space(6.);
-        ui.label(RichText::new("Sources").color(MUTED));
-        if matches!(
-            self.library.index_state,
-            ::musikcore::IndexerState::Indexing | ::musikcore::IndexerState::Stopping
-        ) {
-            ui.label(
-                RichText::new(format!("Indexing · {}", self.library.index_updates)).color(MUTED),
-            );
-        }
-        let loading = self.library.remote_loading();
-        let mut source = self.library.browse.source.clone();
-        let source_label = source
-            .as_ref()
-            .and_then(|id| self.library.browse.sources.iter().find(|entry| &entry.id == id))
-            .map_or("All sources", |entry| source_name(&entry.label));
-        let mut all_sources_clicked = false;
-        ui.add_enabled_ui(!loading && !self.library.browse.sources_loading, |ui| {
-            egui::ComboBox::from_id_salt("library-source")
-                .width(ui.available_width())
-                .selected_text(source_label)
-                .show_ui(ui, |ui| {
-                    all_sources_clicked =
-                        ui.selectable_value(&mut source, None, "All sources").clicked();
-                    for entry in &self.library.browse.sources {
-                        ui.selectable_value(
-                            &mut source,
-                            Some(entry.id.clone()),
-                            source_name(&entry.label),
-                        );
-                    }
-                });
-        });
-        if all_sources_clicked {
-            self.library.reset_library_filters();
-            self.search_at = None;
-            self.restore_categories = true;
-            if source == self.library.browse.source {
-                self.navigate(Page::Library);
-            }
-        }
-        if source != self.library.browse.source {
-            let result = self.library.select_library_source(source);
-            self.library.action(result);
-            if self.library.browse.source_changed {
-                self.selected.clear();
-                self.scroll_to = Some(0);
-            }
-        }
-        ui.add_space(4.0);
-        if widgets::nav(
+        let style = Style {
+            colors: palette(ui.ctx()),
+            reduced: self.reduced_motion,
+        };
+        let tab = self.library.profiles().selected;
+        let key = Id::unique(("navigation", tab));
+        ui.spacing_mut().item_spacing = vec2(0., 0.);
+        style.heading(ui, "Library");
+        let (all, _) = style.row(
             ui,
-            Icon::Note,
-            "Browse",
-            loading || self.library.browse.page == Page::Library,
-        )
-        .clicked()
-            && !loading
-        {
-            self.library.reset_library_filters();
-            self.search_at = None;
-            self.restore_categories = true;
-            self.navigate(Page::Library);
-        }
-        let queue = widgets::nav(
-            ui,
-            Icon::Queue,
-            "Play queue",
-            !loading && self.library.browse.page == Page::Queue,
+            Row {
+                id: key.with("all"),
+                icon: Icon::Note,
+                title: "All tracks",
+                selected: self.library.browse.page == Page::Library
+                    && self.library.browse.source.is_none(),
+                nested: false,
+                buttons: 0,
+            },
         );
+        if all.clicked() {
+            self.search_at = None;
+            self.restore_categories = true;
+            self.selected.clear();
+            self.scroll_to = Some(0);
+            let result = self.library.open_unfiltered_library();
+            self.library.action(result);
+        }
+        let (queue, _) = style.row(
+            ui,
+            Row {
+                id: key.with("queue"),
+                icon: Icon::Queue,
+                title: "Now Playing",
+                selected: self.library.browse.page == Page::Queue,
+                nested: false,
+                buttons: 0,
+            },
+        );
+        let loading = self.library.remote_loading();
         let source = self.library.source_revision();
         let tracks = queue.dnd_hover_payload::<DraggedTrack>();
         let playlist = queue.dnd_hover_payload::<DraggedPlaylist>();
@@ -133,7 +128,11 @@ impl Browser {
                 });
             if !loading && valid && self.library.playback_ready() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
-                ui.painter().rect_filled(queue.rect, 4, DROP_TARGET.gamma_multiply(0.15));
+                ui.painter().rect_filled(
+                    queue.rect,
+                    4,
+                    style.colors.drop_target.gamma_multiply(0.15),
+                );
                 if playlist.is_some() {
                     if let Some(drag) = queue.dnd_release_payload::<DraggedPlaylist>() {
                         let result = self.library.queue_playlist(drag.id);
@@ -170,215 +169,308 @@ impl Browser {
                 self.queue_menu = None;
             }
         }
-        if queue.clicked() && !loading {
+        if queue.clicked() {
             self.navigate(Page::Queue);
         }
-        if widgets::nav(ui, Icon::Server, "Server settings", false).clicked() {
-            self.dialogs.local_server(&mut self.library);
-        }
-        ui.add_space(8.0);
-        let can_create = !loading && !self.library.writing();
-        let smart_enabled = can_create && self.library.supports_smart_playlists();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Playlists").color(MUTED));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !can_create {
-                    ui.disable();
-                }
-                let (_, rect) = ui.allocate_space(vec2(36.0, 26.0));
-                let add = round_button(
-                    ui,
-                    rect,
-                    Symbol::Add,
-                    "New playlist",
-                    can_create,
-                    Id::unique("new-playlist"),
-                );
-                egui::Popup::menu(&add).align(egui::RectAlign::BOTTOM_END).show(|ui| {
-                    ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
-                    if ui.button("Regular playlist").clicked() {
-                        self.begin_playlist_edit(None, String::new());
-                    }
-                    if ui.add_enabled(smart_enabled, egui::Button::new("Smart playlist")).clicked()
-                    {
-                        self.playlist_draft = None;
-                        self.dialogs.smart = Some(crate::smart::Editor::new(&self.library, None));
-                    }
-                });
-            });
-        });
-        let playlist_height = ui.available_height().max(20.0);
-        let playlists = if loading {
-            Vec::new()
-        } else {
-            self.library.browse.playlists.clone()
-        };
+
+        self.search_field(ui, loading);
+        let writable = self.library.writable();
         egui::ScrollArea::vertical()
-            .id_salt(("sidebar-playlists", self.library.profiles().selected))
-            .max_height(playlist_height)
+            .id_salt(("sidebar-playlists", tab))
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                if self.playlist_draft.as_ref().is_some_and(|draft| draft.target.is_none()) {
-                    self.playlist_editor(ui);
+                style.heading(ui, "Browse by source");
+                let playlists = self.library.browse.playlists.clone();
+                let mut branches = std::collections::HashMap::<_, Vec<_>>::new();
+                for entry in playlists.iter() {
+                    if let Some(source) = &entry.source {
+                        branches.entry(source.as_raw()).or_default().push(entry);
+                    }
                 }
-                for playlist in playlists {
-                    if self
-                        .playlist_draft
-                        .as_ref()
-                        .is_some_and(|draft| draft.target == Some(playlist.id.as_raw()))
-                    {
-                        self.playlist_editor(ui);
-                        continue;
-                    }
-                    let selected = self.library.browse.page == Page::Playlist(playlist.id.as_raw());
-                    let (rect, response) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), 34.0),
-                        Sense::click_and_drag(),
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::Role::ListBoxOption,
-                            ui.is_enabled(),
+                for source in self.library.browse.sources.clone() {
+                    let owner = source.id.as_raw();
+                    let id = key.with(("source", owner));
+                    let children = branches.get(&owner).map(Vec::as_slice).unwrap_or_default();
+                    let count = children.len();
+                    let expanded = self.library.browse.expanded.contains(&owner);
+                    let selected = self.library.browse.page == Page::Library
+                        && self.library.browse.source.as_ref() == Some(&source.id);
+                    let (row, hot) = style.row(
+                        ui,
+                        Row {
+                            id,
+                            icon: if source.label.contains("CD") {
+                                Icon::Disc
+                            } else {
+                                Icon::Folder
+                            },
+                            title: source_name(&source.label),
                             selected,
-                            &playlist.name,
-                        )
-                    });
-                    let library_revision = self.library.source_revision();
-                    if response.drag_started() {
-                        response.dnd_set_drag_payload(DraggedPlaylist {
-                            source: library_revision,
-                            id: playlist.id.as_raw(),
-                        });
-                    }
-                    let revision = self.library.browse.revision;
-                    let page = self.library.browse.page;
-                    let smart = playlist.kind == ::musikcore::PlaylistKind::Smart;
-                    let writable = !smart && !self.library.writing();
-                    let owner = playlist.source.as_ref().map(|source| source.as_raw());
-                    let allowed = |drag: &DraggedTrack| {
-                        drag.playlist_compatible
-                            && drag.source == library_revision
-                            && (drag.category.is_some()
-                                || (drag.page == page && drag.revision == revision))
-                            && writable
-                            && owner.is_none_or(|id| drag.source_id == Some(id))
-                    };
-                    let hovering = response.dnd_hover_payload::<DraggedTrack>();
-                    if hovering.as_ref().is_some_and(|drag| !allowed(drag)) {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
-                    }
-                    let drag = hovering.filter(|drag| allowed(drag));
-                    ui.painter().rect_filled(
-                        rect,
-                        0,
-                        if drag.is_some() {
-                            DROP_TARGET
-                        } else if selected || response.hovered() {
-                            TILE
-                        } else {
-                            Color32::TRANSPARENT
+                            nested: false,
+                            buttons: usize::from(count > 0) + usize::from(writable),
                         },
                     );
-                    if selected && drag.is_none() {
-                        ui.painter().rect_stroke(
-                            rect.shrink(0.5),
-                            0,
-                            Stroke::new(1.0, widgets::ACCENT),
-                            egui::StrokeKind::Inside,
+                    let toggle = count > 0
+                        && style
+                            .button(ui, row.rect, id.with("toggle"), 0, 1., Some(expanded))
+                            .clicked();
+                    if writable {
+                        let add = style.button(
+                            ui,
+                            row.rect,
+                            id.with("add"),
+                            usize::from(count > 0),
+                            hot,
+                            None,
                         );
+                        self.playlist_menu(&add, Some(&source.id));
                     }
-                    widgets::sidebar_label(
-                        ui.painter(),
-                        rect,
-                        if smart {
-                            Icon::SmartPlaylist
-                        } else {
-                            Icon::Playlist
-                        },
-                        &playlist.name,
-                        if drag.is_some() {
-                            BASE
-                        } else {
-                            TEXT
-                        },
-                    );
-                    if response.clicked() {
-                        self.navigate(Page::Playlist(playlist.id.as_raw()));
+                    if row.clicked() || toggle {
+                        if count > 0 && !self.library.browse.expanded.remove(&owner) {
+                            self.library.browse.expanded.insert(owner);
+                        }
+                        if !selected {
+                            self.library.clear_category_filters();
+                            self.playlist_draft = None;
+                            self.search_at = None;
+                            self.restore_categories = true;
+                            let result =
+                                self.library.select_library_source(Some(source.id.clone()));
+                            if result.is_ok() && self.library.browse.page != Page::Library {
+                                self.navigate(Page::Library);
+                            }
+                            self.library.action(result);
+                        }
+                        ui.ctx().request_repaint();
                     }
-                    response.context_menu(|ui| {
-                        ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
-                        if self.library.playback_ready() && ui.button("Add to queue").clicked() {
-                            let result = self.library.queue_playlist(playlist.id.as_raw());
-                            self.library.playback_action(result);
-                            ui.close();
-                        }
-                        if smart_enabled && smart {
-                            if ui.button("Edit rules…").clicked() {
-                                self.playlist_draft = None;
-                                self.dialogs.smart = Some(crate::smart::Editor::new(
-                                    &self.library,
-                                    Some(playlist.id.clone()),
-                                ));
-                                ui.close();
-                            }
-                            if selected
-                                && self
-                                    .library
-                                    .open_snapshot(playlist.id.as_raw(), revision)
-                                    .is_some()
-                                && ui.button("Save as regular playlist…").clicked()
-                            {
-                                self.dialogs.smart =
-                                    Some(crate::smart::Editor::copy(&self.library, &playlist));
-                                ui.close();
-                            }
-                            ui.separator();
-                        }
-                        if ui.button("Rename playlist").clicked() {
-                            self.begin_playlist_edit(
-                                Some(playlist.id.as_raw()),
-                                playlist.name.clone(),
+                    let open = self.library.browse.expanded.contains(&owner);
+                    let fraction = style.fade(ui, id.with("open"), open, 0.135);
+                    if fraction > 0. && count > 0 {
+                        /* reserve only the revealed height. child hit tests and painting
+                        share a clip while the rows keep their natural height. */
+                        let height = HEIGHT * count as f32;
+                        let (_, clip) =
+                            ui.allocate_space(vec2(ui.available_width(), height * fraction));
+                        let mut branch = ui.new_child(
+                            UiBuilder::new()
+                                .id_salt(id)
+                                .max_rect(clip.with_max_y(clip.top() + height)),
+                        );
+                        branch.shrink_clip_rect(clip);
+                        for entry in children {
+                            self.playlist_row(
+                                &mut branch,
+                                &style,
+                                id,
+                                entry,
+                                Some(&source.id),
+                                writable,
                             );
-                            ui.close();
                         }
-                        if ui.button("Delete playlist").clicked() {
-                            self.dialogs
-                                .open(Editor::Delete(playlist.id.as_raw(), playlist.name.clone()));
-                            ui.close();
-                        }
-                    });
-                    if let Some(drag) = response.dnd_release_payload::<DraggedTrack>()
-                        && allowed(&drag)
-                    {
-                        self.library.notice = None;
-                        let result = if let Some(query) = &drag.category {
-                            self.library.run_category(
-                                query.clone(),
-                                CategoryAction::Append(playlist.id.as_raw()),
-                            )
-                        } else {
-                            self.library.playlist_selection(&drag.rows).and_then(|tracks| {
-                                self.library.append_selection(playlist.id.as_raw(), &tracks, false)
-                            })
-                        };
-                        self.library.action(result);
+                    }
+                    self.new_playlist_row(ui, Some(&source.id));
+                }
+                let heading = style.heading(ui, "Playlists");
+                if writable {
+                    let add = style.button(ui, heading, Id::unique("new-playlist"), 0, 1., None);
+                    self.playlist_menu(&add, None);
+                }
+                self.new_playlist_row(ui, None);
+                for playlist in playlists.iter() {
+                    if self.library.browse.source.is_none() || playlist.source.is_none() {
+                        self.playlist_row(ui, &style, key, playlist, None, writable);
                     }
                 }
             });
     }
-    pub(super) fn search_field(&mut self, ui: &mut Ui, loading: bool) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+
+    fn new_playlist_row(&mut self, ui: &mut Ui, source: Option<&SourceId>) {
+        if self
+            .playlist_draft
+            .as_ref()
+            .is_some_and(|draft| draft.target.is_none() && draft.source.as_ref() == source)
+        {
+            self.playlist_editor(ui);
+        }
+    }
+
+    fn playlist_menu(&mut self, add: &egui::Response, source: Option<&SourceId>) {
+        egui::Popup::menu(add).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+            ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
+            ui.add_enabled_ui(!self.library.writing(), |ui| {
+                if ui.button("Regular playlist").clicked() {
+                    self.begin_playlist_edit(None, String::new(), source.cloned());
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        self.library.supports_smart_playlists(),
+                        egui::Button::new("Smart playlist"),
+                    )
+                    .clicked()
+                {
+                    self.playlist_draft = None;
+                    self.dialogs.smart =
+                        Some(crate::smart::Editor::create(&self.library, source.cloned()));
+                    ui.close();
+                }
+            });
+        });
+    }
+
+    fn playlist_row(
+        &mut self,
+        ui: &mut Ui,
+        style: &Style,
+        parent: Id,
+        playlist: &Playlist,
+        branch: Option<&SourceId>,
+        writable: bool,
+    ) {
+        let id = playlist.id.as_raw();
+        if self
+            .playlist_draft
+            .as_ref()
+            .is_some_and(|draft| draft.target == Some(id) && draft.source.as_ref() == branch)
+        {
+            self.playlist_editor(ui);
+            return;
+        }
+        let nested = branch.is_some();
+        let selected = self.library.browse.page == Page::Playlist(id)
+            && self.library.browse.nested_playlist == nested;
+        let smart = playlist.kind == ::musikcore::PlaylistKind::Smart;
+        let (response, _) = style.row(
+            ui,
+            Row {
+                id: parent.with(("playlist", id)),
+                icon: if smart {
+                    Icon::SmartPlaylist
+                } else {
+                    Icon::Playlist
+                },
+                title: &playlist.name,
+                selected,
+                nested,
+                buttons: 0,
+            },
+        );
+        let library_revision = self.library.source_revision();
+        if response.drag_started() {
+            response.dnd_set_drag_payload(DraggedPlaylist {
+                source: library_revision,
+                id: playlist.id.as_raw(),
+            });
+        }
+        let revision = self.library.browse.revision;
+        let page = self.library.browse.page;
+
+        let writable = writable && !self.library.writing();
+        let owner = playlist.source.as_ref().map(|source| source.as_raw());
+        let allowed = |drag: &DraggedTrack| {
+            drag.playlist_compatible
+                && drag.source == library_revision
+                && (drag.category.is_some() || (drag.page == page && drag.revision == revision))
+                && writable
+                && !smart
+                && owner.is_none_or(|id| drag.source_id == Some(id))
+        };
+        let hovering = response.dnd_hover_payload::<DraggedTrack>();
+        if hovering.as_ref().is_some_and(|drag| !allowed(drag)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+        }
+        let drag = hovering.filter(|drag| allowed(drag));
+
+        if drag.is_some() {
+            ui.painter().rect_filled(
+                response.rect,
+                4,
+                style.colors.drop_target.gamma_multiply(0.20),
+            );
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+        }
+        if response.clicked() {
+            self.library.browse.nested_playlist = nested;
+            if page != Page::Playlist(id) {
+                self.navigate(Page::Playlist(id));
+            }
+        }
+        response.context_menu(|ui| {
+            ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
+            if self.library.playback_ready() && ui.button("Add to queue").clicked() {
+                let result = self.library.queue_playlist(playlist.id.as_raw());
+                self.library.playback_action(result);
+                ui.close();
+            }
+            if smart && self.library.supports_smart_playlists() {
+                if ui.button("Edit rules…").clicked() {
+                    self.playlist_draft = None;
+                    self.dialogs.smart =
+                        Some(crate::smart::Editor::new(&self.library, Some(playlist.id.clone())));
+                    ui.close();
+                }
+                if selected
+                    && self.library.open_snapshot(playlist.id.as_raw(), revision).is_some()
+                    && ui.button("Save as regular playlist…").clicked()
+                {
+                    self.dialogs.smart = Some(crate::smart::Editor::copy(&self.library, playlist));
+                    ui.close();
+                }
+                ui.separator();
+            }
+            if !writable {
+                return;
+            }
+            if ui.button("Rename playlist").clicked() {
+                self.begin_playlist_edit(
+                    Some(playlist.id.as_raw()),
+                    playlist.name.clone(),
+                    branch.cloned(),
+                );
+                ui.close();
+            }
+            if ui.button("Delete playlist").clicked() {
+                self.dialogs.open(Editor::Delete(playlist.id.as_raw(), playlist.name.clone()));
+                ui.close();
+            }
+        });
+        if let Some(drag) = response.dnd_release_payload::<DraggedTrack>()
+            && allowed(&drag)
+        {
+            self.library.notice = None;
+            let result = if let Some(query) = &drag.category {
+                self.library
+                    .run_category(query.clone(), CategoryAction::Append(playlist.id.as_raw()))
+            } else {
+                self.library.playlist_selection(&drag.rows).and_then(|tracks| {
+                    self.library.append_selection(playlist.id.as_raw(), &tracks, false)
+                })
+            };
+            self.library.action(result);
+        }
+    }
+    fn search_field(&mut self, ui: &mut Ui, loading: bool) {
+        let colors = palette(ui.ctx());
+        let id = egui::Id::unique("library-search");
+        let (_, bounds) = ui.allocate_space(vec2(ui.available_width(), 38.0));
+        let rect = bounds.shrink2(vec2(8., 6.));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+        let ui = &mut child;
+        if !loading && !ui.memory(|m| m.has_focus(id)) {
+            ui.set_opacity(0.65);
+        }
         let geometry =
             crate::geometry::SearchField::new(rect, !self.library.browse.filter.is_empty());
-        ui.painter().rect_filled(geometry.search, 4, TILE);
+        ui.painter().rect_filled(geometry.search, 4, colors.tile);
         ui.painter().rect_stroke(
             geometry.search,
             4,
             Stroke::new(
                 1.0,
                 if loading || self.library.browse.filter.is_empty() {
-                    LINE
+                    colors.line
                 } else {
-                    ACCENT
+                    colors.accent
                 },
             ),
             egui::StrokeKind::Inside,
@@ -387,7 +479,7 @@ impl Browser {
             UiBuilder::new().max_rect(geometry.search).layout(Layout::left_to_right(Align::Center)),
         );
         let ui = &mut search;
-        ui.set_clip_rect(geometry.search);
+        ui.shrink_clip_rect(geometry.search);
         ui.spacing_mut().interact_size.y = geometry.input.height();
 
         if loading {
@@ -396,13 +488,12 @@ impl Browser {
             if !self.reduced_motion {
                 let center = pos2(label.left() + 8.0, label.center().y);
                 let spinner = Rect::from_center_size(center, vec2(16.0, 16.0));
-                ui.put(spinner, egui::Spinner::new().size(16.0).color(ACCENT));
+                ui.put(spinner, egui::Spinner::new().size(16.0).color(colors.accent));
                 label.min.x += 22.0;
             }
-            clipped_text(ui.painter(), label, status, MUTED, 13.0, false);
+            clipped_text(ui.painter(), label, status, colors.muted, 13.0, false);
             return;
         }
-        let id = egui::Id::unique("library-search");
         let escape = self.dialogs.open.is_none()
             && self.dialogs.smart.is_none()
             && ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id))
@@ -411,7 +502,7 @@ impl Browser {
             geometry.input,
             egui::TextEdit::singleline(&mut self.library.browse.filter)
                 .id(id)
-                .hint_text("Search your library")
+                .hint_text("Search...")
                 .frame(Frame::NONE)
                 .margin(egui::Margin::ZERO)
                 .align(egui::Align2::LEFT_CENTER),

@@ -45,10 +45,13 @@ impl Manager {
     }
 
     fn list(&mut self, ui: &mut Ui) {
+        let colors = palette(ui.ctx());
         ui.spacing_mut().interact_size.y = 28.;
-        egui::Frame::new().fill(PANEL).stroke(egui::Stroke::new(1., LINE)).inner_margin(4).show(
-            ui,
-            |ui| {
+        egui::Frame::new()
+            .fill(colors.panel)
+            .stroke(egui::Stroke::new(1., colors.line))
+            .inner_margin(4)
+            .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("connections-list")
                     .max_height(220.)
@@ -91,9 +94,9 @@ impl Manager {
                                                 rect.with_min_x(row.left()),
                                                 4,
                                                 if selected {
-                                                    SELECTED
+                                                    colors.selected
                                                 } else {
-                                                    TILE
+                                                    colors.tile
                                                 },
                                             ),
                                         );
@@ -102,7 +105,11 @@ impl Manager {
                                         ui.painter(),
                                         rect.shrink2(vec2(3., 0.)),
                                         title,
-                                        TEXT,
+                                        if selected {
+                                            colors.selection_text
+                                        } else {
+                                            colors.text
+                                        },
                                         egui::FontId::proportional(13.),
                                         false,
                                     ) {
@@ -121,8 +128,7 @@ impl Manager {
                             });
                         }
                     });
-            },
-        );
+            });
         ui.add_space(6.);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.;
@@ -137,6 +143,7 @@ impl Manager {
     }
 
     pub fn show(&mut self, ui: &mut Ui, saved: &Profiles) {
+        let colors = palette(ui.ctx());
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(204., 276.), Layout::top_down(Align::Min), |ui| {
                 self.list(ui)
@@ -160,20 +167,21 @@ impl Manager {
                     ui.add_space(108.);
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new("No connections").strong());
-                        ui.colored_label(MUTED, "Choose New to add a server.");
+                        ui.colored_label(colors.muted, "Choose New to add a server.");
                     });
                 }
             });
         });
         ui.add_space(6.);
-        ui.colored_label(MUTED, "Passwords are saved as plain text.");
+        ui.colored_label(colors.muted, "Passwords are saved as plain text.");
     }
 
     pub(super) fn confirm_removal(&mut self, ctx: &egui::Context, saved: &Profiles) -> bool {
+        let colors = palette(ctx);
         let server = &self.profiles.servers[self.row];
         let mut remove = false;
         let mut cancel = false;
-        let prompt = editor_modal("remove-connection").show(ctx, |ui| {
+        let prompt = editor_modal(ctx, "remove-connection").show(ctx, |ui| {
             ui.set_width(332.);
             let name = server.title();
             let heading = if name.is_empty() {
@@ -192,7 +200,9 @@ impl Manager {
             });
             footer(ui, |ui| {
                 let width = (ui.available_width() - 8.) / 2.;
-                let label = RichText::new("Remove").color(RED.lerp_to_gamma(TEXT, 0.4)).size(13.);
+                let label = RichText::new("Remove")
+                    .color(colors.red.lerp_to_gamma(colors.text, 0.4))
+                    .size(13.);
                 remove = ui
                     .add_sized(
                         vec2(width, 32.),

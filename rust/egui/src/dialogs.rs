@@ -193,6 +193,7 @@ impl Dialogs {
         }
     }
     fn draw(&mut self, ctx: &egui::Context, library: &mut Library) {
+        let colors = palette(ctx);
         if self.source_revision != library.source_revision() {
             self.source_revision = library.source_revision();
             /* playlist IDs are source-scoped. never confirm an old editor against
@@ -249,7 +250,7 @@ impl Dialogs {
         let first = self.first_frame;
         let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter)) && !first;
         let max_width = (ctx.content_rect().width() - 70.0).max(250.0);
-        let modal = editor_modal("editor")
+        let modal = editor_modal(ctx, "editor")
             .show(ctx, |ui| {
                 ui.set_width(width.min(max_width));
                 ui.label(RichText::new(title).font(crate::widgets::bold(20.0)));
@@ -566,7 +567,7 @@ impl Dialogs {
                         }
                         if let Some(status) = &self.status {
                             ui.add_space(8.0);
-                            ui.colored_label(if matches!(&editor, Editor::LocalServer(_) | Editor::Connections(_) | Editor::Advanced(_)) {RED} else {MUTED}, status);
+                            ui.colored_label(if matches!(&editor, Editor::LocalServer(_) | Editor::Connections(_) | Editor::Advanced(_)) {colors.red} else {colors.muted}, status);
                         }
                     });
                 footer(ui, |ui| {
@@ -735,12 +736,13 @@ fn apply_eq(musikcore: &::musikcore::Context, state: &::musikcore::EqualizerStat
     musikcore.equalizer().set_gains(&gains).map_err(|e| e.to_string())
 }
 
-fn editor_modal(id: &'static str) -> egui::Modal {
+fn editor_modal(ctx: &egui::Context, id: &'static str) -> egui::Modal {
+    let colors = palette(ctx);
     egui::Modal::new(egui::Id::unique(id))
         .frame(
             egui::Frame::new()
-                .fill(BASE)
-                .stroke(egui::Stroke::new(1.0, LINE))
+                .fill(colors.base)
+                .stroke(egui::Stroke::new(1.0, colors.line))
                 .corner_radius(8)
                 .inner_margin(egui::Margin {
                     left: 24,
@@ -760,27 +762,28 @@ pub(crate) fn action(
     enabled: bool,
     width: f32,
 ) -> bool {
+    let colors = palette(ui.ctx());
     ui.add_enabled_ui(enabled, |ui| {
         let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
         let fill = if !enabled {
-            TILE
+            colors.tile
         } else if response.is_pointer_button_down_on() {
             if primary {
-                egui::Color32::from_rgb(147, 150, 30)
+                colors.accent.lerp_to_gamma(colors.base, 0.2)
             } else {
-                LINE
+                colors.line
             }
         } else if response.hovered() {
             if primary {
-                egui::Color32::from_rgb(201, 202, 81)
+                colors.accent.lerp_to_gamma(colors.text, 0.2)
             } else {
-                LINE
+                colors.line
             }
         } else if primary {
-            ACCENT
+            colors.accent
         } else {
-            TILE
+            colors.tile
         };
         ui.painter().rect_filled(rect, 4, fill);
         ui.painter().text(
@@ -789,11 +792,11 @@ pub(crate) fn action(
             label,
             egui::FontId::proportional(13.0),
             if !enabled {
-                MUTED.gamma_multiply(0.5)
+                colors.muted.gamma_multiply(0.5)
             } else if primary {
-                BASE
+                colors.base
             } else {
-                TEXT
+                colors.text
             },
         );
         if response.has_focus() {
@@ -803,9 +806,9 @@ pub(crate) fn action(
                 egui::Stroke::new(
                     1.0,
                     if primary {
-                        BASE
+                        colors.base
                     } else {
-                        TEXT
+                        colors.text
                     },
                 ),
                 egui::StrokeKind::Inside,
@@ -816,6 +819,7 @@ pub(crate) fn action(
     .inner
 }
 fn footer(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    let colors = palette(ui.ctx());
     ui.add_space(16.0);
     let rect = egui::Rect::from_min_size(
         egui::pos2(ui.min_rect().left() - 24.0, ui.cursor().top()),
@@ -829,9 +833,10 @@ fn footer(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
             sw: 8,
             se: 8,
         },
-        PANEL,
+        colors.panel,
     );
-    ui.painter().line_segment([rect.left_top(), rect.right_top()], egui::Stroke::new(1.0, LINE));
+    ui.painter()
+        .line_segment([rect.left_top(), rect.right_top()], egui::Stroke::new(1.0, colors.line));
     ui.add_space(14.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;

@@ -1,5 +1,5 @@
 use super::rules::*;
-use crate::widgets::{MUTED, RED};
+use crate::appearance::palette;
 use ::musikcore::{Sort, predicates::*};
 use eframe::egui::{self, RichText, Ui};
 
@@ -62,6 +62,7 @@ fn rating(stars: i64) -> String {
 }
 
 fn condition(ui: &mut Ui, leaf: &mut Condition, schema: &Schema, width: f32) -> bool {
+    let colors = palette(ui.ctx());
     let mut changed = false;
     // Anchor the operator and value columns. Nested levels only indent the field.
     let op_width = 145.0;
@@ -145,7 +146,10 @@ fn condition(ui: &mut Ui, leaf: &mut Condition, schema: &Schema, width: f32) -> 
                 response.on_hover_text("Local time. A date alone means midnight.");
             }
             if !unit.is_empty() {
-                ui.add_sized([58.0, 20.0], egui::Label::new(RichText::new(unit).color(MUTED)));
+                ui.add_sized(
+                    [58.0, 20.0],
+                    egui::Label::new(RichText::new(unit).color(colors.muted)),
+                );
             }
         }
     }
@@ -193,6 +197,7 @@ impl Rows {
     }
 
     fn row(&mut self, ui: &mut Ui, rule: &mut Rule, depth: usize, schema: &Schema) {
+        let colors = palette(ui.ctx());
         let id = rule.id;
         let response = ui
             .push_id(id, |ui| {
@@ -252,7 +257,7 @@ impl Rows {
             ui.painter().rect_stroke(
                 response.rect.expand(1.0),
                 3,
-                egui::Stroke::new(1.0, RED),
+                egui::Stroke::new(1.0, colors.red),
                 egui::StrokeKind::Outside,
             );
         }

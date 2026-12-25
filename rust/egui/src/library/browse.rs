@@ -2,6 +2,9 @@ use super::*;
 
 impl Library {
     pub fn navigate(&mut self, page: View) -> Result<()> {
+        if page == View::Queue && self.browse.source.is_some() {
+            self.set_scope(None)?;
+        }
         if self.browse.page != page {
             self.browse.page = page;
             self.window.tracks = None;
@@ -484,6 +487,38 @@ impl Library {
             self.browse.revision += 1;
         }
         self.window.tracks = Some(tracks);
+        self.window.summary = None;
+        if self.count() > 0 {
+            self.read_summary(0, 0., 0);
+        }
+    }
+
+    /* page just the two summary fields independently of the visible row cache.
+    a missing summary still leaves the track count available. */
+    pub(super) fn read_summary(&mut self, offset: usize, seconds: f64, bytes: u64) {
+        let result = self.request(
+            Kind::Summary {
+                revision: self.browse.revision,
+                offset,
+                seconds,
+                bytes,
+            },
+            |c, done| {
+                c.window.tracks.as_ref().expect("track selection").read(
+                    c.core(),
+                    ::musikcore::TrackRange {
+                        offset,
+                        limit: 512,
+                        fields: &[track_fields::DURATION, track_fields::FILESIZE],
+                    },
+                    done,
+                )
+            },
+            Payload::Rows,
+        );
+        if let Err(error) = result {
+            self.activity.append(&error);
+        }
     }
     pub fn refresh_lists(&mut self) -> Result<()> {
         self.browse.sources_loading = true;
@@ -495,10 +530,7 @@ impl Library {
         self.refresh_playlists()
     }
 
-    pub fn select_library_source(&mut self, source: Option<::musikcore::SourceId>) -> Result<()> {
-        if self.browse.source == source {
-            return Ok(());
-        }
+    fn set_scope(&mut self, source: Option<::musikcore::SourceId>) -> Result<()> {
         self.library()
             .set_scope(&::musikcore::LibraryScope {
                 sources: source.clone().map(|id| vec![id]),
@@ -509,7 +541,17 @@ impl Library {
         their query generation, preserving queue and artwork deliveries. */
         self.browse.categories = Default::default();
         self.browse.category_order.clear();
-        self.browse.playlists.clear();
+        if !self.using_remote() {
+            self.refresh_playlists()?;
+        }
+        Ok(())
+    }
+
+    pub fn select_library_source(&mut self, source: Option<::musikcore::SourceId>) -> Result<()> {
+        if self.browse.source == source {
+            return Ok(());
+        }
+        self.set_scope(source)?;
         if self.browse.page != View::Queue {
             self.browse.source_changed = true;
             self.window.viewport = Viewport::default();
@@ -521,12 +563,18 @@ impl Library {
         } else {
             self.cancel_query();
         }
-        self.refresh_lists()
+        Ok(())
     }
     pub(super) fn refresh_playlists(&mut self) -> Result<()> {
         self.requests.playlist_ticket = self.request(
             Kind::Playlists,
-            |c, done| c.library().playlists(c.core(), done),
+            |c, done| {
+                if c.using_remote() {
+                    c.remote_playlist_view()?.playlists(c.core(), done)
+                } else {
+                    c.library().playlists(c.core(), done)
+                }
+            },
             Payload::Playlists,
         )?;
         Ok(())

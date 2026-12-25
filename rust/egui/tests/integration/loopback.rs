@@ -240,7 +240,6 @@ pub fn run(
         })?;
         until(c, ui, "initial remote reads", |c| c.requests_idle())?;
         playlist_changes(c, ui, &writer)?;
-        drop(writer);
         until(c, ui, "remote sources", |c| !c.browse.sources_loading)?;
         let files = c
             .browse
@@ -254,6 +253,39 @@ pub fn run(
         until(c, ui, "remote source filter", |c| {
             !c.browse.searching && c.count() == 72 && !c.categories_loading()
         })?;
+        /* the second connection creates a playlist outside the visible track scope. */
+        let sources = receive(c.core(), |done| writer.sources(c.core(), done))?;
+        let other =
+            sources.into_iter().find(|s| s.id.as_raw() != 0).ok_or("Remote source missing")?;
+        let playlist = receive(c.core(), |done| {
+            writer.create_source_playlist(c.core(), &other.id, "Remote branch", &[], done)
+        })?
+        .ok_or("Missing remote branch playlist")?;
+        let id = playlist.as_raw();
+        until(c, ui, "unfiltered remote branches", |c| c.playlist_name(id) == "Remote branch")?;
+        c.browse.expanded.insert(other.id.as_raw());
+        c.browse.nested_playlist = true;
+        c.navigate(Page::Playlist(id))?;
+        until(c, ui, "open playlist from another source", |c| {
+            !c.browse.searching && c.count() == 0
+        })?;
+        c.rename(id, "Inactive rename")?;
+        c.select_tab(0)?;
+        until(c, ui, "finish background rename", |c| c.requests_idle())?;
+        assert!(c.browse.expanded.is_empty());
+        assert!(!c.browse.nested_playlist);
+        c.select_tab(1)?;
+        until(c, ui, "restore selected branch", |c| {
+            c.requests_idle() && c.playlist_name(id) == "Inactive rename"
+        })?;
+        assert!(c.browse.expanded.contains(&other.id.as_raw()));
+        assert!(c.browse.nested_playlist);
+        assert_eq!(c.browse.page, Page::Playlist(id));
+        receive(c.core(), |done| writer.delete_playlist(c.core(), &playlist, done))?;
+        until(c, ui, "remove remote branch", |c| {
+            c.browse.page == Page::Library && c.count() == 72 && c.requests_idle()
+        })?;
+        drop(writer);
         c.browse.categories[0].selected = vec![
             c.browse.categories[0]
                 .choices

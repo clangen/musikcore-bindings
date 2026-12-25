@@ -11,7 +11,6 @@ const FOOT: f32 = 4.0;
 const SIDE: f32 = 3.5;
 const BUTTON: f32 = 20.0;
 const BUTTON_GAP: f32 = 3.;
-const IDLE: Color32 = Color32::from_rgb(47, 45, 45);
 
 pub(super) enum Action {
     Select(u64),
@@ -39,9 +38,10 @@ pub(super) struct TabStrip {
 /* trace Carbon's open outline from the left foot to the right foot.
 the base midpoint can see both concave flares, so fill from there. */
 fn surface(p: &Painter, rect: Rect, selected: bool, hot: bool) {
+    let colors = palette(p.ctx());
     let left = rect.left() + SIDE;
     let right = rect.right() - SIDE;
-    let top = rect.top() + 0.5;
+    let top = rect.top() + 1.0;
     let base = rect.bottom()
         - if selected {
             0.5
@@ -61,11 +61,11 @@ fn surface(p: &Painter, rect: Rect, selected: bool, hot: bool) {
         }
     }
     let color = if selected {
-        TILE
+        colors.tile
     } else if hot {
-        LINE
+        colors.line
     } else {
-        IDLE
+        colors.panel
     };
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(pos2(rect.center().x, base), color);
@@ -80,7 +80,7 @@ fn surface(p: &Painter, rect: Rect, selected: bool, hot: bool) {
         p.rect_filled(
             Rect::from_min_max(pos2(left - FOOT, base - 0.5), pos2(right + FOOT, base + 0.5)),
             0,
-            TILE,
+            colors.tile,
         );
     }
     p.add(Shape::line(
@@ -88,7 +88,7 @@ fn surface(p: &Painter, rect: Rect, selected: bool, hot: bool) {
         Stroke::new(
             1.0,
             if selected {
-                OUTLINE
+                colors.outline
             } else {
                 color
             },
@@ -154,6 +154,7 @@ impl TabStrip {
         width: f32,
         bar: Rect,
     ) -> Option<Action> {
+        let colors = palette(ui.ctx());
         let profiles = library.profiles();
         let tabs = &profiles.tabs;
         let active = tabs.iter().position(|id| *id == profiles.selected).unwrap();
@@ -220,7 +221,7 @@ impl TabStrip {
         }
         let bar_painter = ui.painter().clone();
         let mut child = ui.new_child(UiBuilder::new().max_rect(viewport));
-        child.set_clip_rect(ui.clip_rect().intersect(viewport));
+        child.set_clip_rect(ui.clip_rect().intersect(viewport.expand2(vec2(0.0, 1.0))));
         let ui = &child;
         let rect = |i: usize| {
             Rect::from_min_size(
@@ -260,9 +261,9 @@ impl TabStrip {
             let p = ui.painter();
             surface(p, tab, i == active, hit.hovered() || hit.has_focus());
             let color = if offline.is_some() {
-                MUTED
+                colors.muted
             } else {
-                TEXT
+                colors.text
             };
             let mut job =
                 egui::text::LayoutJob::simple_singleline(title, FontId::proportional(13.), color);
@@ -280,14 +281,14 @@ impl TabStrip {
                 Icon::Live
             };
             let tint = if offline.is_some() {
-                TEXT.gamma_multiply(0.65)
+                colors.text.gamma_multiply(0.65)
             } else {
-                TEXT
+                colors.text
             };
             glyph(p, image.center(), icon, tint, image.width());
             if offline.is_some() {
                 let slash = image.shrink(2.);
-                for (width, color) in [(3.5, BASE), (1.75, RED)] {
+                for (width, color) in [(3.5, colors.base), (1.75, colors.red)] {
                     p.line_segment(
                         [slash.left_top(), slash.right_bottom()],
                         Stroke::new(width, color),
@@ -353,7 +354,7 @@ impl TabStrip {
         /* paint the divider last so no inactive tab can cover it. leave
         only the selected tab open, even halfway through a slide. */
         let y = strip.bottom() - 0.5;
-        let stroke = Stroke::new(1., OUTLINE);
+        let stroke = Stroke::new(1., colors.outline);
         if (first..end).contains(&active) {
             let tab = rect(active);
             let left = (tab.left() + SIDE - FOOT).max(viewport.left());
@@ -388,7 +389,11 @@ impl TabStrip {
                     } else {
                         rect(to).right()
                     };
-                    ui.painter().vline(x, viewport.shrink(3.).y_range(), Stroke::new(2., ACCENT));
+                    ui.painter().vline(
+                        x,
+                        viewport.shrink(3.).y_range(),
+                        Stroke::new(2., colors.accent),
+                    );
                     if ui.input(|i| i.pointer.primary_released()) {
                         action = Some(Action::Move(from, to));
                     }

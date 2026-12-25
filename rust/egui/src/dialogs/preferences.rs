@@ -100,6 +100,7 @@ impl Dialogs {
         musikcore: &::musikcore::Context,
         settings: &mut SettingsEditor,
     ) {
+        let colors = palette(ui.ctx());
         ui.label("Installed plugin");
         if settings.plugins.is_empty() {
             ui.label("No plugins found.");
@@ -139,7 +140,7 @@ impl Dialogs {
             ui.label(
                 RichText::new(format!("{} · {}", plugin.version, plugin.filename))
                     .small()
-                    .color(MUTED),
+                    .color(colors.muted),
             );
         }
         ui.add_space(8.0);

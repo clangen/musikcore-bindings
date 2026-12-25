@@ -80,8 +80,18 @@ impl Remote {
     }
 }
 
+/* keep sidebar metadata and selection while the tab's track window is inactive. */
+#[derive(Default)]
+struct Sidebar {
+    expanded: HashSet<i32>,
+    nested_playlist: bool,
+    page: View,
+    playlists: Rc<Vec<::musikcore::Playlist>>,
+}
+
 #[derive(Default)]
 pub(super) struct Connections {
+    inactive: HashMap<u64, Sidebar>,
     pub(super) profiles: Profiles,
     pub(super) sessions: HashMap<u64, Result<Remote>>,
     /* the selected tab may still be offline. only bind the browser to
@@ -157,6 +167,10 @@ impl Library {
             remote.session.disconnect().map_err(|e| e.to_string())?;
             remote.disconnected_by_user = true;
             remote.view = None;
+            if let Some(sidebar) = self.connections.inactive.get_mut(&id) {
+                sidebar.playlists = Rc::default();
+                sidebar.page = View::Library;
+            }
             remote.failure = Some("Reconnect to browse this library.".into());
         }
         Ok(())
@@ -203,6 +217,7 @@ impl Library {
             if !profiles.get(id).is_some_and(|updated| server.same_session(updated)) {
                 self.disconnect(id)?;
                 self.connections.sessions.remove(&id);
+                self.connections.inactive.remove(&id);
             } else if old.tabs.contains(&id) && !profiles.tabs.contains(&id) {
                 self.close_tab(id)?;
             }
@@ -311,6 +326,10 @@ impl Library {
         }
         if let Some(Ok(remote)) = self.connections.sessions.get_mut(&id) {
             remote.view = None;
+            if let Some(sidebar) = self.connections.inactive.get_mut(&id) {
+                sidebar.playlists = Rc::default();
+                sidebar.page = View::Library;
+            }
         }
         Ok(())
     }
@@ -340,14 +359,31 @@ impl Library {
         };
         self.core().configure_playback_destination(destination).map_err(|e| e.to_string())?;
         self.core().set_library(Some(view)).map_err(|e| e.to_string())?;
+        self.connections.inactive.insert(
+            self.connections.bound,
+            Sidebar {
+                expanded: std::mem::take(&mut self.browse.expanded),
+                nested_playlist: self.browse.nested_playlist,
+                page: if self.browse.page == View::Queue {
+                    View::Library
+                } else {
+                    self.browse.page
+                },
+                playlists: std::mem::take(&mut self.browse.playlists),
+            },
+        );
+        let sidebar = self.connections.inactive.remove(&id).unwrap_or_default();
         self.connections.bound = id;
         self.requests.source_revision += 1;
         self.browse = Browsing {
             page: if self.browse.page == View::Queue {
                 View::Queue
             } else {
-                View::Library
+                sidebar.page
             },
+            expanded: sidebar.expanded,
+            nested_playlist: sidebar.nested_playlist,
+            playlists: sidebar.playlists,
             revision: self.browse.revision + 1,
             source: self.library().scope().map_err(|e| e.to_string())?.sources.and_then(
                 |mut ids| {
@@ -360,6 +396,7 @@ impl Library {
             ),
             ..Default::default()
         };
+        self.browse.sort_playlists();
         self.window = TrackWindow::default();
         self.queue_snapshot = None;
         self.notice = None;
@@ -367,6 +404,54 @@ impl Library {
         self.refresh()?;
         self.update_cover()?;
         self.refresh_lists()
+    }
+
+    /* cached source branches can include playlists excluded by a scoped reread. */
+    pub(super) fn apply_sidebar_edit(&mut self, change: Payload) -> Result<bool> {
+        let (id, saved) = match change {
+            Payload::PlaylistSaved(entry) => (entry.id.clone(), Some(entry)),
+            Payload::PlaylistDeleted(id) => (id, None),
+            _ => return Ok(false),
+        };
+        let belongs = |view: &::musikcore::Library| {
+            view.playlist_id_from_raw(id.as_raw()).is_ok_and(|candidate| candidate == id)
+        };
+        if belongs(self.library()) {
+            Rc::make_mut(&mut self.browse.playlists).retain(|p| p.id != id);
+            if let Some(entry) = saved {
+                Rc::make_mut(&mut self.browse.playlists).push(entry);
+                self.browse.sort_playlists();
+            } else if self.browse.page == View::Playlist(id.as_raw()) {
+                self.navigate(View::Library)?;
+            }
+            return Ok(true);
+        }
+        let tab = if belongs(&self.local) {
+            Some(LOCAL)
+        } else {
+            self.connections
+                .sessions
+                .iter()
+                .find_map(|(key, remote)| belongs(remote.as_ref().ok()?.view()?).then_some(*key))
+        };
+        if let Some(sidebar) = tab.and_then(|tab| self.connections.inactive.get_mut(&tab)) {
+            Rc::make_mut(&mut sidebar.playlists).retain(|p| p.id != id);
+            if let Some(entry) = saved {
+                Rc::make_mut(&mut sidebar.playlists).push(entry);
+            } else if sidebar.page == View::Playlist(id.as_raw()) {
+                sidebar.page = View::Library;
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn remote_playlist_view(&self) -> ::musikcore::Result<::musikcore::Library> {
+        /* a second view shares the connection without inheriting the track filter. */
+        self.connections.sessions[&self.connections.bound]
+            .as_ref()
+            .expect("bound remote")
+            .session
+            .library()
     }
 
     pub(super) fn view(&self, id: u64) -> &::musikcore::Library {

@@ -3,19 +3,7 @@ use eframe::egui::{
     vec2,
 };
 
-pub const OUTLINE: Color32 = Color32::from_rgb(102, 92, 84);
-pub const BASE: Color32 = Color32::from_rgb(40, 40, 40);
-pub const PANEL: Color32 = Color32::from_rgb(50, 48, 47);
-pub const TILE: Color32 = Color32::from_rgb(60, 56, 54);
-pub const LINE: Color32 = Color32::from_rgb(80, 73, 69);
-pub const ACCENT: Color32 = Color32::from_rgb(184, 187, 38);
-pub const PLAYING: Color32 = Color32::from_rgb(250, 189, 47);
-pub const SELECTED: Color32 = Color32::from_rgb(98, 99, 46);
-pub const TEXT: Color32 = Color32::from_rgb(235, 219, 178);
-pub const MUTED: Color32 = Color32::from_rgb(189, 174, 147);
-pub const DROP_TARGET: Color32 = Color32::from_rgb(254, 128, 25);
-pub const RED: Color32 = Color32::from_rgb(251, 73, 52);
-
+pub use crate::appearance::palette;
 pub use crate::icons::{Icon, glyph};
 
 #[derive(Clone, Copy)]
@@ -33,6 +21,7 @@ pub fn round_button(
     enabled: bool,
     id: egui::Id,
 ) -> Response {
+    let colors = palette(ui.ctx());
     let enabled = enabled && ui.is_enabled();
     let response = ui.interact(
         rect,
@@ -51,16 +40,16 @@ pub fn round_button(
             c,
             9.0,
             if response.is_pointer_button_down_on() {
-                SELECTED
+                colors.control_selection
             } else {
-                LINE
+                colors.line
             },
         );
     }
     let color = if enabled {
-        TEXT
+        colors.text
     } else {
-        OUTLINE
+        colors.outline
     };
     match symbol {
         Symbol::Add => {
@@ -96,6 +85,7 @@ pub fn icon_button_size(
     primary: bool,
     size: egui::Vec2,
 ) -> Response {
+    let colors = palette(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
@@ -105,22 +95,22 @@ pub fn icon_button_size(
         ui.style().animation_time,
     );
     let base = if primary {
-        ACCENT
+        colors.accent
     } else {
-        TILE
+        colors.tile
     };
     let target = if primary {
-        Color32::from_rgb(201, 202, 81)
+        colors.accent.lerp_to_gamma(colors.text, 0.2)
     } else {
-        LINE
+        colors.line
     };
     let fill = if !enabled {
-        PANEL
+        colors.panel
     } else if response.is_pointer_button_down_on() {
         if primary {
-            Color32::from_rgb(147, 150, 30)
+            colors.accent.lerp_to_gamma(colors.base, 0.2)
         } else {
-            LINE
+            colors.line
         }
     } else {
         mix(base, target, hover)
@@ -130,7 +120,7 @@ pub fn icon_button_size(
         ui.painter().rect_stroke(
             rect.shrink(0.5),
             4,
-            Stroke::new(1.0, ACCENT),
+            Stroke::new(1.0, colors.accent),
             egui::StrokeKind::Inside,
         );
     }
@@ -141,9 +131,9 @@ pub fn icon_button_size(
             Stroke::new(
                 1.0,
                 if primary {
-                    BASE
+                    colors.base
                 } else {
-                    TEXT
+                    colors.text
                 },
             ),
             egui::StrokeKind::Inside,
@@ -154,11 +144,11 @@ pub fn icon_button_size(
         rect.center(),
         icon,
         if !enabled {
-            MUTED.gamma_multiply(0.5)
+            colors.muted.gamma_multiply(0.5)
         } else if primary {
-            BASE
+            colors.base
         } else {
-            TEXT
+            colors.text
         },
         16.0,
     );
@@ -169,47 +159,6 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(channel(a.r(), b.r()), channel(a.g(), b.g()), channel(a.b(), b.b()))
 }
 
-// Source buttons and playlists share the same icon and text columns.
-pub fn sidebar_label(painter: &Painter, rect: Rect, icon: Icon, label: &str, color: Color32) {
-    const ICON_CENTER: f32 = 17.0;
-    const TEXT_LEFT: f32 = 37.0;
-    glyph(painter, rect.left_center() + vec2(ICON_CENTER, 0.0), icon, color, 16.0);
-    let text = rect.with_min_x(rect.left() + TEXT_LEFT).with_max_x(rect.right() - 4.0);
-    clipped_text(painter, text, label, color, 13.0, false);
-}
-
-pub fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::ListBoxOption, ui.is_enabled(), selected, label)
-    });
-    ui.painter().rect_filled(
-        rect,
-        4,
-        if response.hovered() {
-            LINE
-        } else {
-            TILE
-        },
-    );
-    sidebar_label(ui.painter(), rect, icon, label, TEXT);
-    if selected || response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.shrink(0.5),
-            4,
-            Stroke::new(
-                1.0,
-                if selected {
-                    ACCENT
-                } else {
-                    TEXT
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
-    }
-    response
-}
 pub fn clipped_text(
     painter: &Painter,
     rect: Rect,
@@ -252,6 +201,8 @@ pub fn clipped_text_font(
     }
     elided
 }
+/* return the primary and secondary text colors together with the row fill.
+playback takes priority and the outline keeps selection visible. */
 pub fn row_surface(
     ui: &Ui,
     rect: Rect,
@@ -259,51 +210,37 @@ pub fn row_surface(
     selected: bool,
     playing: bool,
     hovered: bool,
-) {
-    if index % 2 == 1 {
-        ui.painter().rect_filled(rect, 0, Color32::from_rgba_unmultiplied(235, 219, 178, 6));
+) -> (Color32, Color32) {
+    let colors = palette(ui.ctx());
+    let painter = ui.painter();
+    if playing {
+        painter.rect_filled(rect, 4, colors.playing);
+        if selected {
+            painter.rect_stroke(
+                rect,
+                4,
+                Stroke::new(1., colors.playing_text),
+                egui::StrokeKind::Inside,
+            );
+        }
+        return (colors.playing_text, colors.playing_text);
     }
     if selected {
-        ui.painter().rect_filled(rect, 4, SELECTED);
+        painter.rect_filled(rect, 4, colors.selected);
+        return (colors.selection_text, colors.selection_text);
     }
-    if playing {
-        ui.painter().rect_filled(
-            if selected {
-                rect.shrink(3.0)
-            } else {
-                rect
-            },
-            4,
-            PLAYING,
-        );
+    if index % 2 == 1 {
+        painter.rect_filled(rect, 0, colors.text.gamma_multiply(0.025));
     }
-    if hovered && !playing {
-        ui.painter().rect_filled(rect, 4, Color32::from_rgba_unmultiplied(235, 219, 178, 18));
+    if hovered {
+        painter.rect_filled(rect, 4, colors.text.gamma_multiply(0.07));
     }
+    (colors.text, colors.muted)
 }
+
 pub fn theme(ctx: &egui::Context) {
     fonts(ctx);
-    ctx.set_theme(egui::ThemePreference::Dark);
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BASE;
-    visuals.window_fill = BASE;
-    visuals.extreme_bg_color = PANEL;
-    visuals.override_text_color = Some(TEXT);
-    visuals.selection.bg_fill = SELECTED;
-    visuals.selection.stroke = Stroke::new(1.0, TEXT);
-    visuals.widgets.inactive.bg_fill = TILE;
-    visuals.widgets.inactive.weak_bg_fill = TILE;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
-    visuals.widgets.hovered.bg_fill = LINE;
-    visuals.widgets.hovered.weak_bg_fill = LINE;
-    visuals.widgets.active.bg_fill = ACCENT;
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, BASE);
-    visuals.window_stroke = Stroke::new(1.0, LINE);
-    visuals.window_corner_radius = 8.into();
-    visuals.handle_shape = egui::style::HandleShape::Circle;
-    visuals.slider_trailing_fill = true;
-    ctx.set_visuals_of(egui::Theme::Dark, visuals);
-    ctx.style_mut_of(egui::Theme::Dark, |style| {
+    ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = vec2(4.0, 4.0);
         style.spacing.button_padding = vec2(10.0, 6.0);
         style.spacing.interact_size = vec2(30.0, 30.0);
@@ -324,6 +261,7 @@ pub fn slider(
     enabled: bool,
     name: &str,
 ) -> Response {
+    let colors = palette(ui.ctx());
     let (rect, mut response) = ui.allocate_exact_size(
         vec2(width, 24.0),
         if enabled {
@@ -369,7 +307,7 @@ pub fn slider(
         if enabled {
             Color32::from_rgb(126, 123, 115)
         } else {
-            LINE
+            colors.line
         },
     );
     if enabled {
@@ -379,7 +317,7 @@ pub fn slider(
                 pos2(knob.x, rail.center().y + 2.0),
             ),
             2,
-            ACCENT,
+            colors.accent,
         );
     }
     ui.painter().circle_filled(
@@ -389,22 +327,22 @@ pub fn slider(
         } else {
             8.0
         },
-        LINE,
+        colors.line,
     );
     ui.painter().circle_filled(
         knob,
         4.0,
         if enabled {
-            ACCENT
+            colors.accent
         } else {
-            TILE
+            colors.tile
         },
     );
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect.shrink(0.5),
             4,
-            Stroke::new(1.0, TEXT),
+            Stroke::new(1.0, colors.text),
             egui::StrokeKind::Inside,
         );
     }
@@ -425,7 +363,7 @@ fn fonts(ctx: &egui::Context) {
         ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", true),
     ];
     #[cfg(target_os = "windows")]
-    let paths = [("C:/Windows/Fonts/segoeui.ttf", false), ("C:/Windows/Fonts/seguisb.ttf", true)];
+    let paths = [("C:/Windows/Fonts/segoeui.ttf", false), ("C:/Windows/Fonts/segoeuib.ttf", true)];
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let paths = [
         ("/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf", false),

@@ -1,7 +1,7 @@
 # musikcube for egui
 
-A Rust desktop frontend using the sibling `musikcore` binding crate, following the WinUI
-prototype's compact Gruvbox layout and interaction model.
+A Rust desktop frontend using the sibling `musikcore` binding crate. It shares
+the source and playlist navigation used by Carbon and WTL.
 
 ## Build and run on macOS
 
@@ -90,18 +90,24 @@ default.
   or **Edit Connection…** without switching tabs. Click **×** or middle-click and confirm **Close tab**
   to disconnect and hide the tab. Reopen it from **Connections**. Queued
   tracks from that server stay unavailable until it reconnects.
-- Search is at the top of the sidebar. The source selector below it defaults
-  to All sources. Each library keeps its own source during the session.
-  Changing it resets category selections and refreshes tracks and playlists;
-  playback and the play queue are preserved. New playlists belong to the selected
-  source; All sources creates global playlists.
+- **Settings → Appearance** defaults to **System**.
+  Choose **Light**, **Dark** or **Gruvbox** to override the system palette.
+  All palettes use translucent panels, rounded sidebar highlights and
+  background blur where available.
+  Preferences are saved in `egui-appearance.json` beside the connection settings.
+- **All tracks** shows every source and a combined playlist list. Click a source
+  or its chevron to browse it and expand or collapse its playlists. Each tab
+  remembers its open branches. Clicking the selected source again keeps filters
+  and track selection intact. **Now Playing** opens the play queue.
+- Hover a writable source and click **+** to create a playlist for that source
+  without switching views. The **+** beside **Playlists** creates a global playlist.
   Dragging a track over an incompatible source playlist shows a blocked cursor
   and does not accept the drop.
 - Library filters categories progressively in the order you select them.
   Earlier category lists stay fixed; changing an earlier choice clears later ones.
-  Green, yellow, and red panel borders mark the first, second, and third choice.
+  Accent, yellow, and red panel borders mark the first, second, and third choice.
   Any **All …** entry resets every category and clears search to show all tracks.
-  Selecting Library or All sources also clears search. Switching to a named source
+  Selecting **All tracks** also clears search. Switching to a named source
   keeps the query. Escape or the clear button clears only the text.
   Editing a nonempty query from a playlist or the play queue opens the full library.
 - Click selects a track. Shift selects a range; Command/Ctrl toggles individual
@@ -112,8 +118,10 @@ default.
   Global media controls continue to work while the window is minimized or hidden.
 - Command/Ctrl+Plus (or Equals) and Minus scale the whole interface;
   Command/Ctrl+0 restores its original size.
-- Olive marks selection. Yellow marks the playing track and its categories.
-  A selected playing row retains an olive outline.
+- Light and Dark use blue for selected rows and a brighter blue for the playing
+  track and its categories. Gruvbox uses olive and gold. A thin outline marks
+  a playing row that is also selected. The entire playing track row, its
+  matching categories and each category’s “All” row use bold text.
 - Click a metadata heading to sort or reverse. Drag any heading, including **#**, to move it to the orange insertion line. Drag the divider between headings to resize them.
   Drag the sidebar or category divider to resize its pane.
 - Category scrollbars cover the full result count. Unloaded names show skeletons;
@@ -124,7 +132,7 @@ default.
   Backspace edits the filter and Escape clears it. Double-click a category or
   press Enter to play its matching tracks. Drag categories onto playlists to
   append their matching tracks, respecting the active search and category filters.
-- Drag tracks, categories or entire playlists onto **Play queue** in the sidebar
+- Drag tracks, categories or entire playlists onto **Now Playing** in the sidebar
   to append them. You can also right-click a playlist and choose **Add to queue**.
   Local and streaming tabs share one queue that can mix tracks from several
   libraries. Each tab with **Control playback on server** shows and controls
@@ -132,7 +140,7 @@ default.
   playback running. The **Library** column shows where each track comes from.
   Rows from disconnected libraries are shaded. If the library name is unknown,
   the column says **offline**. You can still move or remove these rows.
-  Right-click **Play queue** to clear it.
+  Right-click **Now Playing** to clear it.
   Track drags keep the selected order. Category drags use the active search and
   category filters. Playback continues without switching the displayed page.
 - Track menus provide Play, Play next, Add to queue, and Add to playlist.
@@ -174,7 +182,7 @@ If the file is missing, egui reads the old `musikcube-egui/server.conf` and
 writes the shared file on the next save. Set `MUSIKCUBE_GUI_CONFIG` to use
 an isolated directory with its own `server.conf` instead.
 
-**Server settings** controls incoming connections to this computer. Enable
+**Settings → Server settings** controls incoming connections to this computer. Enable
 both listeners together, set their ports and password, and configure IPv6,
 transcoding limits, caching and whether to finish transcoding before streaming.
 

@@ -90,8 +90,9 @@ impl ActivityLog {
 
 impl LogWindow {
     fn show(&mut self, ui: &mut Ui, entries: &VecDeque<Entry>) {
+        let colors = palette(ui.ctx());
         if entries.is_empty() {
-            ui.colored_label(MUTED, "No warnings or errors this session.");
+            ui.colored_label(colors.muted, "No warnings or errors this session.");
             return;
         }
         let focus = ui.interact(
@@ -149,14 +150,15 @@ impl LogWindow {
                         );
                     }
                 }
-                row_surface(ui, rect, index, selected, false, response.hovered());
+                let (text, muted) =
+                    row_surface(ui, rect, index, selected, false, response.hovered());
                 let cell = rect.shrink2(vec2(6., 0.));
-                clipped_text(ui.painter(), cell, &entry.time, MUTED, 13., false);
+                clipped_text(ui.painter(), cell, &entry.time, muted, 13., false);
                 let clipped = clipped_text_font(
                     ui.painter(),
                     cell.with_min_x(cell.left() + 76.),
                     &entry.message.replace(['\r', '\n', '\t'], " "),
-                    TEXT,
+                    text,
                     FontId::proportional(13.),
                     false,
                 );

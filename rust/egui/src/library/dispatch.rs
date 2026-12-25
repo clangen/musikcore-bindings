@@ -97,6 +97,18 @@ impl Library {
                     if c.source != self.requests.source_revision
                         && !matches!(c.kind, Kind::CoverId(_) | Kind::Thumbnail(..))
                     {
+                        /* a write can complete after switching tabs, even after
+                        switching back. only its originating library can accept the ID. */
+                        if matches!(c.kind, Kind::Write(_)) {
+                            match c.result {
+                                Ok(change) => {
+                                    if self.apply_sidebar_edit(change)? {
+                                        playlists = true;
+                                    }
+                                }
+                                Err(error) => self.activity.append(&error),
+                            }
+                        }
                         continue;
                     }
                     if matches!(
@@ -107,6 +119,7 @@ impl Library {
                             | Kind::RevealCategoryName(_)
                             | Kind::RevealCategoryAnchor(..)
                             | Kind::Page(_)
+                            | Kind::Summary { .. }
                     ) && c.query != self.requests.generation
                     {
                         continue;
@@ -145,6 +158,7 @@ impl Library {
                             if matches!(
                                 c.kind,
                                 Kind::QueuePlaylist
+                                    | Kind::Summary { .. }
                                     | Kind::CategoryAction(
                                         CategoryAction::Play | CategoryAction::Queue(_),
                                         _
@@ -293,13 +307,57 @@ impl Library {
                                 }
                             }
                         }
-                        (Kind::Playlists, Payload::Playlists(choices)) => {
-                            self.browse.playlists = choices;
+                        (Kind::Playlists, Payload::Playlists(mut choices)) => {
+                            /* scoped local reads replace globals and the active branch. an
+                            owner change must also remove the old copy of the same ID. */
+                            if !self.using_remote()
+                                && let Some(scope) = &self.browse.source
+                            {
+                                let seen: HashSet<_> =
+                                    choices.iter().map(|p| p.id.as_raw()).collect();
+                                choices.extend(
+                                    Rc::make_mut(&mut self.browse.playlists).drain(..).filter(
+                                        |p| {
+                                            p.source.as_ref().is_some_and(|owner| owner != scope)
+                                                && !seen.contains(&p.id.as_raw())
+                                        },
+                                    ),
+                                );
+                            }
+                            self.browse.playlists = Rc::new(choices);
                             self.browse.sort_playlists();
+                            self.browse.sync_playlist_selection();
                             if let View::Playlist(id) = self.browse.page
                                 && !self.browse.playlists.iter().any(|p| p.id.as_raw() == id)
                             {
                                 self.navigate(View::Library)?;
+                            }
+                        }
+                        (
+                            Kind::Summary {
+                                revision,
+                                offset,
+                                mut seconds,
+                                mut bytes,
+                            },
+                            Payload::Rows(page),
+                        ) => {
+                            if revision != self.browse.revision
+                                || page.is_empty()
+                                || self.count() == 0
+                            {
+                                continue;
+                            }
+                            for row in page.rows() {
+                                let field = |i| row.get(i).ok().flatten().unwrap_or_default();
+                                seconds += field(0).parse::<f64>().unwrap_or_default();
+                                bytes = bytes.saturating_add(field(1).parse().unwrap_or_default());
+                            }
+                            let next = offset + page.len();
+                            if next < self.count() {
+                                self.read_summary(next, seconds, bytes);
+                            } else {
+                                self.window.summary = Some((seconds, bytes));
                             }
                         }
                         (Kind::Page(offset), Payload::Rows(page)) => {
@@ -332,7 +390,8 @@ impl Library {
                                 self.window.rows.insert(offset + i, value);
                             }
                         }
-                        (Kind::Write(message), Payload::Written) => {
+                        (Kind::Write(message), change) => {
+                            self.apply_sidebar_edit(change)?;
                             if !message.is_empty() {
                                 self.report(message, false, true);
                             }

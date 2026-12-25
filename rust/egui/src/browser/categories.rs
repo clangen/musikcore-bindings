@@ -72,6 +72,7 @@ impl Browser {
         }
     }
     pub(super) fn categories(&mut self, ui: &mut Ui, loading: bool) {
+        let colors = palette(ui.ctx());
         let height = self.category_height.clamp(72.0, (ui.available_height() - 150.0).max(72.0));
         let mut changed = false;
         ui.allocate_ui_with_layout(
@@ -83,12 +84,12 @@ impl Browser {
                 for i in 0..3 {
                     ui.push_id(i, |ui| {
                         Frame::new()
-                            .fill(TILE)
+                            .fill(colors.tile)
                             .stroke(
                                 self.library
                                     .category_rank(i)
-                                    .map_or(Stroke::new(1.0, LINE), |rank| {
-                                        Stroke::new(2.0, [ACCENT, PLAYING, RED][rank])
+                                    .map_or(Stroke::new(1.0, colors.line), |rank| {
+                                        Stroke::new(2.0, [colors.accent, colors.amber, colors.red][rank])
                                     }),
                             )
                             .inner_margin(if self.library.category_rank(i).is_some() {
@@ -107,7 +108,7 @@ impl Browser {
                                         Sense::hover(),
                                     );
                                     let heading = format!("{}{}", ["Genres", "Artists", "Albums"][i], if self.library.browse.categories[i].name_filter.is_empty() { String::new() } else { format!(" · {}", self.library.browse.categories[i].name_filter) });
-                                    clipped_text_font(ui.painter(), label.shrink2(vec2(8.0, 0.0)), &heading, ACCENT, widgets::bold(13.0), false);
+                                    clipped_text_font(ui.painter(), label.shrink2(vec2(8.0, 0.0)), &heading, colors.accent, widgets::bold(13.0), false);
                                     if loading {
                                         for row in 0..((height - 28.0) / ROW_HEIGHT) as usize {
                                             let rect = Rect::from_min_size(
@@ -175,7 +176,7 @@ impl Browser {
                                                         if failed { Sense::click() } else { Sense::hover() },
                                                     );
                                                     if failed {
-                                                        clipped_text(ui.painter(), rect.shrink2(vec2(8.0, 0.0)), "Retry loading", MUTED, 13.0, false);
+                                                        clipped_text(ui.painter(), rect.shrink2(vec2(8.0, 0.0)), "Retry loading", colors.muted, 13.0, false);
                                                         if response.clicked() {
                                                             let result = self.library.retry_category_page(i, offset);
                                                             self.library.action(result);
@@ -214,24 +215,20 @@ impl Browser {
                                                         label,
                                                     )
                                                 });
-                                                row_surface(
+                                                let (text, _) = row_surface(
                                                     ui,
                                                     rect,
                                                     0,
-                                                    active,
+                                                    active && index != 0,
                                                     playing,
                                                     response.hovered(),
                                                 );
-                                                clipped_text(
+                                                clipped_text_font(
                                                     ui.painter(),
                                                     rect.shrink2(vec2(8.0, 0.0)),
                                                     label,
-                                                    if playing {
-                                                        BASE
-                                                    } else {
-                                                        TEXT
-                                                    },
-                                                    13.0,
+                                                    text,
+                                                    row_font(index == 0 || playing),
                                                     false,
                                                 );
                                                 if response.clicked() || response.drag_started() {
@@ -285,9 +282,9 @@ impl Browser {
                 }
             },
         );
-        ui.add_space(7.0);
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::drag());
+        ui.add_space(3.5);
+        let (id, rect) = ui.allocate_space(vec2(ui.available_width(), 3.0));
+        let response = ui.interact(rect.expand2(vec2(0.0, 2.0)), id, Sense::drag());
         let response = response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
         let center = rect.center();
         ui.painter().line_segment(
@@ -295,9 +292,9 @@ impl Browser {
             Stroke::new(
                 1.0,
                 if response.hovered() || response.dragged() {
-                    MUTED
+                    colors.muted
                 } else {
-                    LINE
+                    colors.line
                 },
             ),
         );
@@ -305,7 +302,7 @@ impl Browser {
             self.category_height = (height + response.drag_delta().y)
                 .clamp(72.0, (ui.available_height() + height - 150.0).max(72.0));
         }
-        ui.add_space(7.0);
+        ui.add_space(3.5);
         if changed {
             self.search_at = None;
             self.selected.clear();

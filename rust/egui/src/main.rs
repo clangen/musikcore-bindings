@@ -5,6 +5,7 @@
 
 mod activity_log;
 mod app_icon;
+mod appearance;
 mod artwork;
 mod browser;
 mod dialogs;
@@ -263,6 +264,7 @@ fn main() -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: (if browse {
             egui::ViewportBuilder::default()
+                .with_transparent(true)
                 .with_inner_size(browser_window_size())
                 .with_min_inner_size([800.0, 490.0])
         } else {
@@ -279,6 +281,9 @@ fn main() -> Result<()> {
             disable_window_animation(cc);
             cc.egui_ctx.set_zoom_factor(0.9);
             if browse {
+                if let Some(window) = cc.winit_window() {
+                    window.set_blur(true);
+                }
                 Ok(Box::new(browser::Browser::new(
                     &cc.egui_ctx,
                     &plugins,

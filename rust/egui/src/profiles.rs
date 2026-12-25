@@ -299,6 +299,10 @@ impl Profiles {
         )
     }
 
+    pub(crate) fn appearance_path() -> PathBuf {
+        Self::paths().0.with_file_name("egui-appearance.json")
+    }
+
     pub fn load() -> Result<Self> {
         let (path, legacy) = Self::paths();
         Self::load_from(&path, legacy.as_deref())

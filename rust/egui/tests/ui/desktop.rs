@@ -247,6 +247,20 @@ fn fill_at(driver: &Driver, point: Pos2, color: Color32) -> Option<Rect> {
     }
     driver.output.shapes.iter().find_map(|shape| find(&shape.shape, point, color))
 }
+fn assert_row_font(driver: &Driver, row: Rect, expected: egui::FontId) {
+    let mut found = false;
+    for shape in &driver.output.shapes {
+        if let Shape::Text(text) = &shape.shape
+            && row.contains(text.pos + text.galley.size() * 0.5)
+        {
+            found = true;
+            let job = &text.galley.job;
+            assert_eq!(job.sections[0].format.font_id, expected, "{}", job.text);
+        }
+    }
+    assert!(found, "Missing row text in {row:?}");
+}
+
 /* verify whole desktop interactions using an already indexed isolated fixture. */
 pub fn run(plugins: &Path) -> Result<()> {
     if std::env::var_os("XDG_CONFIG_HOME").is_none() {
@@ -262,14 +276,20 @@ pub fn run(plugins: &Path) -> Result<()> {
         size: egui::vec2(1222.0, 780.0),
     };
     d.until("visible library", |d| d.app.library.count() == 72 && d.app.library.row(0).is_some())?;
-    for label in ["Search your library", "alignment probe"] {
+    for label in ["Search...", "alignment probe"] {
         if label == "alignment probe" {
             d.command(egui::Key::F);
             d.frame(vec![Event::Text(label.into())]);
             d.frame(vec![]);
         }
         let center = d.point(label)?;
-        let field = fill_at(&d, center, crate::widgets::TILE).ok_or("Search text outside field")?;
+        let tile = crate::appearance::palette(&d.ctx).tile;
+        let fill = if label == "Search..." {
+            tile.gamma_multiply(0.65)
+        } else {
+            tile
+        };
+        let field = fill_at(&d, center, fill).ok_or("Search text outside field")?;
         assert!(
             (center.y - field.center().y).abs() <= 1.0,
             "{label}: painted center {}, field center {}",
@@ -279,12 +299,13 @@ pub fn run(plugins: &Path) -> Result<()> {
     }
     d.key(egui::Key::Escape);
     d.until("source list", |d| !d.app.library.browse.sources_loading)?;
-    let search = d.point("Search your library")?;
+    let search = d.point("Search...")?;
     assert!(
-        search.y > d.point("Local")?.y && search.y < d.point("All sources")?.y && search.x < 220.
+        search.y > d.point("Local")?.y
+            && search.y < d.point("Browse by source")?.y
+            && search.x < 220.
     );
-    d.click("All sources")?;
-    d.until("source popup", |d| d.text("Music files").is_some())?;
+    d.until("visible source", |d| d.text("Music files").is_some())?;
     d.click("Music files")?;
     d.until("Files scope", |d| {
         d.app.library.browse.source.as_ref().is_some_and(|id| id.as_raw() == 0)
@@ -294,8 +315,7 @@ pub fn run(plugins: &Path) -> Result<()> {
             && d.app.library.row(0).is_some()
     })?;
     d.click("Music files")?;
-    d.until("source popup reset", |d| d.text("All sources").is_some())?;
-    d.click("All sources")?;
+    d.click("All tracks")?;
     d.until("all sources scope", |d| {
         d.app.library.browse.source.is_none()
             && !d.app.library.browse.searching
@@ -305,6 +325,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     println!(
         "ok: source selector sits below the sidebar search and filters through real UI clicks"
     );
+    sidebar_checks(&mut d)?;
     smart_playlist_checks(&mut d)?;
     playlist_drop_checks(&mut d)?;
     library_action_checks(&mut d)?;
@@ -314,7 +335,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     let albums = d.point("Albums")?;
     assert!(genres.x < artists.x && artists.x < albums.x);
     assert!((genres.y - artists.y).abs() < 2.0 && (artists.y - albums.y).abs() < 2.0);
-    assert!(d.point("Browse")?.x < genres.x + 80.0);
+    assert!(d.point("All tracks")?.x < genres.x + 80.0);
     println!("ok: three vertical categories beside library navigation");
 
     /* header labels use the full control width. the hover background must
@@ -333,8 +354,9 @@ pub fn run(plugins: &Path) -> Result<()> {
             d.frame(vec![Event::PointerMoved(point)]);
             d.frame(vec![Event::PointerMoved(point)]);
             let control = d.ctx.read_response(id).ok_or("Column header control missing")?.rect;
-            let background = fill_at(&d, point, Color32::from_white_alpha(18))
-                .ok_or_else(|| format!("{label} hover missing at width={width} zoom={zoom}"))?;
+            let background =
+                fill_at(&d, point, crate::appearance::palette(&d.ctx).text.gamma_multiply(0.07))
+                    .ok_or_else(|| format!("{label} hover missing at width={width} zoom={zoom}"))?;
             let (text, _) = d.text(label).ok_or("Column header text missing")?;
             assert_eq!(background, control, "{label} highlight does not cover its control");
             assert!(background.contains_rect(text), "{label} text extends beyond its highlight");
@@ -348,7 +370,7 @@ pub fn run(plugins: &Path) -> Result<()> {
                 let (value, _) = d.text(&duration).ok_or("Missing track duration")?;
                 assert!(
                     (text.right() - value.right()).abs() < 0.1,
-                    "Time heading and duration need the same right edge"
+                    "Time heading and duration need the same right edge at {width} {zoom} {text:?} {value:?}"
                 );
             }
         }
@@ -387,18 +409,31 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.frame(vec![]);
     let second_title = d.app.library.row(1).unwrap().title.clone();
     let second = d.point(&second_title)?;
-    let olive = fill_at(&d, second, crate::widgets::SELECTED)
-        .ok_or("Selected playing row lost olive selection")?;
-    let yellow =
-        fill_at(&d, second, crate::widgets::PLAYING).ok_or("Playing row lost yellow state")?;
-    assert!((olive.width() - yellow.width() - 6.0).abs() < 0.01);
+    let colors = crate::appearance::palette(&d.ctx);
+    let playing = fill_at(&d, second, colors.playing).ok_or("Playing highlight missing")?;
+    assert!(d.output.shapes.iter().any(|shape| matches!(&shape.shape, Shape::Rect(row)
+        if row.rect == playing && row.stroke.color == colors.playing_text && row.stroke.width == 1.)));
+    assert_eq!(d.text(&second_title).unwrap().1, colors.playing_text);
     d.click_at(point, PointerButton::Primary);
     d.frame(vec![]);
-    assert!(fill_at(&d, point, crate::widgets::SELECTED).is_some());
-    assert!(fill_at(&d, point, crate::widgets::PLAYING).is_none());
-    assert!(fill_at(&d, second, crate::widgets::SELECTED).is_none());
-    assert!(fill_at(&d, second, crate::widgets::PLAYING).is_some());
-    println!("ok: selected-only, playing-only and selected-playing inset states");
+    let selected = fill_at(&d, point, colors.selected).ok_or("Selection highlight missing")?;
+    assert!(fill_at(&d, point, colors.playing).is_none());
+    assert!(fill_at(&d, second, colors.selected).is_none());
+    assert_eq!(d.text(&title).unwrap().1, colors.selection_text);
+    assert_eq!(fill_at(&d, second, colors.playing), Some(playing));
+    assert_row_font(&d, selected, egui::FontId::proportional(13.));
+    assert_row_font(&d, playing, crate::widgets::bold(13.));
+    let track = &d.app.library.playing;
+    for label in
+        ["All genres", "All artists", "All albums", &track.genre, &track.artist, &track.album]
+    {
+        assert_row_font(
+            &d,
+            d.text(label).ok_or("Missing category row")?.0,
+            crate::widgets::bold(13.),
+        );
+    }
+    println!("ok: selected and playing list colors, font weights and combined selection outline");
 
     /* opening the context menu must not activate the hovered row. */
     d.click_at(point, PointerButton::Secondary);
@@ -408,10 +443,11 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.frame(vec![Event::PointerMoved(menu_point)]);
     d.frame(vec![Event::PointerMoved(menu_point)]);
     let (label, _) = d.text("Add to playlist").ok_or("Menu label missing")?;
-    let hover = fill_at(&d, menu_point, crate::widgets::LINE).ok_or("Menu hover missing")?;
+    let hover = fill_at(&d, menu_point, crate::appearance::palette(&d.ctx).line)
+        .ok_or("Menu hover missing")?;
     assert!(label.left() - hover.left() >= 11.0 && hover.right() - label.right() >= 11.0);
     d.key(egui::Key::Escape);
-    d.click("Play queue")?;
+    d.click("Now Playing")?;
     d.until("queue view", |d| {
         d.app.library.browse.page == Page::Queue
             && d.app.library.count() == 72
@@ -425,7 +461,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     cached.library_name = None;
     d.frame(vec![Event::PointerGone]);
     let offline = d.point("offline")?;
-    let stripe = fill_at(&d, offline, Color32::from_rgba_unmultiplied(251, 73, 52, 36))
+    let stripe = fill_at(&d, offline, crate::appearance::palette(&d.ctx).red.gamma_multiply(0.14))
         .ok_or("Missing offline queue tint")?;
     assert!(d.text("Unavailable").is_none() && d.text(&saved.title).is_none());
     let bars: Vec<_> = d
@@ -434,7 +470,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         .iter()
         .filter_map(|s| {
             if let Shape::Rect(r) = &s.shape
-                && r.fill == Color32::from_rgba_unmultiplied(189, 174, 147, 69)
+                && r.fill == crate::appearance::palette(&d.ctx).muted.gamma_multiply(0.27)
                 && stripe.contains(r.rect.center())
             {
                 return Some(r.rect.width());
@@ -473,14 +509,23 @@ pub fn run(plugins: &Path) -> Result<()> {
     let local = d.ctx.read_response(egui::Id::unique(("tab", 0_u64))).ok_or("Missing Local tab")?;
     let screen = d.ctx.content_rect();
     let center_y = (screen.top() + local.rect.bottom()) / 2.;
-    let settings = fill_at(&d, Pos2::new(screen.right() - 20., center_y), crate::widgets::TILE)
-        .ok_or("Missing settings button")?;
+    let settings = fill_at(
+        &d,
+        Pos2::new(screen.right() - 20., center_y),
+        crate::appearance::palette(&d.ctx).tile,
+    )
+    .ok_or("Missing settings button")?;
     for y in [settings.center().y, add.y] {
         assert!((y - center_y).abs() < 1., "Toolbar center {y}, tab bar center {center_y}");
     }
     let step = egui::vec2(settings.width() + 5., 0.);
-    assert!(fill_at(&d, settings.center() - step, crate::widgets::TILE).is_some());
-    assert!(fill_at(&d, settings.center() - 2. * step, crate::widgets::TILE).is_none());
+    assert!(
+        fill_at(&d, settings.center() - step, crate::appearance::palette(&d.ctx).tile).is_some()
+    );
+    assert!(
+        fill_at(&d, settings.center() - 2. * step, crate::appearance::palette(&d.ctx).tile)
+            .is_none()
+    );
     /* a native visualizer can take focus. opt in on a desktop with a display. */
     if std::env::var_os("MUSIKCUBE_TEST_VISUALIZER").is_some() {
         let names = d.app.library.core().visualizers().list().map_err(|e| e.to_string())?;
@@ -506,7 +551,8 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.frame(vec![Event::PointerMoved(folders)]);
     d.frame(vec![Event::PointerMoved(folders)]);
     let label = d.text("Music folders…").unwrap().0;
-    let hover = fill_at(&d, folders, crate::widgets::LINE).ok_or("Settings hover missing")?;
+    let hover = fill_at(&d, folders, crate::appearance::palette(&d.ctx).line)
+        .ok_or("Settings hover missing")?;
     assert!(label.left() - hover.left() >= 11.0 && hover.right() - label.right() >= 11.0);
     d.click("Music folders…")?;
     d.until("music folders editor", |d| d.text("Music folders").is_some())?;
@@ -544,10 +590,11 @@ pub fn run(plugins: &Path) -> Result<()> {
     let port = d.text("7905").ok_or("Missing WebSocket port")?.0;
     assert!((password.left() - port.left()).abs() < 1.);
     d.until("connection selection", |d| {
-        d.point("localhost").is_ok_and(|p| fill_at(d, p, crate::widgets::SELECTED).is_some())
+        d.point("localhost")
+            .is_ok_and(|p| fill_at(d, p, crate::appearance::palette(&d.ctx).selected).is_some())
     })?;
     let title = d.text("localhost").ok_or("Missing connection title")?.0;
-    let selected = fill_at(&d, title.center(), crate::widgets::SELECTED)
+    let selected = fill_at(&d, title.center(), crate::appearance::palette(&d.ctx).selected)
         .ok_or("Missing connection selection")?;
     assert!(selected.left() < title.left() - 22., "Selection excludes the checkbox");
     d.click("7905")?;
@@ -566,12 +613,14 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.key(egui::Key::Escape);
     d.frame(vec![]);
     assert!(d.text("Connections").is_none());
-    d.click("Server settings")?;
+    d.click_icon(crate::icons::Icon::Settings)?;
+    d.until("server settings menu", |d| d.text("Server settings…").is_some())?;
+    d.click("Server settings…")?;
     d.frame(vec![]);
     assert!(d.text("Allow incoming remote connections").is_some());
     d.key(egui::Key::Escape);
     d.frame(vec![]);
-    d.click("Browse")?;
+    d.click("All tracks")?;
     println!("ok: new tab opens the connection manager and local server settings are separate");
 
     d.until("restore library", |d| {
@@ -591,14 +640,14 @@ pub fn run(plugins: &Path) -> Result<()> {
         !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
     assert_eq!(d.app.library.browse.categories[0].choices.len(), 3, "earlier genre list changed");
-    assert!(d.category_border(crate::widgets::ACCENT));
-    assert!(d.category_border(crate::widgets::PLAYING));
+    assert!(d.category_border(crate::appearance::palette(&d.ctx).accent));
+    assert!(d.category_border(crate::appearance::palette(&d.ctx).amber));
     d.click("Artist 002 - Album 01")?;
     d.until("third category", |d| {
         !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
     assert_eq!(d.app.library.count(), 8);
-    assert!(d.category_border(crate::widgets::RED));
+    assert!(d.category_border(crate::appearance::palette(&d.ctx).red));
     /* replacing the first choice discards dependent choices and their outlines. */
     d.click("Ambient")?;
     d.until("replace first category", |d| {
@@ -607,8 +656,8 @@ pub fn run(plugins: &Path) -> Result<()> {
     assert_eq!(d.app.library.count(), 24);
     assert!(d.app.library.browse.categories[1].selected.is_empty());
     assert!(d.app.library.browse.categories[2].selected.is_empty());
-    assert!(!d.category_border(crate::widgets::PLAYING));
-    assert!(!d.category_border(crate::widgets::RED));
+    assert!(!d.category_border(crate::appearance::palette(&d.ctx).amber));
+    assert!(!d.category_border(crate::appearance::palette(&d.ctx).red));
     d.click("All artists")?;
     d.until("All artists resets the chain", |d| {
         !d.app.library.browse.searching
@@ -616,7 +665,11 @@ pub fn run(plugins: &Path) -> Result<()> {
             && d.app.library.browse.categories.iter().all(|category| category.selected.is_empty())
             && !d.app.library.categories_loading()
     })?;
-    for color in [crate::widgets::ACCENT, crate::widgets::PLAYING, crate::widgets::RED] {
+    for color in [
+        crate::appearance::palette(&d.ctx).accent,
+        crate::appearance::palette(&d.ctx).amber,
+        crate::appearance::palette(&d.ctx).red,
+    ] {
         assert!(!d.category_border(color), "reset retained a category outline");
     }
     d.click("Artist 002")?;
@@ -646,7 +699,7 @@ pub fn run(plugins: &Path) -> Result<()> {
             !d.app.library.browse.searching && !d.app.library.categories_loading()
         })?;
     }
-    d.click("Play queue")?;
+    d.click("Now Playing")?;
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("toolbar test".into())]);
     d.until("queue search opens library", |d| {
@@ -656,9 +709,9 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.until("Escape clears focused toolbar search", |d| d.app.library.browse.filter.is_empty())?;
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("keep on queue".into())]);
-    d.click("Play queue")?;
+    d.click("Now Playing")?;
     assert_eq!(d.app.library.browse.filter, "keep on queue");
-    d.click("Browse")?;
+    d.click("All tracks")?;
     assert!(d.app.library.browse.filter.is_empty());
     d.until("library reset", |d| {
         !d.app.library.browse.searching && !d.app.library.categories_loading()
@@ -681,7 +734,7 @@ pub fn run(plugins: &Path) -> Result<()> {
                 if rect.rect.width() > 100.
                     && rect.rect.left() < 30.
                     && (rect.rect.height() - 26.0).abs() < 0.1
-                    && rect.fill == crate::widgets::TILE
+                    && rect.fill == crate::appearance::palette(&d.ctx).tile
                 {
                     Some(rect.rect)
                 } else {
@@ -735,7 +788,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     let to = egui::pos2(album.right() - 8.0, album.center().y);
     d.begin_drag(from, to);
     let preview_point = to + egui::vec2(16.0, 19.0);
-    let preview = fill_at(&d, preview_point, crate::widgets::TILE)
+    let preview = fill_at(&d, preview_point, crate::appearance::palette(&d.ctx).tile)
         .ok_or("Dragged heading preview missing beside the pointer")?;
     assert!(preview.left() > to.x && preview.top() > to.y);
     let marker = d.output.shapes.iter().any(|shape| match &shape.shape {
@@ -743,7 +796,7 @@ pub fn run(plugins: &Path) -> Result<()> {
             points,
             stroke,
         } => {
-            stroke.color == crate::widgets::DROP_TARGET
+            stroke.color == crate::appearance::palette(&d.ctx).drop_target
                 && points[0].x == points[1].x
                 && (points[0].x - album.right()).abs() < 12.0
         }
@@ -795,7 +848,7 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.size = egui::vec2(800.0, 490.0);
     d.frame(vec![]);
     /* source labels must not wrap and grow beyond the shared button height. */
-    for label in ["Local", "Sources"] {
+    for label in ["Local", "Browse by source"] {
         assert!(d.text(label).ok_or("Missing source label")?.0.height() <= 20.0);
     }
     /* every editor must keep its actions reachable at the supported minimum. */
@@ -907,6 +960,137 @@ pub fn run(plugins: &Path) -> Result<()> {
 }
 
 /* exercise rejection while hovering and acceptance through real pointer release. */
+fn sidebar_checks(d: &mut Driver) -> Result<()> {
+    assert!(d.ctx.options(|options| options.theme_preference) == egui::ThemePreference::System);
+    d.until("track totals", |d| {
+        d.app.library.totals().is_some_and(|(seconds, bytes)| seconds > 0. && bytes > 0)
+    })?;
+    let first = egui::Id::unique(("navigation", 0_u64)).with(("source", 0_i32));
+    let other = d.app.library.browse.sources.iter().find(|s| s.id.as_raw() != 0).unwrap().clone();
+    let second = egui::Id::unique(("navigation", 0_u64)).with(("source", other.id.as_raw()));
+    let button =
+        |d: &Driver, id: egui::Id| d.ctx.read_response(id).expect("sidebar control").rect.center();
+    let row = d.point("Music files")?;
+    let add = button(d, first.with("add"));
+    assert!(d.ctx.read_response(first.with("toggle")).is_none());
+    d.click_at(add, PointerButton::Primary);
+    d.until("source playlist menu", |d| d.text("Regular playlist").is_some())?;
+    d.click("Regular playlist")?;
+    d.until("source editor", |d| d.text("Playlist name").is_some())?;
+    assert!(d.app.library.browse.source.is_none());
+    d.frame(vec![Event::Text("Mix 10".into())]);
+    d.key(egui::Key::Enter);
+    d.until("source creation", |d| d.app.library.requests_idle() && d.text("Mix 10").is_some())?;
+    let files =
+        d.app.library.browse.sources.iter().find(|s| s.id.as_raw() == 0).unwrap().id.clone();
+    let entry = d.app.library.browse.playlists.iter().find(|p| p.name == "Mix 10").unwrap().clone();
+    assert_eq!(entry.source.as_ref(), Some(&files));
+    assert!(d.app.library.browse.source.is_none(), "the + action changed selection");
+    assert_eq!(button(d, first.with("toggle")), add);
+    assert_eq!(add.x - button(d, first.with("add")).x, 22.);
+    d.app.library.create_playlist(Some(files), "mix 2", &[], "")?;
+    d.until("natural ordering", |d| d.app.library.requests_idle() && d.text("mix 2").is_some())?;
+    assert!(d.point("mix 2")?.y < d.point("Mix 10")?.y);
+    d.app.library.create_playlist(Some(other.id.clone()), "Other branch", &[], "")?;
+    d.until("second branch", |d| {
+        d.app.library.requests_idle() && d.ctx.read_response(second.with("toggle")).is_some()
+    })?;
+    d.click_at(button(d, second.with("toggle")), PointerButton::Primary);
+    d.until("both branches", |d| {
+        d.app.library.requests_idle() && d.text("Other branch").is_some()
+    })?;
+    assert_eq!(d.app.library.browse.source.as_ref(), Some(&other.id));
+    assert_eq!(d.app.library.browse.expanded.len(), 2);
+    d.click_at(row, PointerButton::Primary);
+    d.until("Music files collapses", |d| {
+        d.text("Mix 10").is_none() && d.app.library.requests_idle()
+    })?;
+    assert!(d.text("Other branch").is_some());
+    d.click("Ambient")?;
+    d.until("filtered files", |d| d.app.library.requests_idle() && d.app.library.count() == 24)?;
+    let before = d.point("Playlists")?.y;
+    d.click_at(add, PointerButton::Primary);
+    let during = d.point("Playlists")?.y;
+    d.until("branch opens", |d| d.point("Playlists").is_ok_and(|p| p.y >= before + 53.9))?;
+    let after = d.point("Playlists")?.y;
+    if !d.app.reduced_motion {
+        assert!(before < during && during < after, "branch must clip on an intermediate frame");
+    }
+    assert_eq!(d.app.library.count(), 24);
+    assert!(!d.app.library.browse.categories[0].selected.is_empty());
+    assert!(d.app.library.requests_idle(), "re-clicking a selected source submitted new work");
+    d.click("Now Playing")?;
+    d.click("All tracks")?;
+    d.until("combined list", |d| d.app.library.requests_idle() && d.app.library.count() == 72)?;
+    let copies = |d: &Driver, name: &str| {
+        d.output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(text) if text.galley.job.text == name => Some(text.pos),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let positions = copies(d, "Mix 10");
+    assert_eq!(positions.len(), 2);
+    assert_eq!(positions[0].x - positions[1].x, 12.);
+    d.click("Mix 10")?;
+    d.until("open nested copy", |d| {
+        d.app.library.requests_idle()
+            && d.app.library.browse.page == Page::Playlist(entry.id.as_raw())
+    })?;
+    assert!(d.app.library.browse.nested_playlist);
+    d.app.library.rename(entry.id.as_raw(), "Renamed mix")?;
+    d.until("rename both copies", |d| {
+        d.app.library.requests_idle() && copies(d, "Renamed mix").len() == 2
+    })?;
+    assert!(d.app.library.browse.nested_playlist);
+    let nested = d.point("Renamed mix")?;
+    let pill = if d.ctx.theme() == egui::Theme::Light {
+        Color32::WHITE.gamma_multiply(0.9)
+    } else {
+        crate::appearance::palette(&d.ctx).accent.gamma_multiply(0.3)
+    };
+    d.frame(vec![Event::PointerMoved(nested)]);
+    d.until("selected glass pill", |d| fill_at(d, nested, pill).is_some())?;
+    let rect = fill_at(d, nested, pill).unwrap();
+    assert_eq!(rect.left(), 17.);
+    assert_eq!(rect.height(), 25.);
+    let choose_palette = |d: &mut Driver, name: &str| -> Result<()> {
+        d.click_icon(crate::icons::Icon::Settings)?;
+        d.until("appearance menu", |d| d.text("Appearance").is_some())?;
+        d.click("Appearance")?;
+        d.until("palette choices", |d| d.text("Gruvbox").is_some())?;
+        assert!(d.text("Glass").is_none());
+        d.click(name)?;
+        d.until("closed settings menu", |d| d.text("Appearance").is_none())
+    };
+    choose_palette(d, "Gruvbox")?;
+    let gruvbox_pill = crate::appearance::palette(&d.ctx).accent.gamma_multiply(0.3);
+    assert_eq!(fill_at(d, nested, gruvbox_pill), Some(rect));
+    assert!(crate::appearance::Appearance::load()? == crate::appearance::Appearance::Gruvbox);
+    choose_palette(d, "System")?;
+    let bottom = copies(d, "Renamed mix")[1] + egui::vec2(10., 5.);
+    d.click_at(bottom, PointerButton::Primary);
+    assert!(!d.app.library.browse.nested_playlist);
+    d.app.library.refresh_lists()?;
+    d.until("restore bottom copy", |d| d.app.library.requests_idle())?;
+    assert!(!d.app.library.browse.nested_playlist);
+    d.click("All tracks")?;
+    for name in ["Renamed mix", "mix 2", "Other branch"] {
+        let id =
+            d.app.library.browse.playlists.iter().find(|p| p.name == name).unwrap().id.as_raw();
+        d.app.library.delete(id)?;
+        d.until("delete both copies", |d| d.app.library.requests_idle() && d.text(name).is_none())?;
+    }
+    assert!(d.ctx.read_response(first.with("toggle")).is_none());
+    println!(
+        "ok: source actions, independent branches, animated clipping, preserved filters and duplicate playlist selection"
+    );
+    Ok(())
+}
+
 fn playlist_drop_checks(d: &mut Driver) -> Result<()> {
     let other = d
         .app
@@ -925,8 +1109,7 @@ fn playlist_drop_checks(d: &mut Driver) -> Result<()> {
         (Some(files), "Music file playlist"),
         (None, "Global drop playlist"),
     ] {
-        d.app.library.select_library_source(source)?;
-        d.app.library.create_playlist(name, &[], "")?;
+        d.app.library.create_playlist(source, name, &[], "")?;
         d.until("create drop target", |d| {
             !d.app.library.writing()
                 && d.app.library.browse.playlists.iter().any(|p| p.name == name)
@@ -1106,7 +1289,7 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
     })?;
     d.until("batch playlist rows", |d| d.app.library.row(1).is_some())?;
     let before = d.app.library.queue()?.len();
-    let target = d.point("Play queue")?;
+    let target = d.point("Now Playing")?;
     d.begin_drag(d.point("Inline actions")?, target);
     d.frame(vec![Event::PointerMoved(target)]);
     assert_eq!(d.output.platform_output.cursor_icon, egui::CursorIcon::Copy);
@@ -1155,15 +1338,23 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
     d.key(egui::Key::Escape);
     assert!(d.app.playlist_draft.is_none());
     assert!(!d.app.library.browse.playlists.iter().any(|p| p.name == "Cancelled draft"));
-    d.click("Browse")?;
+    d.click("All tracks")?;
+    /* artist names also appear in the track list. wait for the category above it. */
+    let artist_visible = |d: &Driver, name: &str| {
+        let points = (d.point(name), d.point("Title"));
+        matches!(points, (Ok(artist), Ok(header)) if artist.y < header.y)
+    };
     d.until("category action library", |d| {
         !d.app.library.browse.searching
             && !d.app.library.categories_loading()
             && d.app.library.count() == 72
+            && artist_visible(d, "Artist 001")
     })?;
     d.click("Artist 001")?;
     d.until("first artist selection", |d| {
-        !d.app.library.browse.searching && !d.app.library.categories_loading()
+        !d.app.library.browse.searching
+            && !d.app.library.categories_loading()
+            && artist_visible(d, "Artist 002")
     })?;
     d.modified_click("Artist 002", command)?;
     d.until("artist union", |d| {
@@ -1188,7 +1379,9 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
     })?;
     d.key(egui::Key::Escape);
     d.until("escape clears category typing", |d| {
-        !d.app.library.browse.searching && !d.app.library.categories_loading()
+        !d.app.library.browse.searching
+            && !d.app.library.categories_loading()
+            && artist_visible(d, "Artist 002")
     })?;
     let artist = d.point("Artist 002")?;
     d.click_at(artist, PointerButton::Primary);
@@ -1280,7 +1473,7 @@ fn library_action_checks(d: &mut Driver) -> Result<()> {
         !d.app.library.writing()
             && !d.app.library.browse.playlists.iter().any(|p| p.id.as_raw() == playlist)
     })?;
-    d.click("Browse")?;
+    d.click("All tracks")?;
     d.until("clear category action filters", |d| {
         !d.app.library.browse.searching && !d.app.library.categories_loading()
     })?;
@@ -1358,7 +1551,7 @@ fn smart_playlist_checks(d: &mut Driver) -> Result<()> {
             && !d.app.library.browse.searching
             && d.app.library.count() == 50
     })?;
-    d.click("Browse")?;
+    d.click("All tracks")?;
     for name in ["Smart actions", "Smart actions copy"] {
         let id =
             d.app.library.browse.playlists.iter().find(|p| p.name == name).unwrap().id.as_raw();
@@ -1459,7 +1652,7 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     d.click("Reconnect")?;
     d.until("background retry", |d| d.app.library.offline_reason(2).is_some())?;
     assert_eq!(d.app.library.profiles().selected, 0);
-    d.app.begin_playlist_edit(None, "Must not cross sources".into());
+    d.app.begin_playlist_edit(None, "Must not cross sources".into(), None);
     d.frame(vec![]);
     assert!(d.app.playlist_draft.is_some());
     d.click("Room 3")?;
@@ -1468,7 +1661,9 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     assert!(d.app.playlist_draft.is_none());
     assert!(d.text("Playback unavailable").is_some());
     assert!(
-        d.text("Sources").is_none() && d.text("Genres").is_none() && d.text("Reconnect").is_some()
+        d.text("Browse by source").is_none()
+            && d.text("Genres").is_none()
+            && d.text("Reconnect").is_some()
     );
     d.click("Reconnect")?;
     d.until("retry reports offline", |d| d.text("Room 3 is disconnected").is_some())?;
@@ -1527,7 +1722,7 @@ fn check_tabs(d: &mut Driver) -> Result<()> {
     );
     d.app.library.apply_profiles(Profiles::default(), false)?;
     d.frame(vec![]);
-    assert!(d.text("Local").is_some() && d.text("Sources").is_some());
+    assert!(d.text("Local").is_some() && d.text("Browse by source").is_some());
     println!(
         "ok: animated paging, drag reorder, offline selection, retry, scoped editor dismissal and confirmed close"
     );

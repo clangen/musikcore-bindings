@@ -130,7 +130,7 @@ pub(crate) fn run(c: &mut Library, ui: &egui::Context) -> Result<()> {
     println!("ok: pending and empty category filters never play an unconstrained selection");
 
     let fixture = [original[0], original[1], original[0], original[2]];
-    c.create_playlist("Batch positions", &fixture, "")?;
+    c.create_playlist(None, "Batch positions", &fixture, "")?;
     until(c, ui, |c| {
         !c.writing() && c.browse.playlists.iter().any(|p| p.name == "Batch positions")
     })?;
@@ -223,17 +223,20 @@ pub(crate) fn source_scopes(c: &mut Library, ui: &egui::Context) -> Result<()> {
     until(c, ui, |c| !c.browse.searching)?;
     assert_eq!(c.count(), 0);
     assert!(c.browse.categories.iter().all(|f| f.choices.is_empty()));
-    c.create_playlist("Scoped empty fixture", &[], "Created.")?;
+    c.create_playlist(Some(empty.clone()), "Scoped empty fixture", &[], "Created.")?;
     until(c, ui, |c| !c.writing() && c.requests.active.is_empty())?;
     let created =
         c.browse.playlists.iter().find(|p| p.name == "Scoped empty fixture").unwrap().id.as_raw();
     c.select_library_source(Some(files.clone()))?;
     until(c, ui, |c| !c.browse.searching && c.requests.active.is_empty())?;
     assert_eq!(c.count(), 72);
-    assert!(!c.browse.playlists.iter().any(|p| p.name == "Empty source fixture"));
+    assert!(c.browse.playlists.iter().any(|p| p.name == "Empty source fixture"));
     assert!(
-        !c.browse.playlists.iter().any(|p| p.name == "Scoped empty fixture"),
-        "new playlist must belong to the selected source"
+        c.browse
+            .playlists
+            .iter()
+            .any(|p| p.id.as_raw() == created && p.source == Some(empty.clone())),
+        "a scoped refresh must preserve the other source's branch"
     );
     for source in [Some(empty), Some(files), None] {
         c.select_library_source(source)?;

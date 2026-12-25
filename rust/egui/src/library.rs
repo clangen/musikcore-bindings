@@ -56,6 +56,12 @@ enum Kind {
     Playlists,
     Sources,
     Page(usize),
+    Summary {
+        revision: u64,
+        offset: usize,
+        seconds: f64,
+        bytes: u64,
+    },
     Write(String),
     CoverId(u64),
     Thumbnail(i64, u64),
@@ -67,6 +73,8 @@ enum Payload {
     Sources(Vec<::musikcore::LibrarySource>),
     Rows(TrackPage),
     Written,
+    PlaylistSaved(::musikcore::Playlist),
+    PlaylistDeleted(::musikcore::PlaylistId),
     CoverId(i64),
     Image(Vec<u8>),
 }
@@ -130,6 +138,7 @@ struct Requests {
 #[derive(Default)]
 struct TrackWindow {
     tracks: Option<Tracks>,
+    summary: Option<(f64, u64)>,
     ids: Vec<i64>,
     rows: BTreeMap<usize, Row>,
     dirty_rows: HashSet<i64>,
@@ -161,7 +170,10 @@ pub struct Browsing {
     pub categories: [Category; 3],
     pub category_scroll: [Option<usize>; 3],
     pending_category_reveal: [Option<String>; 3],
-    pub playlists: Vec<::musikcore::Playlist>,
+    pub expanded: HashSet<i32>,
+    pub nested_playlist: bool,
+    /* rendering takes one cheap snapshot for the branches and combined list. */
+    pub playlists: Rc<Vec<::musikcore::Playlist>>,
     pub sources: Vec<::musikcore::LibrarySource>,
     pub source: Option<::musikcore::SourceId>,
     pub sources_loading: bool,
@@ -310,6 +322,7 @@ impl Library {
                         | Kind::Category(..)
                         | Kind::CategoryNames(..)
                         | Kind::Page(_)
+                        | Kind::Summary { .. }
                         | Kind::RevealCategoryName(_)
                         | Kind::RevealCategoryAnchor(..)
                 )
@@ -340,6 +353,9 @@ impl Library {
     }
     pub fn categories_loading(&self) -> bool {
         self.requests.active.values().any(|(_, kind)| matches!(kind, Kind::Category(..)))
+    }
+    pub fn totals(&self) -> Option<(f64, u64)> {
+        self.window.summary.filter(|_| self.count() > 0)
     }
     pub fn count(&self) -> usize {
         self.window.ids.len()

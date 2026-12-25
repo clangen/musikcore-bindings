@@ -76,3 +76,32 @@ fn text_keeps_cell_clipping_when_glyphs_cross_an_edge() {
         output.shapes.iter().find(|shape| matches!(shape.shape, egui::Shape::Text(_))).unwrap();
     assert_eq!(text.clip_rect, cell);
 }
+
+#[test]
+fn saved_palette_survives_retired_glass_preference() {
+    let appearance: crate::appearance::Appearance =
+        serde_json::from_str(r#"{"mode":"Gruvbox","glass":false}"#).unwrap();
+    assert_eq!(serde_json::to_value(appearance).unwrap(), serde_json::json!({"mode":"Gruvbox"}));
+}
+
+#[test]
+fn list_colors_match_desktop_themes() {
+    let ctx = egui::Context::default();
+    for (mode, theme) in [
+        ("Light", include_str!("../../../../cpp/wtl/themes/light/theme.json")),
+        ("Dark", include_str!("../../../../cpp/wtl/themes/dark/theme.json")),
+        ("Gruvbox", include_str!("../../../../cpp/wtl/themes/gruvbox/theme.json")),
+    ] {
+        let appearance: crate::appearance::Appearance =
+            serde_json::from_value(serde_json::json!({"mode": mode})).unwrap();
+        appearance.apply(&ctx);
+        let colors = widgets::palette(&ctx);
+        let reference: serde_json::Value = serde_json::from_str(theme).unwrap();
+        let expected =
+            |key: &str| Color32::from_hex(reference["colors"][key].as_str().unwrap()).unwrap();
+        assert_eq!(colors.selected, expected("selection"), "{mode} selection");
+        assert_eq!(colors.playing, expected("playing"), "{mode} playback");
+        assert_eq!(colors.selection_text, expected("selectionText"), "{mode} selection text");
+        assert_eq!(colors.playing_text, expected("playingText"), "{mode} playback text");
+    }
+}

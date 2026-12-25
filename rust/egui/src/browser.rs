@@ -29,6 +29,14 @@ use std::{
 const HEADER_HORIZONTAL_PADDING: f32 = 4.0;
 const MENU_HORIZONTAL_PADDING: f32 = 12.0;
 
+fn row_font(emphasized: bool) -> FontId {
+    if emphasized {
+        widgets::bold(13.0)
+    } else {
+        FontId::proportional(13.0)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Screen {
     Library,
@@ -62,6 +70,7 @@ struct PlaylistDraft {
 }
 
 pub struct Browser {
+    appearance: crate::appearance::Appearance,
     queue_menu: Option<::musikcore::PlayQueue>,
     pub(crate) playback: Rc<RefCell<::musikcore::Playback>>,
     pub(crate) library: Library,
@@ -115,11 +124,16 @@ impl Browser {
         widgets::theme(ctx);
         let reduced_motion = reduce_motion();
         if reduced_motion {
-            ctx.style_mut_of(egui::Theme::Dark, |style| style.animation_time = 0.0);
+            ctx.all_styles_mut(|style| style.animation_time = 0.0);
         }
         let runtime = crate::musikcore::Runtime::library(plugins, crate::ui_wake(ctx))?;
         let playback = Rc::new(RefCell::new(runtime.core().playback().map_err(|e| e.to_string())?));
         let mut library = Library::new(runtime, &playback)?;
+        let appearance = crate::appearance::Appearance::load().unwrap_or_else(|error| {
+            library.report(format!("Could not load appearance. {error}"), true, false);
+            Default::default()
+        });
+        appearance.apply(ctx);
         if let Some(search) = search {
             library.browse.filter = search.into();
             library.refresh()?;
@@ -153,6 +167,7 @@ impl Browser {
         library.apply_profiles(profiles, true)?;
         let eq_enabled = library.core().equalizer().state().is_ok_and(|eq| eq.enabled);
         let app = Self {
+            appearance,
             queue_menu: None,
             playback,
             library,
@@ -301,6 +316,7 @@ impl Browser {
         }
     }
     fn browse_status(&mut self, ui: &mut Ui) {
+        let colors = palette(ui.ctx());
         if let Some(notice) = &self.library.notice {
             let message = notice.text.clone();
             let error = notice.error;
@@ -309,7 +325,7 @@ impl Browser {
             let mut job = egui::text::LayoutJob::simple(
                 message.clone(),
                 FontId::proportional(12.0),
-                TEXT,
+                colors.text,
                 text_width,
             );
             job.wrap.max_rows = 3;
@@ -321,16 +337,21 @@ impl Browser {
                 rect,
                 4,
                 if error {
-                    Color32::from_rgb(104, 47, 36)
+                    colors.base.lerp_to_gamma(colors.red, 0.22)
                 } else {
-                    Color32::from_rgb(62, 66, 36)
+                    colors.base.lerp_to_gamma(colors.accent, 0.2)
                 },
             );
-            ui.painter().rect_stroke(rect, 4, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(
+                rect,
+                4,
+                Stroke::new(1.0, colors.line),
+                egui::StrokeKind::Inside,
+            );
             ui.painter().galley(
                 pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
                 galley,
-                TEXT,
+                colors.text,
             );
             let close = Rect::from_center_size(
                 pos2(rect.right() - 16.0, rect.center().y),
@@ -375,13 +396,23 @@ impl eframe::App for Browser {
         self.dialogs.poll(&mut self.library, ctx);
     }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let before = self.appearance;
         self.render(ui);
+        if self.appearance != before {
+            self.appearance.apply(ui.ctx());
+            self.library.action(self.appearance.save());
+            ui.ctx().request_repaint();
+        }
     }
 }
 impl Browser {
     pub(crate) fn render(&mut self, ui: &mut Ui) {
-        ui.set_style(ui.ctx().style_of(egui::Theme::Dark));
+        let colors = palette(ui.ctx());
         if self.selection_revision != self.library.browse.revision {
             self.selected.clear();
             self.revealed_track_row = None;
@@ -390,7 +421,6 @@ impl Browser {
         if self.playlist_draft.as_ref().is_some_and(|draft| {
             !self.library.ready(self.library.profiles().selected)
                 || draft.revision != self.library.source_revision()
-                || draft.source != self.library.browse.source
         }) {
             self.playlist_draft = None;
         }
@@ -453,17 +483,18 @@ impl Browser {
         #[cfg(feature = "ui-tests")]
         self.apply_capture_fixture();
         let available = ui.available_rect_before_wrap();
+        let glass = |color: Color32| Frame::new().fill(color.gamma_multiply(0.82));
         egui::Panel::bottom("transport")
             .exact_size(crate::geometry::TRANSPORT_HEIGHT)
-            .frame(Frame::new().fill(PANEL))
+            .frame(glass(colors.panel))
             .show(ui, |ui| self.transport(ui));
         egui::Panel::top("library-tabs")
             .exact_size(tabs::BAR_HEIGHT)
-            .frame(Frame::new().fill(BASE))
+            .frame(glass(colors.base))
             .show(ui, |ui| self.top_bar(ui));
         let selected = self.library.profiles().selected;
         if !self.library.ready(selected) {
-            egui::CentralPanel::default().frame(Frame::new().fill(BASE)).show(ui, |ui| {
+            egui::CentralPanel::default().frame(Frame::new().fill(colors.base)).show(ui, |ui| {
                 let title = self.library.profiles().title(selected).to_owned();
                 let error = self.library.offline_reason(selected).map(str::to_owned);
                 ui.style_mut().interaction.selectable_labels = false;
@@ -486,7 +517,7 @@ impl Browser {
                                 RichText::new(format!("{title} is disconnected")).font(bold(19.)),
                             );
                             ui.add_space(4.);
-                            ui.colored_label(MUTED, reason);
+                            ui.colored_label(colors.muted, reason);
                             ui.add_space(12.);
                             if ui
                                 .add_sized(vec2(110., 28.), egui::Button::new("Reconnect"))
@@ -506,6 +537,51 @@ impl Browser {
             self.capture.tick(ui.ctx());
             return;
         }
+        egui::Panel::bottom("track-summary").exact_size(26.).frame(glass(colors.panel)).show(
+            ui,
+            |ui| {
+                let count = self.library.count();
+                let mut label = if matches!(
+                    self.library.index_state,
+                    ::musikcore::IndexerState::Indexing | ::musikcore::IndexerState::Stopping
+                ) {
+                    format!("Indexing · {} tracks", self.library.index_updates)
+                } else if self.library.browse.searching && count == 0 {
+                    "Loading…".to_owned()
+                } else if let Some((seconds, bytes)) = self.library.totals() {
+                    let mut summary =
+                        format!("song count: {count}  ·  running time: {}", model::time(seconds));
+                    if bytes > 0 {
+                        let mut size = bytes as f64;
+                        let mut unit = "B";
+                        for next in ["KB", "MB", "GB", "TB", "PB"] {
+                            if size < 1000. {
+                                break;
+                            }
+                            size /= 1000.;
+                            unit = next;
+                        }
+                        summary.push_str(&format!("  ·  size: {size:.1} {unit}"));
+                    }
+                    summary
+                } else if count == 1 {
+                    "1 track".to_owned()
+                } else {
+                    format!("{count} tracks")
+                };
+                if !self.selected.rows.is_empty() {
+                    label.push_str(&format!("  ·  {} selected", self.selected.rows.len()));
+                }
+                clipped_text(
+                    ui.painter(),
+                    ui.max_rect().shrink2(vec2(12., 0.)),
+                    &label,
+                    colors.text,
+                    13.,
+                    false,
+                );
+            },
+        );
         let narrow = available.width() < 820.0;
         if !self.sidebar_chosen {
             self.sidebar_width = if narrow {
@@ -518,7 +594,7 @@ impl Browser {
             .default_size(self.sidebar_width)
             .size_range(144.0..=420.0_f32.min(available.width() - 360.0))
             .resizable(true)
-            .frame(Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(12, 12)))
+            .frame(glass(colors.panel))
             .show(ui, |ui| self.sidebar(ui));
         let new_width = panel.response.rect.width();
         if (new_width - self.sidebar_width).abs() > 2.0 {
@@ -526,7 +602,7 @@ impl Browser {
             self.sidebar_width = new_width;
         }
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BASE).inner_margin(egui::Margin {
+            .frame(Frame::new().fill(colors.base).inner_margin(egui::Margin {
                 left: 12,
                 right: 12,
                 top: 12,
@@ -556,13 +632,14 @@ impl Browser {
     }
 }
 fn placeholder(ui: &Ui, cell: Rect, width: f32) {
+    let colors = palette(ui.ctx());
     ui.painter().rect_filled(
         Rect::from_min_size(
             pos2(cell.left(), cell.center().y - 2.5),
             vec2(width.min(cell.width()), 5.0),
         ),
         2,
-        Color32::from_rgba_unmultiplied(189, 174, 147, 69),
+        colors.muted.gamma_multiply(0.27),
     );
 }
 

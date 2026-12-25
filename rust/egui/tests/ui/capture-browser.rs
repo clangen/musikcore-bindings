@@ -25,6 +25,19 @@ impl Browser {
             self.dialogs.open = None;
         }
         match view.as_str() {
+            "sidebar" => {
+                self.capture_wait(ctx, |c| c.requests_idle())?;
+                let entry = self
+                    .library
+                    .browse
+                    .playlists
+                    .iter()
+                    .find(|p| p.source.is_some())
+                    .ok_or("Sidebar preview needs a source playlist")?;
+                self.library.browse.expanded.insert(entry.source.as_ref().unwrap().as_raw());
+                self.library.browse.nested_playlist = true;
+                self.library.navigate(Page::Playlist(entry.id.as_raw()))?;
+            }
             "search" => {
                 self.library.browse.filter = "Artist 002".into();
                 self.library.refresh()?;
@@ -87,7 +100,7 @@ impl Browser {
                     .map(|p| p.id.clone());
                 self.dialogs.smart = Some(crate::smart::Editor::new(&self.library, target));
             }
-            "new-playlist" => self.begin_playlist_edit(None, String::new()),
+            "new-playlist" => self.begin_playlist_edit(None, String::new(), None),
             _ => {}
         }
         crate::capture::prepare(&mut self.library, ctx)?;

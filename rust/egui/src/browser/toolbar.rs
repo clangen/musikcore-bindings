@@ -16,12 +16,13 @@ impl Browser {
     }
 
     pub(super) fn top_bar(&mut self, ui: &mut Ui) {
+        let colors = palette(ui.ctx());
         let strip = ui.available_rect_before_wrap();
         const TOOL: f32 = 26.;
         const GAP: f32 = 5.;
         const MARGIN: f32 = 8.;
         let p = ui.painter();
-        p.rect_filled(strip.with_min_y(strip.bottom() - tabs::INSET), 0, TILE);
+        p.rect_filled(strip.with_min_y(strip.bottom() - tabs::INSET), 0, colors.tile);
         ui.spacing_mut().interact_size.y = tabs::TRACK_HEIGHT;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
@@ -45,6 +46,7 @@ impl Browser {
                 egui::Popup::menu(&settings).show(|ui| {
                     ui.spacing_mut().button_padding.x = MENU_HORIZONTAL_PADDING;
                     ui.set_min_width(182.);
+                    self.appearance.menu(ui);
                     if ui.button("Audio settings…").clicked() {
                         let result = self.dialogs.settings(self.library.core());
                         self.library.action(result);

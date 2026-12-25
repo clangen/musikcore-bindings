@@ -57,15 +57,16 @@ impl Browser {
         cells
     }
     pub(super) fn tracks(&mut self, ui: &mut Ui, loading: bool) {
+        let colors = palette(ui.ctx());
         let width = ui.available_width();
         let (header, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
-        ui.painter().rect_filled(header, 0, TILE);
+        ui.painter().rect_filled(header, 0, colors.tile);
 
-        let cells = self.cell_rects(header);
-        if let Some((Column::Library, cell)) = cells.last() {
-            clipped_text(ui.painter(), *cell, Column::Library.label(), MUTED, 12.0, false);
+        let columns = self.cell_rects(header);
+        if let Some((Column::Library, cell)) = columns.last() {
+            clipped_text(ui.painter(), *cell, Column::Library.label(), colors.muted, 12.0, false);
         }
-        let cells = &cells[..self.columns.len()];
+        let cells = &columns[..self.columns.len()];
         for (index, &(column, rect)) in cells.iter().enumerate() {
             /* grow the control around the label to preserve alignment with
             track cells while leaving breathing room inside the hover fill. */
@@ -112,22 +113,22 @@ impl Browser {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, column.label())
             });
             if !loading && response.hovered() {
-                ui.painter().rect_filled(control, 2, Color32::from_white_alpha(18));
+                ui.painter().rect_filled(control, 2, colors.text.gamma_multiply(0.07));
             }
             ui.painter().line_segment(
                 [
                     pos2(rect.right() + 4.0, rect.top() + 4.0),
                     pos2(rect.right() + 4.0, rect.bottom() - 4.0),
                 ],
-                Stroke::new(1.0, LINE),
+                Stroke::new(1.0, colors.line),
             );
             let sorted = self.library.browse.page == Page::Library
                 && Some(self.library.browse.order) == column.order();
             let label = column.label();
             let ink = if response.dragged() {
-                MUTED.gamma_multiply(0.55)
+                colors.muted.gamma_multiply(0.55)
             } else {
-                MUTED
+                colors.muted
             };
             let right = column == Column::Time;
             let label_rect = if sorted && right {
@@ -142,7 +143,7 @@ impl Browser {
                 } else {
                     rect.left()
                         + ui.painter()
-                            .layout_no_wrap(label.into(), FontId::proportional(12.0), MUTED)
+                            .layout_no_wrap(label.into(), FontId::proportional(12.0), colors.muted)
                             .size()
                             .x
                         + 7.0
@@ -159,7 +160,7 @@ impl Browser {
                         pos2(x + 3.0, y - sign * 2.0),
                         pos2(x, y + sign * 2.0),
                     ],
-                    MUTED,
+                    colors.muted,
                     Stroke::NONE,
                 ));
             }
@@ -196,9 +197,21 @@ impl Browser {
                     corner.y = pointer.y - offset.y - size.y;
                 }
                 let preview = Rect::from_min_size(corner, size);
-                painter.rect_filled(preview, 3, TILE);
-                painter.rect_stroke(preview, 3, Stroke::new(1.0, MUTED), egui::StrokeKind::Inside);
-                clipped_text(&painter, preview.shrink2(vec2(8.0, 0.0)), label, TEXT, 12.0, right);
+                painter.rect_filled(preview, 3, colors.tile);
+                painter.rect_stroke(
+                    preview,
+                    3,
+                    Stroke::new(1.0, colors.muted),
+                    egui::StrokeKind::Inside,
+                );
+                clipped_text(
+                    &painter,
+                    preview.shrink2(vec2(8.0, 0.0)),
+                    label,
+                    colors.text,
+                    12.0,
+                    right,
+                );
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
         }
@@ -214,7 +227,7 @@ impl Browser {
                     || cells.last().unwrap().1.right() + HEADER_HORIZONTAL_PADDING,
                     |(_, rect)| rect.left() - HEADER_HORIZONTAL_PADDING,
                 );
-                ui.painter().vline(x, header.y_range(), Stroke::new(2.0, DROP_TARGET));
+                ui.painter().vline(x, header.y_range(), Stroke::new(2.0, colors.drop_target));
                 if ui.input(|input| input.pointer.primary_released()) {
                     egui::DragAndDrop::take_payload::<DraggedColumn>(ui.ctx());
                     model::move_row(&mut self.columns, from, to);
@@ -227,7 +240,8 @@ impl Browser {
             for index in 0..rows {
                 let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
                 row_surface(ui, rect, index, false, false, false);
-                for (column, cell) in self.cell_rects(rect) {
+                for &(column, header_cell) in &columns {
+                    let cell = header_cell.with_min_y(rect.top()).with_max_y(rect.bottom());
                     track_placeholder(ui, index, column, cell);
                 }
             }
@@ -346,24 +360,12 @@ impl Browser {
                         )
                     });
                     if unavailable && !selected && !playing {
-                        ui.painter().rect_filled(
-                            rect,
-                            0,
-                            Color32::from_rgba_unmultiplied(251, 73, 52, 36),
-                        );
+                        ui.painter().rect_filled(rect, 0, colors.red.gamma_multiply(0.14));
                     }
-                    row_surface(ui, rect, index, selected, playing, response.hovered());
-                    let color = if playing {
-                        BASE
-                    } else {
-                        TEXT
-                    };
-                    let muted = if playing {
-                        BASE
-                    } else {
-                        MUTED
-                    };
-                    for (column, cell) in self.cell_rects(rect) {
+                    let (color, muted) =
+                        row_surface(ui, rect, index, selected, playing, response.hovered());
+                    for &(column, header_cell) in &columns {
+                        let cell = header_cell.with_min_y(rect.top()).with_max_y(rect.bottom());
                         let value = match (column, row) {
                             (Column::Library, _) if unavailable || library_name.is_some() => {
                                 Cow::Borrowed(library_name.unwrap_or("offline"))
@@ -398,11 +400,7 @@ impl Browser {
                             } else {
                                 muted
                             },
-                            if column == Column::Title {
-                                widgets::bold(13.0)
-                            } else {
-                                FontId::proportional(13.0)
-                            },
+                            row_font(playing),
                             column == Column::Time,
                         );
                         if elided {
@@ -431,19 +429,14 @@ impl Browser {
                         play = Some((index, id));
                     }
                     if selected && table_focus.has_focus() {
-                        ui.painter().rect_stroke(
-                            rect.shrink(0.5),
-                            4,
-                            Stroke::new(
-                                1.0,
-                                if playing {
-                                    BASE
-                                } else {
-                                    TEXT
-                                },
-                            ),
-                            egui::StrokeKind::Inside,
-                        );
+                        if !playing {
+                            ui.painter().rect_stroke(
+                                rect.shrink(0.5),
+                                4,
+                                Stroke::new(1.0, color),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         if self.selected.focus == Some(index)
                             && ui.input(|i| i.key_pressed(egui::Key::Enter))
                         {
@@ -574,7 +567,7 @@ impl Browser {
                             };
                             ui.painter().line_segment(
                                 [pos2(rect.left(), y), pos2(rect.right(), y)],
-                                Stroke::new(2.0, DROP_TARGET),
+                                Stroke::new(2.0, colors.drop_target),
                             );
                         }
                     }
@@ -609,7 +602,7 @@ impl Browser {
                     "No matching tracks."
                 },
                 egui::TextStyle::Body.resolve(ui.style()),
-                MUTED,
+                colors.muted,
             );
         }
         if let Some(index) = focus_row {
@@ -684,9 +677,16 @@ impl Browser {
                 .ctx()
                 .layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("track-drag")));
             let rect = Rect::from_min_size(pointer + vec2(12.0, 12.0), vec2(190.0, 30.0));
-            painter.rect_filled(rect, 4, PANEL);
-            widgets::glyph(&painter, rect.min + vec2(15.0, 15.0), Icon::Note, ACCENT, 16.0);
-            clipped_text(&painter, rect.shrink2(vec2(32.0, 0.0)), &drag.title, TEXT, 12.0, false);
+            painter.rect_filled(rect, 4, colors.panel);
+            widgets::glyph(&painter, rect.min + vec2(15.0, 15.0), Icon::Note, colors.accent, 16.0);
+            clipped_text(
+                &painter,
+                rect.shrink2(vec2(32.0, 0.0)),
+                &drag.title,
+                colors.text,
+                12.0,
+                false,
+            );
         }
     }
 }
