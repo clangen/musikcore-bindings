@@ -225,6 +225,24 @@ int main() {
         }
     }
     DeleteObject(font);
+
+    // Light acrylic keeps the original tint, transparency and spectrum contrast.
+    const auto opacity = pixels[8].rgbReserved;
+    wtl::Theme::SetMode(wtl::Theme::Mode::Light);
+    const auto& light = wtl::Theme::Current();
+    wtl::PaintPanel(frame, dc, bounds, [&](HDC buffer) {
+        wtl::FillPanel(frame, buffer, bounds, light.background);
+        wtl::PanelBrush(frame, light.graphBackground, light.background).Fill(buffer, { 0, 0, 4, height });
+    });
+    GdiFlush();
+    const auto& background = pixels[8];
+    assert(background.rgbReserved == opacity && pixels[0].rgbReserved == opacity);
+    const int lift = background.rgbRed - GetRValue(light.background) * opacity / 255;
+    assert(lift > 0);
+    assert(background.rgbGreen - GetGValue(light.background) * opacity / 255 == lift);
+    assert(background.rgbBlue - GetBValue(light.background) * opacity / 255 == lift);
+    assert(pixels[0].rgbRed - background.rgbRed == GetRValue(light.graphBackground) - GetRValue(light.background));
+
     SelectObject(dc, previous);
     DeleteObject(bitmap);
     DeleteDC(dc);

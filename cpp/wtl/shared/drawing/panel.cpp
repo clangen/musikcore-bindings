@@ -14,10 +14,15 @@ namespace wtl {
             base = color;
         }
         constexpr int opacity = 128;
+        // Brighten all three channels equally to keep the light theme's hue.
+        // Stop before the brightest channel clips in the premultiplied buffer.
+        const int brightest = std::max({ GetRValue(base), GetGValue(base), GetBValue(base) });
+        const int lift = Theme::IsDark() ? 0 : std::min(15, opacity - brightest * opacity / 255);
+
         // Both colors get the same contribution from the desktop. Apply the
         // theme's color difference after premultiplying the panel background.
         auto channel = [=](int value, int background) -> BYTE {
-            const int tinted = background * opacity / 255;
+            const int tinted = background * opacity / 255 + lift;
             return static_cast<BYTE>(std::clamp(tinted + value - background, 0, opacity));
         };
         tint = { channel(GetBValue(color), GetBValue(base)), channel(GetGValue(color), GetGValue(base)),
