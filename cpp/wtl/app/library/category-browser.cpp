@@ -101,7 +101,7 @@ void CategoryBrowser::Reset() {
         const auto title = field == CategoryField::Genre ? L"genres"
             : field == CategoryField::Artist             ? L"artists"
                                                          : L"albums";
-        Heading(field).SetWindowText((L" " + Localize(title)).c_str());
+        Heading(field).SetWindowText(Localize(title).c_str());
     }
     updatingCategories = false;
 }
@@ -582,8 +582,8 @@ void CategoryBrowser::Refresh(api::Context& contextValue, const api::Library& se
                     const wchar_t* title = field == CategoryField::Genre ? L"genres"
                         : field == CategoryField::Artist                 ? L"artists"
                                                                          : L"albums";
-                    auto heading = L" " + Localize(title) + L" (" + std::to_wstring(page.total) + L" " +
-                        Localize(L"visible") + L")";
+                    auto heading =
+                        Localize(title) + L" (" + std::to_wstring(page.total) + L" " + Localize(L"visible") + L")";
                     if (!current.nameFilter.empty()) {
                         heading += L" (filter: '" + current.nameFilter + L"')";
                     }

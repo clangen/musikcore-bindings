@@ -24,6 +24,7 @@ public:
     static constexpr int ToolbarHeight = 34;
     static constexpr int PlaybackHeight = 62;
     static constexpr int HeadingHeight = 17;
+    static constexpr int ListTextInset = 4;
 
     void LoadDocking();
     void ResetDocking();

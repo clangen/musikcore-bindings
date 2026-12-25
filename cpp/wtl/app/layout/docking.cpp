@@ -75,7 +75,11 @@ void MainWindow::AttachDockHeading(HWND heading) {
         wchar_t title[80] {};
         ::GetWindowTextW(hwnd, title, 80);
         RECT text = bounds;
-        text.left += frameLayout.Pixels(hwnd, 6);
+        // Category rows start inside the list's WS_BORDER.
+        text.left += frameLayout.Pixels(hwnd, categoryHeading ? FrameLayout::ListTextInset : 6);
+        if (categoryHeading) {
+            text.left += GetSystemMetricsForDpi(SM_CXBORDER, GetDpiForWindow(hwnd));
+        }
         text.right -= frameLayout.Pixels(hwnd, HeadingMenuWidth);
         DrawTextW(dc, title, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         RECT button = bounds;

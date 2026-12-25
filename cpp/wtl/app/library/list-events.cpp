@@ -8,7 +8,7 @@
 
 namespace {
     void InsetCell(RECT& cell, const wtl::DisplayScale& scale) {
-        cell.left += scale.Pixels(4);
+        cell.left += scale.Pixels(FrameLayout::ListTextInset);
         cell.right -= scale.Pixels(3);
     }
 }
