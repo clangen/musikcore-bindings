@@ -17,7 +17,10 @@ BOOL CarbonSupportsGlass() {
 #endif
     return NO;
 }
-BOOL CarbonLiquidGlass() { return CarbonSupportsGlass() && [carbon::Preferences()[glassPreference] boolValue]; }
+BOOL CarbonLiquidGlass() {
+    NSNumber *saved = carbon::Preferences()[glassPreference];
+    return CarbonSupportsGlass() && (!saved || saved.boolValue);
+}
 
 void CenterDialog(NSWindow *dialog, NSWindow *parent, NSSize size) {
     NSRect frame = NSMakeRect(floor(NSMidX(parent.frame)) - floor(size.width / 2),

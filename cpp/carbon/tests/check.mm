@@ -1813,7 +1813,7 @@ static void checkSettingsMenu(Browser *app) {
         check(glass && !glass.state && !entry(@"Appearance", @"Liquid Glass").state &&
                   app->tabBackdrop.hidden && app->sidebarBackdrop.hidden && app->playbackBackdrop.hidden &&
                   app->summaryBackdrop.hidden,
-              "glass is off by default");
+              "the appearance panel and menu reflect the solid setting");
         NSInteger selection = app->sidebar.selectedRow;
         choose(@"Appearance", @"Liquid Glass");
         checkGlassPanes(app);
@@ -2534,6 +2534,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                   timeColumn.headerCell.alignment == NSTextAlignmentRight,
               "durations and their column heading align to the right");
         if (restoreRemote || restoreLocal) {
+            if (CarbonSupportsGlass() && restoreRemote) {
+                check(!CarbonLiquidGlass() && app->sidebarBackdrop.hidden,
+                      "an explicit Liquid Glass opt-out survives restart");
+                [app toggleLiquidGlass:nil];
+            }
             waitFor(app, "Office starts offline", ^bool {
                 return libraryTabs(app).segmentCount == 3 && !app->pendingRemote &&
                        [[libraryTabs(app) toolTipForSegment:1] containsString:@"Offline"] &&
@@ -2747,6 +2752,15 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(NSContainsRect(trackPane.bounds, trackPane.visibleRect) &&
                   NSContainsRect(app->dockView.bounds, app->dockView.visibleRect),
               "the track background and splitters cannot paint over adjacent panes or tabs");
+        check(!NSApp.appearance && CarbonLiquidGlass() == CarbonSupportsGlass(),
+              "a fresh profile follows the system and enables Liquid Glass where supported");
+        if (CarbonSupportsGlass()) {
+            checkGlassPanes(app);
+            /* exercise the solid layout before switching themes and effects. */
+            [app toggleLiquidGlass:nil];
+        } else {
+            check(app->sidebarBackdrop.hidden, "unsupported systems keep the solid sidebar");
+        }
         checkDockIcon();
         checkDocking(app);
         checkConnections(test, interactive);
@@ -3985,9 +3999,6 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check([[libraryTabs(app) labelForSegment:1] isEqual:@"Office"] &&
                   libraryTabs(app).selectedSegment == 1 && app->activeRemote == office,
               "dragging the active server moves its selection");
-        if (CarbonSupportsGlass()) {
-            [app toggleLiquidGlass:nil];
-        }
         [app
             applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
                                                                    object:application]];
