@@ -12,10 +12,10 @@ namespace wtl { namespace Theme {
         COLORREF background, foreground, panel, surface, surfaceAlt, border, hover;
         COLORREF selection, selectionText, activeRow, accent, heading, headingText;
         COLORREF control, controlHover, controlPressed, graphBackground;
-        COLORREF tabStrip, tabSurface, tabEdge, tabHover, tabOutline, tabHighlight;
+        COLORREF tabStrip, tabSurface, tabEdge, tabHover, tabOutline;
         COLORREF dropTarget, dropBorder, dockTarget, dockActive, dockHover, dockPressed, activeRowText, mutedForeground,
             dockText;
-        COLORREF sidebarSelectionBorder, sidebarAddHover, sidebarAddPressed;
+        COLORREF sidebarSelectionBorder;
         COLORREF sectionHeading, filterText, checkmark, searchHighlight;
         std::filesystem::path icons;
         std::wstring selectedTabIconSuffix;

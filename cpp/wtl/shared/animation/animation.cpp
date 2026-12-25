@@ -1,7 +1,15 @@
 #include "animation.h"
+#include <chrono>
 #include <commctrl.h>
 
 namespace wtl {
+    namespace {
+        ULONGLONG NowMs() {
+            using namespace std::chrono;
+            return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+        }
+    }
+
     double Animation::Progress(ULONGLONG elapsedMs, UINT durationMs, Easing easing) {
         if (elapsedMs >= durationMs) {
             return 1;
@@ -17,7 +25,8 @@ namespace wtl {
         }
     }
 
-    void Animation::Start(HWND owner, UINT durationMs, Easing easing, std::function<void(double)> update) {
+    void Animation::Start(
+        HWND owner, UINT durationMs, Easing easing, std::function<void(double)> update, UINT maxStepMs) {
         Stop();
         if (!update) {
             return;
@@ -27,11 +36,13 @@ namespace wtl {
         if (owner && durationMs && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled &&
             SetWindowSubclass(owner, Input, Id(), 0))
         {
-            constexpr UINT intervalMs = 15;
+            const UINT intervalMs = maxStepMs ? USER_TIMER_MINIMUM : 15;
             if (SetTimer(owner, Id(), intervalMs, nullptr)) {
                 window = owner;
                 duration = durationMs;
-                start = GetTickCount64();
+                lastTick = NowMs();
+                elapsed = 0;
+                maxStep = maxStepMs;
                 curve = easing;
                 tick = callback;
                 (*callback)(0);
@@ -54,7 +65,11 @@ namespace wtl {
     LRESULT CALLBACK Animation::Input(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR) {
         auto& self = *reinterpret_cast<Animation*>(id);
         if (message == WM_TIMER && w == id) {
-            const double progress = Progress(GetTickCount64() - self.start, self.duration, self.curve);
+            const auto now = NowMs();
+            const auto step = now - self.lastTick;
+            self.lastTick = now;
+            self.elapsed += self.maxStep && step > self.maxStep ? self.maxStep : step;
+            const double progress = Progress(self.elapsed, self.duration, self.curve);
             // The callback can stop this animation or start a second phase.
             auto update = self.tick;
             if (progress == 1) {

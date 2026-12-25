@@ -31,6 +31,7 @@ public:
     ServerId Active() const { return active; }
     bool Ready() const { return active == LocalLibrary || (IsOpen(active) && !IsConnecting(active)); }
     musik::core::api::Playback* PlaybackForTab() const;
+    musik::core::api::Library OpenRemoteLibrary() const;
     bool IsOpen(ServerId id) const;
     bool IsConnecting(ServerId id) const;
     std::wstring ServerTitle(const musik::core::api::Library& trackLibrary);

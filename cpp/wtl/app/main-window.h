@@ -288,12 +288,13 @@ private:
     void BeginSearch();
     void ApplySearch();
     void PositionSearch();
-    RECT InlineEditBounds(RECT row) const;
+    RECT InlineEditBounds(int index, RECT row) const;
     static LRESULT CALLBACK SearchInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     void LayoutBrowse();
-    void RebuildSidebar();
+    void RebuildSidebar(int toggledRow = -1);
     LRESULT OnSidebar(WORD, WORD, HWND, BOOL&);
-    LRESULT SelectSidebar(bool resetSearch = true, int64_t revealTrack = 0);
+    enum class SidebarIntent { Select, KeepSearch, ToggleSource };
+    LRESULT SelectSidebar(SidebarIntent intent = SidebarIntent::Select, int64_t revealTrack = 0);
 
     // Local and remote libraries
     void SizeLibraryTabs();
@@ -326,12 +327,13 @@ private:
 
     // Playlist editing
     void PlaylistWritten(mc_result result);
+    api::PlaylistWriteCompletion PlaylistEditCompletion(mc_playlist_event_type type, api::PlaylistEntry edit);
     void OpenSavedPlaylist(int64_t id, std::optional<int32_t> source);
     void EditSmartPlaylist(int64_t id, std::optional<int32_t> source);
     void CopyPlaylist(int64_t id);
     void AddPlaylistMenu(HMENU menu) const;
     LRESULT OnPlaylistCommand(WORD, WORD command, HWND, BOOL&);
-    LRESULT PlaylistCommand(WORD command, int64_t target);
+    LRESULT PlaylistCommand(WORD command, int64_t target, int row);
     void PositionPlaylistEditor();
     static LRESULT CALLBACK PlaylistEditInput(HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data);
     void BeginPlaylistEdit(int row, int64_t target, std::optional<int32_t> source);
@@ -429,6 +431,7 @@ private:
         TrackList::View tracks;
         std::wstring search;
         int64_t playlist = 0;
+        bool playlistInCombinedList = false;
     };
 
     std::unordered_map<ServerId, LibraryView> savedViews;
@@ -482,5 +485,4 @@ private:
     bool revealStartupTrack = true, trackResultReady = false;
     bool pendingSourceRefresh = false;
     bool searchRefreshPending = false;
-    std::unordered_map<int32_t, std::vector<api::PlaylistEntry>> sourcePlaylistCache;
 };

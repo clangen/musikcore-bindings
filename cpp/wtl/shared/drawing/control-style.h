@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "controls/sidebar.h"
 
 namespace wtl {
     // Resolve the style at paint time. A pane can move to a different frame
@@ -17,13 +18,17 @@ namespace wtl {
         virtual void DrawButton(HWND window, HDC dc, RECT bounds, const Button& button) const = 0;
 
         struct SidebarRow {
-            int iconSize;
-            bool heading, selected, hovered, focused;
+            SidebarMetrics metrics;
+            bool heading, selected;
+            double hoverOpacity;
+            bool focused;
+            double selectionOpacity = selected ? 1.0 : 0.0;
         };
         struct SidebarLayout {
-            int headingLeft, buttonInset;
-            COLORREF buttonBackground;
+            int headingLeft;
+            COLORREF buttonBackground, textColor;
         };
+        virtual int SidebarInset(int iconSize) const { return 0; }
         virtual SidebarLayout DrawRow(HWND window, HDC dc, RECT bounds, const SidebarRow& row) const = 0;
 
         struct Slider {

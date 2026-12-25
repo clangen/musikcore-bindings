@@ -1,11 +1,18 @@
 #include "control-style.h"
 #include "panel.h"
 #include "rounded.h"
-#include "controls/sidebar.h"
 #include "theme/theme.h"
 
 namespace wtl {
     namespace {
+        COLORREF HoverColor(COLORREF base, COLORREF highlight, double amount) {
+            const auto blend = [amount](int a, int b) {
+                return static_cast<int>(a + (b - a) * amount + 0.5);
+            };
+            return RGB(blend(GetRValue(base), GetRValue(highlight)), blend(GetGValue(base), GetGValue(highlight)),
+                blend(GetBValue(base), GetBValue(highlight)));
+        }
+
         class SolidStyle final : public ControlStyle {
         public:
             SolidStyle()
@@ -52,16 +59,17 @@ namespace wtl {
                 auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
                 const auto fill = row.heading ? palette.panel
                     : row.selected            ? palette.surface
-                    : row.hovered             ? palette.hover
-                                              : palette.background;
+                                              : HoverColor(palette.background, palette.hover, row.hoverOpacity);
                 SetDCBrushColor(dc, fill);
                 FillRect(dc, &bounds, brush);
-                if (!row.heading && (row.selected || row.hovered)) {
-                    SetDCBrushColor(dc, row.selected ? palette.sidebarSelectionBorder : palette.border);
+                if (!row.heading && (row.selected || row.hoverOpacity > 0)) {
+                    SetDCBrushColor(dc,
+                        row.selected ? palette.sidebarSelectionBorder
+                                     : HoverColor(palette.background, palette.border, row.hoverOpacity));
                     FrameRect(dc, &bounds, brush);
                     if (row.selected) {
                         RECT stripe = bounds;
-                        stripe.right = stripe.left + SidebarMetrics(row.iconSize).stripe;
+                        stripe.right = stripe.left + row.metrics.stripe;
                         SetDCBrushColor(dc, palette.accent);
                         FillRect(dc, &stripe, brush);
                     }
@@ -69,7 +77,7 @@ namespace wtl {
                 if (row.focused) {
                     DrawFocusRect(dc, &bounds);
                 }
-                return { row.iconSize / 2, 0, palette.panel };
+                return { row.metrics.iconSize / 2, fill, palette.foreground };
             }
 
             void DrawSlider(HWND bar, HDC dc, const Slider& slider) const override {
@@ -136,15 +144,32 @@ namespace wtl {
                 DrawPanelIcon(dc, button.icon, x, y, button.size, button.enabled);
             }
 
+            int SidebarInset(int iconSize) const override { return MulDiv(iconSize, 5, 16); }
+
             SidebarLayout DrawRow(HWND window, HDC dc, RECT bounds, const SidebarRow& row) const override {
-                const int inset = MulDiv(row.iconSize, 5, 16);
+                const int inset = SidebarInset(row.metrics.iconSize);
+                const int verticalInset = MulDiv(row.metrics.iconSize, 1, 16);
                 FillPanel(window, dc, bounds, Theme::Current().background);
-                if (!row.heading && (row.selected || row.hovered || row.focused)) {
-                    InflateRect(&bounds, -inset, -MulDiv(row.iconSize, 1, 16));
-                    const auto highlight = row.selected ? PanelHighlight::Selection : PanelHighlight::Hover;
-                    DrawPanelHighlight(window, dc, bounds, highlight, row.focused);
+                if (!row.heading) {
+                    RECT highlight = bounds;
+                    highlight.left += row.metrics.indent;
+                    InflateRect(&highlight, -inset, -verticalInset);
+                    // Fade from hover to selection without tinting the selected row.
+                    const bool focus = row.focused && !row.selected;
+                    const double opacity = row.selectionOpacity;
+                    const double hoverOpacity = (focus ? 1.0 : row.hoverOpacity) * (1 - opacity);
+                    if (hoverOpacity > 0) {
+                        // Only the selection gets a full-height pill.
+                        RECT hover = highlight;
+                        InflateRect(&hover, 0, -MulDiv(row.metrics.iconSize, 2, 16));
+                        DrawPanelHighlight(window, dc, hover, PanelHighlight::SidebarHover, focus, hoverOpacity);
+                    }
+                    if (opacity > 0) {
+                        DrawPanelHighlight(window, dc, highlight, PanelHighlight::Selection, false, opacity);
+                    }
                 }
-                return { SidebarMetrics(row.iconSize).iconLeft, inset, CLR_INVALID };
+                const auto text = row.selected && Theme::IsDark() ? RGB(250, 250, 250) : Theme::Current().foreground;
+                return { row.metrics.iconLeft, CLR_INVALID, text };
             }
 
             void DrawSlider(HWND bar, HDC dc, const Slider& slider) const override {

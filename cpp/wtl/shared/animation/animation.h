@@ -17,7 +17,9 @@ namespace wtl {
 
         // Progress starts at zero and finishes at one. With animations disabled
         // or no timer available, only the final value is delivered.
-        void Start(HWND owner, UINT durationMs, Easing easing, std::function<void(double)> update);
+        // Set maxStepMs to keep a busy UI thread from skipping most of a short
+        // transition in one tick. By default the clock follows elapsed time.
+        void Start(HWND owner, UINT durationMs, Easing easing, std::function<void(double)> update, UINT maxStepMs = 0);
         void Stop();
         bool Running() const { return window != nullptr; }
         static double Progress(ULONGLONG elapsedMs, UINT durationMs, Easing easing);
@@ -26,8 +28,8 @@ namespace wtl {
         static LRESULT CALLBACK Input(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
         HWND window = nullptr;
         UINT_PTR Id() const { return reinterpret_cast<UINT_PTR>(this); }
-        ULONGLONG start = 0;
-        UINT duration = 0;
+        ULONGLONG lastTick = 0, elapsed = 0;
+        UINT duration = 0, maxStep = 0;
         Easing curve = Easing::Linear;
         using Callback = std::function<void(double)>;
         std::shared_ptr<Callback> tick;

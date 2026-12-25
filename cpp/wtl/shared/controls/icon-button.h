@@ -7,7 +7,8 @@ namespace wtl {
         // Supply a square in device pixels. Use CLR_INVALID for the background
         // to keep an existing translucent panel visible beneath the circle.
         static constexpr int RoundSize = 18;
-        static void DrawCircle(HDC dc, const RECT& button, COLORREF color, COLORREF background, bool focused = false);
+        static void DrawCircle(
+            HDC dc, const RECT& button, COLORREF color, COLORREF background, bool focused = false, double opacity = 1);
         static void DrawPlus(HDC dc, const RECT& button);
 
         // Set the icon with BM_SETIMAGE and forward WM_DRAWITEM to Draw.

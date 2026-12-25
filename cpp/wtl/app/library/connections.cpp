@@ -14,6 +14,14 @@ namespace {
     }
 }
 
+api::Library Connections::OpenRemoteLibrary() const {
+    const auto tab = tabs.find(active);
+    if (tab == tabs.end() || !tab->second.session) {
+        throw api::Error(MC_ERROR_NOT_FOUND);
+    }
+    return tab->second.session->OpenLibrary();
+}
+
 Connections::Connections(
     api::Context& context, api::Playback& playback, Changed tabsChanged, Changed libraryChanged, Failure failure)
 : context(context)

@@ -313,12 +313,15 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
 
     const int size = frameLayout.Pixels(item->hwndItem, 16);
 
+    using State = wtl::SidebarButtonState;
+    const auto state = row == navigation.hoverAddRow
+        ? (row == navigation.pressedAddRow ? State::AddPressed : State::AddHover)
+        : row == navigation.hoverChevronRow ? State::ChevronHover
+                                            : State::None;
+
     return wtl::DrawSidebarItem(*item, heading, FontFor(item->hwndItem, true),
-        heading ? nullptr : wtl::LoadThemedIcon(kind, size), size, row == navigation.dropPlaylistRow,
-        row == navigation.hoverSidebarRow, navigation.CanAddPlaylist(row),
-        row == navigation.pressedAddRow && row == navigation.hoverAddRow ? 2
-            : row == navigation.hoverAddRow                              ? 1
-                                                                         : 0,
+        heading ? nullptr : wtl::LoadThemedIcon(kind, size), navigation.RowMetrics(row, size),
+        row == navigation.dropPlaylistRow, row == navigation.hoverSidebarRow, navigation.ActionsForRow(row), state,
         navigation.playlistEditor && row == navigation.playlistEditRow,
         row == Navigation::SearchRow && navigation.searchVisible);
 }

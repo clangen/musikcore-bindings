@@ -81,7 +81,7 @@ void MainWindow::RevealPlayingTrack() {
     }
 
     navigation.sidebar.SetCurSel(1);
-    SelectSidebar(true, id);
+    SelectSidebar(SidebarIntent::Select, id);
 }
 
 void MainWindow::CancelStartupReveal() {

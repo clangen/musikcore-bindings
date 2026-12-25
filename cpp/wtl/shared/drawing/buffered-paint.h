@@ -58,10 +58,10 @@ namespace wtl {
             return true;
         }
 
-        bool CopyTo(HDC target, const RECT& view, int shift = 0) const {
+        bool CopyTo(HDC target, const RECT& view, int shift = 0, int shiftY = 0) const {
             return memory && target &&
                 BitBlt(target, view.left, view.top, view.right - view.left, view.bottom - view.top, memory,
-                    view.left - shift, view.top, SRCCOPY);
+                    view.left - shift, view.top - shiftY, SRCCOPY);
         }
 
     private:

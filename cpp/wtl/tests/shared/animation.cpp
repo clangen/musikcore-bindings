@@ -49,11 +49,13 @@ int main() {
             });
         }
     });
-    second.Start(host, 20, Easing::EaseOut, [&, calls = 0](double t) mutable {
+    // Even a late first timer must deliver the intermediate steps.
+    const auto countSteps = [&, calls = 0](double t) mutable {
         b = t;
         tickCount = ++calls;
-    });
-    const bool animated = second.Running();
+    };
+    second.Start(host, 20, Easing::EaseOut, countSteps, 5);
+    const bool stepped = second.Running();
     const auto deadline = GetTickCount64() + 3000;
     while ((first.Running() || second.Running()) && GetTickCount64() < deadline) {
         MSG message {};
@@ -63,7 +65,7 @@ int main() {
         Sleep(1);
     }
     assert(a == 1 && b == 1 && done == 2);
-    assert(!animated || tickCount >= 2);
+    assert(!stepped || tickCount >= 5);
     first.Start(host, 500, Easing::Smooth, [&](double) {
     });
     second.Start(host, 500, Easing::Linear, [&](double) {

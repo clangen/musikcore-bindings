@@ -289,7 +289,7 @@ void MainWindow::ShowSidebarMenu(POINT point, bool keyboard) {
         return;
     }
 
-    const auto source = row == navigation.globalPlaylistRow ? std::nullopt : navigation.SelectedSource();
+    const auto source = navigation.SourceAt(row);
     const auto target = index < 0 ? 0 : navigation.playlists[index].id;
     HMENU popup = CreatePopupMenu();
     if (index < 0) {
@@ -329,7 +329,7 @@ void MainWindow::ShowSidebarMenu(POINT point, bool keyboard) {
         EditSmartPlaylist(0, source);
     }
     else {
-        PlaylistCommand(command, target);
+        PlaylistCommand(command, target, row);
     }
 }
 

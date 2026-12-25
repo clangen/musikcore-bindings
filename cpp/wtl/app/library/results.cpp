@@ -64,55 +64,43 @@ void MainWindow::RefreshPlaylists() {
     try {
         auto ticket = ++playlistTicket;
 
-        library->ListPlaylists(*session.musikcore,
-            [this, ticket](mc_result result, std::vector<api::PlaylistEntry> entries, std::string_view) {
-                if (closing || ticket != playlistTicket) {
-                    return;
-                }
+        // A separate handle shares the remote session but has no source filter.
+        // One async read covers every source without interrupting track requests.
+        const auto remote = navigation.BrowsingRemote();
+        const auto source = remote ? std::nullopt : navigation.SelectedSource();
+        auto complete = [this, ticket, source](
+                            mc_result result, std::vector<api::PlaylistEntry> entries, std::string_view) {
+            if (closing || ticket != playlistTicket) {
+                return;
+            }
 
-                if (navigation.playlistEditor) {
-                    return;
-                }
+            if (navigation.playlistEditor) {
+                return;
+            }
 
-                if (result != MC_OK) {
-                    Report(result);
-                    return;
-                }
+            if (result != MC_OK) {
+                Report(result);
+                return;
+            }
 
-                auto selectedSource = navigation.SelectedSource();
+            navigation.UpdatePlaylists(std::move(entries), source);
 
-                if (selectedSource) {
-                    sourcePlaylistCache[*selectedSource].clear();
-                }
-                else {
-                    sourcePlaylistCache.clear();
-                }
+            if (navigation.selectedPlaylist && !navigation.FindPlaylist(navigation.selectedPlaylist)) {
+                ClearDisplayedResult();
+                navigation.selectedPlaylist = 0;
+                navigation.search.EnableWindow(TRUE);
+                Refresh();
+                LayoutBrowse();
+            }
 
-                for (const auto& entry : entries) {
-                    if (entry.sourceId && (!selectedSource || *entry.sourceId == *selectedSource)) {
-                        auto& cache = sourcePlaylistCache[*entry.sourceId];
-                        cache.push_back(entry);
-                    }
-                }
-
-                navigation.playlists = std::move(entries);
-
-                const auto isSelected = [this](const auto& playlist) {
-                    return playlist.id == this->navigation.selectedPlaylist;
-                };
-
-                if (this->navigation.selectedPlaylist &&
-                    std::none_of(this->navigation.playlists.begin(), this->navigation.playlists.end(), isSelected))
-                {
-                    ClearDisplayedResult();
-                    navigation.selectedPlaylist = 0;
-                    navigation.search.EnableWindow(TRUE);
-                    Refresh();
-                    LayoutBrowse();
-                }
-
-                RebuildSidebar();
-            });
+            RebuildSidebar();
+        };
+        if (remote) {
+            connections->OpenRemoteLibrary().ListPlaylists(*session.musikcore, std::move(complete));
+        }
+        else {
+            library->ListPlaylists(*session.musikcore, std::move(complete));
+        }
     }
     catch (const api::Error& error) {
         Report(error.Result());

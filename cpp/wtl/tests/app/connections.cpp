@@ -195,6 +195,22 @@ namespace {
             Check(manager.Ready(), "enable the selected library on success");
             const auto beforeRename = reloads;
             Check(manager.Active() == Studio && !manager.IsOpen(Home), "only checked profiles open");
+            // The sidebar can load all playlist names without clearing the current source filter.
+            auto browsing = context.GetLibrary();
+            browsing->SelectSources({ 0 });
+            auto unfiltered = manager.OpenRemoteLibrary();
+            Check(browsing->SameLibrary(unfiltered) && !unfiltered.GetScope().Get()->sources &&
+                    browsing->GetScope().Get()->sources,
+                "sidebar and browsing share the server but have independent filters");
+            std::optional<mc_result> listed;
+            unfiltered.ListPlaylists(context, [&](mc_result result, std::vector<api::PlaylistEntry>, std::string_view) {
+                listed = result;
+            });
+            browsing->ClearScope();
+            while (!listed) {
+                Check(context.WaitAndDispatch() == MC_OK, "dispatch playlist listing");
+            }
+            Check(*listed == MC_OK, "source changes leave the unfiltered playlist request intact");
             Check(playback.Status().destination == MC_PLAYBACK_DESTINATION_REMOTE, "control the first server");
             CheckQueueEdits(context, playback);
 

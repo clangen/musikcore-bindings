@@ -11,6 +11,9 @@ void MainWindow::AddPlaylistMenu(HMENU menu) const {
 }
 
 void MainWindow::OpenSavedPlaylist(int64_t id, std::optional<int32_t> source) {
+    if (source) {
+        navigation.ExpandSource(*source);
+    }
     if (source && navigation.SelectedSource() && navigation.SelectedSource() != source) {
         library->SelectSources({ *source });
         navigation.SelectSource(source);
@@ -22,6 +25,7 @@ void MainWindow::OpenSavedPlaylist(int64_t id, std::optional<int32_t> source) {
     ClearDisplayedResult();
     visibleQueue.reset();
     navigation.showQueue = false;
+    navigation.playlistInCombinedList = id == navigation.selectedPlaylist && navigation.playlistInCombinedList;
     navigation.selectedPlaylist = id;
     trackList.manualColumn = -1;
     RefreshPlaylists();
@@ -88,27 +92,62 @@ void MainWindow::PlaylistWritten(mc_result result) {
 
     RefreshPlaylists();
 
-    if (navigation.selectedPlaylist) {
+    if (navigation.selectedPlaylist && navigation.FindPlaylist(navigation.selectedPlaylist)) {
         OpenSelectedPlaylist();
     }
 }
 
-LRESULT MainWindow::OnPlaylistCommand(WORD, WORD command, HWND, BOOL&) {
-    return PlaylistCommand(command, navigation.selectedPlaylist);
+// Local playlist reads are filtered by the active source. Keep edits to
+// other branches in the cached list, even if the user has switched tabs.
+api::PlaylistWriteCompletion MainWindow::PlaylistEditCompletion(mc_playlist_event_type type, api::PlaylistEntry edit) {
+    return [this, ticket = collectionTicket, local = !navigation.BrowsingRemote(), uuid = libraryUuid, type,
+               edit = std::move(edit)](mc_result result, int64_t id, std::string_view) mutable {
+        if (closing) {
+            return;
+        }
+        if (type == MC_PLAYLIST_CREATED) {
+            edit.id = id;
+        }
+        if (ticket != collectionTicket) {
+            // Remote tabs always reload the entire playlist list.
+            if (!local || result != MC_OK) {
+                return;
+            }
+            if (auto saved = savedViews.find(LocalLibrary); saved != savedViews.end() && saved->second.uuid == uuid) {
+                auto& view = saved->second;
+                Navigation::ApplyPlaylistEdit(view.playlists, type, edit);
+                if (type == MC_PLAYLIST_DELETED && view.playlist == edit.id) {
+                    view.playlist = 0;
+                    view.tracks.position = {};
+                    view.tracks.manualColumn = -1;
+                }
+                return;
+            }
+            if (navigation.BrowsingRemote() || libraryUuid != uuid) {
+                return;
+            }
+        }
+        if (result == MC_OK) {
+            Navigation::ApplyPlaylistEdit(navigation.playlists, type, edit);
+            if (type == MC_PLAYLIST_CREATED && edit.sourceId) {
+                navigation.ExpandSource(*edit.sourceId);
+            }
+        }
+        PlaylistWritten(result);
+    };
 }
 
-LRESULT MainWindow::PlaylistCommand(WORD command, int64_t target) {
+LRESULT MainWindow::OnPlaylistCommand(WORD, WORD command, HWND, BOOL&) {
+    return PlaylistCommand(command, navigation.selectedPlaylist, navigation.sidebar.GetCurSel());
+}
+
+LRESULT MainWindow::PlaylistCommand(WORD command, int64_t target, int row) {
     if (!library || !navigation.writable) {
         return 0;
     }
 
     try {
         const auto ticket = collectionTicket;
-        auto complete = [this, ticket](mc_result r, int64_t, std::string_view) {
-            if (ticket == collectionTicket) {
-                PlaylistWritten(r);
-            }
-        };
 
         if (command == IDM_CREATE_PLAYLIST) {
             BeginPlaylistEdit(-1, 0, navigation.SelectedSource());
@@ -118,22 +157,7 @@ LRESULT MainWindow::PlaylistCommand(WORD command, int64_t target) {
         }
         else if (target) {
             if (command == IDM_RENAME_PLAYLIST) {
-                auto entry = std::find_if(navigation.playlists.begin(), navigation.playlists.end(), [target](auto& p) {
-                    return p.id == target;
-                });
-
-                if (entry == navigation.playlists.end()) {
-                    return 0;
-                }
-
-                for (size_t i = 0; i < navigation.sidebarRows.size(); ++i) {
-                    if (navigation.PlaylistIndex(static_cast<int>(i)) >= 0 &&
-                        navigation.playlists[navigation.PlaylistIndex(static_cast<int>(i))].id == target)
-                    {
-                        BeginPlaylistEdit(static_cast<int>(i), target, {});
-                        break;
-                    }
-                }
+                BeginPlaylistEdit(row, target, {});
             }
             else if (command == IDM_EDIT_SMART_PLAYLIST) {
                 EditSmartPlaylist(target, {});
@@ -146,7 +170,8 @@ LRESULT MainWindow::PlaylistCommand(WORD command, int64_t target) {
                     IDYES &&
                 ticket == collectionTicket && library)
             {
-                library->DeletePlaylist(*session.musikcore, target, complete);
+                library->DeletePlaylist(
+                    *session.musikcore, target, PlaylistEditCompletion(MC_PLAYLIST_DELETED, { target, {}, {} }));
             }
         }
     }
@@ -168,19 +193,9 @@ void MainWindow::PositionPlaylistEditor() {
         return;
     }
 
-    bounds = InlineEditBounds(bounds);
+    bounds = InlineEditBounds(navigation.playlistEditRow, bounds);
     InflateRect(&bounds, 0, -frameLayout.Pixels(navigation.sidebar, 2));
 
-    if (navigation.playlistEditRow < navigation.globalPlaylistRow) {
-        HDC dc = ::GetDC(navigation.sidebar);
-        auto previous =
-            SelectObject(dc, FontFor(navigation.sidebar, navigation.playlistEditRow == navigation.sidebar.GetCurSel()));
-        SIZE indentation {};
-        GetTextExtentPoint32W(dc, L"  ", 2, &indentation);
-        SelectObject(dc, previous);
-        ::ReleaseDC(navigation.sidebar, dc);
-        bounds.left = std::min(bounds.right, bounds.left + indentation.cx);
-    }
 
     RECT current {};
     ::GetWindowRect(navigation.playlistEditor, &current);
@@ -223,31 +238,32 @@ void MainWindow::BeginPlaylistEdit(int row, int64_t target, std::optional<int32_
         return;
     }
 
+    const bool combined = row > navigation.globalPlaylistRow;
     if (navigation.playlistEditor) {
         FinishPlaylistEdit(false);
     }
 
-    if (!target) {
-        row = navigation.globalPlaylistRow;
-
-        if (source) {
-            for (size_t i = 0; i < navigation.sidebarRows.size(); ++i) {
-                int index = navigation.sidebarRows[i].source;
-
-                if (index >= 0 && navigation.sourceEntries[index].first == *source) {
-                    row = static_cast<int>(i);
-                    break;
-                }
-            }
+    std::wstring text;
+    if (target) {
+        row = navigation.PlaylistRow(target, combined);
+        const auto* entry = navigation.FindPlaylist(target);
+        if (row < 0 || !entry) {
+            return;
         }
-
+        text = wtl::Wide(entry->name);
+    }
+    else {
+        text = L"New Playlist";
+        row = source ? navigation.SourceRow(*source) : navigation.globalPlaylistRow;
         if (row < 0) {
             return;
         }
 
         ++row;
         navigation.sidebar.InsertString(row, L"");
-        navigation.sidebarRows.insert(navigation.sidebarRows.begin() + row, SidebarRow {});
+        SidebarRow draft;
+        draft.nested = source.has_value();
+        navigation.sidebarRows.insert(navigation.sidebarRows.begin() + row, draft);
 
         if (row <= navigation.globalPlaylistRow) {
             ++navigation.globalPlaylistRow;
@@ -269,32 +285,9 @@ void MainWindow::BeginPlaylistEdit(int row, int64_t target, std::optional<int32_
 
     PositionSearch();
     navigation.sidebar.GetItemRect(row, &bounds);
-    bounds = InlineEditBounds(bounds);
+    bounds = InlineEditBounds(row, bounds);
     InflateRect(&bounds, 0, -frameLayout.Pixels(navigation.sidebar, 2));
 
-    if (row < navigation.globalPlaylistRow) {
-        HDC dc = ::GetDC(navigation.sidebar);
-        auto previous = SelectObject(dc, FontFor(navigation.sidebar, row == navigation.sidebar.GetCurSel()));
-        SIZE indentation {};
-        GetTextExtentPoint32W(dc, L"  ", 2, &indentation);
-        SelectObject(dc, previous);
-        ::ReleaseDC(navigation.sidebar, dc);
-        bounds.left = std::min(bounds.right, bounds.left + indentation.cx);
-    }
-
-    std::wstring text = target ? L"" : L"New Playlist";
-
-    if (target) {
-        auto entry = std::find_if(navigation.playlists.begin(), navigation.playlists.end(), [target](const auto& item) {
-            return item.id == target;
-        });
-
-        if (entry == navigation.playlists.end()) {
-            return;
-        }
-
-        text = wtl::Wide(entry->name);
-    }
 
     navigation.playlistEditRow = row;
     navigation.playlistEditTarget = target;
@@ -362,9 +355,7 @@ void MainWindow::FinishPlaylistEdit(bool accept) {
 
         if (target) {
             library->RenamePlaylist(
-                *session.musikcore, target, utf8, [this](mc_result result, int64_t, std::string_view) {
-                    PlaylistWritten(result);
-                });
+                *session.musikcore, target, utf8, PlaylistEditCompletion(MC_PLAYLIST_RENAMED, { target, utf8, {} }));
         }
         else {
             mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
@@ -375,12 +366,18 @@ void MainWindow::FinishPlaylistEdit(bool accept) {
                 options.source_id = *source;
             }
 
+            // CreatePlaylist accepts a C callback, unlike rename and delete.
+            auto state = std::make_unique<api::PlaylistWriteCompletion>(
+                PlaylistEditCompletion(MC_PLAYLIST_CREATED, { 0, utf8, source }));
             library->CreatePlaylist(
                 *session.musikcore, options, {},
-                [](mc_result result, int64_t, const mc_error*, void* user) {
-                    static_cast<MainWindow*>(user)->PlaylistWritten(result);
+                [](mc_result result, int64_t id, const mc_error*, void* user) {
+                    std::unique_ptr<api::PlaylistWriteCompletion> complete(
+                        static_cast<api::PlaylistWriteCompletion*>(user));
+                    (*complete)(result, id, {});
                 },
-                this);
+                state.get());
+            state.release();
         }
     }
     catch (const api::Error& error) {

@@ -19,26 +19,26 @@ namespace wtl { namespace Theme {
             RGB(162, 158, 149), RGB(238, 236, 230), RGB(0, 120, 215), RGB(255, 255, 255), RGB(40, 160, 255),
             RGB(20, 40, 84), RGB(20, 40, 84), RGB(255, 255, 255), RGB(224, 221, 213), RGB(234, 231, 223),
             RGB(174, 171, 163), RGB(184, 181, 173), RGB(214, 220, 215), RGB(243, 245, 243), RGB(201, 207, 202),
-            RGB(228, 233, 229), RGB(186, 193, 187), RGB(216, 221, 217), RGB(204, 218, 237), RGB(37, 72, 122),
-            RGB(53, 68, 87), RGB(45, 112, 181), RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255),
-            RGB(125, 125, 125), RGB(255, 255, 255), RGB(162, 158, 149), RGB(234, 231, 223), RGB(174, 171, 163),
-            RGB(20, 40, 84), RGB(255, 255, 255), RGB(25, 25, 25), RGB(157, 110, 0), {}, {} };
+            RGB(228, 233, 229), RGB(186, 193, 187), RGB(204, 218, 237), RGB(37, 72, 122), RGB(53, 68, 87),
+            RGB(45, 112, 181), RGB(61, 108, 158), RGB(44, 92, 146), RGB(255, 255, 255), RGB(125, 125, 125),
+            RGB(255, 255, 255), RGB(162, 158, 149), RGB(20, 40, 84), RGB(255, 255, 255), RGB(25, 25, 25),
+            RGB(157, 110, 0), {}, {} };
         Palette dark { RGB(20, 20, 20), RGB(201, 201, 201), RGB(31, 31, 31), RGB(31, 31, 31), RGB(38, 38, 38),
             RGB(60, 60, 60), RGB(41, 41, 41), RGB(45, 83, 118), RGB(255, 255, 255), RGB(58, 105, 146),
             RGB(130, 180, 235), RGB(41, 41, 41), RGB(201, 201, 201), RGB(41, 41, 41), RGB(60, 60, 60), RGB(82, 82, 82),
             RGB(60, 60, 60), RGB(20, 20, 20), RGB(41, 41, 41), RGB(60, 60, 60), RGB(60, 60, 60), RGB(80, 80, 80),
-            RGB(80, 80, 80), RGB(49, 49, 49), RGB(146, 146, 146), RGB(48, 48, 48), RGB(83, 83, 83), RGB(70, 70, 70),
-            RGB(83, 83, 83), RGB(255, 255, 255), RGB(159, 159, 159), RGB(201, 201, 201), RGB(162, 162, 162),
-            RGB(70, 70, 70), RGB(83, 83, 83), RGB(80, 80, 80), RGB(179, 179, 179), RGB(181, 181, 181),
-            RGB(181, 181, 181), {}, {}, RGB(70, 70, 70), RGB(82, 82, 82), RGB(159, 159, 159) };
+            RGB(49, 49, 49), RGB(146, 146, 146), RGB(48, 48, 48), RGB(83, 83, 83), RGB(70, 70, 70), RGB(83, 83, 83),
+            RGB(255, 255, 255), RGB(159, 159, 159), RGB(201, 201, 201), RGB(162, 162, 162), RGB(80, 80, 80),
+            RGB(179, 179, 179), RGB(181, 181, 181), RGB(181, 181, 181), {}, {}, RGB(70, 70, 70), RGB(82, 82, 82),
+            RGB(159, 159, 159) };
         // Gruvbox Dark Medium colors mirror the Rust client's palette.
         Palette gruvbox { RGB(40, 40, 40), RGB(235, 219, 178), RGB(50, 48, 47), RGB(50, 48, 47), RGB(56, 53, 51),
             RGB(80, 73, 69), RGB(60, 56, 54), RGB(98, 99, 46), RGB(235, 219, 178), RGB(250, 189, 47), RGB(184, 187, 38),
             RGB(60, 56, 54), RGB(235, 219, 178), RGB(60, 56, 54), RGB(80, 73, 69), RGB(98, 99, 46), RGB(80, 73, 69),
-            RGB(40, 40, 40), RGB(60, 56, 54), RGB(80, 73, 69), RGB(80, 73, 69), RGB(102, 92, 84), RGB(102, 92, 84),
-            RGB(104, 47, 36), RGB(254, 128, 25), RGB(52, 67, 53), RGB(76, 104, 67), RGB(102, 79, 63), RGB(125, 89, 65),
-            RGB(40, 40, 40), RGB(189, 174, 147), RGB(235, 219, 178), RGB(184, 187, 38), RGB(102, 79, 63),
-            RGB(125, 89, 65), RGB(51, 68, 60), RGB(142, 192, 124), RGB(250, 189, 47), RGB(250, 189, 47), {}, {} };
+            RGB(40, 40, 40), RGB(60, 56, 54), RGB(80, 73, 69), RGB(80, 73, 69), RGB(102, 92, 84), RGB(104, 47, 36),
+            RGB(254, 128, 25), RGB(52, 67, 53), RGB(76, 104, 67), RGB(102, 79, 63), RGB(125, 89, 65), RGB(40, 40, 40),
+            RGB(189, 174, 147), RGB(235, 219, 178), RGB(184, 187, 38), RGB(51, 68, 60), RGB(142, 192, 124),
+            RGB(250, 189, 47), RGB(250, 189, 47), {}, {} };
 
         void LoadTheme(
             Palette& palette, const std::filesystem::path& directory, std::initializer_list<ColorKey> aliases) {
@@ -65,7 +65,6 @@ namespace wtl { namespace Theme {
                 { L"tabEdge", &Palette::tabEdge },
                 { L"tabHover", &Palette::tabHover },
                 { L"tabOutline", &Palette::tabOutline },
-                { L"tabHighlight", &Palette::tabHighlight },
                 { L"dropTarget", &Palette::dropTarget },
                 { L"dropBorder", &Palette::dropBorder },
                 { L"dockTarget", &Palette::dockTarget },
@@ -76,8 +75,6 @@ namespace wtl { namespace Theme {
                 { L"mutedForeground", &Palette::mutedForeground },
                 { L"dockText", &Palette::dockText },
                 { L"sidebarSelectionBorder", &Palette::sidebarSelectionBorder },
-                { L"sidebarAddHover", &Palette::sidebarAddHover },
-                { L"sidebarAddPressed", &Palette::sidebarAddPressed },
                 { L"sectionHeading", &Palette::sectionHeading },
                 { L"listHeader", &Palette::listHeader },
                 { L"listHeaderHover", &Palette::listHeaderHover },

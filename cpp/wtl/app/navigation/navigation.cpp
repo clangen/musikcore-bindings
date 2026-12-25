@@ -8,11 +8,22 @@ bool Navigation::IsSidebarHeading(int row) const {
     return row >= 0 && size_t(row) < sidebarRows.size() && sidebarRows[row].heading;
 }
 
+wtl::SidebarMetrics Navigation::RowMetrics(int row, int iconSize) const {
+    const bool nested = row >= 0 && size_t(row) < sidebarRows.size() && sidebarRows[row].nested;
+    return wtl::SidebarMetrics(iconSize, nested);
+}
+
 int Navigation::PlaylistIndex(int row) const {
     if (row < 0 || size_t(row) >= sidebarRows.size() || !sidebarRows[row].playlistId) {
         return -1;
     }
 
+    // A refresh can replace the entries while the inline editor holds the
+    // old rows in place. Use the cached index only while its ID matches.
+    const int index = sidebarRows[row].playlistIndex;
+    if (index >= 0 && size_t(index) < playlists.size() && playlists[index].id == sidebarRows[row].playlistId) {
+        return index;
+    }
     auto found = std::find_if(playlists.begin(), playlists.end(), [&](const auto& playlist) {
         return playlist.id == sidebarRows[row].playlistId;
     });
@@ -20,22 +31,37 @@ int Navigation::PlaylistIndex(int row) const {
     return found == playlists.end() ? -1 : static_cast<int>(found - playlists.begin());
 }
 
-bool Navigation::CanAddPlaylist(int row) const {
-    if (!writable) {
-        return false;
+// In All Tracks a playlist can appear both under its source and in the
+// combined list. Keep the selection or editor on the copy the user chose.
+int Navigation::PlaylistRow(int64_t id, bool combined) const {
+    int fallback = -1;
+    for (size_t i = 0; i < sidebarRows.size(); ++i) {
+        if (sidebarRows[i].playlistId == id) {
+            const int row = static_cast<int>(i);
+            if ((row > globalPlaylistRow) == combined) {
+                return row;
+            }
+            fallback = row;
+        }
     }
+    return fallback;
+}
 
+wtl::SidebarActions Navigation::ActionsForRow(int row) const {
+    if (row < 0 || size_t(row) >= sidebarRows.size()) {
+        return {};
+    }
     if (row == globalPlaylistRow) {
-        return true;
+        return { wtl::SidebarChevron::None, writable ? wtl::SidebarAdd::Always : wtl::SidebarAdd::None };
     }
-
-    if (row < 0 || size_t(row) >= sidebarRows.size() || sidebarRows[row].source < 0) {
-        return false;
+    if (!SourceAt(row)) {
+        return {};
     }
+    return { sidebarRows[row].chevron, writable ? wtl::SidebarAdd::OnHover : wtl::SidebarAdd::None };
+}
 
-    auto selected = SelectedSource();
-
-    return selected && sourceEntries[sidebarRows[row].source].first == *selected;
+bool Navigation::CanAddPlaylist(int row) const {
+    return ActionsForRow(row).add != wtl::SidebarAdd::None;
 }
 
 bool Navigation::CanEditSmartPlaylists() const {
@@ -64,21 +90,16 @@ int Navigation::ActiveRow() const {
         return NowPlayingRow;
     }
 
-    for (size_t i = 0; i < sidebarRows.size(); ++i) {
-        int playlist = PlaylistIndex(static_cast<int>(i));
-
-        if (playlist >= 0 && selectedPlaylist == playlists[playlist].id) {
-            return (int) i;
+    if (selectedPlaylist) {
+        const int row = PlaylistRow(selectedPlaylist, playlistInCombinedList);
+        if (row >= 0) {
+            return row;
         }
     }
 
-    auto source = SelectedSource();
-
-    for (size_t i = 0; i < sidebarRows.size(); ++i) {
-        int index = sidebarRows[i].source;
-
-        if (index >= 0 && source == sourceEntries[index].first) {
-            return (int) i;
+    if (const auto source = SelectedSource()) {
+        if (const int row = SourceRow(*source); row >= 0) {
+            return row;
         }
     }
 
@@ -110,7 +131,42 @@ bool Navigation::BrowseVisible() const {
     return true;
 }
 
-void Navigation::Rebuild() {
+void Navigation::ApplyPlaylistEdit(std::vector<musik::core::api::PlaylistEntry>& entries, mc_playlist_event_type type,
+    const musik::core::api::PlaylistEntry& edit) {
+    auto found = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
+        return entry.id == edit.id;
+    });
+    if (type == MC_PLAYLIST_CREATED && found == entries.end() && edit.id) {
+        entries.push_back(edit);
+    }
+    else if (type == MC_PLAYLIST_DELETED && found != entries.end()) {
+        entries.erase(found);
+    }
+    else if (type == MC_PLAYLIST_RENAMED && found != entries.end()) {
+        found->name = edit.name;
+    }
+}
+
+void Navigation::UpdatePlaylists(std::vector<musik::core::api::PlaylistEntry> entries, std::optional<int32_t> source) {
+    // A scoped reply replaces the global playlists and one source. Keep the
+    // other sources ready to expand, even after switching away from this tab.
+    if (source) {
+        // A smart playlist can change owners. The new entry supersedes any
+        // cached copy from a different source.
+        std::unordered_set<int64_t> refreshed;
+        for (const auto& entry : entries) {
+            refreshed.insert(entry.id);
+        }
+        for (auto& entry : playlists) {
+            if (entry.sourceId && entry.sourceId != source && !refreshed.count(entry.id)) {
+                entries.push_back(std::move(entry));
+            }
+        }
+    }
+    playlists = std::move(entries);
+}
+
+void Navigation::Rebuild(int toggledRow) {
     if (playlistEditor) {
         return;
     }
@@ -119,8 +175,8 @@ void Navigation::Rebuild() {
     std::vector<SidebarRow> nextRows;
     std::vector<std::wstring> labels;
     auto add = [&](const std::wstring& label, SidebarRow row) {
-        if (row.playlist >= 0 && size_t(row.playlist) < playlists.size()) {
-            row.playlistId = playlists[row.playlist].id;
+        if (row.playlistIndex >= 0 && size_t(row.playlistIndex) < playlists.size()) {
+            row.playlistId = playlists[row.playlistIndex].id;
         }
 
         nextRows.push_back(row);
@@ -133,7 +189,8 @@ void Navigation::Rebuild() {
     const auto searchText = SearchText();
     add(searchText.empty() ? Localize(L"search_prompt") : Localize(L"active_search_prefix") + searchText, {});
     add(Localize(L"browse_by_source"), { -1, -1, true });
-    auto selectedSource = SelectedSource();
+    const auto selectedSource = SelectedSource();
+    const auto& expanded = expandedSources[sourceOwner];
 
     // Sort display labels once, keeping the original indices for selection,
     // drag targets and context menus. Cached and freshly loaded rows use
@@ -142,10 +199,18 @@ void Navigation::Rebuild() {
         int index;
         std::wstring name;
     };
+    std::unordered_set<int32_t> withPlaylists;
     std::vector<PlaylistLabel> ordered;
     ordered.reserve(playlists.size());
 
     for (size_t i = 0; i < playlists.size(); ++i) {
+        const auto owner = playlists[i].sourceId;
+        if (owner) {
+            withPlaylists.insert(*owner);
+            if (selectedSource && !expanded.count(*owner)) {
+                continue;
+            }
+        }
         ordered.push_back({ static_cast<int>(i), wtl::Wide(playlists[i].name) });
     }
 
@@ -171,16 +236,24 @@ void Navigation::Rebuild() {
                                                                  : nullptr;
         add(sourceKey ? Localize(sourceKey) : sourceLabel, { (int) i, -1, false });
 
-        if (selectedSource && *selectedSource == sourceEntries[i].first) {
+        const auto id = sourceEntries[i].first;
+        if (!withPlaylists.count(id)) {
+            continue;
+        }
+        const bool open = expanded.count(id) != 0;
+        nextRows.back().chevron = open ? wtl::SidebarChevron::Expanded : wtl::SidebarChevron::Collapsed;
+        if (open) {
             for (const auto& item : ordered) {
-                if (playlists[item.index].sourceId == selectedSource) {
-                    add(L"  " + item.name, { -1, item.index, false });
+                if (playlists[item.index].sourceId == id) {
+                    add(item.name, { -1, item.index, false, true });
                 }
             }
         }
     }
 
-    globalPlaylistRow = static_cast<int>(nextRows.size());
+    // Only the clicked branch changes above the Playlists heading. The
+    // combined list below it may change at the same time as the filter.
+    const int nextHeading = static_cast<int>(nextRows.size());
     add(Localize(L"playlists"), { -1, -1, true });
 
     for (const auto& item : ordered) {
@@ -209,7 +282,7 @@ void Navigation::Rebuild() {
         text.resize(length);
 
         return before.source == after.source && before.playlistId == after.playlistId &&
-            before.heading == after.heading && text == labels[newIndex];
+            before.heading == after.heading && before.nested == after.nested && text == labels[newIndex];
     };
 
     size_t prefix = 0;
@@ -234,6 +307,16 @@ void Navigation::Rebuild() {
     }
 
     if (unchanged) {
+        // Source actions can change even if every label stays the same.
+        for (size_t i = 0; i < nextRows.size(); ++i) {
+            if (sidebarRows[i].chevron != nextRows[i].chevron) {
+                RECT bounds {};
+                if (sidebar.GetItemRect(static_cast<int>(i), &bounds) != LB_ERR) {
+                    sidebar.InvalidateRect(&bounds, FALSE);
+                }
+            }
+        }
+        globalPlaylistRow = nextHeading;
         sidebarRows = std::move(nextRows);
         int active = ActiveRow();
 
@@ -244,11 +327,24 @@ void Navigation::Rebuild() {
         return;
     }
 
-    hoverSidebarRow = hoverAddRow = pressedAddRow = dropPlaylistRow = -1;
+    // The chevron stays under the pointer while its branch opens or closes.
+    if (hoverChevronRow != toggledRow) {
+        hoverChevronRow = -1;
+    }
+    const bool release = pressedAddRow >= 0 && GetCapture() == sidebar;
+    hoverAddRow = pressedAddRow = dropPlaylistRow = -1;
+    if (release) {
+        ReleaseCapture();
+    }
 
     // The list box can draw synchronously after each deletion. Paint once
     // when the new tab's rows, selection and scroll position agree.
     const bool redraw = (sidebar.GetStyle() & WS_VISIBLE) != 0;
+    const int change = nextHeading - globalPlaylistRow;
+    const bool moving = redraw && toggledRow >= 0 && change != 0;
+    if (moving) {
+        wtl::BeginSidebarRows(sidebar, toggledRow + 1, std::max(0, -change), toggledRow + 1, std::max(0, change));
+    }
     if (redraw) {
         sidebar.SetRedraw(FALSE);
     }
@@ -257,20 +353,38 @@ void Navigation::Rebuild() {
         sidebar.DeleteString(static_cast<int>(prefix));
     }
 
+    globalPlaylistRow = nextHeading;
     sidebarRows = std::move(nextRows);
 
     for (size_t i = prefix; i < labels.size() - suffix; ++i) {
         sidebar.InsertString(static_cast<int>(i), labels[i].c_str());
     }
 
-    sidebar.SetCurSel(ActiveRow());
+    const int active = ActiveRow();
+    sidebar.SetCurSel(active);
 
     if (top >= 0 && top < sidebar.GetCount()) {
-        sidebar.SetTopIndex(top);
+        // Keep a keyboard-activated source visible when its branch closes.
+        sidebar.SetTopIndex(toggledRow >= 0 && active >= 0 ? std::min(top, active) : top);
+    }
+
+    // Inserting playlists below a source doesn't move the pointer. Keep
+    // the hover on its visible row even if the scroll position was clamped.
+    if (hoverSidebarRow >= 0) {
+        hoverSidebarRow += sidebar.GetTopIndex() - top;
+        if (hoverChevronRow != hoverSidebarRow) {
+            hoverChevronRow = -1;
+        }
+        if (hoverSidebarRow < 0 || size_t(hoverSidebarRow) >= sidebarRows.size() || IsSidebarHeading(hoverSidebarRow)) {
+            hoverSidebarRow = -1;
+        }
     }
 
     if (redraw) {
         sidebar.SetRedraw(TRUE);
+        if (moving) {
+            wtl::AnimateSidebarRows(sidebar);
+        }
         sidebar.RedrawWindow(nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_NOERASE);
     }
 }
@@ -284,10 +398,11 @@ void Navigation::RememberTabView() {
     }
 }
 
-void Navigation::RestoreTabView(int64_t playlist) {
+void Navigation::RestoreTabView(int64_t playlist, bool combined) {
     // Only the two built-in rows can follow the user to another library.
     showQueue = tabView == TabView::NowPlaying;
     selectedPlaylist = tabView == TabView::LibrarySpecific ? playlist : 0;
+    playlistInCombinedList = selectedPlaylist && combined;
     if (tabView == TabView::AllTracks) {
         SelectSource(std::nullopt);
     }
@@ -302,21 +417,43 @@ std::optional<int32_t> Navigation::SelectedSource() const {
     return entry->second;
 }
 
-void Navigation::SelectSource(std::optional<int32_t> source) {
-    if (source == SelectedSource()) {
-        return;
+std::optional<int32_t> Navigation::SourceAt(int row) const {
+    if (row >= 0 && size_t(row) < sidebarRows.size()) {
+        const int index = sidebarRows[row].source;
+        if (index >= 0 && size_t(index) < sourceEntries.size()) {
+            return sourceEntries[index].first;
+        }
     }
+    return std::nullopt;
+}
 
+int Navigation::SourceRow(int32_t source) const {
+    for (size_t i = 0; i < sidebarRows.size(); ++i) {
+        if (SourceAt(static_cast<int>(i)) == source) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+void Navigation::ToggleSource(int row) {
+    const auto source = SourceAt(row);
+    if (source) {
+        auto& expanded = expandedSources[sourceOwner];
+        if (sidebarRows[row].chevron == wtl::SidebarChevron::Expanded) {
+            expanded.erase(*source);
+        }
+        else {
+            expanded.insert(*source);
+        }
+    }
+}
+
+void Navigation::SelectSource(std::optional<int32_t> source) {
     if (source) {
         selectedSources[sourceOwner] = *source;
     }
     else {
         selectedSources.erase(sourceOwner);
-    }
-
-    // The list box can paint the selection before it tells us the source
-    // changed. Move the + button even when every row label stays the same.
-    if (sidebar.IsWindow()) {
-        sidebar.Invalidate(FALSE);
     }
 }

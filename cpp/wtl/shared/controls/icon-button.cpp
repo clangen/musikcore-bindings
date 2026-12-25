@@ -1,5 +1,6 @@
 #include "icon-button.h"
 #include "drawing/panel.h"
+#include "drawing/rounded.h"
 #include "drawing/control-style.h"
 #include "theme/theme.h"
 #include <algorithm>
@@ -63,7 +64,8 @@ namespace wtl {
             SetWindowSubclass(button, IconButtonInput, 1, 0);
     }
 
-    void IconButton::DrawCircle(HDC dc, const RECT& button, COLORREF color, COLORREF background, bool focused) {
+    void IconButton::DrawCircle(
+        HDC dc, const RECT& button, COLORREF color, COLORREF background, bool focused, double opacity) {
         Gdiplus::Graphics graphics(dc);
         const Gdiplus::Rect circle(button.left, button.top, button.right - button.left, button.bottom - button.top);
         if (background != CLR_INVALID) {
@@ -75,7 +77,7 @@ namespace wtl {
         }
         graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-        Gdiplus::SolidBrush fill(Gdiplus::Color(GetRValue(color), GetGValue(color), GetBValue(color)));
+        Gdiplus::SolidBrush fill(Tint(color, static_cast<BYTE>(255 * opacity + 0.5)));
         graphics.FillEllipse(&fill, circle);
 
         if (focused) {

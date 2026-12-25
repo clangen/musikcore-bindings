@@ -3,6 +3,7 @@
 #include "controls/list-box.h"
 #include "controls/sidebar.h"
 #include "controls/slider.h"
+#include "drawing/control-style.h"
 #include "drawing/panel.h"
 #include "theme/theme.h"
 #include <commctrl.h>
@@ -25,6 +26,9 @@ namespace {
         int rows = 0;
         int screenRows = 0;
         int focusedRows = 0;
+        bool sidebar = false;
+        bool branches = false;
+        UINT hoveredRow = UINT(-1);
         HDC lastRow = nullptr;
     };
 
@@ -37,6 +41,15 @@ namespace {
                 return TRUE;
             }
             if (item.CtlType == ODT_LISTBOX) {
+                if (owner.branches) {
+                    SetDCBrushColor(item.hDC, static_cast<COLORREF>(item.itemData));
+                    FillRect(item.hDC, &item.rcItem, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+                    return TRUE;
+                }
+                if (owner.sidebar) {
+                    return wtl::DrawSidebarItem(item, false, nullptr, nullptr, wtl::SidebarMetrics(16), false,
+                        item.itemID == owner.hoveredRow, {}, wtl::SidebarButtonState::None, false, false);
+                }
                 ++owner.rows;
                 if (GetObjectType(item.hDC) == OBJ_DC) {
                     ++owner.screenRows;
@@ -161,6 +174,237 @@ namespace {
         DestroyWindow(list);
     }
 
+    // Drive just this control's timers. Check the first frame too, since
+    // Windows can disable motion and paint the final state immediately.
+    template<typename Paint, typename Finished> void AnimateUntil(HWND list, Paint paint, Finished finished) {
+        const auto deadline = GetTickCount64() + 3000;
+        while (!finished() && GetTickCount64() < deadline) {
+            MSG message {};
+            if (PeekMessageW(&message, list, WM_TIMER, WM_TIMER, PM_REMOVE)) {
+                DispatchMessageW(&message);
+                paint();
+            }
+            else {
+                Sleep(1);
+            }
+        }
+    }
+
+    void CheckSidebar(HWND parent, HDC dc, Owner& owner) {
+        for (auto style : { LBS_OWNERDRAWVARIABLE | LBS_HASSTRINGS, LBS_OWNERDRAWFIXED }) {
+            const auto unsupported = Child(parent, L"LISTBOX", style);
+            assert(!wtl::AttachSidebar(unsupported));
+            DestroyWindow(unsupported);
+        }
+        owner.sidebar = true;
+        const HWND list = Child(parent, L"LISTBOX", LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT);
+        assert(wtl::AttachSidebar(list));
+        assert(!wtl::AttachSidebar(list));
+        assert(SetPropW(parent, wtl::BackdropProperty, parent));
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, 16);
+        for (int i = 0; i < 3; ++i) {
+            SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L""));
+        }
+        auto snapshot = [&] {
+            SendMessageW(list, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        };
+        SendMessageW(list, LB_SETCURSEL, 0, 0);
+        snapshot();
+        const auto fill = GetPixel(dc, 60, 8);
+        const auto background = GetPixel(dc, 60, 24);
+        assert(fill != background);
+        owner.hoveredRow = 1;
+        snapshot();
+        // A row without buttons also fades. Click while the hover is
+        // visible to exercise the handoff to the selection highlight.
+        AnimateUntil(list, snapshot, [&] {
+            return GetPixel(dc, 60, 24) != background;
+        });
+        const auto hover = GetPixel(dc, 60, 24);
+        assert(hover != background && hover != fill);
+
+        // Keep the pointer over the destination and hold the mouse button.
+        // Both rows should be fading before release, even with hover active.
+        BOOL motion = FALSE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
+        SetCapture(list);
+        SendMessageW(list, LB_SETCURSEL, 1, 0);
+        snapshot();
+        if (motion) {
+            assert(GetPixel(dc, 60, 8) == fill && GetPixel(dc, 60, 24) == hover);
+        }
+        bool crossfaded = false;
+        AnimateUntil(list, snapshot, [&] {
+            const auto oldRow = GetPixel(dc, 60, 8);
+            const auto newRow = GetPixel(dc, 60, 24);
+            crossfaded |= oldRow != background && oldRow != fill && newRow != hover && newRow != fill;
+            return oldRow == background && newRow == fill;
+        });
+        ReleaseCapture();
+        assert(!motion || crossfaded);
+        assert(GetPixel(dc, 60, 8) == background && GetPixel(dc, 60, 24) == fill);
+        owner.hoveredRow = UINT(-1);
+        snapshot();
+        assert(GetPixel(dc, 60, 24) == fill);
+
+        // Scrolling moves the selection with its row, without another fade.
+        SendMessageW(list, LB_SETTOPINDEX, 1, 0);
+        snapshot();
+        assert(GetPixel(dc, 60, 8) == fill);
+        SendMessageW(list, LB_SETCURSEL, 2, 0);
+        snapshot();
+        // Entering search clears the selection even during a fade.
+        SendMessageW(list, LB_SETCURSEL, -1, 0);
+        snapshot();
+        assert(GetPixel(dc, 60, 8) == background && GetPixel(dc, 60, 24) == background);
+        RemovePropW(parent, wtl::BackdropProperty);
+        DestroyWindow(list);
+        owner.sidebar = false;
+    }
+
+    void CheckHoverFade(HWND parent, HDC dc, bool selected) {
+        const HWND list = Child(parent, L"LISTBOX", LBS_OWNERDRAWFIXED | LBS_HASSTRINGS);
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, 24);
+        SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L""));
+        DRAWITEMSTRUCT row {};
+        row.hwndItem = list;
+        row.hDC = dc;
+        row.rcItem = { 0, 0, 120, 24 };
+        row.itemState = selected ? ODS_SELECTED : 0;
+        bool hovered = false;
+        auto render = [&] {
+            wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, hovered,
+                { wtl::SidebarChevron::Collapsed, wtl::SidebarAdd::OnHover },
+                hovered ? wtl::SidebarButtonState::AddHover : wtl::SidebarButtonState::None, false, false);
+            if (selected) {
+                assert(GetPixel(dc, 60, 12) == wtl::Theme::Current().surface);
+            }
+            return GetPixel(dc, selected ? 82 : 60, 12);
+        };
+        // The unattached control paints the two endpoints immediately.
+        const auto hidden = render();
+        hovered = true;
+        const auto visible = render();
+        assert(visible != hidden && wtl::AttachSidebar(list));
+        hovered = false;
+        assert(render() == hidden);
+        BOOL motion = FALSE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
+        for (bool enter : { true, false }) {
+            hovered = enter;
+            const auto finish = enter ? visible : hidden;
+            auto color = render();
+            bool intermediate = false;
+            AnimateUntil(
+                list,
+                [&] {
+                    color = render();
+                    if (!intermediate && color != hidden && color != visible) {
+                        // Reversing before the next tick must preserve the visible color.
+                        intermediate = true;
+                        hovered = !enter;
+                        assert(render() == color);
+                        hovered = enter;
+                        assert(render() == color);
+                    }
+                },
+                [&] {
+                    return color == finish;
+                });
+            assert(color == finish && (!motion || intermediate));
+        }
+        DestroyWindow(list);
+    }
+
+    LRESULT CALLBACK SidebarHover(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+        if (message == WM_MOUSEMOVE) {
+            SendMessageW(list, LB_ITEMFROMPOINT, 0, l);
+        }
+        return DefSubclassProc(list, message, w, l);
+    }
+
+    void CheckBranches(HWND parent, HDC dc, Owner& owner) {
+        owner.branches = true;
+        const auto list =
+            Child(parent, L"LISTBOX", LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_VSCROLL);
+        assert(SetWindowSubclass(list, SidebarHover, 1, 0));
+        assert(wtl::AttachSidebar(list));
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, 8);
+        auto insert = [&](int row, COLORREF color) {
+            assert(SendMessageW(list, LB_INSERTSTRING, row, reinterpret_cast<LPARAM>(L"")) == row);
+            assert(SendMessageW(list, LB_SETITEMDATA, row, color) != LB_ERR);
+        };
+        auto paint = [&] {
+            SendMessageW(list, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        };
+        constexpr auto first = RGB(12, 33, 60);
+        constexpr auto child = RGB(98, 50, 10);
+        constexpr auto last = RGB(71, 88, 29);
+        insert(0, first);
+        insert(1, last);
+        BOOL motion = FALSE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
+
+        // The native list is final immediately. Its first paint should still
+        // show the row below the branch in its previous position.
+        wtl::BeginSidebarRows(list, 0, 0, 1, 1);
+        insert(1, child);
+        wtl::AnimateSidebarRows(list);
+        paint();
+        assert(GetPixel(dc, 20, 4) == first && GetPixel(dc, 20, 12) == (motion ? last : child));
+        bool clipped = false;
+        AnimateUntil(list, paint, [&] {
+            clipped |= GetPixel(dc, 20, 8) == child && GetPixel(dc, 20, 15) == last;
+            return GetPixel(dc, 20, 15) == child;
+        });
+        assert(!motion || clipped);
+        assert(GetPixel(dc, 20, 12) == child && GetPixel(dc, 20, 20) == last);
+
+        // Change branches in both directions. A hit test mid-transition
+        // commits the new positions even when the total count is unchanged.
+        wtl::BeginSidebarRows(list, 1, 1, 2, 1);
+        SendMessageW(list, LB_DELETESTRING, 1, 0);
+        insert(2, child);
+        wtl::AnimateSidebarRows(list);
+        // A source opens on button-down. Small movements before release
+        // are hover updates, even though Windows still reports MK_LBUTTON.
+        SendMessageW(list, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(20, 12));
+        SendMessageW(list, WM_MOUSEMOVE, 0, MAKELPARAM(20, 12));
+        paint();
+        if (motion) {
+            assert(GetPixel(dc, 20, 12) == child);
+            assert(GetPixel(dc, 20, 20) == last);
+        }
+        assert(LOWORD(SendMessageW(list, LB_ITEMFROMPOINT, 0, MAKELPARAM(20, 12))) == 1);
+        paint();
+        assert(GetPixel(dc, 20, 12) == last && GetPixel(dc, 20, 20) == child);
+        wtl::BeginSidebarRows(list, 2, 1, 1, 1);
+        SendMessageW(list, LB_DELETESTRING, 2, 0);
+        insert(1, child);
+        wtl::AnimateSidebarRows(list);
+        paint();
+        assert(GetPixel(dc, 20, 12) == (motion ? last : child));
+        SendMessageW(list, LB_SETTOPINDEX, 0, 0);
+        paint();
+        assert(GetPixel(dc, 20, 12) == child && GetPixel(dc, 20, 20) == last);
+        // A third row adds a scrollbar. Reverse immediately, before the
+        // opening animation has painted any children to the live window.
+        SendMessageW(list, LB_DELETESTRING, 1, 0);
+        MoveWindow(list, 0, 0, 120, 16, FALSE);
+        wtl::BeginSidebarRows(list, 0, 0, 1, 1);
+        insert(1, child);
+        wtl::AnimateSidebarRows(list);
+        paint();
+        assert(GetPixel(dc, 20, 12) == (motion ? last : child));
+        wtl::BeginSidebarRows(list, 1, 1, 0, 0);
+        SendMessageW(list, LB_DELETESTRING, 1, 0);
+        wtl::AnimateSidebarRows(list);
+        paint();
+        assert(GetPixel(dc, 20, 12) == (motion ? child : last));
+        DestroyWindow(list);
+        owner.branches = false;
+    }
+
     void CheckToolbar(HWND parent, HDC dc) {
         const auto button = Child(parent, WC_BUTTONW, BS_OWNERDRAW | BS_ICON);
         assert(wtl::IconButton::Attach(button));
@@ -204,31 +448,96 @@ namespace {
             return pixels[y * stride + x].rgbReserved;
         };
 
-        // In dark mode a toggle and a selected source share the accent tint. Both must
-        // leave the corners translucent so the backdrop continues across rows.
+        // The selected source has a stronger blue tint than a pressed button.
         const auto button = Child(parent, WC_BUTTONW, BS_OWNERDRAW | BS_ICON);
         assert(wtl::IconButton::Attach(button));
         SendMessageW(button, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
         GdiFlush();
         const auto base = alpha(0, 0);
-        const auto selected = alpha(30, 16);
-        assert(base > 0 && selected > base && selected < 255);
+        const auto pressed = alpha(30, 16);
+        assert(base > 0 && pressed > base && pressed < 255);
         DestroyWindow(button);
 
         const auto list = Child(parent, WC_LISTBOXW, LBS_OWNERDRAWFIXED | LBS_HASSTRINGS);
         SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L""));
-        DRAWITEMSTRUCT row { ODT_LISTBOX, 0, 0, ODA_DRAWENTIRE, ODS_SELECTED, list, dc, bounds, 0 };
-        wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, false, false, false, 0, false, false);
+        DRAWITEMSTRUCT row { ODT_LISTBOX, 0, 0, ODA_DRAWENTIRE, ODS_SELECTED | ODS_FOCUS, list, dc, bounds, 0 };
+        wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, {},
+            wtl::SidebarButtonState::None, false, false);
         GdiFlush();
-        assert(alpha(0, 16) == base && alpha(30, 16) == selected);
+        assert(alpha(0, 16) == base && alpha(30, 16) > pressed && alpha(30, 16) < 255);
+        // Focus must not add a stroke or shadow to the pill.
+        assert(alpha(60, 0) == base && alpha(60, 31) == base);
+        assert(alpha(60, 1) == alpha(60, 16));
+
+        // The acrylic pill follows the child, while the solid selection
+        // stripe stays on the same rail for every level.
+        const wtl::SidebarMetrics child(16, true);
+        const auto& rowStyle = wtl::ControlStyle::For(list);
+        rowStyle.DrawRow(list, dc, bounds, { child, false, true, 0, false });
+        GdiFlush();
+        assert(alpha(12, 16) == base && alpha(22, 16) > pressed && alpha(60, 16) > pressed);
+        wtl::ControlStyle::Solid().DrawRow(list, dc, bounds, { child, false, true, 0, false });
+        assert(GetPixel(dc, 2, 16) == wtl::Theme::Current().accent);
+        assert(GetPixel(dc, 16, 16) == wtl::Theme::Current().surface);
+        rowStyle.DrawRow(list, dc, bounds, { wtl::SidebarMetrics(16), false, true, 0, false });
+        GdiFlush();
+
+        // Hovering a selected row must leave its color and transparency unchanged.
+        const auto& style = wtl::ControlStyle::For(list);
+        const auto checkSelectedHover = [&] {
+            const auto color = GetPixel(dc, 60, 16);
+            const auto opacity = alpha(60, 16);
+            const auto layout = style.DrawRow(list, dc, bounds, { wtl::SidebarMetrics(16), false, true, 1.0, true });
+            const auto expected = wtl::Theme::IsDark() ? RGB(250, 250, 250) : wtl::Theme::Current().foreground;
+            assert(layout.textColor == expected);
+            GdiFlush();
+            assert(GetPixel(dc, 60, 16) == color && alpha(60, 16) == opacity);
+            assert(GetPixel(dc, 6, 16) == color && alpha(6, 16) == opacity);
+        };
+        checkSelectedHover();
+
+        // The pill fades uniformly without changing position.
+        const auto full = alpha(60, 16);
+        assert(alpha(9, 16) == full && alpha(113, 16) == full);
+        assert(alpha(5, 1) == base && alpha(115, 16) == base);
+        for (bool selectedRow : { false, true }) {
+            style.DrawRow(list, dc, bounds, { wtl::SidebarMetrics(16), false, selectedRow, 0.0, false, 0.5 });
+            GdiFlush();
+            const auto half = alpha(60, 16);
+            assert(half > base && half < full);
+            assert(alpha(6, 16) == half);
+            assert(alpha(6, 6) <= half && alpha(6, 26) <= half);
+            assert(alpha(9, 16) == half && alpha(113, 16) == half);
+            assert(alpha(5, 1) == base && alpha(115, 16) == base);
+        }
+
+        // Hover is shorter and fainter than selection. It stays visible as the selection fades in.
+        const auto fading = alpha(60, 16);
+        const auto layout = style.DrawRow(list, dc, bounds, { wtl::SidebarMetrics(16), false, false, 1.0, false });
+        assert(layout.textColor == wtl::Theme::Current().foreground);
+        GdiFlush();
+        const auto hover = alpha(60, 16);
+        assert(hover > base && hover < fading);
+        assert(alpha(60, 2) == base && alpha(60, 3) == hover);
+        assert(alpha(60, 28) == hover && alpha(60, 29) == base);
+        style.DrawRow(list, dc, bounds, { wtl::SidebarMetrics(16), false, false, 0.5, false });
+        GdiFlush();
+        assert(alpha(60, 16) > base && alpha(60, 16) < hover);
+        style.DrawRow(list, dc, bounds, { wtl::SidebarMetrics(16), false, true, 1.0, false, 0.5 });
+        GdiFlush();
+        assert(alpha(60, 16) > hover && alpha(60, 16) > fading);
 
         // Light selections use the white surface with a little backdrop showing through.
         wtl::Theme::SetMode(wtl::Theme::Mode::Light);
-        wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, false, false, false, 0, false, false);
+        wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, {},
+            wtl::SidebarButtonState::None, false, false);
         GdiFlush();
         const auto& pill = pixels[16 * stride + 30];
-        assert(alpha(0, 16) == base && pill.rgbReserved < 255);
-        assert(pill.rgbRed > 210 && pill.rgbGreen > 210 && pill.rgbBlue > 210);
+        assert(alpha(0, 16) == base && pill.rgbReserved > 235 && pill.rgbReserved < 255);
+        assert(pill.rgbRed > 230 && pill.rgbGreen > 230 && pill.rgbBlue > 230);
+        assert(alpha(60, 0) == base && alpha(60, 1) == alpha(60, 16));
+        assert(pill.rgbReserved == alpha(60, 16) && alpha(60, 16) == alpha(98, 16));
+        checkSelectedHover();
         wtl::Theme::SetMode(wtl::Theme::Mode::Dark);
         DestroyWindow(list);
 
@@ -285,8 +594,14 @@ int main() {
     auto previous = SelectObject(dc, bitmap);
     CheckLabels(parent, dc, owner);
     CheckListBox(parent, dc, owner);
+    CheckSidebar(parent, dc, owner);
+    CheckHoverFade(parent, dc, false);
+    CheckHoverFade(parent, dc, true);
+    CheckBranches(parent, dc, owner);
     CheckToolbar(parent, dc);
     CheckAcrylicControls(parent, dc);
+    const wtl::SidebarMetrics metrics(16);
+    assert(metrics.iconLeft == 12 && metrics.textLeft == 34);
     SelectObject(dc, previous);
     DeleteObject(bitmap);
     DeleteDC(dc);

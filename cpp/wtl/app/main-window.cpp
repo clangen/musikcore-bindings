@@ -2,7 +2,7 @@
 #include "app/dialogs/dialogs.h"
 #include "entry-points.h"
 #include "shared/drawing/panel.h"
-#include "shared/controls/list-box.h"
+#include "shared/controls/sidebar.h"
 #include "shared/theme/caption-theme.h"
 #include "shared/layout/window-placement.h"
 
@@ -32,7 +32,7 @@ LRESULT MainWindow::OnCreate(UINT, WPARAM, LPARAM, BOOL&) {
             LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
         0, Sidebar);
     SetWindowSubclass(navigation.sidebar, SidebarInput, 1, (DWORD_PTR) this);
-    wtl::ListBox::Attach(navigation.sidebar);
+    wtl::AttachSidebar(navigation.sidebar);
 
     CreateToolbar();
     CreateLibraryControls();
@@ -137,6 +137,10 @@ void MainWindow::ListenForUpdates() {
     session.playlistListener = session.musikcore->RegisterPlaylistListener([this](const mc_playlist_event& event) {
         if (this->closing || event.type > MC_PLAYLIST_DELETED) {
             return;
+        }
+        // A scoped local refresh won't include deletions in other open sources.
+        if (event.type == MC_PLAYLIST_DELETED && !navigation.BrowsingRemote()) {
+            Navigation::ApplyPlaylistEdit(navigation.playlists, event.type, { event.payload.playlist_id, {}, {} });
         }
         this->RefreshPlaylists();
         if (event.type == MC_PLAYLIST_CONTENTS_CHANGED && this->library && this->navigation.selectedPlaylist &&

@@ -39,7 +39,7 @@ void MainWindow::ApplySearch() {
             return;
         }
         navigation.sidebar.SetCurSel(1);
-        SelectSidebar(false);
+        SelectSidebar(SidebarIntent::KeepSearch);
         navigation.sidebar.SetCurSel(navigation.ActiveRow());
     }
     else if (pending) {
@@ -113,20 +113,28 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         return self.navigation.IsSidebarHeading(row);
     };
 
+    const auto buttonsForRow = [&](int row) {
+        RECT bounds {};
+        const auto actions = self.navigation.ActionsForRow(row);
+        if (actions.Empty() || self.navigation.sidebar.GetItemRect(row, &bounds) == LB_ERR) {
+            return wtl::SidebarButtons {};
+        }
+        return wtl::SidebarButtons(hwnd, bounds, self.frameLayout.Pixels(hwnd, 16), actions);
+    };
+
     if (message == WM_MOUSEMOVE) {
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         int row = self.SidebarRowAt(point);
         self.ChangeSidebarHighlight(self.navigation.hoverSidebarRow, heading(row) ? -1 : row);
-        RECT bounds {};
-        bool overAdd = self.navigation.CanAddPlaylist(row) &&
-            self.navigation.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
-            point.x >= bounds.right - self.frameLayout.Pixels(hwnd, 32);
-        self.ChangeSidebarHighlight(self.navigation.hoverAddRow, overAdd ? row : -1);
+        const auto buttons = buttonsForRow(row);
+        self.ChangeSidebarHighlight(self.navigation.hoverChevronRow, PtInRect(&buttons.chevron, point) ? row : -1);
+        self.ChangeSidebarHighlight(self.navigation.hoverAddRow, PtInRect(&buttons.add, point) ? row : -1);
         TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd, 0 };
         TrackMouseEvent(&tracking);
     }
     else if (message == WM_MOUSELEAVE) {
         self.ChangeSidebarHighlight(self.navigation.hoverSidebarRow, -1);
+        self.ChangeSidebarHighlight(self.navigation.hoverChevronRow, -1);
         self.ChangeSidebarHighlight(self.navigation.hoverAddRow, -1);
     }
     else if (message == WM_CAPTURECHANGED && self.navigation.pressedAddRow >= 0) {
@@ -136,18 +144,15 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         int pressed = self.navigation.pressedAddRow;
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         int row = self.SidebarRowAt(point);
-        RECT bounds {};
-        bool activate = row == pressed && self.navigation.CanAddPlaylist(row) &&
-            self.navigation.sidebar.GetItemRect(row, &bounds) != LB_ERR &&
-            point.x >= bounds.right - self.frameLayout.Pixels(hwnd, 32);
+        const auto buttons = buttonsForRow(row);
+        const bool activate = row == pressed && PtInRect(&buttons.add, point);
         self.ChangeSidebarHighlight(self.navigation.pressedAddRow, -1);
         ReleaseCapture();
 
         if (activate) {
-            auto source =
-                row == self.navigation.globalPlaylistRow ? std::optional<int32_t> {} : self.navigation.SelectedSource();
+            const auto source = self.navigation.SourceAt(row);
             if (self.navigation.CanEditSmartPlaylists()) {
-                POINT anchor { bounds.right, bounds.bottom };
+                POINT anchor { buttons.add.right, buttons.add.bottom };
                 ::ClientToScreen(hwnd, &anchor);
                 const auto ticket = self.collectionTicket;
                 HMENU menu = CreatePopupMenu();
@@ -177,7 +182,6 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
     }
 
     if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
-        RECT bounds {};
         POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         const int row = self.SidebarRowAt(pointer);
 
@@ -186,39 +190,50 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
             return 0;
         }
 
-        if (row >= 0 && self.navigation.CanAddPlaylist(row) &&
-            self.navigation.sidebar.GetItemRect(row, &bounds) != LB_ERR && PtInRect(&bounds, pointer) &&
-            pointer.x >= bounds.right - self.frameLayout.Pixels(hwnd, 32))
-        {
+        const auto buttons = buttonsForRow(row);
+        if (PtInRect(&buttons.add, pointer)) {
             self.ChangeSidebarHighlight(self.navigation.hoverAddRow, row);
             self.ChangeSidebarHighlight(self.navigation.pressedAddRow, row);
             ::SetCapture(hwnd);
             return 0;
         }
 
-        if (const int index = self.navigation.PlaylistIndex(row);
-            message == WM_LBUTTONDOWN && index >= 0 && self.CanQueueSelection())
-        {
-            // A drag should leave the current view and its selection alone.
-            const auto id = self.navigation.playlists[index].id;
+        const auto source = self.navigation.SourceAt(row);
+        const int index = self.navigation.PlaylistIndex(row);
+        const bool canDrag = message == WM_LBUTTONDOWN && index >= 0 && self.CanQueueSelection();
+        if (source || canDrag || (index >= 0 && self.navigation.playlistEditor)) {
             const auto ticket = self.collectionTicket;
-            ::ClientToScreen(hwnd, &pointer);
-            const bool drag = ::DragDetect(hwnd, pointer) != FALSE;
-            if (self.closing || self.collectionTicket != ticket || self.navigation.PlaylistIndex(row) != index ||
-                self.navigation.playlists[index].id != id)
-            {
+            const bool combined = row > self.navigation.globalPlaylistRow;
+            const auto playlist = index >= 0 ? self.navigation.playlists[index].id : 0;
+            if (canDrag) {
+                // A drag leaves the current view and its selection alone.
+                ::ClientToScreen(hwnd, &pointer);
+                const bool drag = ::DragDetect(hwnd, pointer) != FALSE;
+                if (self.closing || self.collectionTicket != ticket || self.navigation.PlaylistIndex(row) != index ||
+                    self.navigation.playlists[index].id != playlist)
+                {
+                    return 0;
+                }
+                if (drag) {
+                    self.draggedPlaylist = playlist;
+                    self.dragRow = row;
+                    self.dragVersion = self.trackList.generation;
+                    self.SetCapture();
+                    return 0;
+                }
+            }
+
+            // Moving focus can remove the inline editor's temporary row.
+            // Resolve the clicked ID again before selecting or toggling it.
+            self.navigation.sidebar.SetFocus();
+            if (self.closing || self.collectionTicket != ticket) {
                 return 0;
             }
-            if (drag) {
-                self.draggedPlaylist = id;
-                self.dragRow = row;
-                self.dragVersion = self.trackList.generation;
-                self.SetCapture();
-            }
-            else {
-                self.navigation.sidebar.SetFocus();
-                self.navigation.sidebar.SetCurSel(row);
-                self.SelectSidebar();
+            const int current =
+                source ? self.navigation.SourceRow(*source) : self.navigation.PlaylistRow(playlist, combined);
+            if (current >= 0) {
+                self.navigation.sidebar.SetCurSel(current);
+                self.SelectSidebar(source ? SidebarIntent::ToggleSource : SidebarIntent::Select);
             }
             return 0;
         }
@@ -228,6 +243,17 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
             self.BeginPaneDrag(PaneIndex::Sources, pointer);
             return 0;
         }
+    }
+
+    // Consume the translated character too, so Space can't type-select a
+    // another row after expanding or collapsing a source.
+    if ((message == WM_KEYDOWN || message == WM_CHAR) && (w == VK_RETURN || w == VK_SPACE) &&
+        self.navigation.SourceAt(self.navigation.sidebar.GetCurSel()))
+    {
+        if (message == WM_KEYDOWN && !(l & (1L << 30))) {
+            self.SelectSidebar(SidebarIntent::ToggleSource);
+        }
+        return 0;
     }
 
     if (message == WM_KEYDOWN &&
@@ -278,7 +304,7 @@ void MainWindow::PositionSearch() {
     bool visible = navigation.searchVisible && navigation.sidebar.GetItemRect(Navigation::SearchRow, &row) != LB_ERR &&
         row.top >= 0 && row.bottom <= client.bottom;
     if (visible) {
-        RECT edit = InlineEditBounds(row);
+        RECT edit = InlineEditBounds(Navigation::SearchRow, row);
         const int inset = std::max(1, frameLayout.Pixels(navigation.sidebar, 1));
         edit.top += inset;
         edit.bottom = std::max(edit.top, edit.bottom - inset);
@@ -298,9 +324,9 @@ void MainWindow::PositionSearch() {
     }
 }
 
-RECT MainWindow::InlineEditBounds(RECT row) const {
-    const int iconSize = frameLayout.Pixels(navigation.sidebar, 16);
-    row.left += wtl::SidebarMetrics(iconSize).textLeft;
+RECT MainWindow::InlineEditBounds(int index, RECT row) const {
+    const int size = frameLayout.Pixels(navigation.sidebar, 16);
+    row.left += navigation.RowMetrics(index, size).textLeft;
     row.right = std::max(row.left, row.right - frameLayout.Pixels(navigation.sidebar, 4));
 
     return row;
@@ -343,9 +369,9 @@ void MainWindow::LayoutBrowse() {
     Relayout();
 }
 
-void MainWindow::RebuildSidebar() {
+void MainWindow::RebuildSidebar(int toggledRow) {
     if (library) {
-        navigation.Rebuild();
+        navigation.Rebuild(toggledRow);
     }
     PositionSearch();
 }
@@ -354,7 +380,8 @@ LRESULT MainWindow::OnSidebar(WORD, WORD, HWND, BOOL&) {
     return this->SelectSidebar();
 }
 
-LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
+LRESULT MainWindow::SelectSidebar(SidebarIntent intent, int64_t revealTrack) {
+    const bool resetSearch = intent != SidebarIntent::KeepSearch;
     int row = navigation.sidebar.GetCurSel();
 
     if (row == Navigation::SearchRow) {
@@ -367,7 +394,21 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
         return 0;
     }
 
+    const auto source = navigation.SourceAt(row);
+    const bool toggle = source && intent == SidebarIntent::ToggleSource;
+    // Repeating a source click only changes its branch. Keep filters, tracks
+    // and scroll position intact.
+    const bool sameSource = source && navigation.ActiveRow() == row;
+    if (sameSource) {
+        if (toggle) {
+            navigation.ToggleSource(row);
+            RebuildSidebar(row);
+        }
+        return 0;
+    }
+
     try {
+        bool rebuild = false;
         // Capture the outgoing view before the queue changes the columns
         // and the category panels move out of the way.
         std::optional<wtl::Frame::ScopedUpdate> update;
@@ -402,15 +443,13 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
             selectCurrentQueueRow = true;
             RefreshQueue();
         }
-        else if (navigation.PlaylistIndex(row) >= 0) {
+        else if (const int index = navigation.PlaylistIndex(row); index >= 0) {
             navigation.showQueue = false;
-            navigation.selectedPlaylist = navigation.playlists.at(navigation.PlaylistIndex(row)).id;
+            navigation.selectedPlaylist = navigation.playlists[index].id;
+            navigation.playlistInCombinedList = row > navigation.globalPlaylistRow;
             OpenSelectedPlaylist();
         }
         else {
-            auto source = row == 1
-                ? std::optional<int32_t> {}
-                : std::optional<int32_t> { navigation.sourceEntries.at(navigation.sidebarRows[row].source).first };
             if (source) {
                 library->SelectSources({ *source });
             }
@@ -427,28 +466,13 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
             categorySelectionChanges = {};
             const bool searchCleared = row == 1 && resetSearch && this->ResetTrackSearch();
             ++categories.categoryGeneration;
-            ++playlistTicket;
-
-            if (sourceChanged) {
-                // Reuse the last list for this source while its refreshed list is loading.
-                navigation.playlists.erase(std::remove_if(navigation.playlists.begin(), navigation.playlists.end(),
-                                               [](const auto& playlist) {
-                                                   return playlist.sourceId.has_value();
-                                               }),
-                    navigation.playlists.end());
-                if (source) {
-                    auto cached = sourcePlaylistCache.find(*source);
-
-                    if (cached != sourcePlaylistCache.end()) {
-                        navigation.playlists.insert(
-                            navigation.playlists.end(), cached->second.begin(), cached->second.end());
-                    }
-                }
+            // A source change cancels scoped local reads. Remote playlist
+            // requests cover the whole tab and can still populate the cache.
+            if (!navigation.BrowsingRemote()) {
+                ++playlistTicket;
             }
 
-            if (sourceChanged || searchCleared) {
-                RebuildSidebar();
-            }
+            rebuild = sourceChanged || searchCleared;
 
             // Always run a fresh search. In the meantime, the first frame
             // can already show the library rows under the restored headers.
@@ -466,6 +490,13 @@ LRESULT MainWindow::SelectSidebar(bool resetSearch, int64_t revealTrack) {
             }
         }
 
+        if (toggle) {
+            navigation.ToggleSource(row);
+            RebuildSidebar(row);
+        }
+        else if (rebuild) {
+            RebuildSidebar();
+        }
         LayoutBrowse();
     }
     catch (const api::Error& error) {

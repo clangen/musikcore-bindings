@@ -41,6 +41,7 @@ void MainWindow::SaveLibraryView() {
         view.categories = categories.TakeView();
         view.tracks = trackList.SaveView(navigation.showQueue);
         view.playlist = navigation.selectedPlaylist;
+        view.playlistInCombinedList = navigation.playlistInCombinedList;
         view.search = navigation.SearchText();
     }
 }
@@ -72,7 +73,7 @@ void MainWindow::RestoreLibraryView() {
     searchRefreshPending = false;
 
     const auto source = navigation.SelectedSource();
-    navigation.RestoreTabView(view.playlist);
+    navigation.RestoreTabView(view.playlist, view.playlistInCombinedList);
     const bool sameSource = source == navigation.SelectedSource();
     if (sameSource) {
         categories.RestoreView(std::move(view.categories));
@@ -116,7 +117,6 @@ void MainWindow::LoadCollection() {
     navigation.sourceEntries.clear();
     navigation.playlists.clear();
     navigation.writable = navigation.smartPlaylists = false;
-    sourcePlaylistCache.clear();
     navigation.Browse(connections->Active());
     SyncLibraryTabs();
 
@@ -153,6 +153,8 @@ void MainWindow::LoadCollection() {
     LayoutBrowse();
     UpdatePlayback();
     ReadCover();
+    // Queue playlist metadata before the source rows become clickable.
+    RefreshPlaylists();
     library->ListSources(
         *session.musikcore, [this, ticket](mc_result result, std::vector<api::SourceEntry> entries, std::string_view) {
             if (closing || ticket != collectionTicket) {
@@ -174,7 +176,6 @@ void MainWindow::LoadCollection() {
             RebuildSidebar();
             LayoutBrowse();
         });
-    RefreshPlaylists();
     RefreshCategories();
 
     if (navigation.showQueue) {

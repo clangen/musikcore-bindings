@@ -85,23 +85,31 @@ namespace wtl {
                 return 1;
             }
             if ((message == WM_PAINT || message == WM_PRINTCLIENT) && state != Painting) {
-                PAINTSTRUCT paint {};
-                HDC output = message == WM_PAINT ? BeginPaint(list, &paint) : reinterpret_cast<HDC>(w);
-                RECT bounds {};
-                GetClientRect(list, &bounds);
-                PaintPanel(list, output, bounds, [&](HDC dc) {
-                    FillPanel(list, dc, bounds, Theme::Current().background);
-                    SetWindowSubclass(list, Input, id, Painting);
+                return ListBox::Paint(list, message, w, [&](HDC dc) {
                     DefSubclassProc(list, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-                    SetWindowSubclass(list, Input, id, state);
                 });
-                if (message == WM_PAINT) {
-                    EndPaint(list, &paint);
-                }
-                return 0;
             }
             return DefSubclassProc(list, message, w, l);
         }
+    }
+
+    LRESULT ListBox::Paint(HWND list, UINT message, WPARAM w, const std::function<void(HDC)>& draw) {
+        PAINTSTRUCT paint {};
+        HDC output = message == WM_PAINT ? BeginPaint(list, &paint) : reinterpret_cast<HDC>(w);
+        RECT bounds {};
+        GetClientRect(list, &bounds);
+        PaintPanel(list, output, bounds, [&](HDC dc) {
+            FillPanel(list, dc, bounds, Theme::Current().background);
+            DWORD_PTR state = Idle;
+            GetWindowSubclass(list, Input, 1, &state);
+            SetWindowSubclass(list, Input, 1, Painting);
+            draw(dc);
+            SetWindowSubclass(list, Input, 1, state);
+        });
+        if (message == WM_PAINT) {
+            EndPaint(list, &paint);
+        }
+        return 0;
     }
 
     bool ListBox::Attach(HWND list) {
