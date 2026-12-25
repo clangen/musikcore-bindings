@@ -2,6 +2,7 @@
 #include "theme/theme.h"
 #include "icon-button.h"
 #include "drawing/panel.h"
+#include "drawing/control-style.h"
 #include <algorithm>
 #include <string>
 
@@ -14,52 +15,26 @@ namespace wtl {
 
         const SidebarMetrics metrics(iconSize);
         const bool selected = !heading && (item.itemState & ODS_SELECTED);
+        const bool focused = (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT);
         const int saved = SaveDC(item.hDC);
         RECT rect = item.rcItem;
         HBRUSH brush = (HBRUSH) GetStockObject(DC_BRUSH);
-        const bool plain = !heading && !selected && !dropTarget && !hovered && !editingSearch;
-        if (editingSearch) {
-            // The native edit is opaque. Continue its background behind the
-            // icon and both margins so acrylic never splits the field in two.
-            SetDCBrushColor(item.hDC, Theme::Current().background);
+        ControlStyle::SidebarLayout layout {};
+        if (dropTarget || editingSearch) {
+            // The drag target and the margins around the native editor stay opaque.
+            const auto& colors = Theme::Current();
+            SetDCBrushColor(item.hDC, dropTarget ? colors.dropTarget : colors.background);
             FillRect(item.hDC, &rect, brush);
-            SetDCBrushColor(item.hDC, Theme::SearchHighlight());
+            SetDCBrushColor(item.hDC, dropTarget ? colors.dropBorder : Theme::SearchHighlight());
             FrameRect(item.hDC, &rect, brush);
-        }
-        else if (plain) {
-            FillPanel(item.hwndItem, item.hDC, rect, Theme::Current().background);
         }
         else {
-            SetDCBrushColor(item.hDC, heading ? Theme::Current().panel : Theme::Current().surface);
-            FillRect(item.hDC, &rect, brush);
-        }
-
-        if (selected || dropTarget) {
-            const auto& palette = Theme::Current();
-            SetDCBrushColor(item.hDC, palette.sidebarSelectionBorder);
-            FrameRect(item.hDC, &rect, brush);
-            RECT stripe = rect;
-            stripe.right = stripe.left + metrics.stripe;
-            SetDCBrushColor(item.hDC, Theme::Current().accent);
-            FillRect(item.hDC, &stripe, brush);
-        }
-
-        if (hovered && !heading && !selected && !dropTarget && !editingSearch) {
-            SetDCBrushColor(item.hDC, Theme::Current().hover);
-            FillRect(item.hDC, &rect, brush);
-            SetDCBrushColor(item.hDC, Theme::Current().border);
-            FrameRect(item.hDC, &rect, brush);
-        }
-
-        if (dropTarget) {
-            SetDCBrushColor(item.hDC, Theme::Current().dropTarget);
-            FillRect(item.hDC, &rect, brush);
-            SetDCBrushColor(item.hDC, Theme::Current().dropBorder);
-            FrameRect(item.hDC, &rect, brush);
+            layout = ControlStyle::For(item.hwndItem)
+                         .DrawRow(item.hwndItem, item.hDC, rect, { iconSize, heading, selected, hovered, focused });
         }
 
         if (heading) {
-            rect.left += iconSize / 2;
+            rect.left += layout.headingLeft;
         }
         else {
             if (icon) {
@@ -76,16 +51,16 @@ namespace wtl {
 
             // Keep the whole end of the heading clickable, even outside the circle.
             const int side = std::min<int>(button.bottom - button.top, MulDiv(iconSize, IconButton::RoundSize, 16));
-            const int left = (button.left + button.right - side) / 2;
+            const int left = (button.left + button.right - side) / 2 - layout.buttonInset;
             const int top = (button.top + button.bottom - side) / 2;
             const RECT glyph { left, top, left + side, top + side };
             if (addState) {
                 const auto& palette = Theme::Current();
                 IconButton::DrawCircle(item.hDC, glyph,
-                    addState == 2 ? palette.sidebarAddPressed : palette.sidebarAddHover, palette.panel);
+                    addState == 2 ? palette.sidebarAddPressed : palette.sidebarAddHover, layout.buttonBackground);
             }
             IconButton::DrawPlus(item.hDC, glyph);
-            rect.right = button.left;
+            rect.right = button.left - layout.buttonInset;
         }
 
         const auto length = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID, 0);
@@ -97,16 +72,12 @@ namespace wtl {
             SetBkMode(item.hDC, TRANSPARENT);
             SetTextColor(item.hDC, Theme::Current().foreground);
             constexpr UINT format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-            if (plain) {
+            if (!dropTarget) {
                 DrawPanelText(item.hwndItem, item.hDC, text.c_str(), -1, rect, format);
             }
             else {
                 DrawTextW(item.hDC, text.c_str(), -1, &rect, format);
             }
-        }
-
-        if (!dropTarget && (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
-            DrawFocusRect(item.hDC, &item.rcItem);
         }
 
         RestoreDC(item.hDC, saved);

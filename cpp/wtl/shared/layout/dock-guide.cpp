@@ -1,8 +1,7 @@
 #include "docking.h"
 #include "display-scale.h"
 #include "theme/theme.h"
-#include <objidl.h>
-#include <gdiplus.h>
+#include "drawing/rounded.h"
 
 namespace wtl {
     namespace {
@@ -11,35 +10,12 @@ namespace wtl {
         constexpr int Root = 4;
         constexpr int TargetSize = 27;
 
-        Color Tint(COLORREF c, BYTE opacity = 255) {
-            return Color(opacity, GetRValue(c), GetGValue(c), GetBValue(c));
-        }
-
-        void Box(Graphics& g, RECT r, Color background, Color edge, float line, float radius) {
-            const float x = r.left + line / 2, y = r.top + line / 2;
-            const float w = r.right - r.left - line, h = r.bottom - r.top - line;
-            const float d = std::min({ w, h, 2 * radius });
-            if (d <= 0) {
-                return;
-            }
-            GraphicsPath path;
-            path.AddArc(x, y, d, d, 180, 90);
-            path.AddArc(x + w - d, y, d, d, 270, 90);
-            path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
-            path.AddArc(x, y + h - d, d, d, 90, 90);
-            path.CloseFigure();
-            SolidBrush fill(background);
-            Pen border(edge, line);
-            g.FillPath(&fill, &path);
-            g.DrawPath(&border, &path);
-        }
-
         void Arrow(Graphics& g, RECT r, DockEdge edge, bool active, float scale) {
             const auto& colors = Theme::Current();
             const auto accent = colors.accent;
             const bool light = 3 * GetRValue(accent) + 6 * GetGValue(accent) + GetBValue(accent) > 1400;
             const auto ink = active ? (light ? Color::Black : Color::White) : Tint(colors.headingText);
-            Box(g, r, Tint(active ? accent : colors.heading), Tint(accent), 1.5f * scale, 6 * scale);
+            RoundedBox(g, r, 6 * scale, Tint(active ? accent : colors.heading), Tint(accent), 1.5f * scale);
 
             const float x = (r.right + r.left) / 2.f, y = (r.bottom + r.top) / 2.f;
             const float step = (r.right - r.left) * .19f;
@@ -224,7 +200,7 @@ namespace wtl {
         {
             Draw(overlay, frame, origin, { client.right, client.bottom }, [&](Gdiplus::Graphics& g) {
                 if (!IsRectEmpty(&targets.bounds)) {
-                    Box(g, targets.bounds, Tint(colors.accent, 59), Tint(colors.accent), 2 * unit, 6 * unit);
+                    RoundedBox(g, targets.bounds, 6 * unit, Tint(colors.accent, 59), Tint(colors.accent), 2 * unit);
                 }
                 for (int i = 0; i < 8; ++i) {
                     if (!IsRectEmpty(&targets.arrows[i])) {
@@ -252,7 +228,8 @@ namespace wtl {
         if (!label || caption != title) {
             caption = title;
             Draw(label, frame, origin, { width, height }, [&](Gdiplus::Graphics& g) {
-                Box(g, { 0, 0, width, height }, Tint(colors.heading), Tint(colors.accent), 1.5f * unit, 6 * unit);
+                RoundedBox(
+                    g, { 0, 0, width, height }, 6 * unit, Tint(colors.heading), Tint(colors.accent), 1.5f * unit);
                 Gdiplus::Font font(L"Segoe UI", 12 * unit, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
                 Gdiplus::StringFormat format;
                 format.SetAlignment(Gdiplus::StringAlignmentCenter);

@@ -1,4 +1,6 @@
 #include "panel.h"
+#include "rounded.h"
+#include "theme/theme.h"
 #include <algorithm>
 
 namespace wtl {
@@ -39,6 +41,16 @@ namespace wtl {
 
     void FillPanel(HWND window, HDC dc, const RECT& bounds, COLORREF background) {
         PanelBrush(window, background).Fill(dc, bounds);
+    }
+
+    void DrawPanelHighlight(HWND window, HDC dc, RECT bounds, bool selected, bool focused) {
+        const auto& colors = Theme::Current();
+        const float scale = GetDpiForWindow(window) / float(USER_DEFAULT_SCREEN_DPI);
+        Gdiplus::Graphics graphics(dc);
+        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        RoundedBox(graphics, bounds, 9 * scale, selected ? Tint(colors.accent, 56) : Tint(colors.foreground, 26),
+            Tint(colors.accent), focused ? scale : 0);
     }
 
     void DrawPanelText(HWND window, HDC dc, const wchar_t* text, int length, RECT bounds, UINT format) {

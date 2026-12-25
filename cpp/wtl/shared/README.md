@@ -41,7 +41,9 @@ Acrylic is optional. `SetAcrylic` checks system support and user preferences. Ca
 | `IconButton` | Attach to an owner-drawn button, set its icon and forward `WM_DRAWITEM` to `IconButton::Draw`. |
 | `TabStrip` | Attach to a fixed-width tab control. Provide selection and optional close, reorder and context menu callbacks. |
 
-Use `PaintPanel` with `FillPanel` and `DrawPanelText` for custom controls over the backdrop. Use `PaintOpaque` for a solid surface. Handle `WM_PRINTCLIENT` with the same drawing code as `WM_PAINT` so live resize previews include your control.
+`IconButton`, horizontal sliders and sidebar rows use `ControlStyle::For(hwnd)` to choose the painter at draw time. They automatically switch between rounded acrylic controls and the solid style when a pane moves between windows or the backdrop changes.
+
+Use `PaintPanel` with `FillPanel` and `DrawPanelText` for custom controls over the backdrop. Call `DrawPanelHighlight` after filling the panel to match the hover and selection colors. Use `PaintOpaque` for a solid surface. Handle `WM_PRINTCLIENT` with the same drawing code as `WM_PAINT` so live resize previews include your control.
 
 ## Resize, dock and animate
 

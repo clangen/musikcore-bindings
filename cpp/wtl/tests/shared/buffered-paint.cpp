@@ -204,7 +204,8 @@ int main() {
         assert(GetPixel(target, 16, 7) == fill);
     }
 
-    // Acrylic must not bleed through the antialiased edge on an opaque heading.
+    // The acrylic heading stays translucent around the opaque add button.
+    // Its antialiased rim should blend smoothly into the panel.
     assert(SUCCEEDED(BufferedPaintInit()));
     assert(SetPropW(row.hwndItem, wtl::BackdropProperty, row.hwndItem));
     BP_PAINTPARAMS params { sizeof(params), BPPF_NOCLIP | BPPF_ERASE };
@@ -215,13 +216,17 @@ int main() {
     RGBQUAD* pixels = nullptr;
     int stride = 0;
     assert(SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
+    const auto background = pixels[row.rcItem.top * stride].rgbReserved;
+    assert(background > 0 && background < 255);
+    assert(pixels[12 * stride + 11].rgbReserved == 255);
+    assert(GetPixel(row.hDC, 11, 12) == palette.foreground);
+    assert(GetPixel(row.hDC, 11, 7) == palette.sidebarAddHover);
     bool blendedEdge = false;
     for (int y = row.rcItem.top; y < row.rcItem.bottom; ++y) {
         for (int x = 0; x < row.rcItem.right; ++x) {
             const auto& pixel = pixels[y * stride + x];
-            assert(pixel.rgbReserved == 255);
-            const auto color = RGB(pixel.rgbRed, pixel.rgbGreen, pixel.rgbBlue);
-            if (color != palette.panel && color != palette.sidebarAddHover && color != palette.foreground) {
+            assert(pixel.rgbReserved >= background);
+            if (pixel.rgbReserved > background && pixel.rgbReserved < 255) {
                 blendedEdge = true;
             }
         }

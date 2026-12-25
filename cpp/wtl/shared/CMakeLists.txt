@@ -12,6 +12,7 @@ add_library(wtl-shared STATIC
     controls/tab-pager.cpp
     controls/tab-strip.cpp
     drawing/frame.cpp
+    drawing/control-style.cpp
     drawing/icon-cache.cpp
     drawing/panel.cpp
     layout/child-layout.cpp

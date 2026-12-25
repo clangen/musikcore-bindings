@@ -1,5 +1,6 @@
 #include "icon-button.h"
 #include "drawing/panel.h"
+#include "drawing/control-style.h"
 #include "theme/theme.h"
 #include <algorithm>
 #include <commctrl.h>
@@ -62,46 +63,6 @@ namespace wtl {
             SetWindowSubclass(button, IconButtonInput, 1, 0);
     }
 
-    static void PaintIconButton(HWND button, HDC dc, const RECT& bounds, UINT state, int size, bool toggled) {
-        POINT cursor {};
-        GetCursorPos(&cursor);
-        ::ScreenToClient(button, &cursor);
-        const bool enabled = IsWindowEnabled(button) != FALSE;
-        bool hover = enabled && PtInRect(&bounds, cursor);
-        bool pressed = (state & ODS_SELECTED) || toggled;
-        const auto& palette = Theme::Current();
-        COLORREF fill = pressed ? palette.controlPressed : hover ? palette.controlHover : palette.control;
-        SetDCBrushColor(dc, fill);
-        FillRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc, palette.border);
-        FrameRect(dc, &bounds, (HBRUSH) GetStockObject(DC_BRUSH));
-
-        if (pressed) {
-            RECT inner = bounds;
-            InflateRect(&inner, -1, -1);
-            SetDCBrushColor(dc, palette.controlHover);
-            FrameRect(dc, &inner, (HBRUSH) GetStockObject(DC_BRUSH));
-        }
-
-        HICON icon = (HICON) SendMessageW(button, BM_GETIMAGE, IMAGE_ICON, 0);
-        const int x = (bounds.left + bounds.right - size) / 2 + (pressed ? 1 : 0);
-        const int y = (bounds.top + bounds.bottom - size) / 2 + (pressed ? 1 : 0);
-        DrawIconEx(dc, x, y, icon, size, size, 0, nullptr, DI_NORMAL);
-        if (!enabled) {
-            // The native disabled effect loses the alpha channel on themed icons.
-            constexpr BYTE disabledOverlayAlpha = 155;
-            Gdiplus::Graphics graphics(dc);
-            Gdiplus::SolidBrush shade(
-                Gdiplus::Color(disabledOverlayAlpha, GetRValue(fill), GetGValue(fill), GetBValue(fill)));
-            graphics.FillRectangle(&shade, x, y, size, size);
-        }
-
-        if ((state & ODS_FOCUS) && !(state & ODS_NOFOCUSRECT)) {
-            SetDCBrushColor(dc, palette.accent);
-            FrameRect(dc, &bounds, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-        }
-    }
-
     void IconButton::DrawCircle(HDC dc, const RECT& button, COLORREF color, COLORREF background, bool focused) {
         Gdiplus::Graphics graphics(dc);
         const Gdiplus::Rect circle(button.left, button.top, button.right - button.left, button.bottom - button.top);
@@ -142,8 +103,16 @@ namespace wtl {
     }
 
     void IconButton::Draw(const DRAWITEMSTRUCT& item, int iconSize, bool toggled) {
-        PaintOpaque(item.hwndItem, item.hDC, item.rcItem, [&](HDC dc) {
-            PaintIconButton(item.hwndItem, dc, item.rcItem, item.itemState, iconSize, toggled);
+        const auto window = item.hwndItem;
+        POINT cursor {};
+        GetCursorPos(&cursor);
+        ScreenToClient(window, &cursor);
+        const bool enabled = IsWindowEnabled(window) != FALSE;
+        const ControlStyle::Button button { reinterpret_cast<HICON>(SendMessageW(window, BM_GETIMAGE, IMAGE_ICON, 0)),
+            iconSize, enabled, enabled && PtInRect(&item.rcItem, cursor), toggled || (item.itemState & ODS_SELECTED),
+            (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) };
+        PaintPanel(window, item.hDC, item.rcItem, [&](HDC dc) {
+            ControlStyle::For(window).DrawButton(window, dc, item.rcItem, button);
         });
     }
 }

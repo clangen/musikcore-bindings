@@ -1,10 +1,13 @@
 #include "controls/icon-button.h"
 #include "controls/label.h"
 #include "controls/list-box.h"
+#include "controls/sidebar.h"
 #include "controls/slider.h"
 #include "drawing/panel.h"
 #include "theme/theme.h"
 #include <commctrl.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #include <memory>
 #undef NDEBUG
 #include <cassert>
@@ -186,9 +189,77 @@ namespace {
         assert(GetPixel(dc, 95, 16) == wtl::Theme::Current().background);
         DestroyWindow(slider);
     }
+
+    void CheckAcrylicControls(HWND parent, HDC target) {
+        // Inspect the actual premultiplied pixels even on a desktop with transparency disabled.
+        assert(SetPropW(parent, wtl::BackdropProperty, parent));
+        RECT bounds { 0, 0, 120, 32 };
+        HDC dc = nullptr;
+        BP_PAINTPARAMS params { sizeof(params), BPPF_NOCLIP | BPPF_ERASE };
+        auto buffer = BeginBufferedPaint(target, &bounds, BPBF_TOPDOWNDIB, &params, &dc);
+        RGBQUAD* pixels = nullptr;
+        int stride = 0;
+        assert(buffer && SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
+        auto alpha = [&](int x, int y) {
+            return pixels[y * stride + x].rgbReserved;
+        };
+
+        // A toggle and a selected source share the accent tint. Both must
+        // leave the corners translucent so the backdrop continues across rows.
+        const auto button = Child(parent, WC_BUTTONW, BS_OWNERDRAW | BS_ICON);
+        assert(wtl::IconButton::Attach(button));
+        SendMessageW(button, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        GdiFlush();
+        const auto base = alpha(0, 0);
+        const auto selected = alpha(30, 16);
+        assert(base > 0 && selected > base && selected < 255);
+        DestroyWindow(button);
+
+        const auto list = Child(parent, WC_LISTBOXW, LBS_OWNERDRAWFIXED | LBS_HASSTRINGS);
+        SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L""));
+        DRAWITEMSTRUCT row { ODT_LISTBOX, 0, 0, ODA_DRAWENTIRE, ODS_SELECTED, list, dc, bounds, 0 };
+        wtl::DrawSidebarItem(row, false, nullptr, nullptr, 16, false, false, false, 0, false, false);
+        GdiFlush();
+        assert(alpha(0, 16) == base && alpha(30, 16) == selected);
+        DestroyWindow(list);
+
+        const auto slider = Child(parent, TRACKBAR_CLASSW, TBS_NOTICKS);
+        assert(wtl::Slider::Attach(slider));
+        SendMessageW(slider, TBM_SETRANGE, FALSE, MAKELONG(-50, 50));
+        NMCUSTOMDRAW draw {};
+        draw.hdr.hwndFrom = slider;
+        draw.dwDrawStage = CDDS_PREPAINT;
+        draw.hdc = dc;
+        SendMessageW(slider, TBM_SETPOS, TRUE, 0);
+        assert(wtl::Slider::Draw(draw) == CDRF_SKIPDEFAULT);
+        GdiFlush();
+        assert(GetPixel(dc, 32, 16) == wtl::Theme::Current().accent);
+        assert(GetPixel(dc, 60, 16) == wtl::Theme::Current().foreground);
+        assert(alpha(90, 16) > base && alpha(90, 16) < 255);
+
+        // The light theme uses a white handle even though its text is dark.
+        wtl::Theme::SetMode(wtl::Theme::Mode::Light);
+        assert(wtl::Slider::Draw(draw) == CDRF_SKIPDEFAULT);
+        assert(GetPixel(dc, 60, 16) == wtl::Theme::Current().surface);
+        assert(GetPixel(dc, 32, 16) == wtl::Theme::Current().accent);
+        wtl::Theme::SetMode(wtl::Theme::Mode::Dark);
+
+        // Clicking beyond either end of the rounded track must reach the full range.
+        for (int x : { 0, 119 }) {
+            SendMessageW(slider, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, 16));
+            SendMessageW(slider, WM_LBUTTONUP, 0, MAKELPARAM(x, 16));
+            assert(SendMessageW(slider, TBM_GETPOS, 0, 0) == (x ? 50 : -50));
+        }
+        DestroyWindow(slider);
+        EndBufferedPaint(buffer, FALSE);
+        RemovePropW(parent, wtl::BackdropProperty);
+    }
 }
 
 int main() {
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token {};
+    assert(Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok);
     INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_BAR_CLASSES };
     assert(InitCommonControlsEx(&controls));
     wtl::Theme::Initialize(wtl::Theme::Mode::Dark);
@@ -206,10 +277,12 @@ int main() {
     CheckLabels(parent, dc, owner);
     CheckListBox(parent, dc, owner);
     CheckToolbar(parent, dc);
+    CheckAcrylicControls(parent, dc);
     SelectObject(dc, previous);
     DeleteObject(bitmap);
     DeleteDC(dc);
     ReleaseDC(parent, screen);
     DestroyWindow(parent);
     BufferedPaintUnInit();
+    Gdiplus::GdiplusShutdown(token);
 }

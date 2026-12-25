@@ -1,23 +1,29 @@
 #include "slider.h"
 #include "theme/theme.h"
 #include "drawing/panel.h"
+#include "drawing/control-style.h"
 #include <windowsx.h>
 #include <algorithm>
 
 namespace wtl {
     namespace {
-        bool Vertical(HWND bar) {
-            return (GetWindowLongPtrW(bar, GWL_STYLE) & TBS_VERT) != 0;
-        }
+        struct Track {
+            RECT bounds;
+            bool vertical;
+            const ControlStyle& style;
+        };
 
-        RECT Channel(HWND bar) {
+        Track Channel(HWND bar) {
             RECT r {};
             GetClientRect(bar, &r);
             const auto dpi = GetDpiForWindow(bar);
-            const int thickness = MulDiv(10, dpi, USER_DEFAULT_SCREEN_DPI);
-            const int inset = MulDiv(2, dpi, USER_DEFAULT_SCREEN_DPI);
-
-            if (Vertical(bar)) {
+            const bool vertical = (GetWindowLongPtrW(bar, GWL_STYLE) & TBS_VERT) != 0;
+            const auto& style = vertical ? ControlStyle::Solid() : ControlStyle::For(bar);
+            const int thickness = MulDiv(style.trackHeight, dpi, USER_DEFAULT_SCREEN_DPI);
+            // Both input and painting use the same endpoints, even in narrow panes.
+            const int length = vertical ? r.bottom : r.right;
+            const int inset = std::min(MulDiv(style.trackInset, dpi, USER_DEFAULT_SCREEN_DPI), length / 4);
+            if (vertical) {
                 r.left = (r.right - thickness) / 2;
                 r.right = r.left + thickness;
                 InflateRect(&r, 0, -inset);
@@ -28,7 +34,7 @@ namespace wtl {
                 InflateRect(&r, -inset, 0);
             }
 
-            return r;
+            return { r, vertical, style };
         }
 
         LRESULT CALLBACK BarInput(HWND bar, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
@@ -56,10 +62,10 @@ namespace wtl {
                 return DefSubclassProc(bar, message, w, l);
             }
 
-            auto rect = Channel(bar);
-            bool vertical = Vertical(bar);
-            int length = vertical ? rect.bottom - rect.top : rect.right - rect.left;
-            int offset = vertical ? GET_Y_LPARAM(l) - rect.top : GET_X_LPARAM(l) - rect.left;
+            const auto track = Channel(bar);
+            const auto& rect = track.bounds;
+            const int length = track.vertical ? rect.bottom - rect.top : rect.right - rect.left;
+            const int offset = track.vertical ? GET_Y_LPARAM(l) - rect.top : GET_X_LPARAM(l) - rect.left;
             const int minimum = int(SendMessageW(bar, TBM_GETRANGEMIN, 0, 0));
             const int maximum = int(SendMessageW(bar, TBM_GETRANGEMAX, 0, 0));
             const int span = std::max(1, length - 1);
@@ -71,7 +77,7 @@ namespace wtl {
                 ReleaseCapture();
             }
 
-            SendMessageW(GetParent(bar), vertical ? WM_VSCROLL : WM_HSCROLL,
+            SendMessageW(GetParent(bar), track.vertical ? WM_VSCROLL : WM_HSCROLL,
                 MAKEWPARAM(finished ? TB_ENDTRACK : TB_THUMBTRACK, position), (LPARAM) bar);
             return 0;
         }
@@ -85,18 +91,14 @@ namespace wtl {
 
     static void PaintSlider(const NMCUSTOMDRAW& draw, bool centered) {
         HWND bar = draw.hdr.hwndFrom;
-        auto brush = (HBRUSH) GetStockObject(DC_BRUSH);
         RECT client {};
         GetClientRect(bar, &client);
         FillPanel(bar, draw.hdc, client, Theme::Current().background);
-        RECT channel = Channel(bar);
-        SetDCBrushColor(draw.hdc, Theme::Current().border);
-        FrameRect(draw.hdc, &channel, brush);
-        InflateRect(&channel, -1, -1);
+        auto [channel, vertical, style] = Channel(bar);
+        InflateRect(&channel, -style.trackBorder, -style.trackBorder);
         const int minimum = int(SendMessageW(bar, TBM_GETRANGEMIN, 0, 0));
         const int value = int(SendMessageW(bar, TBM_GETPOS, 0, 0)) - minimum;
         const int range = int(SendMessageW(bar, TBM_GETRANGEMAX, 0, 0)) - minimum;
-        const bool vertical = Vertical(bar);
         const int length = vertical ? channel.bottom - channel.top : channel.right - channel.left;
 
         if (length <= 0 || range <= 0 || IsRectEmpty(&channel)) {
@@ -105,6 +107,7 @@ namespace wtl {
 
         const int offset = MulDiv(length - 1, value, range);
         const int marker = (vertical ? channel.top : channel.left) + offset;
+        const bool focused = GetFocus() == bar && !(SendMessageW(bar, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
         RECT fill = channel;
 
         if (centered && vertical) {
@@ -119,24 +122,7 @@ namespace wtl {
             fill.right = channel.left + MulDiv(length, value, range);
         }
 
-        SetDCBrushColor(draw.hdc, Theme::Current().accent);
-        FillRect(draw.hdc, &fill, brush);
-
-        const int dpi = GetDpiForWindow(bar);
-        const int thumbSize = std::min(length, MulDiv(9, dpi, USER_DEFAULT_SCREEN_DPI));
-        const int outset = MulDiv(2, dpi, USER_DEFAULT_SCREEN_DPI);
-        const int start = vertical ? channel.top : channel.left;
-        const int leading = std::clamp(marker - thumbSize / 2, start, start + length - thumbSize);
-        RECT thumb = vertical ? RECT { channel.left - outset, leading, channel.right + outset, leading + thumbSize }
-                              : RECT { leading, channel.top - outset, leading + thumbSize, channel.bottom + outset };
-        SetDCBrushColor(draw.hdc, Theme::Current().surface);
-        FillRect(draw.hdc, &thumb, brush);
-        SetDCBrushColor(draw.hdc, Theme::Current().border);
-        FrameRect(draw.hdc, &thumb, brush);
-
-        if (GetFocus() == bar && !(SendMessageW(bar, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
-            DrawFocusRect(draw.hdc, &client);
-        }
+        style.DrawSlider(bar, draw.hdc, { channel, fill, marker, vertical, focused });
     }
 
     LRESULT Slider::Draw(const NMCUSTOMDRAW& draw, bool centered) {
