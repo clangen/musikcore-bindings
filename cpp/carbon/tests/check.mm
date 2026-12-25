@@ -1694,9 +1694,10 @@ static void checkSettingsMenu(Browser *app) {
         choose(@"Appearance", @"Liquid Glass");
     }
     choose(@"Appearance", @"Gruvbox Dark Medium");
-    check(matchesColor(darkBackground, ThemeColor(@"background")) &&
+    NSColor *gruvboxBackground = [ThemeColor(@"background") colorUsingColorSpace:rgb];
+    check(darkBackground.brightnessComponent < gruvboxBackground.brightnessComponent &&
               !matchesColor(darkText, ThemeColor(@"foreground")),
-          "dark and Gruvbox share a background but use distinct text colors");
+          "switching from Dark to Gruvbox lightens the background and changes the text color");
     check([NSApp.appearance.name isEqual:NSAppearanceNameDarkAqua] &&
               entry(@"Appearance", @"Gruvbox Dark Medium").state &&
               app->appearanceChoice.indexOfSelectedItem == 3,
