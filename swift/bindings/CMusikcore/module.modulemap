@@ -1,0 +1,5 @@
+module CMusikcore [system] {
+    header "shim.h"
+    link "musikcore"
+    export *
+}

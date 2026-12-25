@@ -6,10 +6,11 @@
 Language bindings and runnable examples for musikcore's public C API. The Rust
 API is experimental, with safe wrappers, raw interoperability, and native tests.
 
-## Build all bindings and examples
+## Build bindings and examples
 
 From the repository root, run `node build.js`. This builds and stages the sibling
 `musikcube` SDK once, then builds the Rust, .NET, and C++ examples against it.
+Build the [Swift package](#swift-on-macos) separately on macOS.
 The WinUI and WTL examples require Windows. The Windows build also requires the
 Visual Studio C++ tools with ATL, the .NET SDK, the x64 MSVC Rust toolchain,
 libclang, and the WTL headers. Initialize the pinned WTL submodule from the
@@ -52,6 +53,65 @@ cargo run --locked --release -p musikcube-egui
 `MUSIKCORE_SDK` selects another installed SDK when building Rust. The development
 executables embed the SDK runtime path, so rebuild after relocating that SDK.
 SDK and build output are ignored; they are recreated locally rather than committed.
+
+### Swift on macOS
+
+With Swift 6.2 or later and a staged SDK, run these from the repository root.
+The script checks formatting, builds the Swift package and example, then runs
+native tests with temporary profiles, a local test server and silent output.
+
+```sh
+node swift/script/build.js --sdk build/sdk
+build/swift/debug/musikcore-swift inspect /path/to/library "search text"
+build/swift/debug/musikcore-swift remote music.example.org "search text"
+MUSIKCORE_HOST=music.example.org build/swift/debug/musikcore-swift play build/sdk/share/musikcube/plugins "search text"
+```
+
+`inspect` opens a directory containing `musik.db` read-only. `remote` lists
+matches. `play` replaces the local queue with **all** matches and plays them
+through the configured output. Omit `MUSIKCORE_HOST` to play the configured
+local library. Use `MUSIKCORE_PASSWORD`, `MUSIKCORE_PORT`, `MUSIKCORE_AUDIO_PORT`
+and `MUSIKCORE_TLS=1` for the server password, WebSocket port, HTTP port and TLS
+on both connections. Set `XDG_CONFIG_HOME` to isolate playback settings.
+
+Add the local package in `swift/` and link the `Musikcore` product. Supply the
+native SDK include and library paths to the build. The C module imports the SDK
+headers directly. Keep a strong reference to the playback service in your app.
+
+```swift
+import Foundation
+import Musikcore
+
+@MainActor
+func stream(host: String, password: String, plugins: URL) async throws -> Playback {
+    let playback = try Playback(plugins: plugins)
+    let remote = try await Library.connect(host: host, password: password, tls: true)
+    let tracks = try await remote.search()
+    if tracks.count > 0 {
+        try playback.play(tracks)
+    }
+    return playback
+}
+```
+
+For server-side playback, use `Playback(server: remote)` and wait for a ready
+state before sending commands. Observe `playback.changes` from one task and
+read `try playback.state()` when notified. Sample position while playing for a
+smooth progress indicator. Use `tracks.read(offset:limit:)` for paged metadata.
+Cancelling a search or page read throws `CancellationError`.
+
+#### iOS playback requirements
+
+The Swift package declares an iOS target. The current build script links a
+macOS SDK. Device and Simulator each need a native build of musikcore and its
+playback dependencies. For streaming original files with the current recipes,
+include curl, OpenSSL, the HTTP data stream plugin and the FFmpeg decoder
+(avformat, avcodec, avutil, swresample, Ogg, Vorbis and Opus). The client
+can omit the embedded server, tag reader and encoders for remote streaming.
+The native port still needs bundled plugin registration, an iOS audio output
+using RemoteIO, and audio session handling. The macOS tests exercise queue
+transitions through null output. Hardware timing and gapless audio continuity
+need separate verification on device.
 
 ### Carbon settings
 
