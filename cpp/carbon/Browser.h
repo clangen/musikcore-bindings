@@ -178,7 +178,7 @@ struct TrackRow {
     DockView *dockView;
     NSStackView *root, *transportContent;
     NSView *transport, *sideView;
-    NSVisualEffectView *tabBackdrop, *sidebarBackdrop, *playbackBackdrop;
+    NSVisualEffectView *tabBackdrop, *sidebarBackdrop, *playbackBackdrop, *summaryBackdrop;
     NSMutableDictionary<NSString *, NSPanel *> *floating;
     LibraryBar *libraryBar;
     NSTextField *connectionMessage;

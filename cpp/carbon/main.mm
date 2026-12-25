@@ -626,6 +626,8 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content, NSString *
             @(columnMinWidth), @(titleWidth), @(genreWidth), @(albumWidth), @(artistWidth), @(genreWidth),
             @(ratingWidth), @(durationWidth)
         ]);
+    /* keep the scroll edge effect from clearing the status strip above the list. */
+    list.clipsToBounds = YES;
     tracks = list.documentView;
     tracks.allowsColumnReordering = YES;
     NSInteger position = 0;
@@ -663,6 +665,8 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content, NSString *
     status.alignment = NSTextAlignmentCenter;
     status.font = [NSFont systemFontOfSize:carbon::bodyFontSize weight:NSFontWeightMedium];
     summaryPanel = [NSView new];
+    summaryBackdrop = GlassBackdrop(summaryPanel.bounds, @"background");
+    [summaryPanel addSubview:summaryBackdrop];
 
     status.translatesAutoresizingMaskIntoConstraints = NO;
     [summaryPanel addSubview:status];

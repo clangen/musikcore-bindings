@@ -134,21 +134,41 @@ NSColor *ThemeColor(NSString *key) {
     if (![paletteName(self.effectiveAppearance) isEqual:@"light"]) {
         return;
     }
+    /* the popover material over mid-gray is about 75% gray in sRGB. solve
+    for the tint that produces the pane color over that neutral backdrop. */
+    constexpr CGFloat tintOpacity = 0.45;
+    constexpr CGFloat materialGray = 0.75;
+    auto channel = [](CGFloat target) {
+        return std::clamp((target - materialGray * (1 - tintOpacity)) / tintOpacity, 0., 1.);
+    };
     NSColor *base = [ThemeColor(self.colorKey) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    /* WTL adds 15 to each premultiplied channel at alpha 128. AppKit takes
-    straight RGB, so add 15/128 and stop before any channel clips. */
-    CGFloat lift = std::min(15.0 / 128, 1.0 - base.brightnessComponent);
-    [[NSColor colorWithSRGBRed:base.redComponent + lift
-                         green:base.greenComponent + lift
-                          blue:base.blueComponent + lift
-                         alpha:128.0 / 255] setFill];
-    NSRectFillUsingOperation(dirty, NSCompositingOperationSourceOver);
+    [[NSColor colorWithSRGBRed:channel(base.redComponent)
+                         green:channel(base.greenComponent)
+                          blue:channel(base.blueComponent)
+                         alpha:tintOpacity] setFill];
+    /* AppKit can include neighboring panes in the dirty rect. */
+    NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+}
+@end
+
+@interface GlassPanel : NSVisualEffectView
+@end
+
+@implementation GlassPanel
+- (void)updateGlassMaterial {
+    /* the sidebar material mutes almost all background color in light mode. */
+    BOOL light = [paletteName(self.effectiveAppearance) isEqual:@"light"];
+    self.material = light ? NSVisualEffectMaterialPopover : NSVisualEffectMaterialSidebar;
+}
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    [self updateGlassMaterial];
 }
 @end
 
 NSVisualEffectView *GlassBackdrop(NSRect frame, NSString *colorKey) {
-    NSVisualEffectView *backdrop = [[NSVisualEffectView alloc] initWithFrame:frame];
-    backdrop.material = NSVisualEffectMaterialSidebar;
+    GlassPanel *backdrop = [[GlassPanel alloc] initWithFrame:frame];
+    [backdrop updateGlassMaterial];
     backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     backdrop.state = NSVisualEffectStateActive;
     backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;

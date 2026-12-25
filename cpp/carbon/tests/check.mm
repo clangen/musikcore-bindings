@@ -1579,7 +1579,11 @@ static void checkGlassThumbs(Browser *app, NSString *expected) {
 }
 
 static void checkGlassTint(Browser *app, BOOL light) {
-    for (NSView *backdrop in @[ app->tabBackdrop, app->sidebarBackdrop, app->playbackBackdrop ]) {
+    NSVisualEffectMaterial material = light ? NSVisualEffectMaterialPopover : NSVisualEffectMaterialSidebar;
+    for (NSVisualEffectView *backdrop in
+         @[ app->tabBackdrop, app->sidebarBackdrop, app->playbackBackdrop, app->summaryBackdrop ]) {
+        check(backdrop.material == material,
+              "light panes use the more translucent popover material and dark panes keep sidebar glass");
         NSView *tint = findView(backdrop, @"glassPanelTint");
         check(tint && NSEqualRects(tint.frame, backdrop.bounds), "the tint covers the entire glass pane");
         NSRect sample = NSMakeRect(0, 0, 4, 4);
@@ -1593,29 +1597,44 @@ static void checkGlassTint(Browser *app, BOOL light) {
             check(pixel.alphaComponent == 0, "dark glass keeps its native backdrop");
             continue;
         }
+        NSRect outside = NSMakeRect(0, NSMaxY(tint.bounds), 4, 4);
+        NSBitmapImageRep *spill = render(tint, outside, ^{
+            [NSColor.clearColor setFill];
+            NSRectFill(outside);
+            [tint drawRect:NSUnionRect(tint.bounds, outside)];
+        });
+        check([spill colorAtX:2 y:2].alphaComponent == 0, "light glass cannot tint neighboring panes");
+        check(pixel.alphaComponent > 0 && pixel.alphaComponent <= 0.5,
+              "the pane tint leaves at least half of the blurred material visible");
+        NSBitmapImageRep *neutral = render(tint, sample, ^{
+            [[NSColor colorWithSRGBRed:0.75 green:0.75 blue:0.75 alpha:1] setFill];
+            NSRectFill(sample);
+            [tint drawRect:sample];
+        });
         [tint.effectiveAppearance performAsCurrentDrawingAppearance:^{
-            NSColorSpace *rgb = NSColorSpace.sRGBColorSpace;
             NSString *key = backdrop == app->tabBackdrop ? @"tabStrip" : @"background";
-            NSColor *base = [ThemeColor(key) colorUsingColorSpace:rgb];
-            NSColor *actual = [pixel colorUsingColorSpace:rgb];
-            CGFloat lift = actual.redComponent - base.redComponent;
-            check(std::abs(actual.alphaComponent - 0.5) < 0.01 && lift > 0 &&
-                      std::abs(actual.greenComponent - base.greenComponent - lift) < 0.02 &&
-                      std::abs(actual.blueComponent - base.blueComponent - lift) < 0.02,
-                  "light glass brightens the theme color equally across all channels");
+            check(matchesColor([neutral colorAtX:2 y:2], ThemeColor(key)),
+                  "light glass over a neutral material matches the solid pane color");
         }];
     }
 }
 
 static void checkGlassPanes(Browser *app) {
-    for (NSView *pane in @[ app->libraryBar.superview, app->sideView, app->transport ]) {
+    NSView *spectrum = app->spectrumView;
+    NSBitmapImageRep *stripBackground = render(spectrum, spectrum.bounds, ^{
+        [NSColor.clearColor setFill];
+        NSRectFill(spectrum.bounds);
+        [spectrum drawRect:spectrum.bounds];
+    });
+    check([stripBackground colorAtX:0 y:0].alphaComponent == 0,
+          "the spectrum leaves the glass behind the status readout visible");
+    for (NSView *pane in @[ app->libraryBar.superview, app->sideView, app->transport, app->summaryPanel ]) {
         NSVisualEffectView *backdrop = (NSVisualEffectView *)pane.subviews.firstObject;
         check([backdrop isKindOfClass:NSVisualEffectView.class] &&
                   backdrop.blendingMode == NSVisualEffectBlendingModeBehindWindow &&
-                  backdrop.material == NSVisualEffectMaterialSidebar &&
                   backdrop.state == NSVisualEffectStateActive && NSEqualRects(backdrop.frame, pane.bounds) &&
                   !backdrop.hidden,
-              "the tab bar, Sources and playback bar use edge-to-edge behind-window blur");
+              "the tab bar, Sources, playback bar and status strip use edge-to-edge behind-window blur");
     }
     NSView *bar = app->libraryBar;
     NSBitmapImageRep *strip = render(bar, bar.bounds, ^{
@@ -1737,9 +1756,14 @@ static void checkSettingsMenu(Browser *app) {
         choose(@"Appearance", @"Liquid Glass");
         checkGlassThumbs(app, @"foreground");
         checkGlassTint(app, NO);
+        checkGlassPanes(app);
         check(rowHasColor(app->sidebar, app->sidebar.selectedRow, @"accent",
                           carbon::ControlStyle::current().sidebarInset + 3),
               "the glass selection keeps the blue Sources accent");
+        choose(@"Appearance", @"Light");
+        checkGlassTint(app, YES);
+        choose(@"Appearance", @"Dark");
+        checkGlassTint(app, NO);
         choose(@"Appearance", @"Liquid Glass");
     }
     choose(@"Appearance", @"Gruvbox Dark Medium");
@@ -1755,7 +1779,8 @@ static void checkSettingsMenu(Browser *app) {
     if (CarbonSupportsGlass()) {
         NSButton *glass = (NSButton *)findControl(app->settingsPanel.contentView, @"liquidGlass");
         check(glass && !glass.state && !entry(@"Appearance", @"Liquid Glass").state &&
-                  app->tabBackdrop.hidden && app->sidebarBackdrop.hidden && app->playbackBackdrop.hidden,
+                  app->tabBackdrop.hidden && app->sidebarBackdrop.hidden && app->playbackBackdrop.hidden &&
+                  app->summaryBackdrop.hidden,
               "glass is off by default");
         NSInteger selection = app->sidebar.selectedRow;
         choose(@"Appearance", @"Liquid Glass");
@@ -1766,6 +1791,11 @@ static void checkSettingsMenu(Browser *app) {
         choose(@"Appearance", @"Light");
         checkGlassThumbs(app, @"surface");
         checkGlassTint(app, YES);
+        NSView *trackPane = app->summaryPanel.superview;
+        NSBitmapImageRep *pane = [trackPane bitmapImageRepForCachingDisplayInRect:trackPane.bounds];
+        [trackPane cacheDisplayInRect:trackPane.bounds toBitmapImageRep:pane];
+        check([pane colorAtX:4 y:4].alphaComponent > 0,
+              "redrawing the track list leaves the glass status strip visible");
         check(rowHasColor(app->sidebar, app->sidebar.selectedRow, @"surface",
                           carbon::ControlStyle::current().sidebarInset + 3),
               "the light glass selection uses the same surface as the solid Sources selection");
@@ -1783,7 +1813,7 @@ static void checkSettingsMenu(Browser *app) {
         check(!entry(@"Appearance", @"Liquid Glass").state &&
                   app->playButton.window == app->floating[@"player"] &&
                   app->search.window == app->floating[@"sources"] && app->sidebarBackdrop.hidden &&
-                  app->tabBackdrop.hidden && app->playbackBackdrop.hidden &&
+                  app->tabBackdrop.hidden && app->playbackBackdrop.hidden && app->summaryBackdrop.hidden &&
                   app->sidebar.enclosingScrollView.drawsBackground,
               "the panel can turn off glass while both panes are detached");
         [app->floating[@"player"] close];

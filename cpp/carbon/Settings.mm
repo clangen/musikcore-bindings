@@ -121,7 +121,7 @@ static void redraw(NSView *view) {
 }
 - (void)applyLiquidGlass {
     BOOL enabled = CarbonLiquidGlass();
-    tabBackdrop.hidden = sidebarBackdrop.hidden = playbackBackdrop.hidden = !enabled;
+    tabBackdrop.hidden = sidebarBackdrop.hidden = playbackBackdrop.hidden = summaryBackdrop.hidden = !enabled;
     sidebar.enclosingScrollView.drawsBackground = !enabled;
     [self redrawTheme];
     [self layoutSearch];

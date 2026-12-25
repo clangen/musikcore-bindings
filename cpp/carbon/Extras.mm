@@ -78,8 +78,10 @@ static int litRows(float level) { return std::clamp(int(std::ceil(level * spectr
     return std::any_of(levels.begin(), levels.begin() + bands, [](float level) { return level > 0; });
 }
 - (void)drawRect:(NSRect)dirty {
-    [ThemeColor(@"background") setFill];
-    NSRectFill(dirty);
+    if (!CarbonLiquidGlass()) {
+        [ThemeColor(@"background") setFill];
+        NSRectFill(self.bounds);
+    }
     [ThemeColor(@"spectrumBackground") setFill];
     NSRect cells[maxBands * spectrumRows];
     NSInteger count = 0;
