@@ -20,6 +20,8 @@ namespace {
     struct Owner {
         int labels = 0;
         int rows = 0;
+        int screenRows = 0;
+        int focusedRows = 0;
         HDC lastRow = nullptr;
     };
 
@@ -33,6 +35,12 @@ namespace {
             }
             if (item.CtlType == ODT_LISTBOX) {
                 ++owner.rows;
+                if (GetObjectType(item.hDC) == OBJ_DC) {
+                    ++owner.screenRows;
+                }
+                if (item.itemState & ODS_FOCUS) {
+                    ++owner.focusedRows;
+                }
                 owner.lastRow = item.hDC;
             }
             if (item.CtlType == ODT_STATIC) {
@@ -107,8 +115,8 @@ namespace {
         SendMessageW(list, LB_SETITEMHEIGHT, 0, 16);
         SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"First"));
 
-        // Selection can draw directly to a client DC. The owner should always
-        // see a buffer, or a deferred repaint when the backdrop is active.
+        // Offscreen drawing can finish immediately. Selection on screen
+        // must wait until the owner has received its change notification.
         DRAWITEMSTRUCT item {};
         item.CtlType = ODT_LISTBOX;
         item.hwndItem = list;
@@ -118,12 +126,34 @@ namespace {
         SendMessageW(parent, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&item));
         assert(owner.rows == 1 && owner.lastRow != dc);
 
+        item.hDC = GetDC(list);
+        ValidateRect(list, nullptr);
+        SendMessageW(parent, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&item));
+        assert(owner.rows == 1 && GetUpdateRect(list, nullptr, FALSE));
+        ReleaseDC(list, item.hDC);
+        item.hDC = dc;
+
         assert(SetPropW(parent, wtl::BackdropProperty, parent));
         ValidateRect(list, nullptr);
         SendMessageW(parent, WM_DRAWITEM, 0, reinterpret_cast<LPARAM>(&item));
         assert(owner.rows == 1 && GetUpdateRect(list, nullptr, FALSE));
         SendMessageW(list, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
         assert(owner.rows > 1 && owner.lastRow != dc && GetPixel(dc, 4, 4) == ink);
+
+        // Painting a different row must never redraw the focused row on
+        // screen. The owner still needs the keyboard cue in the bitmap.
+        SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Second"));
+        SendMessageW(list, LB_SETCURSEL, 0, 0);
+        SetFocus(list);
+        assert(GetFocus() == list);
+        SendMessageW(list, WM_UPDATEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
+        owner.screenRows = owner.focusedRows = 0;
+        SendMessageW(list, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        assert(!owner.screenRows && owner.focusedRows == 1);
+
+        RECT second { 0, 16, 120, 32 };
+        RedrawWindow(list, &second, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        assert(!owner.screenRows);
         RemovePropW(parent, wtl::BackdropProperty);
         DestroyWindow(list);
     }

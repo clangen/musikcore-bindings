@@ -303,10 +303,20 @@ std::optional<int32_t> Navigation::SelectedSource() const {
 }
 
 void Navigation::SelectSource(std::optional<int32_t> source) {
+    if (source == SelectedSource()) {
+        return;
+    }
+
     if (source) {
         selectedSources[sourceOwner] = *source;
     }
     else {
         selectedSources.erase(sourceOwner);
+    }
+
+    // The list box can paint the selection before it tells us the source
+    // changed. Move the + button even when every row label stays the same.
+    if (sidebar.IsWindow()) {
+        sidebar.Invalidate(FALSE);
     }
 }

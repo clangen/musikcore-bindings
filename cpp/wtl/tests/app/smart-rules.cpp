@@ -106,6 +106,26 @@ namespace {
         navigation.search.SetWindowText(L"");
         navigation.Rebuild();
         Check(navigation.sidebar.GetCurSel() == 1, "clearing the search restores All tracks");
+
+        // Windows selects the row before the app updates the library scope.
+        // Without source playlists, the list contents stay exactly the same.
+        navigation.sidebar.SetWindowPos(
+            HWND_BOTTOM, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        navigation.playlists.clear();
+        navigation.writable = true;
+        navigation.Rebuild();
+        navigation.sidebar.SetCurSel(sourceRow);
+        ValidateRect(navigation.sidebar, nullptr);
+        navigation.SelectSource(0);
+        navigation.Rebuild();
+        Check(navigation.CanAddPlaylist(sourceRow) && GetUpdateRect(navigation.sidebar, nullptr, FALSE),
+            "selecting a source repaints its add button even when the labels stay the same");
+        navigation.sidebar.SetCurSel(1);
+        ValidateRect(navigation.sidebar, nullptr);
+        navigation.SelectSource(std::nullopt);
+        navigation.Rebuild();
+        Check(!navigation.CanAddPlaylist(sourceRow) && GetUpdateRect(navigation.sidebar, nullptr, FALSE),
+            "returning to All tracks clears the source add button");
         navigation.search.DestroyWindow();
         navigation.sidebar.DestroyWindow();
     }

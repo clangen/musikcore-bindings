@@ -21,16 +21,30 @@ namespace wtl {
             }
             const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(l);
             DWORD_PTR state = Idle;
-            if (item.CtlType != ODT_LISTBOX || !GetWindowSubclass(item.hwndItem, Input, 1, &state) || state == Painting)
-            {
+            if (item.CtlType != ODT_LISTBOX || !GetWindowSubclass(item.hwndItem, Input, 1, &state)) {
                 return DefSubclassProc(parent, message, w, l);
             }
             if (state == Sizing) {
                 return TRUE;
             }
-            if (HasBackdrop(item.hwndItem)) {
-                // Alpha belongs to the whole panel. Repaint the affected row
-                // through WM_PAINT instead of drawing directly to its screen DC.
+            if (state == Painting) {
+                // WM_PRINTCLIENT hides and restores focus on the live window.
+                // Painting those rows directly clears their acrylic alpha. Put
+                // the keyboard cue in the buffered row instead.
+                if (item.itemAction == ODA_FOCUS) {
+                    return TRUE;
+                }
+                auto row = item;
+                if (GetFocus() == row.hwndItem && SendMessageW(row.hwndItem, LB_GETCARETINDEX, 0, 0) == row.itemID &&
+                    !(SendMessageW(row.hwndItem, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+                {
+                    row.itemState |= ODS_FOCUS;
+                }
+                return DefSubclassProc(parent, message, w, reinterpret_cast<LPARAM>(&row));
+            }
+            if (GetObjectType(item.hDC) == OBJ_DC || HasBackdrop(item.hwndItem)) {
+                // Selection can draw before the owner receives LBN_SELCHANGE.
+                // Paint on screen once the row's actions and selection agree.
                 InvalidateRect(item.hwndItem, &item.rcItem, FALSE);
                 return TRUE;
             }
