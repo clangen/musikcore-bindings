@@ -9,24 +9,34 @@
 #include <cassert>
 
 namespace {
-    void CheckSeam(HWND tabs, int y) {
+    void CheckTabEdges(HWND tabs, int outlineY, int seamY) {
         // Render into a 32-bit buffer even on desktops without acrylic.
-        // A translucent pixel at either foot of the selected tab produces
-        // a bright speck when Windows composites it over the backdrop.
         RECT bounds {};
         GetClientRect(tabs, &bounds);
         HDC target = GetDC(tabs), dc = nullptr;
         BP_PAINTPARAMS params { sizeof(params), BPPF_NOCLIP | BPPF_ERASE };
         auto buffer = BeginBufferedPaint(target, &bounds, BPBF_TOPDOWNDIB, &params, &dc);
         assert(buffer && dc);
+
+        // The straight edge should continue the stroke between the rounded corners.
+        RECT selected {};
+        assert(TabCtrl_GetItemRect(tabs, TabCtrl_GetCurSel(tabs), &selected));
         SendMessageW(tabs, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        assert(GetPixel(dc, (selected.left + selected.right) / 2, outlineY) == wtl::Theme::Current().tabOutline);
+
+        // A translucent pixel at either foot of the selected tab produces
+        // a bright speck when Windows composites it over the backdrop.
+        const HWND host = GetParent(tabs);
+        assert(SetPropW(host, wtl::BackdropProperty, host));
+        SendMessageW(tabs, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        RemovePropW(host, wtl::BackdropProperty);
         GdiFlush();
         RGBQUAD* pixels = nullptr;
         int stride = 0;
         assert(SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
-        assert(y >= 0 && y < bounds.bottom);
+        assert(seamY >= 0 && seamY < bounds.bottom);
         for (int x = 0; x < bounds.right; ++x) {
-            assert(pixels[y * stride + x].rgbReserved == 255);
+            assert(pixels[seamY * stride + x].rgbReserved == 255);
         }
         EndBufferedPaint(buffer, FALSE);
         ReleaseDC(tabs, target);
@@ -38,7 +48,7 @@ int main() {
     ULONG_PTR token {};
     assert(Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok);
     assert(SUCCEEDED(BufferedPaintInit()));
-    wtl::Theme::Initialize(wtl::Theme::Mode::Dark);
+    wtl::Theme::Initialize(wtl::Theme::Mode::Light);
     INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_TAB_CLASSES };
     assert(InitCommonControlsEx(&controls));
 
@@ -71,8 +81,7 @@ int main() {
     assert(TabCtrl_GetItemRect(tabs, 0, &first));
     const int edge = first.bottom - 1;
     strip.SetMetrics(100, edge);
-    assert(SetPropW(host, wtl::BackdropProperty, host));
-    CheckSeam(tabs, edge - 1);
+    CheckTabEdges(tabs, first.top, edge - 1);
 
     auto send = [&](UINT message, int index) {
         RECT bounds {};
@@ -115,7 +124,7 @@ int main() {
     wtl::ChildLayout layout(host);
     strip.Arrange(layout, add, { 8, 100, 592, 160 }, true);
     layout.Apply();
-    CheckSeam(tabs, 60 - edge);
+    CheckTabEdges(tabs, 60 - 1 - first.top, 60 - edge);
     auto bounds = [&](HWND child) {
         RECT r {};
         GetWindowRect(child, &r);
@@ -133,7 +142,6 @@ int main() {
     SendMessageW(tabs, WM_MBUTTONDOWN, MK_MBUTTON, point);
     SendMessageW(tabs, WM_MBUTTONUP, 0, point);
     assert(closed.size() == 3 && closed.back() == 2 && selected == -1);
-    RemovePropW(host, wtl::BackdropProperty);
     DestroyWindow(host);
     BufferedPaintUnInit();
     Gdiplus::GdiplusShutdown(token);

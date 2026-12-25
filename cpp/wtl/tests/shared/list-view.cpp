@@ -213,11 +213,19 @@ namespace {
         ReleaseDC(list, screen);
         assert(dc && bitmap);
         auto previous = SelectObject(dc, bitmap);
+        // Erasing must not expose a blank strip before the header is ready.
+        const HWND header = ListView_GetHeader(list);
+        const int middle = row.top / 2;
+        constexpr COLORREF marker = RGB(255, 0, 255);
+        SetPixelV(dc, 50, middle, marker);
+        assert(SendMessageW(header, WM_ERASEBKGND, reinterpret_cast<WPARAM>(dc), 0));
+        assert(GetPixel(dc, 50, middle) == marker);
+        SendMessageW(header, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+        assert(GetPixel(dc, 50, middle) != marker);
+
         const auto& palette = wtl::Theme::Current();
         if (wtl::Theme::IsDark()) {
-            /* the offscreen header has one column and a trailing gutter. */
-            SendMessageW(ListView_GetHeader(list), WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
-            const int middle = row.top / 2;
+            // The offscreen header has one column and a trailing gutter.
             assert(GetPixel(dc, 50, middle) == palette.listHeader);
             assert(GetPixel(dc, 300, middle) == palette.listHeader);
             assert(GetPixel(dc, 99, middle) == palette.listHeaderSeparator);
@@ -260,6 +268,8 @@ int main() {
     CheckProportions(host, view);
     CheckRowPaint();
     CheckSelection(host);
+    CheckGutter(host);
+    wtl::Theme::SetMode(wtl::Theme::Mode::Light);
     CheckGutter(host);
     DestroyWindow(host);
 }

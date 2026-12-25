@@ -534,9 +534,6 @@ namespace wtl {
                             RECT join { body.left - foot, y(base), body.right + foot + 1, y(base) + 1 };
                             SetDCBrushColor(dc, page);
                             FillRect(dc, &join, brush);
-                            RECT highlight { body.left + radius, y(body.top), body.right - radius, y(body.top) + 1 };
-                            SetDCBrushColor(dc, palette.tabHighlight);
-                            FillRect(dc, &highlight, brush);
                         }
                     }
 

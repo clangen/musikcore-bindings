@@ -18,6 +18,7 @@ namespace {
     constexpr int MinimumTracksWidth = 350;
     constexpr int FrameInset = 3;
     constexpr int DividerOffset = 6;
+    constexpr int StatusHeight = 22;
     int SidebarWidth(int requested, int width) {
         const int preferred = requested ? requested : width * 17 / 100;
         return std::clamp(preferred, MinimumSidebarWidth, std::max(MinimumSidebarWidth, width / 2));
@@ -105,9 +106,12 @@ void FrameLayout::Arrange(wtl::ChildLayout& layout, const FrameControls& control
         ++slot;
     }
 
-    pane = browseVisible ? pane : 0;
-    move(controls.status, x, pane + 10, area, 26);
-    move(trackList.control, x, pane + 37, area, bottom - pane - 39);
+    constexpr int statusPadding = 4;
+    const int browserBottom = browseVisible ? pane + FrameInset : 0;
+    const int tracksTop = std::max(browserBottom, FrameInset) + StatusHeight + 2 * statusPadding;
+    const int statusTop = (browserBottom + tracksTop - StatusHeight) / 2;
+    move(controls.status, x, statusTop, area, StatusHeight);
+    move(trackList.control, x, tracksTop, area, bottom - tracksTop - 2);
     if (!playbackFloating) {
         ArrangeFixedPlayback(layout, controls, transport, coverReveal);
     }
@@ -280,8 +284,11 @@ void FrameLayout::ArrangeDocked(wtl::ChildLayout& layout, const FrameControls& c
 
     auto tracks = tree.Bounds(DockItem::Tracks);
     int trackWidth = std::max(0L, tracks.right - tracks.left), trackHeight = std::max(0L, tracks.bottom - tracks.top);
-    move(controls.status, tracks.left, tracks.top, trackWidth, 26);
-    move(trackList.control, tracks.left, tracks.top + 28, trackWidth, trackHeight - 28);
+    constexpr int listOffset = StatusHeight + 2;
+    // Match the space above the pane without covering its draggable splitter.
+    const int topGap = tracks.top == LibraryTop() + FrameInset ? FrameInset : DockTree::SplitterGap;
+    move(controls.status, tracks.left, tracks.top, trackWidth, listOffset - topGap);
+    move(trackList.control, tracks.left, tracks.top + listOffset, trackWidth, trackHeight - listOffset);
     auto equalizer = tree.Bounds(DockItem::Equalizer);
     bool eqVisible = !IsRectEmpty(&equalizer);
     int eqWidth = std::max(0L, equalizer.right - equalizer.left),

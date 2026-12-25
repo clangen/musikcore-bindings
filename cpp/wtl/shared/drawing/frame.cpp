@@ -91,13 +91,16 @@ namespace wtl {
         if (!window) {
             return;
         }
-        // Hold back the first dark frame until the native children have painted.
+        if (command == SW_HIDE) {
+            ShowWindow(window, command);
+            return;
+        }
+        // Hold back the first frame until the native children have painted.
         BOOL cloak = TRUE;
-        const bool cloaked = Theme::IsDark() && command != SW_HIDE &&
-            SUCCEEDED(DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak)));
+        const bool cloaked = SUCCEEDED(DwmSetWindowAttribute(window, DWMWA_CLOAK, &cloak, sizeof(cloak)));
         ShowWindow(window, command);
+        RedrawWindow(window, nullptr, nullptr, FirstPaint);
         if (cloaked) {
-            RedrawWindow(window, nullptr, nullptr, FirstPaint);
             if (active) {
                 // Borders, headers and contents live on independent surfaces.
                 for (HWND child = GetWindow(window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {

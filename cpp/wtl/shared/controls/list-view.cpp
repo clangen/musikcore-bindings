@@ -39,16 +39,21 @@ namespace wtl {
                 return result;
             }
 
-            if (wtl::Theme::IsDark() && message == WM_ERASEBKGND) {
+            if (message == WM_ERASEBKGND) {
                 return 1;
             }
 
-            if (wtl::Theme::IsDark() && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
+            if (message == WM_PAINT || message == WM_PRINTCLIENT) {
                 PAINTSTRUCT paint {};
                 HDC output = message == WM_PAINT ? BeginPaint(window, &paint) : reinterpret_cast<HDC>(w);
                 RECT bounds {};
                 GetClientRect(window, &bounds);
                 wtl::PaintBuffered(output, bounds, [&](HDC dc) {
+                    if (!Theme::IsDark()) {
+                        // Keep the native light header, but paint it into the same buffer.
+                        DefSubclassProc(window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT);
+                        return;
+                    }
                     const auto& palette = wtl::Theme::Current();
                     HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
                     SetDCBrushColor(dc, palette.listHeader);

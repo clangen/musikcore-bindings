@@ -7,6 +7,29 @@
 #include <cassert>
 
 namespace {
+    LRESULT CALLBACK WatchPaint(HWND child, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        if (message == WM_PAINT) {
+            *reinterpret_cast<bool*>(data) = true;
+        }
+        return DefSubclassProc(child, message, w, l);
+    }
+
+    void CheckFirstPaint(wtl::Frame& host, HWND frame, HWND list) {
+        // The first list paint must finish inside Show, before the message loop starts.
+        bool painted = false;
+        assert(SetWindowSubclass(list, WatchPaint, 1, reinterpret_cast<DWORD_PTR>(&painted)));
+        ShowWindow(list, SW_SHOWNOACTIVATE);
+        for (auto mode : { wtl::Theme::Mode::Light, wtl::Theme::Mode::Dark }) {
+            wtl::Theme::SetMode(mode);
+            painted = false;
+            host.Show(SW_SHOWNOACTIVATE);
+            assert(IsWindowVisible(list) && painted);
+            host.Show(SW_HIDE);
+            assert(!IsWindowVisible(frame));
+        }
+        RemoveWindowSubclass(list, WatchPaint, 1);
+    }
+
     BYTE Alpha(HWND child) {
         BYTE value = 0;
         DWORD flags = 0;
@@ -150,6 +173,7 @@ int main() {
     assert(bool(GetWindowLongPtrW(list, GWL_EXSTYLE) & WS_EX_LAYERED) == acrylic.AcrylicActive());
     acrylic.SetAcrylic(false);
     assert(!wtl::HasBackdrop(list) && !(GetWindowLongPtrW(list, GWL_EXSTYLE) & WS_EX_LAYERED));
+    CheckFirstPaint(acrylic, frame, list);
 
     // Exercise the real panel buffer even when the test desktop disables
     // transparency. Inspect the same pixels that WM_PRINT sends to a preview.
