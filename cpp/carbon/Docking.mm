@@ -23,7 +23,7 @@ struct DockPoint {
 struct DockSize {
     int cx, cy;
 };
-using Tree = docking::DockTree<Pane, Pane::Tracks, size_t(Pane::Count), DockRect, DockPoint, DockSize, 6>;
+using Tree = docking::DockTree<Pane, Pane::Tracks, size_t(Pane::Count), DockRect, DockPoint, DockSize, 3>;
 
 NSArray<NSString *> *paneKeys() {
     return @[ @"category0", @"category1", @"category2", @"sources", @"tracks", @"equalizer" ];

@@ -414,7 +414,7 @@ static constexpr NSTimeInterval coverTransition = 0.18;
     }
     if (action == @selector(renamePlaylist:) || action == @selector(deletePlaylist:) ||
         action == @selector(editRules:) || action == @selector(saveFixedCopy:)) {
-        auto selected = [self selectedPlaylist];
+        auto selected = [self playlistForAction:entry];
         if (editing || smartEditor || !selected || ![self canWritePlaylists]) {
             return NO;
         }

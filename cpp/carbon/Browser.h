@@ -25,6 +25,9 @@ constexpr CGFloat fieldHeight = 24;
 constexpr double maxGainDb = 20;
 constexpr size_t categoryPageSize = 64;
 constexpr size_t categoryCount = 3;
+constexpr CGFloat sidebarRowHeight = 26;
+constexpr CGFloat playlistIndent = 12;
+constexpr CGFloat sidebarButtonWidth = 22;
 constexpr CGFloat searchHeight = 26;
 constexpr CGFloat searchInset = 6;
 constexpr NSInteger searchRow = 3;
@@ -32,22 +35,29 @@ constexpr NSInteger allTracksRow = 1;
 constexpr NSInteger queueRow = 2;
 constexpr size_t playlistHeading = 2;
 
+enum class SidebarGlyph { Add, Right, Down };
+
 struct ControlStyle {
+    static constexpr CGFloat unfocusedSearchOpacity = 0.65;
+
     static const ControlStyle &current();
     virtual void drawButton(NSButton *button, BOOL hovering) const = 0;
     virtual void drawTrack(NSRect bounds, CGFloat center, BOOL enabled) const = 0;
     virtual void drawThumb(NSRect thumb, BOOL dark, BOOL pressed) const = 0;
 
     struct SidebarRow {
-        BOOL heading, selected, hovered, dropTarget;
-        CGFloat bandWidth, iconGap;
+        BOOL heading, selected, dropTarget;
+        CGFloat selection, hover, indent, bandWidth, iconGap;
     };
     /* returns the leading inset for the heading or icon. */
     virtual CGFloat drawRow(NSRect bounds, const SidebarRow &row) const = 0;
+    virtual NSColor *sidebarText(bool selected) const;
+    void drawSidebarButton(NSRect bounds, SidebarGlyph glyph, CGFloat hover, bool pressed) const;
     const CGFloat sidebarInset;
+    const double selectionFade;
 
   protected:
-    explicit ControlStyle(CGFloat inset) : sidebarInset(inset) {}
+    explicit ControlStyle(CGFloat inset, double fade = 0) : sidebarInset(inset), selectionFade(fade) {}
     ~ControlStyle() = default;
 };
 
@@ -107,7 +117,13 @@ struct SourcePaneRow {
     size_t index = 0;
     NSString *title = @"";
     NSString *icon = nil;
+    int64_t id = 0;
     bool indented = false;
+    size_t childIndex = 0, childCount = 0;
+    int32_t parent = 0;
+    bool expanded = false;
+
+    auto Key() const { return std::make_tuple(this->kind, this->id, this->indented); }
 };
 struct Category {
     std::string field;
@@ -132,7 +148,12 @@ private:
     std::optional<NSPoint> pending { NSZeroPoint };
 };
 
-struct LibraryScrollPositions {
+struct LibraryView {
+    std::string uuid;
+    std::set<int32_t> expanded;
+    std::optional<int32_t> savedSource;
+    int64_t savedPlaylist = 0;
+    bool savedNested = false;
     TableScrollPosition sources;
     std::array<TableScrollPosition, carbon::categoryCount> categories;
     TableScrollPosition tracks;
@@ -159,6 +180,16 @@ struct TrackRow {
 - (void)configureSources:(NSView *)sources categories:(NSArray<NSScrollView *> *)tables tracks:(NSView *)tracks;
 @end
 
+@interface SourceTable : NSTableView <NSTableViewDelegate>
+@property(nonatomic, readonly) NSButton *globalPlaylistAdd;
+- (void)resetAnimations;
+- (void)toggleBranch:(int32_t)identity expanded:(BOOL)expanded;
+- (BOOL)animatingBranch:(int32_t)identity;
+- (void)syncSelection;
+- (NSButton *)addButtonForSource:(int32_t)identity;
+- (void)layoutActions;
+@end
+
 @class RemoteTab;
 
 @interface Browser : NSObject <NSApplicationDelegate, NSTableViewDelegate, NSTableViewDataSource,
@@ -183,14 +214,15 @@ struct TrackRow {
     LibraryBar *libraryBar;
     NSTextField *connectionMessage;
     NSButton *reconnectButton;
-    LibraryScrollPositions localScroll;
+    LibraryView localView;
     NSMutableArray<RemoteTab *> *remoteTabs, *hiddenRemotes;
     /* a selected server may still be connecting when its tab becomes visible. */
     RemoteTab *activeRemote, *pendingRemote, *playbackRemote;
 
     std::optional<api::Library> library;
     uint64_t libraryGeneration, listVersion;
-    NSTableView *sidebar, *tracks;
+    SourceTable *sidebar;
+    NSTableView *tracks;
     NSArray<NSTableView *> *panes;
     NSSearchField *search;
     std::string filterText;
@@ -198,7 +230,7 @@ struct TrackRow {
     SmartPlaylistEditor *smartEditor;
     mc_library_capabilities libraryCapabilities;
     bool revealSavedPlaylist;
-    NSButton *globalPlaylistAdd, *sourcePlaylistAdd;
+    bool nestedPlaylist, restoringView;
     std::array<Category, carbon::categoryCount> categoryStates;
     std::vector<SourcePaneRow> sourcePaneRows;
     std::vector<api::PlaylistEntry> playlists;
@@ -259,7 +291,8 @@ struct TrackRow {
 - (void)reloadSidebar;
 - (void)layoutSearch;
 - (void)layoutPlaylistControls;
-- (NSButton *)playlistButtonForEntry:(const SourcePaneRow &)entry;
+- (const SourcePaneRow *)sidebarEntryAtRow:(NSInteger)row;
+- (void)toggleSource:(int32_t)identity;
 - (void)prepareForSearch;
 - (void)refresh;
 - (void)refreshTracks;
@@ -292,11 +325,18 @@ struct TrackRow {
 - (void)rescan:(id)sender;
 @end
 
+/* contextual commands can outlive a row reorder or tab switch. */
+@interface PlaylistMenuItem : NSMenuItem
+@property(nonatomic) uint64_t generation;
+@property(nonatomic) BOOL nested;
+@end
+
 @interface Browser (Playlists)
 - (BOOL)canWritePlaylists;
 - (BOOL)canEditSmartPlaylists;
 - (BOOL)isCurrentLibrary:(uint64_t)generation;
 - (const api::PlaylistEntry *)selectedPlaylist;
+- (const api::PlaylistEntry *)playlistForAction:(id)sender;
 - (BOOL)manualPlaylist;
 - (NSMenu *)creationMenu:(NSButton *)button;
 - (void)choosePlaylistType:(NSButton *)sender;
@@ -318,7 +358,8 @@ struct TrackRow {
 - (void)showConnections:(id)sender;
 - (void)localLibrary:(id)sender;
 - (BOOL)playbackMatchesTab;
-- (LibraryScrollPositions &)scrollPositions;
+- (LibraryView &)libraryView;
+- (const api::Library &)playlistLibrary;
 - (void)syncTabs;
 - (void)chooseLibrary:(NSSegmentedControl *)sender;
 - (NSMenu *)menuForLibraryTab:(NSInteger)tag;

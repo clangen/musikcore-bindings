@@ -6,6 +6,16 @@ using carbon::categoryPageSize;
 } // namespace
 
 static NSPasteboardType const rowsType = @"io.musikcube.carbon.rows";
+static void playlistCommand(NSMenu *menu, NSString *title, Browser *app, SEL action, uint64_t generation,
+                            int64_t identity, BOOL nested = NO) {
+    PlaylistMenuItem *entry = [[PlaylistMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
+    entry.target = app;
+    entry.tag = identity;
+    entry.generation = generation;
+    entry.nested = nested;
+    [menu addItem:entry];
+}
+
 static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSInteger tag = 0) {
     NSMenuItem *i = [m addItemWithTitle:title action:action keyEquivalent:@""];
     i.tag = tag;
@@ -92,43 +102,66 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
 }
 - (void)queuePlaylist:(NSMenuItem *)sender {
-    [self enqueuePlaylist:sender.tag];
+    if (auto entry = [self playlistForAction:sender]) {
+        [self enqueuePlaylist:entry->id];
+    }
 }
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu removeAllItems];
-    NSTableView *table = menu == trackMenu ? tracks : sidebar;
-    if (table.clickedRow >= 0 && ![table isRowSelected:table.clickedRow]) {
-        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:table.clickedRow] byExtendingSelection:NO];
-    }
     if (menu != trackMenu) {
-        if (sidebar.selectedRow == carbon::queueRow) {
+        NSInteger row = sidebar.clickedRow >= 0 ? sidebar.clickedRow : sidebar.selectedRow;
+        const auto *item = [self sidebarEntryAtRow:row];
+        if (!item || !library) {
+            return;
+        }
+        if (item->kind == SourcePaneRow::Queue) {
+            if (!showingQueue) {
+                [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+            }
             if (queue && queue->Size() && !queueRemoval.Pending()) {
                 menuEntry(menu, @"Clear Queue", self, @selector(clearQueue:), rows.generation);
             }
             return;
         }
-        auto selected = [self selectedPlaylist];
-        if (selected && [self canQueue]) {
-            menuEntry(menu, @"Add to Queue", self, @selector(queuePlaylist:), selected->id);
+        if (item->kind == SourcePaneRow::Source ||
+            (item->kind == SourcePaneRow::Heading && item->index == carbon::playlistHeading))
+        {
+            NSButton *add = item->kind == SourcePaneRow::Source
+                ? [sidebar addButtonForSource:item->id]
+                : sidebar.globalPlaylistAdd;
+            for (NSMenuItem *command in [self creationMenu:add].itemArray) {
+                [menu addItem:[command copy]];
+            }
+            return;
+        }
+        auto index = [self playlistIndexAtRow:row];
+        if (index < 0) {
+            return;
+        }
+        const auto &target = playlists[index];
+        auto command = [&](NSString *title, SEL action) {
+            playlistCommand(menu, title, self, action, libraryGeneration, target.id, item->indented);
+        };
+        if ([self canQueue]) {
+            command(@"Add to Queue", @selector(queuePlaylist:));
         }
         if (![self canWritePlaylists]) {
             return;
         }
-        menuEntry(menu, @"New Playlist…", self, @selector(newPlaylist:));
-        if ([self canEditSmartPlaylists]) {
-            menuEntry(menu, @"New Smart Playlist…", self, @selector(newSmartPlaylist:));
-        }
-        if (selected && selected->kind == MC_PLAYLIST_SMART) {
+        if (target.kind == MC_PLAYLIST_SMART) {
             if ([self canEditSmartPlaylists]) {
-                menuEntry(menu, @"Edit Rules…", self, @selector(editRules:));
+                command(@"Edit Rules…", @selector(editRules:));
             }
-            menuEntry(menu, @"Save as Regular Playlist…", self, @selector(saveFixedCopy:));
+            if (playlist == target.id) {
+                command(@"Save as Regular Playlist…", @selector(saveFixedCopy:));
+            }
         }
-        if (selected) {
-            menuEntry(menu, @"Rename Playlist…", self, @selector(renamePlaylist:));
-            menuEntry(menu, @"Delete Playlist…", self, @selector(deletePlaylist:));
-        }
+        command(@"Rename Playlist…", @selector(renamePlaylist:));
+        command(@"Delete Playlist…", @selector(deletePlaylist:));
         return;
+    }
+    if (tracks.clickedRow >= 0 && ![tracks isRowSelected:tracks.clickedRow]) {
+        [tracks selectRowIndexes:[NSIndexSet indexSetWithIndex:tracks.clickedRow] byExtendingSelection:NO];
     }
     bool available = true;
     if (showingQueue) {
@@ -155,7 +188,7 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
             if (![self accepts:p positions:positions]) {
                 continue;
             }
-            menuEntry(entry.submenu, Text(p.name), self, @selector(addSelection:), p.id);
+            playlistCommand(entry.submenu, Text(p.name), self, @selector(addSelection:), libraryGeneration, p.id);
         }
         if (!entry.submenu.numberOfItems) {
             [menu removeItem:entry];
@@ -339,20 +372,26 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     }
 }
 - (void)addSelection:(NSMenuItem *)sender {
-    for (auto &p : playlists) {
-        if (p.id == sender.tag) {
-            [self append:[self selectedPositions] to:p];
-            break;
-        }
+    if (const auto *entry = [self playlistForAction:sender]) {
+        [self append:[self selectedPositions] to:*entry];
     }
 }
 - (id<NSPasteboardWriting>)tableView:(NSTableView *)table pasteboardWriterForRow:(NSInteger)row {
     if (editing || row < 0 || (table == tracks && (rows.pending || (size_t)row >= rows.count)) ||
-        (table == sidebar ? [self playlistIndexAtRow:row] < 0 : (table != tracks &&row == 0))) {
+        (table != tracks && table != sidebar && row == 0))
+    {
         return nil;
     }
+    int64_t identity = row;
+    if (table == sidebar) {
+        auto index = [self playlistIndexAtRow:row];
+        if (index < 0) {
+            return nil;
+        }
+        identity = playlists[index].id;
+    }
     NSPasteboardItem *payload = [NSPasteboardItem new];
-    [payload setString:[NSString stringWithFormat:@"%ld", row] forType:rowsType];
+    [payload setString:@(identity).stringValue forType:rowsType];
     return payload;
 }
 - (void)tableView:(NSTableView *)table
@@ -367,11 +406,11 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
     draggedPlaylist = 0;
     dragCategory = -1;
     if (table == sidebar) {
-        NSInteger index = [self playlistIndexAtRow:indexes.firstIndex];
-        if (index < 0) {
+        /* the row can move between writing the pasteboard and starting the drag. */
+        draggedPlaylist = [session.draggingPasteboard stringForType:rowsType].longLongValue;
+        if (!draggedPlaylist) {
             return;
         }
-        draggedPlaylist = playlists[index].id;
     } else if (table != tracks) {
         dragCategory = [panes indexOfObjectIdenticalTo:table];
     }
@@ -394,6 +433,13 @@ static void menuEntry(NSMenu *m, NSString *title, Browser *app, SEL action, NSIn
         (!draggedPlaylist && dragCategory < 0 &&
          (rows.pending || dragRows.lastObject.unsignedIntegerValue >= rows.count)) ||
         ![info.draggingPasteboard availableTypeFromArray:@[ rowsType ]]) {
+        self.queueDropTarget = NO;
+        return NSDragOperationNone;
+    }
+    if (draggedPlaylist && std::none_of(playlists.begin(), playlists.end(), [self](const auto &entry) {
+            return entry.id == draggedPlaylist;
+        }))
+    {
         self.queueDropTarget = NO;
         return NSDragOperationNone;
     }

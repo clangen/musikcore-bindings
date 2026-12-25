@@ -3,14 +3,9 @@
 namespace {
 constexpr CGFloat ratingSlotMaxWidth = 14;
 constexpr NSTimeInterval scrollIdleDelay = 0.65;
-constexpr CGFloat selectionBandPixels = 12;
-constexpr CGFloat playlistIndent = 12;
-constexpr CGFloat iconGap = 4;
 /* center the 15-point line in the full row. vertical cell spacing leaves a gap below the text. */
 constexpr CGFloat rowHeight = 21;
 constexpr NSSize cellSpacing = {4, 0};
-constexpr CGFloat sidebarRowHeight = 26;
-constexpr CGFloat searchVerticalInset = 5;
 constexpr CGFloat columnMinWidth = 42;
 constexpr CGFloat initialSidebarWidth = 150, initialCategoryWidth = 180;
 constexpr CGFloat titleWidth = 232, albumWidth = 147, artistWidth = 146;
@@ -279,135 +274,30 @@ static void drawPlaceholder(NSString *column, NSInteger index, NSRect frame, NSC
 }
 @end
 
-@interface Browser (SidebarDrawing)
-- (const SourcePaneRow *)sidebarEntryAtRow:(NSInteger)row;
-@end
-
-@implementation Browser (SidebarDrawing)
-- (const SourcePaneRow *)sidebarEntryAtRow:(NSInteger)row {
-    return row >= 0 && (size_t)row < sourcePaneRows.size() ? &sourcePaneRows[row] : nullptr;
-}
-@end
-
 @interface LibrarySearch : NSSearchField
 @end
 
 @implementation LibrarySearch
 - (BOOL)becomeFirstResponder {
     [(Browser *)self.delegate prepareForSearch];
-    return [super becomeFirstResponder];
+    BOOL accepted = [super becomeFirstResponder];
+    if (accepted) {
+        self.alphaValue = 1;
+    }
+    return accepted;
 }
 - (void)mouseDown:(NSEvent *)event {
     /* clicking inside the field can start editing directly through the field editor. */
     [(Browser *)self.delegate prepareForSearch];
     [super mouseDown:event];
-}
-@end
-
-@interface SourceTable : ListTable <NSTableViewDelegate> {
-    NSInteger hoveredRow;
-    NSTrackingArea *hoverArea;
-}
-@end
-@implementation SourceTable
-- (void)draggingExited:(id<NSDraggingInfo>)sender {
-    [(Browser *)self.dataSource setQueueDropTarget:NO];
-    [super draggingExited:sender];
-}
-/* only the sidebar has variable heights. keep the large track and category tables on the fixed-height path. */
-- (CGFloat)tableView:(NSTableView *)table heightOfRow:(NSInteger)row {
-    return row == carbon::searchRow ? carbon::searchHeight + 2 * searchVerticalInset : sidebarRowHeight;
-}
-- (BOOL)tableView:(NSTableView *)table shouldSelectRow:(NSInteger)row {
-    return [(Browser *)self.dataSource tableView:table shouldSelectRow:row];
-}
-- (void)tableViewSelectionDidChange:(NSNotification *)note {
-    [(Browser *)self.dataSource tableViewSelectionDidChange:note];
-}
-- (void)updateTrackingAreas {
-    [super updateTrackingAreas];
-    if (hoverArea) {
-        [self removeTrackingArea:hoverArea];
+    if (self.currentEditor) {
+        self.alphaValue = 1;
     }
-    hoverArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect
-                                             options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
-                                                     NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
-                                               owner:self
-                                            userInfo:nil];
-    [self addTrackingArea:hoverArea];
-    hoveredRow = -1;
 }
-- (void)mouseMoved:(NSEvent *)event {
-    NSInteger next = [self rowAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
-    if (next != hoveredRow) {
-        if (hoveredRow >= 0) {
-            [self setNeedsDisplayInRect:[self rectOfRow:hoveredRow]];
-        }
-        hoveredRow = next;
-        if (next >= 0) {
-            [self setNeedsDisplayInRect:[self rectOfRow:next]];
-        }
-    }
-    [super mouseMoved:event];
-}
-- (void)mouseExited:(NSEvent *)event {
-    if (hoveredRow >= 0) {
-        [self setNeedsDisplayInRect:[self rectOfRow:hoveredRow]];
-    }
-    hoveredRow = -1;
-}
-- (void)drawRow:(NSInteger)row clipRect:(NSRect)clip {
-    Browser *app = (Browser *)self.dataSource;
-    const auto *item = [app sidebarEntryAtRow:row];
-    if (!item) {
-        return;
-    }
-    const auto &entry = *item;
-    BOOL heading = entry.kind == SourcePaneRow::Heading, selected = [self isRowSelected:row];
-    BOOL hover = !heading && entry.kind != SourcePaneRow::Pending && entry.kind != SourcePaneRow::Search &&
-                 row == hoveredRow;
-    CGFloat bandWidth = [self convertSizeFromBacking:NSMakeSize(selectionBandPixels, 0)].width;
-    NSRect rect = [self rectOfRow:row];
-    BOOL dropTarget = entry.kind == SourcePaneRow::Queue && app.queueDropTarget;
-    CGFloat left = carbon::ControlStyle::current().drawRow(
-        rect, {heading, selected, hover, dropTarget, bandWidth, iconGap});
-    if (dropTarget) {
-        NSColor *accent = ThemeColor(@"accent");
-        [[accent colorWithAlphaComponent:.22] setFill];
-        NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
-        [accent setFill];
-        NSFrameRectWithWidth(rect, 2);
-    }
-    if (entry.kind == SourcePaneRow::Search) {
-        return;
-    }
-    NSString *title = entry.title;
-    if (entry.indented) {
-        left += playlistIndent;
-    }
-    if (entry.icon) {
-        [ThemeIcon(entry.icon) drawInRect:NSMakeRect(left, floor(NSMidY(rect)) - carbon::iconSize / 2,
-                                                     carbon::iconSize, carbon::iconSize)
-                                 fromRect:NSZeroRect
-                                operation:NSCompositingOperationSourceOver
-                                 fraction:1
-                           respectFlipped:YES
-                                    hints:nil];
-        left += carbon::iconSize + iconGap;
-    }
-    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-    style.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSDictionary *attrs = @{
-        NSFontAttributeName : heading || selected ? [NSFont boldSystemFontOfSize:carbon::bodyFontSize]
-                                                  : [NSFont systemFontOfSize:carbon::bodyFontSize],
-        NSForegroundColorAttributeName : ThemeColor(@"foreground"),
-        NSParagraphStyleAttributeName : style
-    };
-    CGFloat h = [title sizeWithAttributes:attrs].height;
-    NSButton *add = [app playlistButtonForEntry:entry];
-    CGFloat right = add ? NSMinX(add.frame) : NSMaxX(rect);
-    [title drawInRect:NSMakeRect(left, floor(NSMidY(rect) - h / 2), std::max(0., right - left - iconGap), h)
-        withAttributes:attrs];
+- (void)textDidEndEditing:(NSNotification *)note {
+    /* AppKit can return focus to the field while handling Return. */
+    self.alphaValue = carbon::ControlStyle::unfocusedSearchOpacity;
+    [super textDidEndEditing:note];
 }
 @end
 
@@ -587,33 +477,22 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content, NSString *
     ]];
 
     NSScrollView *side = tablePane(self, @[ @"Sources" ], @[ @(initialSidebarWidth) ]);
-    sidebar = side.documentView;
-    sidebar.rowHeight = sidebarRowHeight;
-    sidebar.delegate = (SourceTable *)sidebar;
+    sidebar = (SourceTable *)side.documentView;
+    sidebar.rowHeight = carbon::sidebarRowHeight;
+    sidebar.delegate = sidebar;
     sidebar.intercellSpacing = NSZeroSize;
     sidebar.allowsMultipleSelection = NO;
     sidebar.usesAlternatingRowBackgroundColors = NO;
     sideView = [[NSView alloc] initWithFrame:side.frame];
     sidebarBackdrop = addBackdrop(sideView, side, @"background");
     search = [LibrarySearch new];
-    search.placeholderString = @"Search music";
+    search.placeholderString = @"Search...";
+    search.alphaValue = carbon::ControlStyle::unfocusedSearchOpacity;
     search.delegate = self;
     search.controlSize = NSControlSizeRegular;
     search.bezelStyle = NSTextFieldRoundedBezel;
     search.autoresizingMask = NSViewWidthSizable;
     [sidebar addSubview:search];
-    for (NSUInteger i = 0; i < 2; ++i) {
-        NSString *label = i ? @"New source playlist" : @"New global playlist";
-        NSButton *add = MakeAddButton(label, self, @selector(choosePlaylistType:));
-        add.autoresizingMask = NSViewMinXMargin;
-        add.hidden = YES;
-        [sidebar addSubview:add];
-        if (i) {
-            sourcePlaylistAdd = add;
-        } else {
-            globalPlaylistAdd = add;
-        }
-    }
     NSMutableArray *tables = [NSMutableArray array], *scrollViews = [NSMutableArray array];
     for (NSString *name in @[ @"Genre", @"Artist", @"Album" ]) {
         NSScrollView *view = tablePane(self, @[ name ], @[ @(initialCategoryWidth) ]);
@@ -684,7 +563,6 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content, NSString *
                                                  name:NSViewBoundsDidChangeNotification
                                                object:list.contentView];
     [self applyLiquidGlass];
-    ShowWindow(window);
 }
 - (void)viewportChanged:(NSNotification *)note {
     [rows updateViewport];

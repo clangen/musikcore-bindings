@@ -22,7 +22,7 @@ enum class TabSelection { Background, WhenConnected, Immediate };
 @interface RemoteTab : NSObject {
   @public
     NSDictionary *profile;
-    LibraryScrollPositions scroll;
+    LibraryView view;
     std::unique_ptr<api::RemoteSession> session;
     api::Listener listener;
     std::optional<api::Library> origin;
@@ -703,7 +703,7 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
                 selection = TabSelection::WhenConnected;
             }
             [self openConnection:updated selection:selection];
-            replacement->scroll = tab->scroll;
+            replacement->view = tab->view;
             [tab close];
             continue;
         }
@@ -720,12 +720,22 @@ static NSDictionary *profileWithID(NSArray<NSDictionary *> *profiles, NSString *
         }
     }
 }
-- (LibraryScrollPositions &)scrollPositions {
-    return activeRemote ? activeRemote->scroll : localScroll;
+- (LibraryView &)libraryView {
+    return activeRemote ? activeRemote->view : localView;
+}
+- (const api::Library &)playlistLibrary {
+    /* the tab's identity handle shares the session but never receives the browsing filter. */
+    return activeRemote ? *activeRemote->origin : *library;
 }
 - (void)selectTab:(RemoteTab *)tab {
     if (library) {
-        auto &positions = [self scrollPositions];
+        auto &positions = [self libraryView];
+        /* a rapid second switch can happen before the first tab's metadata arrives. */
+        if (!restoringView && !showingQueue) {
+            positions.savedSource = source;
+            positions.savedPlaylist = playlist;
+            positions.savedNested = nestedPlaylist;
+        }
         positions.sources.Save(sidebar);
         for (NSUInteger i = 0; i < panes.count; ++i) {
             positions.categories[i].Save(panes[i]);

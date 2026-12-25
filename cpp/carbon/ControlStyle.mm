@@ -1,4 +1,5 @@
 #import "Browser.h"
+#include "SidebarMotion.h"
 #include <algorithm>
 
 namespace {
@@ -83,13 +84,18 @@ class SolidStyle final : public carbon::ControlStyle {
     }
 
     CGFloat drawRow(NSRect rect, const SidebarRow &row) const override {
-        [ThemeColor(row.heading    ? @"panel"
-                    : row.selected ? @"surface"
-                    : row.hovered  ? @"hover"
-                                   : @"background") setFill];
+        NSColor *fill = ThemeColor(row.heading ? @"panel" : row.selected ? @"surface" : @"background");
+        if (!row.selected && row.hover) {
+            fill = [fill blendedColorWithFraction:row.hover ofColor:ThemeColor(@"hover")];
+        }
+        [fill setFill];
         NSRectFill(rect);
-        if (!row.dropTarget && (row.selected || row.hovered)) {
-            [ThemeColor(@"sidebarSelectionBorder") setFill];
+        if (!row.dropTarget && (row.selected || row.hover)) {
+            NSColor *border = ThemeColor(@"sidebarSelectionBorder");
+            if (!row.selected) {
+                border = [fill blendedColorWithFraction:row.hover ofColor:ThemeColor(@"border")];
+            }
+            [border setFill];
             NSFrameRectWithWidth(rect, 1);
             if (row.selected) {
                 [ThemeColor(@"accent") setFill];
@@ -100,36 +106,23 @@ class SolidStyle final : public carbon::ControlStyle {
     }
 };
 
-enum class Highlight { Hover, Pressed, Selection };
-
-NSColor *highlightColor(Highlight highlight) {
-    if (highlight == Highlight::Hover) {
-        return [ThemeColor(@"foreground") colorWithAlphaComponent:0.10];
-    }
-    if (highlight == Highlight::Selection) {
-        NSString *appearance = [NSAppearance.currentDrawingAppearance
-            bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
-        if ([appearance isEqual:NSAppearanceNameAqua]) {
-            return [ThemeColor(@"surface") colorWithAlphaComponent:0.80];
-        }
-    }
-    return [ThemeColor(@"accent") colorWithAlphaComponent:0.22];
-}
-
-void DrawGlassHighlight(NSRect rect, Highlight highlight) {
-    [highlightColor(highlight) setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:9 yRadius:9] fill];
+bool darkAppearance() {
+    NSString *appearance = [NSAppearance.currentDrawingAppearance
+        bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [appearance isEqual:NSAppearanceNameDarkAqua];
 }
 
 class GlassStyle final : public carbon::ControlStyle {
   public:
-    GlassStyle() : ControlStyle(5) {}
+    GlassStyle() : ControlStyle(5, carbon::selectionDuration) {}
 
     void drawButton(NSButton *button, BOOL hovering) const override {
         BOOL active = button.state == NSControlStateValueOn;
         if (active || (button.enabled && (hovering || button.highlighted))) {
-            DrawGlassHighlight(button.bounds,
-                               active || button.highlighted ? Highlight::Pressed : Highlight::Hover);
+            BOOL pressed = active || button.highlighted;
+            [[ThemeColor(pressed ? @"accent" : @"foreground") colorWithAlphaComponent:pressed ? 0.22 : 0.10]
+                setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:button.bounds xRadius:9 yRadius:9] fill];
         }
         drawIcon(button, NO);
     }
@@ -164,14 +157,66 @@ class GlassStyle final : public carbon::ControlStyle {
     }
 
     CGFloat drawRow(NSRect rect, const SidebarRow &row) const override {
-        if (!row.dropTarget && (row.selected || row.hovered)) {
-            DrawGlassHighlight(NSInsetRect(rect, sidebarInset, 1),
-                               row.selected ? Highlight::Selection : Highlight::Hover);
+        if (!row.dropTarget) {
+            rect.origin.x += row.indent;
+            rect.size.width -= row.indent;
+            NSRect pill = NSInsetRect(rect, this->sidebarInset, 1);
+            CGFloat hover = row.hover * (1 - row.selection);
+            if (hover > 0) {
+                [[ThemeColor(@"foreground") colorWithAlphaComponent:0.04 * hover] setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(pill, 0, 2) xRadius:4 yRadius:4] fill];
+            }
+            if (row.selection > 0) {
+                bool dark = darkAppearance();
+                NSColor *base = dark ? ThemeColor(@"accent") : NSColor.whiteColor;
+                [[base colorWithAlphaComponent:(dark ? 0.30 : 0.90) * row.selection] setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:9 yRadius:9] fill];
+            }
         }
         return 12;
     }
+
+    NSColor *sidebarText(bool selected) const override {
+        if (selected && darkAppearance()) {
+            return [NSColor colorWithWhite:0.98 alpha:1];
+        }
+        return ThemeColor(@"foreground");
+    }
 };
 } // namespace
+
+NSColor *carbon::ControlStyle::sidebarText(bool) const { return ThemeColor(@"foreground"); }
+
+void carbon::ControlStyle::drawSidebarButton(NSRect bounds, SidebarGlyph glyph, CGFloat hover,
+                                             bool pressed) const {
+    constexpr CGFloat diameter = 18, arm = 3.25, offset = arm / 2;
+    CGFloat x = NSMidX(bounds), y = NSMidY(bounds);
+    NSColor *ink = ThemeColor(@"foreground");
+    [[ink colorWithAlphaComponent:pressed ? 0.23 : 0.055 + 0.095 * hover] setFill];
+    NSRect circle = NSMakeRect(x - diameter / 2, y - diameter / 2, diameter, diameter);
+    [[NSBezierPath bezierPathWithOvalInRect:circle] fill];
+
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    path.lineWidth = 2;
+    path.lineJoinStyle = NSLineJoinStyleRound;
+    path.lineCapStyle = NSLineCapStyleRound;
+    if (glyph == SidebarGlyph::Add) {
+        [path moveToPoint:NSMakePoint(x - arm, y)];
+        [path lineToPoint:NSMakePoint(x + arm, y)];
+        [path moveToPoint:NSMakePoint(x, y - arm)];
+        [path lineToPoint:NSMakePoint(x, y + arm)];
+    } else if (glyph == SidebarGlyph::Right) {
+        [path moveToPoint:NSMakePoint(x - offset, y - arm)];
+        [path lineToPoint:NSMakePoint(x + offset, y)];
+        [path lineToPoint:NSMakePoint(x - offset, y + arm)];
+    } else {
+        [path moveToPoint:NSMakePoint(x - arm, y - offset)];
+        [path lineToPoint:NSMakePoint(x, y + offset)];
+        [path lineToPoint:NSMakePoint(x + arm, y - offset)];
+    }
+    [[ink colorWithAlphaComponent:0.59 + 0.27 * hover] setStroke];
+    [path stroke];
+}
 
 const carbon::ControlStyle &carbon::ControlStyle::current() {
     static const SolidStyle solid;

@@ -11,8 +11,6 @@ constexpr size_t cacheLeadingMargin = 2 * categoryPageSize;
 constexpr NSTimeInterval searchDelay = 0.14;
 using carbon::searchHeight;
 using carbon::searchInset;
-constexpr CGFloat addButtonWidth = 22;
-constexpr CGFloat addButtonInset = 2;
 Browser *host(void *data) { return (__bridge Browser *)data; }
 
 std::filesystem::path runtimePath() {
@@ -125,10 +123,6 @@ id TrackRow::Value(NSString *column) const {
     [self buildMenus];
     [self buildWindow];
     [self configureDragging];
-    [window layoutIfNeeded];
-    if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
-        [NSApp activateIgnoringOtherApps:YES];
-    }
     try {
         categoryStates[0].field = MC_TRACK_FIELD_GENRE;
         categoryStates[1].field = MC_TRACK_FIELD_ARTIST;
@@ -231,12 +225,21 @@ id TrackRow::Value(NSString *column) const {
     } catch (const std::exception &error) {
         [self presentError:Text(error.what())];
     }
+
+    /* prepare the themed frame, including the docked headers, before ordering the window. */
+    [window layoutIfNeeded];
+    [window displayIfNeeded];
+    ShowWindow(window);
+    if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
+        [NSApp activateIgnoringOtherApps:YES];
+    }
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
     return YES;
 }
 - (void)applicationWillTerminate:(NSNotification *)note {
     closing = true;
+    [sidebar resetAnimations];
     /* send the hide to WindowServer before audio teardown blocks the main thread. */
     for (NSWindow *panel in NSApp.windows) {
         if (panel.visible) {
@@ -330,19 +333,28 @@ id TrackRow::Value(NSString *column) const {
 - (void)displayLibrary:(std::optional<api::Library>)selection {
     [smartEditor invalidate];
     [self cancelPlaylistEdit];
+    [sidebar resetAnimations];
     ++libraryGeneration;
     library = std::move(selection);
     revealSavedPlaylist = false;
     libraryCapabilities = 0;
+    restoringView = false;
     if (library) {
         try {
-            libraryCapabilities = library->GetStatus().capabilities;
+            auto details = library->GetStatus();
+            libraryCapabilities = details.capabilities;
+            auto &view = [self libraryView];
+            if (view.uuid != details.uuid) {
+                view = {};
+                view.uuid = details.uuid;
+            }
+            restoringView = !showingQueue && (view.savedSource || view.savedPlaylist);
         } catch (const api::Error &error) {
             [self report:error.Result()];
         }
     }
     sidebar.enabled = search.enabled = library.has_value();
-    globalPlaylistAdd.enabled = sourcePlaylistAdd.enabled = [self canWritePlaylists];
+    nestedPlaylist = false;
     playlist = 0;
     source.reset();
 
@@ -354,7 +366,7 @@ id TrackRow::Value(NSString *column) const {
     }
     playlists.clear();
     sources.clear();
-    sourcePlaylistAdd.hidden = YES;
+    [sidebar layoutActions];
     if (sourcePaneRows.empty() || !library) {
         [self reloadSidebar];
     }
@@ -380,7 +392,9 @@ id TrackRow::Value(NSString *column) const {
     }
     library->ClearScope();
     [self refreshSidebar];
-    [self refresh];
+    if (!restoringView) {
+        [self refresh];
+    }
 }
 - (void)refreshSidebar {
     if (!library || closing) {
@@ -393,7 +407,8 @@ id TrackRow::Value(NSString *column) const {
         int remaining = 2;
     };
     auto lists = std::make_shared<SidebarLists>();
-    auto finish = [self, lists, ticket = ++listVersion](mc_result result) {
+    auto scope = activeRemote ? std::nullopt : source;
+    auto finish = [self, lists, scope, ticket = ++listVersion](mc_result result) {
         if (closing || ticket != listVersion) {
             return;
         }
@@ -405,15 +420,58 @@ id TrackRow::Value(NSString *column) const {
             sources = std::move(*lists->sources);
         }
         if (lists->playlists) {
-            playlists = std::move(*lists->playlists);
-            if (playlist && std::none_of(playlists.begin(), playlists.end(),
-                                         [self](const auto &e) { return e.id == playlist; })) {
+            auto &incoming = *lists->playlists;
+            if (scope) {
+                /* a scoped read replaces global playlists and one branch. an owner change
+                can move an existing ID into this reply from another branch. */
+                std::set<int64_t> refreshed;
+                for (const auto &entry : incoming) {
+                    refreshed.insert(entry.id);
+                }
+                for (auto &entry : playlists) {
+                    if (entry.sourceId && entry.sourceId != scope && !refreshed.count(entry.id)) {
+                        incoming.push_back(std::move(entry));
+                    }
+                }
+            }
+            playlists = std::move(incoming);
+        }
+
+        /* read every branch before restoring a local filter. an inactive tab may
+        have lost its selected playlist while a write was completing. */
+        bool refresh = restoringView;
+        if (restoringView) {
+            restoringView = false;
+            const auto &view = [self libraryView];
+            if (view.savedSource && std::any_of(sources.begin(), sources.end(), [&](const auto &item) {
+                    return item.id == view.savedSource;
+                }))
+            {
+                source = view.savedSource;
+                library->SelectSources({*source});
+            }
+            playlist = view.savedPlaylist;
+            nestedPlaylist = view.savedNested;
+        }
+        if (playlist && (lists->playlists || refresh)) {
+            auto selected = [self selectedPlaylist];
+            if (!selected) {
                 playlist = 0;
-                [self refresh];
+                [self clearTracks];
+                refresh = true;
+            } else if (selected->sourceId && (nestedPlaylist || source)) {
+                /* a smart playlist may have moved to a different source while away. */
+                [self libraryView].expanded.insert(*selected->sourceId);
+                nestedPlaylist = true;
+            } else if (!selected->sourceId) {
+                nestedPlaylist = false;
             }
         }
+        if (refresh) {
+            [self refresh];
+        }
         [self reloadSidebar];
-        [self scrollPositions].sources.Restore(sidebar);
+        [self libraryView].sources.Restore(sidebar);
         if (revealSavedPlaylist && lists->playlists && playlist &&
             [self playlistIndexAtRow:sidebar.selectedRow] >= 0) {
             [sidebar scrollRowToVisible:sidebar.selectedRow];
@@ -432,7 +490,7 @@ id TrackRow::Value(NSString *column) const {
         finish(error.Result());
     }
     try {
-        library->ListPlaylists(
+        [self playlistLibrary].ListPlaylists(
             *core, [lists, finish](mc_result r, std::vector<api::PlaylistEntry> values, std::string_view) {
                 if (r == MC_OK) {
                     lists->playlists = std::move(values);
@@ -448,13 +506,24 @@ id TrackRow::Value(NSString *column) const {
         sourcePaneRows[row].kind != SourcePaneRow::Playlist) {
         return -1;
     }
-    return sourcePaneRows[row].index;
+    const auto &item = sourcePaneRows[row];
+    if (item.index < playlists.size() && playlists[item.index].id == item.id) {
+        return item.index;
+    }
+    auto it = std::find_if(playlists.begin(), playlists.end(), [&](const auto &entry) {
+        return entry.id == item.id;
+    });
+    return it == playlists.end() ? -1 : it - playlists.begin();
 }
 - (BOOL)tableView:(NSTableView *)table shouldSelectRow:(NSInteger)row {
     if (table != sidebar) {
         return YES;
     }
-    auto kind = sourcePaneRows.at(row).kind;
+    const auto *item = [self sidebarEntryAtRow:row];
+    if (!item || (item->indented && ![self libraryView].expanded.count(item->parent))) {
+        return NO;
+    }
+    auto kind = item->kind;
     return kind == SourcePaneRow::AllTracks || kind == SourcePaneRow::Queue || kind == SourcePaneRow::Source ||
            kind == SourcePaneRow::Playlist;
 }
@@ -487,9 +556,41 @@ id TrackRow::Value(NSString *column) const {
     search.frame = NSMakeRect(left, floor(NSMidY(slot) - searchHeight / 2),
                               std::max(0., NSWidth(slot) - 2 * searchInset), searchHeight);
 }
+- (const SourcePaneRow *)sidebarEntryAtRow:(NSInteger)row {
+    return row >= 0 && (size_t)row < sourcePaneRows.size() ? &sourcePaneRows[row] : nullptr;
+}
+- (void)toggleSource:(int32_t)identity {
+    if (!library || closing) {
+        return;
+    }
+    [self cancelPlaylistEdit];
+    for (size_t i = 0; i < sourcePaneRows.size(); ++i) {
+        const auto &entry = sourcePaneRows[i];
+        if (entry.kind != SourcePaneRow::Source || entry.id != identity) {
+            continue;
+        }
+        if (entry.childCount) {
+            auto &expanded = [self libraryView].expanded;
+            if (entry.expanded) {
+                expanded.erase(identity);
+            } else {
+                expanded.insert(identity);
+            }
+            [sidebar toggleBranch:identity expanded:!entry.expanded];
+        }
+        if (source == identity && !playlist && !showingQueue) {
+            if (entry.childCount) {
+                [self reloadSidebar];
+            }
+        } else {
+            [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+        }
+        return;
+    }
+}
 - (void)reloadSidebar {
-    NSInteger selected = showingQueue ? carbon::queueRow : carbon::allTracksRow;
     using Row = SourcePaneRow;
+    NSInteger selected = showingQueue ? carbon::queueRow : carbon::allTracksRow;
     sourcePaneRows = {
         {Row::Heading, 0, @"Library"},
         {Row::AllTracks, 0, @"All tracks", @"view-media-track"},
@@ -497,15 +598,13 @@ id TrackRow::Value(NSString *column) const {
         {Row::Search},
         {Row::Heading, 1, @"Browse by source"},
     };
-    // Sort display rows so selection and drag targets still use the original
-    // playlist indices. Both the source and global sections share this order.
+    /* sort once so both copies use the same natural order and ID tie-break. */
     std::vector<Row> ordered;
     ordered.reserve(playlists.size());
     for (size_t i = 0; i < playlists.size(); ++i) {
         const auto &entry = playlists[i];
         ordered.push_back({Row::Playlist, i, Text(entry.name),
-                           entry.kind == MC_PLAYLIST_SMART ? @"lightbulb" : @"view-media-playlist",
-                           source && entry.sourceId});
+                           entry.kind == MC_PLAYLIST_SMART ? @"lightbulb" : @"view-media-playlist", entry.id});
     }
     std::sort(ordered.begin(), ordered.end(), [self](const Row &a, const Row &b) {
         const auto &left = playlists[a.index];
@@ -516,29 +615,45 @@ id TrackRow::Value(NSString *column) const {
         auto comparison = [a.title localizedStandardCompare:b.title];
         return comparison == NSOrderedSame ? left.id < right.id : comparison == NSOrderedAscending;
     });
+    std::map<int32_t, std::vector<Row>> branches;
+    for (const auto &row : ordered) {
+        if (auto owner = playlists[row.index].sourceId) {
+            branches[*owner].push_back(row);
+        }
+    }
     auto addPlaylist = [&](const Row &row) {
-        if (playlist == playlists[row.index].id) {
+        if (playlist == row.id && (selected == carbon::allTracksRow || nestedPlaylist == row.indented)) {
             selected = sourcePaneRows.size();
         }
         sourcePaneRows.push_back(row);
     };
+    const auto &expanded = [self libraryView].expanded;
     for (size_t i = 0; i < sources.size(); ++i) {
-        bool active = source == sources[i].id;
-        if (active && !playlist && !showingQueue) {
+        auto identity = sources[i].id;
+        auto &children = branches[identity];
+        if (source == identity && !playlist && !showingQueue) {
             selected = sourcePaneRows.size();
         }
         NSString *title = Text(sources[i].label);
-        sourcePaneRows.push_back(
-            {Row::Source, i, title, [title containsString:@"CD"] ? @"media-optical-audio" : @"folder"});
-        if (active) {
-            for (const auto &row : ordered) {
-                if (playlists[row.index].sourceId == source) {
-                    addPlaylist(row);
-                }
+        Row parent{Row::Source, i, title, [title containsString:@"CD"] ? @"media-optical-audio" : @"folder",
+                   identity};
+        parent.childCount = children.size();
+        parent.expanded = expanded.count(identity);
+        sourcePaneRows.push_back(parent);
+        if (parent.expanded || [sidebar animatingBranch:identity]) {
+            for (size_t j = 0; j < children.size(); ++j) {
+                auto &row = children[j];
+                row.parent = identity;
+                row.indented = true;
+                row.childIndex = j;
+                row.childCount = children.size();
+                addPlaylist(row);
             }
-            if (playlistEditor && !playlistEditor.playlistID && playlistEditor.source == source) {
-                sourcePaneRows.push_back({Row::Draft});
-            }
+        }
+        if (playlistEditor && !playlistEditor.playlistID && playlistEditor.source == identity) {
+            Row draft{Row::Draft};
+            draft.indented = true;
+            sourcePaneRows.push_back(draft);
         }
     }
     sourcePaneRows.push_back({Row::Heading, carbon::playlistHeading, @"Playlists"});
@@ -552,38 +667,26 @@ id TrackRow::Value(NSString *column) const {
     }
     suppress = true;
     [sidebar reloadData];
-    [self layoutSearch];
-    [self layoutPlaylistControls];
     [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];
     suppress = false;
-}
-- (NSButton *)playlistButtonForEntry:(const SourcePaneRow &)entry {
-    if (entry.kind == SourcePaneRow::Heading && entry.index == carbon::playlistHeading) {
-        return globalPlaylistAdd;
-    }
-    if (entry.kind == SourcePaneRow::Source && source == sources[entry.index].id) {
-        return sourcePlaylistAdd;
-    }
-    return nil;
+    [sidebar syncSelection];
+    [self layoutSearch];
+    [self layoutPlaylistControls];
 }
 - (void)layoutPlaylistControls {
-    using Row = SourcePaneRow;
-    CGFloat inset = addButtonInset + carbon::ControlStyle::current().sidebarInset;
-    sourcePlaylistAdd.hidden = YES;
-    for (size_t row = 0; row < sourcePaneRows.size(); ++row) {
-        const auto &entry = sourcePaneRows[row];
-        if (playlistEditor &&
-            (entry.kind == Row::Draft ||
-             (entry.kind == Row::Playlist && playlists[entry.index].id == playlistEditor.playlistID))) {
-            [playlistEditor positionIn:sidebar row:row];
+    [sidebar layoutActions];
+    if (playlistEditor) {
+        for (size_t i = 0; i < sourcePaneRows.size(); ++i) {
+            const auto &row = sourcePaneRows[i];
+            if (row.kind == SourcePaneRow::Draft ||
+                (row.kind == SourcePaneRow::Playlist && row.id == playlistEditor.playlistID &&
+                 row.indented == playlistEditor.source.has_value()))
+            {
+                [playlistEditor positionIn:sidebar row:i];
+                return;
+            }
         }
-        NSButton *button = [self playlistButtonForEntry:entry];
-        if (button) {
-            NSRect rect = [sidebar rectOfRow:row];
-            button.frame = NSMakeRect(NSMaxX(rect) - addButtonWidth - inset, NSMinY(rect), addButtonWidth,
-                                      NSHeight(rect));
-            button.hidden = NO;
-        }
+        [self cancelPlaylistEdit];
     }
 }
 - (BOOL)handleCategoryKeyInTable:(NSTableView *)table event:(NSEvent *)event {
@@ -643,7 +746,7 @@ id TrackRow::Value(NSString *column) const {
         }
     }
     panes[i].headerView.needsDisplay = YES;
-    auto &positions = [self scrollPositions];
+    auto &positions = [self libraryView];
     for (NSUInteger j = 0; j < panes.count; ++j) {
         positions.categories[j].ScrollToTop(panes[j]);
     }
@@ -828,7 +931,7 @@ the keys for every matching value, including those outside the visible page. */
             table.headerView.needsDisplay = YES;
             suppress = true;
             [table noteNumberOfRowsChanged];
-            [self scrollPositions].categories[i].Restore(table);
+            [self libraryView].categories[i].Restore(table);
             NSRange visible = [table rowsInRect:table.visibleRect];
             for (auto it = state.pages.begin(); it != state.pages.end();) {
                 if (it->first + cacheLeadingMargin < visible.location ||
@@ -978,7 +1081,7 @@ the keys for every matching value, including those outside the visible page. */
     }
     [tracks deselectAll:nil];
     [tracks reloadData];
-    [self scrollPositions].tracks.Restore(tracks);
+    [self libraryView].tracks.Restore(tracks);
     [rows updateViewport];
     if (manualSort && rows.count && (playlist || showingQueue)) {
         [rows sortBy:manualSort];
@@ -1080,7 +1183,7 @@ the keys for every matching value, including those outside the visible page. */
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
     search.stringValue = @"";
     bool filtered = !filterText.empty();
-    auto &positions = [self scrollPositions];
+    auto &positions = [self libraryView];
     suppress = true;
     for (NSUInteger i = 0; i < panes.count; ++i) {
         auto &category = categoryStates[i];
@@ -1110,6 +1213,7 @@ the keys for every matching value, including those outside the visible page. */
         if (row < 0 || ![self tableView:table shouldSelectRow:row]) {
             return;
         }
+        restoringView = false;
         auto previousSource = source;
         manualSort = nil;
         selectionIds.clear();
@@ -1124,9 +1228,10 @@ the keys for every matching value, including those outside the visible page. */
         playlist = 0;
         auto entry = sourcePaneRows.at(row);
         if (entry.kind == SourcePaneRow::Playlist) {
-            playlist = playlists.at(entry.index).id;
+            playlist = entry.id;
+            nestedPlaylist = entry.indented;
         } else if (entry.kind == SourcePaneRow::Source) {
-            source = sources[entry.index].id;
+            source = entry.id;
         } else {
             source.reset();
         }
@@ -1136,8 +1241,14 @@ the keys for every matching value, including those outside the visible page. */
             } else {
                 library->ClearScope();
             }
+            if (!activeRemote) {
+                [self refreshSidebar];
+            }
+        }
+        if (previousSource != source || entry.kind == SourcePaneRow::Source) {
             [self reloadSidebar];
-            [self refreshSidebar];
+        } else {
+            [sidebar syncSelection];
         }
         for (auto &c : categoryStates) {
             c.selection.clear();

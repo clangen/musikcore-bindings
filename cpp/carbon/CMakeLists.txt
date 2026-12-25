@@ -25,7 +25,7 @@ add_custom_target(carbon-icon DEPENDS "${app_icon}")
 include(CTest)
 add_subdirectory(../shared/smart-playlists smart-playlists)
 set(carbon_sources
-    main.mm Browser.mm Connections.mm LibraryBar.mm Player.mm PlaylistEditor.mm SmartRuleTable.mm SmartPlaylistEditor.mm
+    main.mm Sidebar.mm Browser.mm Connections.mm LibraryBar.mm Player.mm PlaylistEditor.mm SmartRuleTable.mm SmartPlaylistEditor.mm
     Docking.mm Drag.mm TrackResults.mm Extras.mm Theme.mm ControlStyle.mm Equalizer.mm Settings.mm Preferences.mm PluginSettings.mm)
 add_executable(musikcube-carbon ${carbon_sources})
 add_dependencies(musikcube-carbon carbon-icon)

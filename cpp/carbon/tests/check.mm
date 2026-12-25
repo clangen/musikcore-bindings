@@ -7,6 +7,11 @@
 
 constexpr int scrollPlaylistCount = 24;
 
+std::optional<double> sidebarTestTime;
+@interface SourceTable (TestFrames)
+- (void)advanceFrame;
+@end
+
 /* the background window is always transparent. simulate exposure without taking focus. */
 @interface TestBrowser : Browser
 @property(nonatomic) BOOL obscured;
@@ -519,8 +524,8 @@ static bool playlistInSection(Browser *app, NSString *name, bool nested) {
         if (row.kind == SourcePaneRow::Heading && row.index == carbon::playlistHeading) {
             inPlaylists = true;
         }
-        if (row.kind == SourcePaneRow::Playlist && [row.title isEqual:name]) {
-            if (found || inPlaylists == nested || row.indented != nested) {
+        if (row.kind == SourcePaneRow::Playlist && [row.title isEqual:name] && row.indented == nested) {
+            if (found || inPlaylists == nested) {
                 return false;
             }
             found = true;
@@ -573,7 +578,7 @@ static void checkSmartPlaylists(Browser *app, bool interactive) {
                    !app->rows.pending && app->rows.list && app->rows.count == count;
         });
     };
-    auto menu = [app creationMenu:app->globalPlaylistAdd];
+    auto menu = [app creationMenu:app->sidebar.globalPlaylistAdd];
     check(menu.numberOfItems == 2 && menu.itemArray.lastObject.action == @selector(newSmartPlaylist:),
           "plus offers inline creation and smart playlist builder");
     [app newSmartPlaylist:menu.itemArray.lastObject];
@@ -874,7 +879,7 @@ static void checkSmartPlaylists(Browser *app, bool interactive) {
     auto directory = api::ReadPath(MC_PATH_DATA) + "/read-only-test";
     api::Library::OpenLocal(directory, api::LibraryAccess::ReadWrite);
     [app displayLibrary:api::Library::OpenLocal(directory, api::LibraryAccess::ReadOnly)];
-    check(![app canWritePlaylists] && ![app canEditSmartPlaylists] && !app->globalPlaylistAdd.enabled,
+    check(![app canWritePlaylists] && ![app canEditSmartPlaylists] && !app->sidebar.globalPlaylistAdd.enabled,
           "read-only view suppresses playlist mutations");
     [app newSmartPlaylist:nil];
     check(!sheet(), "read-only creation blocked even by a direct command");
@@ -1114,10 +1119,12 @@ static void dragDivider(Browser *app, NSView *first, bool vertical = true) {
     DockView *split = app->dockView;
     auto edge = [&] { return vertical ? NSMaxX(first.frame) : NSMaxY(first.frame); };
     auto before = edge();
-    check(split.dividerThickness >= 5, "splitter has a usable gutter");
+    check(split.dividerThickness == 3, "splitters use a three-point gutter on both axes");
     NSPoint start = vertical ? NSMakePoint(before + split.dividerThickness / 2, NSMidY(first.frame))
                              : NSMakePoint(NSMidX(first.frame), before + split.dividerThickness / 2);
-    NSRect sample = NSMakeRect(start.x - 2, start.y - 2, 4, 4);
+    NSRect sample = vertical
+        ? NSMakeRect(before, start.y - 2, split.dividerThickness, 4)
+        : NSMakeRect(start.x - 2, before, 4, split.dividerThickness);
     NSBitmapImageRep *gap = [split bitmapImageRepForCachingDisplayInRect:sample];
     [split cacheDisplayInRect:sample toBitmapImageRep:gap];
     NSColor *background = [gap colorAtX:0 y:0];
@@ -1213,7 +1220,8 @@ static void checkDocking(Browser *app) {
               NSMaxY(artist.frame) < NSMinY(tracks.frame),
           "the bottom edge stacks Artists under Albums");
     auto resizeAlbums = [&](CGFloat delta) {
-        NSPoint divider = NSMakePoint(NSMidX(albums.frame), NSMaxY(albums.frame) + 3);
+        NSPoint divider = NSMakePoint(NSMidX(albums.frame),
+            NSMaxY(albums.frame) + app->dockView.dividerThickness / 2);
         NSPoint end = NSMakePoint(divider.x, divider.y + delta);
         [mouseEvents addObject:mouseEvent(app->dockView, NSEventTypeLeftMouseDragged, end)];
         [mouseEvents addObject:mouseEvent(app->dockView, NSEventTypeLeftMouseUp, end)];
@@ -1476,6 +1484,30 @@ static void checkLibraryScrolling(Browser *app) {
     check(!app->tracks.numberOfSelectedRows, "All clears the previous track selection");
     checkTop("All returns all three categories and the full track list to the top");
     title.width = width;
+
+    [app toggleSource:0];
+    auto parent = app->sidebar.selectedRow;
+    check([sidebarTitle(app, parent + 1) isEqual:@"Playlist 2"] &&
+              [sidebarTitle(app, parent + 2) isEqual:@"Playlist 10"],
+          "remote source playlists expand immediately in natural order");
+    [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::allTracksRow] byExtendingSelection:NO];
+    [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:parent + 1] byExtendingSelection:NO];
+    auto idBefore = app->playlist;
+    auto oldCreate = [app creationMenu:[app->sidebar addButtonForSource:0]].itemArray.firstObject;
+    choose(1);
+    waitFor(app, "Office has independent source expansion", ^bool {
+        return !app->sources.empty() && [app libraryView].expanded.empty();
+    });
+    [app newPlaylist:oldCreate];
+    check(!app->playlistEditor, "an old source menu cannot target the same source ID in another library");
+    choose(2);
+    waitFor(app, "Home remembers the nested copy after switching tabs", ^bool {
+        return app->playlist == idBefore && !app->rows.pending &&
+               app->sourcePaneRows.at(app->sidebar.selectedRow).indented &&
+               playlistInSection(app, @"Playlist 2", false);
+    });
+    [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::allTracksRow] byExtendingSelection:NO];
+    waitForHome();
 }
 
 static void checkTheme(Browser *app) {
@@ -2132,7 +2164,7 @@ static void checkConnections(TestBrowser *test, bool interactive) {
     auto writable = app->libraryCapabilities;
     app->libraryCapabilities &= ~MC_LIBRARY_CAPABILITY_WRITE;
     [app newSmartPlaylist:nil];
-    check(!app->smartEditor && ![app creationMenu:app->globalPlaylistAdd].numberOfItems,
+    check(!app->smartEditor && ![app creationMenu:app->sidebar.globalPlaylistAdd].numberOfItems,
           "remote without WRITE cannot edit either playlist kind");
     app->libraryCapabilities = writable;
     [app newSmartPlaylist:nil];
@@ -2739,7 +2771,12 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(app->search.controlSize == NSControlSizeRegular && NSHeight(app->search.frame) >= 24 &&
                   NSContainsRect(NSInsetRect(searchSlot, 0, 4), app->search.frame),
               "regular search field has padding without enlarging other source rows");
-        check(NSHeight(app->summaryPanel.frame) == 26, "spectrum strip matches WTL height");
+        check([app->search.placeholderString isEqual:@"Search..."] && !app->search.currentEditor &&
+                  app->search.alphaValue > 0 && app->search.alphaValue < 1,
+              "search starts dimmed with a short prompt");
+        check(NSHeight(app->summaryPanel.frame) == 26 &&
+                  std::abs(NSMidY(app->status.frame) - NSMidY(app->summaryPanel.bounds)) <= 0.5,
+              "the status readout is centered in the original 26-point strip");
         check(NSHeight(app->transport.frame) == 64, "transport height includes vertical padding");
         auto top = (NSStackView *)app->shuffleButton.superview;
         auto bottom = (NSStackView *)app->playButton.superview;
@@ -3555,9 +3592,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
               "removing a sorted row preserves the other occurrence");
         [app->sidebar scrollRowToVisible:carbon::searchRow];
         [app->window makeFirstResponder:app->tracks];
+        CGFloat idleOpacity = app->search.alphaValue;
+        check(idleOpacity < 1, "an unfocused search stays dim with an active filter");
         click(app->search, NSMakePoint(NSMidX(app->search.bounds), NSMidY(app->search.bounds)));
         check(!app->playlist && app->sidebar.selectedRow == carbon::allTracksRow &&
-                  app->dockView.showsCategories && app->search.currentEditor,
+                  app->dockView.showsCategories && app->search.currentEditor && app->search.alphaValue == 1,
               "clicking search leaves a playlist and focuses the library search");
         waitFor(app, "library search reapplies the entered query", ^bool {
             return !app->rows.pending && app->rows.count == 1 && [app->search.stringValue isEqual:@"Song 000"];
@@ -3567,9 +3606,11 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(app->showingQueue && !app->dockView.showsCategories, "queue selected before Find");
         [app find:nil];
         check(!app->showingQueue && app->sidebar.selectedRow == carbon::allTracksRow &&
-                  app->dockView.showsCategories && app->search.currentEditor,
+                  app->dockView.showsCategories && app->search.currentEditor && app->search.alphaValue == 1,
               "Find leaves Now Playing and focuses the library search");
         [app->window makeFirstResponder:app->sidebar];
+        check(!app->search.currentEditor && app->search.alphaValue == idleOpacity,
+              "leaving search restores the unfocused opacity");
         auto owner = app->sources.front().id;
         mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
         options.name = "Source test";
@@ -3600,19 +3641,112 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             }
             return false;
         };
-        selectSource(1);
+        waitFor(app, "all tracks receives source metadata before the first click", ^bool {
+            return playlistInSection(app, @"Source test", false);
+        });
+        auto clickSource = [&](size_t index) {
+            NSInteger row = 0;
+            for (const auto &item : app->sourcePaneRows) {
+                if (item.kind == SourcePaneRow::Source && item.index == index) {
+                    [app->sidebar scrollRowToVisible:row];
+                    NSRect rect = [app->sidebar rectOfRow:row];
+                    click(app->sidebar, NSMakePoint(NSMidX(rect), NSMidY(rect)));
+                    return;
+                }
+                ++row;
+            }
+            check(false, "source available to click");
+        };
+        auto sourceTable = app->sidebar;
+        auto sourceRow = [&](int32_t identity) -> NSInteger {
+            for (size_t i = 0; i < app->sourcePaneRows.size(); ++i) {
+                const auto &item = app->sourcePaneRows[i];
+                if (item.kind == SourcePaneRow::Source && item.id == identity) {
+                    return i;
+                }
+            }
+            return -1;
+        };
+        NSInteger firstRow = sourceRow(owner);
+        check(firstRow >= 0 && app->sourcePaneRows[firstRow].childCount == 1 &&
+                  !app->sourcePaneRows[firstRow].expanded,
+              "eager metadata supplies a collapsed branch");
+        if (CarbonSupportsGlass()) {
+            [app toggleLiquidGlass:nil];
+            sidebarTestTime = 1;
+            auto frameAt = [&](double elapsed) {
+                sidebarTestTime = 1 + elapsed;
+                [sourceTable advanceFrame];
+            };
+            auto alpha = [&](NSInteger row, NSInteger x) {
+                NSRect rect = [sourceTable rectOfRow:row];
+                NSBitmapImageRep *bitmap = render(sourceTable, rect, ^{
+                    [sourceTable drawRow:row clipRect:rect];
+                });
+                return [bitmap colorAtX:x y:bitmap.pixelsHigh / 2].alphaComponent;
+            };
+            [sourceTable scrollRowToVisible:firstRow];
+            NSRect first = [sourceTable rectOfRow:firstRow];
+            auto point = NSMakePoint(NSMidX(first), NSMidY(first));
+            auto add = [sourceTable addButtonForSource:owner];
+            [sourceTable mouseMoved:mouseEvent(sourceTable, NSEventTypeMouseMoved, point)];
+            frameAt(.055);
+            check(std::abs(add.alphaValue - .5) < .01 && std::abs(alpha(firstRow, 8) - .02) < .008,
+                  "the row and its add button fade in together");
+            frameAt(.11);
+            CGFloat selectedAlpha = alpha(carbon::allTracksRow, 8);
+            check(add.alphaValue == 1 && std::abs(alpha(firstRow, 8) - .04) < .008 &&
+                      (std::abs(selectedAlpha - .90) < .01 || std::abs(selectedAlpha - .30) < .01),
+                  "glass hover is compact and selection uses the theme opacity");
+            [sourceTable mouseDown:mouseEvent(sourceTable, NSEventTypeLeftMouseDown, point)];
+            frameAt(.11 + .0675);
+            NSRect child = [sourceTable rectOfRow:firstRow + 1];
+            check(NSHeight(child) == 13 && NSMinY([sourceTable rectOfRow:firstRow + 2]) == NSMaxY(child),
+                  "selecting a different source reveals half a row and moves the following rows");
+            [sourceTable mouseDown:mouseEvent(sourceTable, NSEventTypeLeftMouseDown, point)];
+            check(NSHeight([sourceTable rectOfRow:firstRow + 1]) == 13, "reversing preserves the visible clip");
+            frameAt(.22);
+            check(std::abs(alpha(carbon::allTracksRow, 8) - selectedAlpha / 2) < .02 &&
+                      std::abs(alpha(firstRow, 8) - selectedAlpha / 2) < .03,
+                  "selection crossfades in place even while reversing a branch");
+            frameAt(.34);
+            check(!visible(@"Source test") && std::abs(alpha(firstRow, 8) - selectedAlpha) < .01,
+                  "the final hovered selection retains its full opacity");
+            [sourceTable mouseExited:mouseEvent(sourceTable, NSEventTypeMouseMoved, point)];
+            frameAt(.46);
+            check(add.alphaValue == 0 && !sourceTable.globalPlaylistAdd.hidden,
+                  "the source action fades out while global creation remains available");
+            sidebarTestTime.reset();
+            [app toggleLiquidGlass:nil];
+        }
+        clickSource(0);
         waitFor(app, "owner shows its playlist and global playlist", ^{
-            return app->source == owner && playlistInSection(app, @"Source test", true) &&
+            return app->source == owner && !app->rows.pending && playlistInSection(app, @"Source test", true) &&
                    playlistInSection(app, @"Encore", false);
         });
+        auto version = app->rows.generation;
+        NSRect selectedSource = [app->sidebar rectOfRow:firstRow];
+        NSPoint arrow = NSMakePoint(NSMaxX(selectedSource) - 13, NSMidY(selectedSource));
+        click(app->sidebar, arrow);
+        waitFor(app, "the closing branch retires its child rows", ^bool {
+            return !visible(@"Source test");
+        });
+        check(app->source == owner && app->rows.generation == version &&
+                  [app->search.stringValue isEqual:@"Song 000"],
+              "a second click collapses the branch without replacing the filtered result");
+        clickSource(0);
+        check(playlistInSection(app, @"Source test", true) && app->rows.generation == version,
+              "a repeated click reopens only the branch");
         if (CarbonSupportsGlass()) {
             auto checkAddButtons = [&](CGFloat inset) {
                 NSRect row = [app->sidebar rectOfRow:app->sidebar.selectedRow];
-                NSRect add = app->sourcePlaylistAdd.frame;
-                check(!app->sourcePlaylistAdd.hidden && !app->globalPlaylistAdd.hidden &&
-                          NSMidY(add) == NSMidY(row) && NSMidX(add) == NSMidX(app->globalPlaylistAdd.frame),
-                      "the selected source and Playlists heading share one add button column");
-                check(NSMaxX(row) - NSMaxX(add) == inset, "the add button clears the selection's right edge");
+                NSRect add = [app->sidebar addButtonForSource:owner].frame;
+                check(![app->sidebar addButtonForSource:owner].hidden &&
+                          !app->sidebar.globalPlaylistAdd.hidden && NSMidY(add) == NSMidY(row) &&
+                          NSMidX(add) + 22 == NSMidX(app->sidebar.globalPlaylistAdd.frame),
+                      "the source add button is immediately before the persistent chevron");
+                check(NSMaxX(row) - NSMaxX(add) == inset + 22,
+                      "the add button clears the selection's right edge");
             };
             checkAddButtons(2);
             [app toggleLiquidGlass:nil];
@@ -3626,15 +3760,15 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         check(app->source == owner && app->search.currentEditor, "Find respects a searchable source");
         [app->window makeFirstResponder:app->sidebar];
         selectSource(2);
-        waitFor(app, "other source hides playlist", ^{
-            return app->source != owner && !visible(@"Source test") && visible(@"Encore");
+        waitFor(app, "other source leaves the first branch open", ^{
+            return app->source != owner && playlistInSection(app, @"Source test", true) && visible(@"Encore");
         });
         selectSource(0);
         waitFor(app, "all tracks lists both source and global playlists under Playlists", ^bool {
             return !app->source && playlistInSection(app, @"Source test", false) &&
                    playlistInSection(app, @"Encore", false);
         });
-        [app newPlaylist:[app creationMenu:app->globalPlaylistAdd].itemArray.firstObject];
+        [app newPlaylist:[app creationMenu:app->sidebar.globalPlaylistAdd].itemArray.firstObject];
         auto inlineEditor = [&]() -> NSTextView * {
             id responder = app->sidebar.window.firstResponder;
             return [responder isKindOfClass:NSTextView.class] && [responder isFieldEditor] &&
@@ -3643,12 +3777,13 @@ static void checkConnections(TestBrowser *test, bool interactive) {
                        : nil;
         };
         check(inlineEditor() && !app->window.attachedSheet, "plus edits new playlist inline");
+        auto globalEditorLeft = NSMinX([(NSTextField *)inlineEditor().delegate frame]);
         [inlineEditor() setString:@"Inline playlist"];
         [inlineEditor() doCommandBySelector:@selector(insertNewline:)];
         waitFor(app, "Return creates playlist", ^{
             return visible(@"Inline playlist");
         });
-        [app newPlaylist:[app creationMenu:app->globalPlaylistAdd].itemArray.firstObject];
+        [app newPlaylist:[app creationMenu:app->sidebar.globalPlaylistAdd].itemArray.firstObject];
         [inlineEditor() setString:@"Cancelled"];
         [inlineEditor() doCommandBySelector:@selector(cancelOperation:)];
         check(!inlineEditor() && !visible(@"Cancelled"), "Escape discards draft");
@@ -3679,25 +3814,81 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         waitFor(app, "confirmed deletion removes only the selected playlist", ^bool {
             return !app->window.attachedSheet && !visible(@"Renamed inline") && visible(@"Encore");
         });
-        selectSource(1);
-        [app newPlaylist:[app creationMenu:app->sourcePlaylistAdd].itemArray.firstObject];
+        selectSource(2);
+        auto secondOwner = *app->source;
+        auto secondAdd = [app->sidebar addButtonForSource:secondOwner];
+        check(NSMidX(secondAdd.frame) == NSMidX(sourceTable.globalPlaylistAdd.frame),
+              "the empty source uses the last button column");
+        [app newPlaylist:[app creationMenu:[app->sidebar addButtonForSource:owner]].itemArray.firstObject];
+        check(app->source == secondOwner && app->playlistEditor.source == owner,
+              "the unselected source owns its draft without replacing the active source");
+        check(NSMinX([(NSTextField *)inlineEditor().delegate frame]) == globalEditorLeft + 12,
+              "the nested editor follows the icon and label indent");
         [inlineEditor() setString:@"  "];
         [inlineEditor() doCommandBySelector:@selector(insertNewline:)];
         check(inlineEditor() && !app->editing, "blank name keeps draft open");
         [inlineEditor() setString:@"Clicked away"];
         [app->window makeFirstResponder:app->tracks];
         check(!inlineEditor() && !app->editing && !visible(@"Clicked away"), "leaving field discards draft");
-        [app newPlaylist:[app creationMenu:app->sourcePlaylistAdd].itemArray.firstObject];
+        [app newPlaylist:[app creationMenu:[app->sidebar addButtonForSource:owner]].itemArray.firstObject];
         [inlineEditor() setString:@"Inline source playlist"];
         [inlineEditor() doCommandBySelector:@selector(insertNewline:)];
         waitFor(app, "source plus creates owned playlist", ^{
             return visible(@"Inline source playlist");
         });
+        check(app->source == secondOwner && playlistInSection(app, @"Inline source playlist", true),
+              "the scoped reply retains an edit under another source");
         selectSource(0);
-        check(playlistInSection(app, @"Inline source playlist", false),
+        check(playlistInSection(app, @"Inline source playlist", false) &&
+                  playlistInSection(app, @"Inline source playlist", true),
               "new source playlist appears in the combined list");
+        [app newPlaylist:[app creationMenu:secondAdd].itemArray.firstObject];
+        [inlineEditor() setString:@"Second branch"];
+        [inlineEditor() doCommandBySelector:@selector(insertNewline:)];
+        waitFor(app, "creating a first child expands its branch alongside an existing branch", ^bool {
+            return !app->editing && !app->source && playlistInSection(app, @"Second branch", true) &&
+                   playlistInSection(app, @"Inline source playlist", true);
+        });
+        auto chooseCopy = [&](NSString *name, bool nested) {
+            for (size_t i = 0; i < app->sourcePaneRows.size(); ++i) {
+                const auto &item = app->sourcePaneRows[i];
+                if (item.kind == SourcePaneRow::Playlist && item.indented == nested &&
+                    [item.title isEqual:name]) {
+                    [sourceTable selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+                    return;
+                }
+            }
+            check(false, "playlist copy is present");
+        };
+        chooseCopy(@"Inline source playlist", true);
+        auto nestedID = app->playlist;
+        [app menuNeedsUpdate:sourceTable.menu];
+        NSMenuItem *renameChild = [sourceTable.menu itemWithTitle:@"Rename Playlist…"];
+        check(renameChild && renameChild.tag == nestedID, "context menu records the clicked playlist ID");
+        [app reloadSidebar];
+        [app renamePlaylist:renameChild];
+        check(app->playlistEditor.source == owner && [inlineEditor().string isEqual:@"Inline source playlist"],
+              "the nested menu edits the clicked copy");
+        [inlineEditor() setString:@"Zebra"];
+        [inlineEditor() doCommandBySelector:@selector(insertNewline:)];
+        waitFor(app, "a reorder preserves nested selection and updates both copies", ^bool {
+            return !app->editing && app->playlist == nestedID && playlistInSection(app, @"Zebra", false) &&
+                   [sidebarTitle(app, sourceTable.selectedRow) isEqual:@"Zebra"] &&
+                   app->sourcePaneRows.at(sourceTable.selectedRow).indented;
+        });
+        chooseCopy(@"Zebra", false);
+        [app reloadSidebar];
+        check(!app->sourcePaneRows.at(sourceTable.selectedRow).indented &&
+                  [sidebarTitle(app, sourceTable.selectedRow) isEqual:@"Zebra"],
+              "refresh keeps selection on the combined copy");
+        [app deletePlaylist:nil];
+        [app->window endSheet:app->window.attachedSheet returnCode:NSAlertFirstButtonReturn];
+        waitFor(app, "deletion retires both copies without closing the other branch", ^bool {
+            return !app->editing && !app->playlist && !visible(@"Zebra") &&
+                   playlistInSection(app, @"Second branch", true);
+        });
         selectSource(2);
-        check(!visible(@"Inline source playlist"), "source draft retains ownership");
+        check(playlistInSection(app, @"Source test", true), "source draft retains ownership");
         selectSource(0);
         checkSmartPlaylists(app, interactive);
         [app dockSourcesOnRight:YES];
@@ -3833,6 +4024,10 @@ int main(int argc, const char **argv) {
                     std::string name = "Playlist " + std::to_string(i);
                     mc_playlist_create_options playlist = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
                     playlist.name = name.c_str();
+                    if (i == 2 || i == 10) {
+                        playlist.ownership = MC_PLAYLIST_SOURCE;
+                        playlist.source_id = 0;
+                    }
                     library->CreatePlaylist(
                         context, playlist, {},
                         [](mc_result result, int64_t, const mc_error *, void *data) {
