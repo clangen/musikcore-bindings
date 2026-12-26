@@ -76,13 +76,7 @@ fn condition(ui: &mut Ui, leaf: &mut Condition, schema: &Schema, width: f32) -> 
                 if ui.selectable_label(field.key == leaf.field, label(&field.key)).clicked()
                     && field.key != leaf.field
                 {
-                    leaf.field.clone_from(&field.key);
-                    leaf.op = schema
-                        .tests_for(&leaf.field)
-                        .next()
-                        .map_or(Comparison::Equal, |t| t.comparison);
-                    leaf.input.clear();
-                    leaf.timestamp = None;
+                    *leaf = Condition::blank(schema, &field.key);
                     changed = true;
                 }
             }

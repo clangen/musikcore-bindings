@@ -141,6 +141,19 @@ fn parse_time(text: &str) -> Option<i64> {
 }
 
 impl Condition {
+    pub fn blank(schema: &Schema, key: &str) -> Self {
+        let op = schema
+            .tests_for(key)
+            .min_by_key(|test| test.comparison != Comparison::Contains)
+            .map_or(Comparison::Equal, |test| test.comparison);
+        Self {
+            field: key.to_owned(),
+            op,
+            input: String::new(),
+            timestamp: None,
+        }
+    }
+
     pub fn test<'a>(&self, schema: &'a Schema) -> Option<&'a Test> {
         schema.tests_for(&self.field).find(|t| t.comparison == self.op)
     }
@@ -203,17 +216,7 @@ impl Rule {
     }
 
     pub fn blank(schema: &Schema, next: &mut usize) -> Self {
-        let key = &schema.fields[0].key;
-        let op = schema.tests_for(key).next().map_or(Comparison::Equal, |t| t.comparison);
-        Self::new(
-            next,
-            Node::Condition(Condition {
-                field: key.clone(),
-                op,
-                input: String::new(),
-                timestamp: None,
-            }),
-        )
+        Self::new(next, Node::Condition(Condition::blank(schema, &schema.fields[0].key)))
     }
 
     pub fn load(mut predicate: &Predicate, schema: &Schema, next: &mut usize) -> Self {

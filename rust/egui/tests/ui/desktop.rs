@@ -1497,10 +1497,10 @@ fn smart_playlist_checks(d: &mut Driver) -> Result<()> {
     d.frame(vec![Event::Text("Smart actions".into())]);
     d.frame(vec![]);
 
-    // The initial test is Title / is. Edit the adjacent value field, then
+    // Edit the value beside the default Title / contains comparison, then
     // invert the root group and ensure a schema refresh keeps the draft.
     let title = d.app.library.row(0).unwrap().title.clone();
-    let comparison = d.point("is")?;
+    let comparison = d.point("contains")?;
     d.click_at(comparison + egui::vec2(180.0, 0.0), PointerButton::Primary);
     d.frame(vec![Event::Text(title)]);
     d.until("title condition", |d| d.text("1 track matches").is_some())?;

@@ -246,9 +246,7 @@ public sealed partial class SmartPlaylistEditor
 
         var fields = Picker("Field", keys.Select(FieldLabel).ToArray(), keys.IndexOf(rule.Field), index =>
         {
-            var key = keys[index];
-            var tests = schema.TestsFor(key);
-            rule.Change(schema, key, tests.FirstOrDefault(test => test.Comparison == rule.Comparison) ?? tests.First());
+            rule.ChangeField(schema, keys[index]);
             BindTests();
             ValidateDraft();
         });

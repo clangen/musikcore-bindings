@@ -716,10 +716,18 @@ static void CheckRemote(Context musikcore, AutoResetEvent wake, long localTrack)
 
 static void CheckRuleEditor(TrackPredicateQuerySchema schema)
 {
+    var blank = SmartRule.Condition.Blank(schema);
+    Require(blank.Comparison == PredicateComparison.Contains, "New text conditions should use contains.");
+
+    blank.ChangeField(schema, "rating");
+    Require(blank.Comparison == PredicateComparison.Equal, "Ratings should still default to equality.");
+    blank.ChangeField(schema, "tag:absent");
+    Require(blank.Comparison == PredicateComparison.Contains, "A tag should not inherit numeric equality.");
+
     // A saved instant can fall in an ambiguous local hour. Preserve seconds,
     // raw tag keys and nested negations without editing the user's expression.
     var date = new TrackPredicate.Number("last_played", PredicateComparison.Before, 1730626201);
-    var tag = new TrackPredicate.Text("tag:absent", PredicateComparison.Contains, "Blue");
+    var tag = new TrackPredicate.Text("tag:absent", PredicateComparison.Equal, "Blue");
     var group = SmartRule.Load(new TrackPredicate.Any(date, new TrackPredicate.Not(tag)), schema);
     Require(group.BuildRoot(schema, out _) is TrackPredicate.Any
     {

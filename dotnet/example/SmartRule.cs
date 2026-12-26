@@ -133,7 +133,21 @@ internal abstract class SmartRule
         internal static Condition Blank(TrackPredicateQuerySchema schema)
         {
             var field = schema.Fields.First().Key;
-            return new(field, schema.TestsFor(field).First().Comparison, "");
+            return new(field, DefaultTest(schema, field).Comparison, "");
+        }
+
+        private static PredicateTest DefaultTest(TrackPredicateQuerySchema schema, string key)
+        {
+            var tests = schema.TestsFor(key);
+            return tests.FirstOrDefault(test => test.Comparison == PredicateComparison.Contains) ?? tests.First();
+        }
+
+        internal void ChangeField(TrackPredicateQuerySchema schema, string key)
+        {
+            var previous = Test(schema);
+            var compatible = schema.TestsFor(key).FirstOrDefault(test => test.Comparison == Comparison &&
+                (test.Type != PredicateFieldType.Text || previous?.Type == PredicateFieldType.Text));
+            Change(schema, key, compatible ?? DefaultTest(schema, key));
         }
 
         internal static Condition FromNumber(P.Number number, TrackPredicateQuerySchema schema)
