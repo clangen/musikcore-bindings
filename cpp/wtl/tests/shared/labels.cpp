@@ -48,7 +48,7 @@ namespace {
                 }
                 if (owner.sidebar) {
                     return wtl::DrawSidebarItem(item, false, nullptr, nullptr, wtl::SidebarMetrics(16), false,
-                        item.itemID == owner.hoveredRow, {}, wtl::SidebarButtonState::None, false, false);
+                        item.itemID == owner.hoveredRow, {}, wtl::SidebarButtonState::None);
                 }
                 ++owner.rows;
                 if (GetObjectType(item.hDC) == OBJ_DC) {
@@ -275,7 +275,7 @@ namespace {
         auto render = [&] {
             wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, hovered,
                 { wtl::SidebarChevron::Collapsed, wtl::SidebarAdd::OnHover },
-                hovered ? wtl::SidebarButtonState::AddHover : wtl::SidebarButtonState::None, false, false);
+                hovered ? wtl::SidebarButtonState::AddHover : wtl::SidebarButtonState::None);
             if (selected) {
                 assert(GetPixel(dc, 60, 12) == wtl::Theme::Current().surface);
             }
@@ -461,8 +461,8 @@ namespace {
         const auto list = Child(parent, WC_LISTBOXW, LBS_OWNERDRAWFIXED | LBS_HASSTRINGS);
         SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L""));
         DRAWITEMSTRUCT row { ODT_LISTBOX, 0, 0, ODA_DRAWENTIRE, ODS_SELECTED | ODS_FOCUS, list, dc, bounds, 0 };
-        wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, {},
-            wtl::SidebarButtonState::None, false, false);
+        wtl::DrawSidebarItem(
+            row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, {}, wtl::SidebarButtonState::None);
         GdiFlush();
         assert(alpha(0, 16) == base && alpha(30, 16) > pressed && alpha(30, 16) < 255);
         // Focus must not add a stroke or shadow to the pill.
@@ -511,15 +511,16 @@ namespace {
             assert(alpha(5, 1) == base && alpha(115, 16) == base);
         }
 
-        // Hover is shorter and fainter than selection. It stays visible as the selection fades in.
+        /* hover follows the selection outline and stays visible as selection fades in. */
         const auto fading = alpha(60, 16);
         const auto layout = style.DrawRow(list, dc, bounds, { wtl::SidebarMetrics(16), false, false, 1.0, false });
         assert(layout.textColor == wtl::Theme::Current().foreground);
         GdiFlush();
         const auto hover = alpha(60, 16);
         assert(hover > base && hover < fading);
-        assert(alpha(60, 2) == base && alpha(60, 3) == hover);
-        assert(alpha(60, 28) == hover && alpha(60, 29) == base);
+        assert(alpha(60, 0) == base && alpha(60, 1) == hover);
+        assert(alpha(60, 30) == hover && alpha(60, 31) == base);
+        assert(alpha(6, 2) == base && alpha(6, 16) == hover);
         style.DrawRow(list, dc, bounds, { wtl::SidebarMetrics(16), false, false, 0.5, false });
         GdiFlush();
         assert(alpha(60, 16) > base && alpha(60, 16) < hover);
@@ -527,10 +528,26 @@ namespace {
         GdiFlush();
         assert(alpha(60, 16) > hover && alpha(60, 16) > fading);
 
+        /* a library search selects its own row. a scoped search leaves the source
+        selected. both draw the same half-opacity fill over the acrylic background. */
+        const auto checkSearch = [&] {
+            for (bool selected : { false, true }) {
+                auto search = row;
+                search.itemState = selected ? ODS_SELECTED | ODS_FOCUS : 0;
+                wtl::DrawSidebarItem(search, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, {},
+                    wtl::SidebarButtonState::None, wtl::SidebarContent::AcceptedSearch);
+                GdiFlush();
+                const int expected = base + (255 - base) / 2;
+                assert(alpha(60, 16) >= expected && alpha(60, 16) <= expected + 1);
+                assert(alpha(60, 1) == alpha(60, 16) && alpha(60, 0) == base);
+            }
+        };
+        checkSearch();
+
         // Light selections use the white surface with a little backdrop showing through.
         wtl::Theme::SetMode(wtl::Theme::Mode::Light);
-        wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, {},
-            wtl::SidebarButtonState::None, false, false);
+        wtl::DrawSidebarItem(
+            row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, {}, wtl::SidebarButtonState::None);
         GdiFlush();
         const auto& pill = pixels[16 * stride + 30];
         assert(alpha(0, 16) == base && pill.rgbReserved > 235 && pill.rgbReserved < 255);
@@ -538,6 +555,7 @@ namespace {
         assert(alpha(60, 0) == base && alpha(60, 1) == alpha(60, 16));
         assert(pill.rgbReserved == alpha(60, 16) && alpha(60, 16) == alpha(98, 16));
         checkSelectedHover();
+        checkSearch();
         wtl::Theme::SetMode(wtl::Theme::Mode::Dark);
         DestroyWindow(list);
 

@@ -465,7 +465,7 @@ namespace wtl {
 
     bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon,
         const SidebarMetrics& metrics, bool dropTarget, bool hovered, SidebarActions actions, SidebarButtonState state,
-        bool editing, bool editingSearch) {
+        SidebarContent content) {
         if (item.itemID == UINT(-1) || IsRectEmpty(&item.rcItem)) {
             return true;
         }
@@ -482,7 +482,7 @@ namespace wtl {
         const bool overAdd = state == State::AddHover || state == State::AddPressed;
         HoverOpacity hover { hovered || state != State::None ? 1.0 : 0.0, overAdd ? 1.0 : 0.0,
             state == State::ChevronHover ? 1.0 : 0.0 };
-        if (dropTarget || editingSearch) {
+        if (dropTarget || content == SidebarContent::SearchEditor) {
             // The drag target and the margins around the native editor stay opaque.
             const auto& colors = Theme::Current();
             layout.textColor = colors.foreground;
@@ -493,6 +493,7 @@ namespace wtl {
         }
         else {
             ControlStyle::SidebarRow row { metrics, heading, selected, hover.row, focused };
+            row.acceptedSearch = content == SidebarContent::AcceptedSearch;
             DWORD_PTR data = 0;
             if (GetWindowSubclass(item.hwndItem, SidebarInput, 1, &data)) {
                 auto& sidebar = *reinterpret_cast<SidebarState*>(data);
@@ -555,7 +556,7 @@ namespace wtl {
 
         const auto length = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID, 0);
 
-        if (length >= 0 && !editing && !editingSearch) {
+        if (length >= 0 && (content == SidebarContent::Label || content == SidebarContent::AcceptedSearch)) {
             std::wstring text(size_t(length) + 1, L'\0');
             SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, (LPARAM) text.data());
             SelectObject(item.hDC, heading || selected ? bold : (HFONT) SendMessageW(item.hwndItem, WM_GETFONT, 0, 0));

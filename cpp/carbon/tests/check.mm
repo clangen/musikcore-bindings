@@ -1,3 +1,4 @@
+#import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 #import "Browser.h"
 #include "tests/fixture.h"
@@ -1280,20 +1281,26 @@ static NSString *sidebarTitle(Browser *app, NSInteger row) {
     return [app tableView:app->sidebar objectValueForTableColumn:app->sidebar.tableColumns.firstObject row:row];
 }
 
-static void typeInTable(NSTableView *table, NSString *text, NSEventModifierFlags flags = 0,
-                        unsigned short keyCode = 0) {
-    check([table.window makeFirstResponder:table], "table accepts focus before typing");
+static void sendKey(NSWindow *window, NSString *text, NSEventModifierFlags flags, unsigned short keyCode) {
     NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
                                       location:NSZeroPoint
                                  modifierFlags:flags
                                      timestamp:NSProcessInfo.processInfo.systemUptime
-                                  windowNumber:table.window.windowNumber
+                                  windowNumber:window.windowNumber
                                        context:nil
                                     characters:text
                    charactersIgnoringModifiers:text
                                      isARepeat:NO
                                        keyCode:keyCode];
-    [table.window sendEvent:event];
+    if (keyCode != kVK_Escape || ![window performKeyEquivalent:event]) {
+        [window sendEvent:event];
+    }
+}
+
+static void typeInTable(NSTableView *table, NSString *text, NSEventModifierFlags flags = 0,
+                        unsigned short keyCode = 0) {
+    check([table.window makeFirstResponder:table], "table accepts focus before typing");
+    sendKey(table.window, text, flags, keyCode);
 }
 
 static void checkCategoryFiltering(Browser *app) {
@@ -2782,12 +2789,17 @@ static void checkConnections(TestBrowser *test, bool interactive) {
               "visualizer selector lists installed providers");
         check(app->sidebar.rowHeight == 26, "source rows match WTL height");
         NSRect searchSlot = [app->sidebar rectOfRow:carbon::searchRow];
-        check(app->search.controlSize == NSControlSizeRegular && NSHeight(app->search.frame) >= 24 &&
-                  NSContainsRect(NSInsetRect(searchSlot, 0, 4), app->search.frame),
-              "regular search field has padding without enlarging other source rows");
-        check([app->search.placeholderString isEqual:@"Search..."] && !app->search.currentEditor &&
-                  app->search.alphaValue > 0 && app->search.alphaValue < 1,
-              "search starts dimmed with a short prompt");
+        check(NSHeight(searchSlot) == app->sidebar.rowHeight && NSContainsRect(searchSlot, app->search.frame),
+              "search occupies one normal sidebar row");
+        check([sidebarTitle(app, carbon::searchRow) isEqual:@"Search..."] && app.showsSearchPrompt,
+              "the sidebar draws the empty search prompt");
+        auto searchFill = [&] {
+            NSBitmapImageRep *bitmap = render(app->search, app->search.bounds, ^{
+                [app->search drawRect:app->search.bounds];
+            });
+            return [bitmap colorAtX:bitmap.pixelsWide - 36 y:bitmap.pixelsHigh / 2].alphaComponent;
+        };
+        check(searchFill() == 0 && !app->search.bezeled, "idle search has no fill or bezel");
         check(NSHeight(app->summaryPanel.frame) == 26 &&
                   std::abs(NSMidY(app->status.frame) - NSMidY(app->summaryPanel.bounds)) <= 0.5,
               "the status readout is centered in the original 26-point strip");
@@ -3606,25 +3618,63 @@ static void checkConnections(TestBrowser *test, bool interactive) {
               "removing a sorted row preserves the other occurrence");
         [app->sidebar scrollRowToVisible:carbon::searchRow];
         [app->window makeFirstResponder:app->tracks];
-        CGFloat idleOpacity = app->search.alphaValue;
-        check(idleOpacity < 1, "an unfocused search stays dim with an active filter");
+        check(!app->search.bezeled && std::abs(searchFill() - 0.5) < 0.01,
+              "a saved filter keeps a half-opacity background");
+        auto previousPlaylist = app->playlist;
         click(app->search, NSMakePoint(NSMidX(app->search.bounds), NSMidY(app->search.bounds)));
-        check(!app->playlist && app->sidebar.selectedRow == carbon::allTracksRow &&
+        check(!app->playlist && app->sidebar.selectedRow == carbon::allTracksRow && app->search.bezeled &&
                   app->dockView.showsCategories && app->search.currentEditor && app->search.alphaValue == 1,
               "clicking search leaves a playlist and focuses the library search");
         waitFor(app, "library search reapplies the entered query", ^bool {
             return !app->rows.pending && app->rows.count == 1 && [app->search.stringValue isEqual:@"Song 000"];
         });
-        [app->window makeFirstResponder:app->sidebar];
+        sendKey(app->search.window, @"\e", 0, kVK_Escape);
+        check(!app->search.currentEditor && app->window.firstResponder == app->sidebar &&
+                  !app->search.stringValue.length && !app->search.bezeled,
+              "one Escape releases the field editor after clicking search");
+        check(app->playlist == previousPlaylist && app->sidebar.selectedRow == playlistRow,
+              "Escape restores the playlist selected before search");
         [app->sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::queueRow] byExtendingSelection:NO];
         check(app->showingQueue && !app->dockView.showsCategories, "queue selected before Find");
         [app find:nil];
         check(!app->showingQueue && app->sidebar.selectedRow == carbon::allTracksRow &&
                   app->dockView.showsCategories && app->search.currentEditor && app->search.alphaValue == 1,
               "Find leaves Now Playing and focuses the library search");
+        [app->search.currentEditor insertText:@"query"];
+        sendKey(app->search.window, @"\e", 0, kVK_Escape);
+        check(app->showingQueue && app->sidebar.selectedRow == carbon::queueRow && !app->search.currentEditor &&
+                  app->window.firstResponder == app->sidebar,
+              "Escape restores Now Playing after Find");
+        [app find:nil];
         [app->window makeFirstResponder:app->sidebar];
-        check(!app->search.currentEditor && app->search.alphaValue == idleOpacity,
-              "leaving search restores the unfocused opacity");
+        [app find:nil];
+        sendKey(app->search.window, @"\e", 0, kVK_Escape);
+        check(!app->search.currentEditor && app->sidebar.selectedRow == carbon::allTracksRow &&
+                  app->window.firstResponder == app->sidebar,
+              "leaving an empty search discards its old selection");
+        click(app->search, NSMakePoint(NSMidX(app->search.bounds), NSMidY(app->search.bounds)));
+        check(app->search.currentEditor && app->search.bezeled && !app.showsSearchPrompt,
+              "clicking the plain row replaces its prompt with the search field");
+        [app->search.currentEditor insertText:@"Song 000"];
+        sendKey(app->search.window, @"\r", 0, kVK_Return);
+        check(!app->search.currentEditor && app->window.firstResponder == app->sidebar &&
+                  [app->search.stringValue isEqual:@"Song 000"],
+              "Return leaves search without clearing the query");
+        check(!app->search.bezeled && std::abs(searchFill() - 0.5) < 0.01,
+              "Return keeps a half-opacity pill behind the accepted query");
+        [app find:nil];
+        sendKey(app->search.window, @"\x03", NSEventModifierFlagNumericPad, kVK_ANSI_KeypadEnter);
+        check(!app->search.currentEditor && app->window.firstResponder == app->sidebar &&
+                  [app->search.stringValue isEqual:@"Song 000"],
+              "keypad Enter also leaves search without clearing the query");
+        [app find:nil];
+        [app->window makeFirstResponder:app->sidebar];
+        check(!app->search.currentEditor && !app->search.bezeled && std::abs(searchFill() - 0.5) < 0.01,
+              "moving focus away keeps the accepted search pill");
+        waitFor(app, "ordinary focus changes keep the search active", ^bool {
+            return !app->rows.pending && app->rows.count == 1 &&
+                   [trackCell(app, @"Title", 0) isEqual:@"Song 000"];
+        });
         auto owner = app->sources.front().id;
         mc_playlist_create_options options = MC_PLAYLIST_CREATE_OPTIONS_DEFAULT;
         options.name = "Source test";
@@ -3687,17 +3737,18 @@ static void checkConnections(TestBrowser *test, bool interactive) {
               "eager metadata supplies a collapsed branch");
         if (CarbonSupportsGlass()) {
             [app toggleLiquidGlass:nil];
+            check(std::abs(searchFill() - 0.5) < 0.01, "glass preserves the accepted search pill");
             sidebarTestTime = 1;
             auto frameAt = [&](double elapsed) {
                 sidebarTestTime = 1 + elapsed;
                 [sourceTable advanceFrame];
             };
-            auto alpha = [&](NSInteger row, NSInteger x) {
+            auto alpha = [&](NSInteger row, NSInteger x, NSInteger y = -1) {
                 NSRect rect = [sourceTable rectOfRow:row];
                 NSBitmapImageRep *bitmap = render(sourceTable, rect, ^{
                     [sourceTable drawRow:row clipRect:rect];
                 });
-                return [bitmap colorAtX:x y:bitmap.pixelsHigh / 2].alphaComponent;
+                return [bitmap colorAtX:x y:y < 0 ? bitmap.pixelsHigh / 2 : y].alphaComponent;
             };
             [sourceTable scrollRowToVisible:firstRow];
             NSRect first = [sourceTable rectOfRow:firstRow];
@@ -3711,7 +3762,10 @@ static void checkConnections(TestBrowser *test, bool interactive) {
             CGFloat selectedAlpha = alpha(carbon::allTracksRow, 8);
             check(add.alphaValue == 1 && std::abs(alpha(firstRow, 8) - .04) < .008 &&
                       (std::abs(selectedAlpha - .90) < .01 || std::abs(selectedAlpha - .30) < .01),
-                  "glass hover is compact and selection uses the theme opacity");
+                  "glass hover and selection use their theme opacities");
+            check(std::abs(alpha(firstRow, 36, 1) - .04) < .008 && alpha(firstRow, 6, 4) < .015 &&
+                      std::abs(alpha(carbon::allTracksRow, 36, 1) - selectedAlpha) < .01,
+                  "glass hover reaches the selection's top edge and follows its rounded corner");
             [sourceTable mouseDown:mouseEvent(sourceTable, NSEventTypeLeftMouseDown, point)];
             frameAt(.11 + .0675);
             NSRect child = [sourceTable rectOfRow:firstRow + 1];
@@ -3772,7 +3826,21 @@ static void checkConnections(TestBrowser *test, bool interactive) {
         }
         [app find:nil];
         check(app->source == owner && app->search.currentEditor, "Find respects a searchable source");
-        [app->window makeFirstResponder:app->sidebar];
+        sendKey(app->search.window, @"\e", 0, kVK_Escape);
+        check(!app->search.currentEditor && !app->search.stringValue.length && !app->search.bezeled &&
+                  app->window.firstResponder == app->sidebar,
+              "Escape clears search and returns focus to the sidebar");
+        check(app.showsSearchPrompt && searchFill() == 0, "clearing the search restores the plain row");
+        waitFor(app, "Escape restores the selected source's tracks", ^bool {
+            return app->source == owner && !app->rows.pending && app->rows.count > 1;
+        });
+
+        [app find:nil];
+        check(app->search.currentEditor, "Find reopens the empty search");
+        [app->search.currentEditor insertText:@"pending"];
+        sendKey(app->search.window, @"\e", 0, kVK_Escape);
+        check(!app->search.currentEditor && !app->search.stringValue.length && app->source == owner,
+              "Escape also dismisses a pending search before it filters the tracks");
         selectSource(2);
         waitFor(app, "other source leaves the first branch open", ^{
             return app->source != owner && playlistInSection(app, @"Source test", true) && visible(@"Encore");

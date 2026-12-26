@@ -185,8 +185,7 @@ int main() {
     row.hDC = target;
     row.rcItem = whole;
     row.itemState = ODS_FOCUS;
-    assert(wtl::DrawSidebarItem(
-        row, false, nullptr, nullptr, wtl::SidebarMetrics(16), true, true, {}, State::None, false, false));
+    assert(wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), true, true, {}, State::None));
     for (int x = whole.left; x < whole.right; ++x) {
         assert(GetPixel(target, x, whole.top) == wtl::Theme::Current().dropBorder);
     }
@@ -200,8 +199,8 @@ int main() {
     row.rcItem = { 0, 2, 32, 24 };
     const auto& palette = wtl::Theme::Current();
     auto headingCircle = [&](State state) {
-        assert(wtl::DrawSidebarItem(row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, false,
-            { Chevron::None, Add::Always }, state, false, false));
+        assert(wtl::DrawSidebarItem(
+            row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, { Chevron::None, Add::Always }, state));
         assert(GetPixel(target, 7, 4) == palette.panel);
         const auto fill = GetPixel(target, 10, 12);
         assert(GetPixel(target, 16, 7) == fill && GetRValue(GetPixel(target, 16, 12)) > GetRValue(fill));
@@ -215,7 +214,7 @@ int main() {
     // A closed branch points right. An expanded read-only branch points down.
     auto branch = [&](wtl::SidebarActions action, bool hovered) {
         assert(wtl::DrawSidebarItem(
-            row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, hovered, action, State::None, false, false));
+            row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, hovered, action, State::None));
     };
     branch({ Chevron::Collapsed }, false);
     const auto restingCircle = GetPixel(target, 10, 12);
@@ -226,7 +225,7 @@ int main() {
     branch({ Chevron::Collapsed }, true);
     assert(GetRValue(GetPixel(target, 14, 9)) > GetRValue(muted));
     assert(wtl::DrawSidebarItem(row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, true,
-        { Chevron::Collapsed }, State::ChevronHover, false, false));
+        { Chevron::Collapsed }, State::ChevronHover));
     const auto hotCircle = GetPixel(target, 10, 12);
     assert(hotCircle == addHot);
     assert(GetRValue(hotCircle) > GetRValue(restingCircle) && GetPixel(target, 7, 4) == palette.panel);
@@ -261,11 +260,11 @@ int main() {
     const auto hotDown = GetPixel(target, 44, 11);
     assert(hotDown != restingCircle && GetPixel(target, 26, 12) == plus);
     assert(wtl::DrawSidebarItem(
-        row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, paired, State::AddHover, false, false));
+        row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, paired, State::AddHover));
     assert(GetPixel(target, 26, 12) == hotPlus && GetPixel(target, 20, 12) == hotCircle);
     assert(GetPixel(target, 44, 11) == hotDown && GetPixel(target, 42, 12) == restingCircle);
     assert(wtl::DrawSidebarItem(
-        row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, paired, State::ChevronHover, false, false));
+        row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, paired, State::ChevronHover));
     assert(GetPixel(target, 42, 12) == hotCircle && GetPixel(target, 20, 12) == restingCircle);
     wtl::Theme::SetMode(wtl::Theme::Mode::Light);
     branch(paired, false);
@@ -283,7 +282,7 @@ int main() {
     auto buffer = BeginBufferedPaint(target, &whole, BPBF_TOPDOWNDIB, &params, &row.hDC);
     assert(buffer && row.hDC);
     assert(wtl::DrawSidebarItem(row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, false,
-        { Chevron::None, Add::Always }, State::AddHover, false, false));
+        { Chevron::None, Add::Always }, State::AddHover));
     wtl::FinishPanel(buffer, whole);
     RGBQUAD* pixels = nullptr;
     int stride = 0;
@@ -313,8 +312,8 @@ int main() {
     for (bool hovered : { false, true }) {
         buffer = BeginBufferedPaint(target, &whole, BPBF_TOPDOWNDIB, &params, &row.hDC);
         assert(buffer && row.hDC);
-        assert(wtl::DrawSidebarItem(
-            row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, hovered, {}, State::None, false, true));
+        assert(wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, hovered, {},
+            State::None, wtl::SidebarContent::SearchEditor));
         wtl::FinishPanel(buffer, whole);
         assert(SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
         for (int x : { 2, 29 }) {

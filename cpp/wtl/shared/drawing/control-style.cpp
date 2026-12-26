@@ -57,9 +57,13 @@ namespace wtl {
             SidebarLayout DrawRow(HWND, HDC dc, RECT bounds, const SidebarRow& row) const override {
                 const auto& palette = Theme::Current();
                 auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-                const auto fill = row.heading ? palette.panel
-                    : row.selected            ? palette.surface
-                                              : HoverColor(palette.background, palette.hover, row.hoverOpacity);
+                auto fill = row.heading ? palette.panel
+                    : row.selected      ? palette.surface
+                                        : HoverColor(palette.background, palette.hover, row.hoverOpacity);
+                if (row.acceptedSearch) {
+                    fill = HoverColor(
+                        palette.background, Theme::IsDark() ? palette.mutedForeground : palette.surface, 0.5);
+                }
                 SetDCBrushColor(dc, fill);
                 FillRect(dc, &bounds, brush);
                 if (!row.heading && (row.selected || row.hoverOpacity > 0)) {
@@ -154,15 +158,17 @@ namespace wtl {
                     RECT highlight = bounds;
                     highlight.left += row.metrics.indent;
                     InflateRect(&highlight, -inset, -verticalInset);
+                    if (row.acceptedSearch) {
+                        DrawPanelHighlight(window, dc, highlight, PanelHighlight::AcceptedSearch);
+                        return { row.metrics.iconLeft, CLR_INVALID, Theme::Current().foreground };
+                    }
+
                     // Fade from hover to selection without tinting the selected row.
                     const bool focus = row.focused && !row.selected;
                     const double opacity = row.selectionOpacity;
                     const double hoverOpacity = (focus ? 1.0 : row.hoverOpacity) * (1 - opacity);
                     if (hoverOpacity > 0) {
-                        // Only the selection gets a full-height pill.
-                        RECT hover = highlight;
-                        InflateRect(&hover, 0, -MulDiv(row.metrics.iconSize, 2, 16));
-                        DrawPanelHighlight(window, dc, hover, PanelHighlight::SidebarHover, focus, hoverOpacity);
+                        DrawPanelHighlight(window, dc, highlight, PanelHighlight::SidebarHover, focus, hoverOpacity);
                     }
                     if (opacity > 0) {
                         DrawPanelHighlight(window, dc, highlight, PanelHighlight::Selection, false, opacity);

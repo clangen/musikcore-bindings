@@ -594,7 +594,7 @@ impl Browser {
             .default_size(self.sidebar_width)
             .size_range(144.0..=420.0_f32.min(available.width() - 360.0))
             .resizable(true)
-            .frame(glass(colors.panel))
+            .frame(glass(colors.panel).inner_margin(egui::Margin::symmetric(8, 12)))
             .show(ui, |ui| self.sidebar(ui));
         let new_width = panel.response.rect.width();
         if (new_width - self.sidebar_width).abs() > 2.0 {

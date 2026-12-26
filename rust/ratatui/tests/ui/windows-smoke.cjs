@@ -195,8 +195,12 @@ async function main() {
     await terminal.expect('tracks (sorted by album)', { absent: '┌─ artists' });
     await terminal.expect('Artist 001 - Album 01 - 1:20');
     terminal.saveArtifacts(path.join(runtime, 'tracks'));
+    await terminal.expect('┌─ search');
     mouseAt(...cell('search'));
-    terminal.send('\t');
+    terminal.send('Album 02');
+    await terminal.expect(track, { absent: first });
+    terminal.send('\x1b');
+    await terminal.expect(first, { absent: '│Album 02' });
     terminal.send('\x1b\r');
     await terminal.expect('album actions');
     terminal.send('\x1b');

@@ -9,7 +9,6 @@ using carbon::categoryPageSize;
 constexpr size_t requestRadius = 4 * categoryPageSize;
 constexpr size_t cacheLeadingMargin = 2 * categoryPageSize;
 constexpr NSTimeInterval searchDelay = 0.14;
-using carbon::searchHeight;
 using carbon::searchInset;
 Browser *host(void *data) { return (__bridge Browser *)data; }
 
@@ -334,6 +333,7 @@ id TrackRow::Value(NSString *column) const {
     [smartEditor invalidate];
     [self cancelPlaylistEdit];
     [sidebar resetAnimations];
+    searchOrigin.reset();
     ++libraryGeneration;
     library = std::move(selection);
     revealSavedPlaylist = false;
@@ -553,8 +553,8 @@ id TrackRow::Value(NSString *column) const {
         left += (atLeft - atRight) * dockView.dividerThickness / 2;
     }
     NSRect slot = [sidebar rectOfRow:carbon::searchRow];
-    search.frame = NSMakeRect(left, floor(NSMidY(slot) - searchHeight / 2),
-                              std::max(0., NSWidth(slot) - 2 * searchInset), searchHeight);
+    search.frame =
+        NSMakeRect(left, NSMinY(slot), std::max(0., NSWidth(slot) - 2 * searchInset), NSHeight(slot));
 }
 - (const SourcePaneRow *)sidebarEntryAtRow:(NSInteger)row {
     return row >= 0 && (size_t)row < sourcePaneRows.size() ? &sourcePaneRows[row] : nullptr;
@@ -595,7 +595,7 @@ id TrackRow::Value(NSString *column) const {
         {Row::Heading, 0, @"Library"},
         {Row::AllTracks, 0, @"All tracks", @"view-media-track"},
         {Row::Queue, 0, @"Now Playing", @"view-media-queue"},
-        {Row::Search},
+        {Row::Search, 0, search.placeholderString, @"edit-find"},
         {Row::Heading, 1, @"Browse by source"},
     };
     /* sort once so both copies use the same natural order and ID tie-break. */
@@ -1343,6 +1343,41 @@ the keys for every matching value, including those outside the visible page. */
     }
     selectionIds.clear();
 }
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    if (control != search) {
+        return NO;
+    }
+    if (command == @selector(insertNewline:)) {
+        return [search.window makeFirstResponder:sidebar];
+    }
+    if (command != @selector(cancelOperation:)) {
+        return NO;
+    }
+
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
+    auto origin = std::exchange(searchOrigin, std::nullopt);
+    search.stringValue = @"";
+    [search.window makeFirstResponder:sidebar];
+    if (origin) {
+        for (size_t i = 0; i < sourcePaneRows.size(); ++i) {
+            if (sourcePaneRows[i].Key() == *origin) {
+                [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+                [sidebar scrollRowToVisible:i];
+                return YES;
+            }
+        }
+    }
+
+    if (!filterText.empty()) {
+        [self refresh];
+    }
+    return YES;
+}
+- (void)controlTextDidEndEditing:(NSNotification *)note {
+    if (note.object == search) {
+        searchOrigin.reset();
+    }
+}
 - (void)controlTextDidChange:(NSNotification *)note {
     if (note.object != search) {
         return;
@@ -1350,8 +1385,15 @@ the keys for every matching value, including those outside the visible page. */
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
     [self performSelector:@selector(refresh) withObject:nil afterDelay:searchDelay];
 }
+- (BOOL)showsSearchPrompt {
+    return !search.bezeled && !search.stringValue.length;
+}
 - (void)prepareForSearch {
     if (library && !closing && (playlist || showingQueue)) {
+        /* search temporarily switches to All tracks. remember the exact copy even if rows move. */
+        if (auto entry = [self sidebarEntryAtRow:sidebar.selectedRow]) {
+            searchOrigin = entry->Key();
+        }
         [sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:carbon::allTracksRow] byExtendingSelection:NO];
         [sidebar scrollRowToVisible:carbon::allTracksRow];
     }

@@ -2,9 +2,16 @@ use super::*;
 use crate::appearance::Palette;
 use egui::Response;
 
-pub(super) const HEIGHT: f32 = 27.;
+/* include the gap in each slot so branch clipping and hit testing stay aligned. */
+const PADDING: f32 = 2.;
+pub(super) const HEIGHT: f32 = ROW_HEIGHT + 2. * PADDING;
 pub(super) const INDENT: f32 = 12.;
 const BUTTON: f32 = 22.;
+pub(super) const LABEL_LEFT: i8 = 34;
+
+fn pill(bounds: Rect, fill: Color32) -> egui::Shape {
+    egui::Shape::rect_filled(bounds.shrink2(vec2(4., PADDING)), 9, fill)
+}
 
 pub(super) struct Style {
     pub colors: &'static Palette,
@@ -37,16 +44,49 @@ impl Style {
     }
 
     pub fn heading(&self, ui: &mut Ui, title: &str) -> Rect {
-        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), HEIGHT));
+        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ROW_HEIGHT));
         clipped_text_font(
             ui.painter(),
-            rect.shrink2(vec2(9., 0.)),
+            rect.shrink2(vec2(4., 0.)),
             title,
             self.colors.text,
             bold(13.),
             false,
         );
         rect
+    }
+
+    fn hover(&self, bounds: Rect, opacity: f32) -> egui::Shape {
+        pill(bounds, self.colors.text.gamma_multiply(0.04 * opacity))
+    }
+
+    pub fn search_background(&self, ui: &Ui, bounds: Rect, id: Id, populated: bool) -> egui::Shape {
+        let focused = ui.memory(|m| m.has_focus(id));
+        let hot = self.fade(ui, id.with("hover"), ui.rect_contains_pointer(bounds), 0.110);
+        let dark = ui.visuals().dark_mode;
+        if focused {
+            pill(
+                bounds,
+                if dark {
+                    self.colors.tile
+                } else {
+                    Color32::WHITE
+                },
+            )
+        } else if populated {
+            let fill = if dark {
+                self.colors.muted
+            } else {
+                Color32::WHITE
+            };
+            pill(bounds, fill.gamma_multiply(0.5))
+        } else {
+            self.hover(bounds, hot)
+        }
+    }
+
+    pub fn icon(&self, ui: &Ui, bounds: Rect, icon: Icon, color: Color32) {
+        glyph(ui.painter(), bounds.left_center() + vec2(20., 0.), icon, color, 15.);
     }
 
     pub fn row(&self, ui: &mut Ui, row: Row<'_>) -> (Response, f32) {
@@ -83,13 +123,8 @@ impl Style {
         let dark = ui.visuals().dark_mode;
         let mut text = colors.text;
         let amount = self.fade(ui, row.id.with("selection"), row.selected, 0.220);
-        let pill = content.shrink2(vec2(5., 1.));
         if hot > 0. && amount < 1. {
-            p.rect_filled(
-                pill.shrink2(vec2(0., 2.)),
-                4,
-                colors.text.gamma_multiply(0.04 * hot * (1. - amount)),
-            );
+            p.add(self.hover(content, hot * (1. - amount)));
         }
         if amount > 0. {
             let fill = if dark {
@@ -98,11 +133,11 @@ impl Style {
             } else {
                 Color32::WHITE.gamma_multiply(0.90 * amount)
             };
-            p.rect_filled(pill, 9, fill);
+            p.add(pill(content, fill));
         }
-        glyph(p, content.left_center() + vec2(20., 0.), row.icon, text, 15.);
+        self.icon(ui, content, row.icon, text);
         let label = content
-            .with_min_x(content.left() + 34.)
+            .with_min_x(content.left() + f32::from(LABEL_LEFT))
             .with_max_x(rect.right() - 6. - BUTTON * row.buttons as f32);
         if clipped_text_font(p, label, row.title, text, row_font(row.selected), false)
             && label.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or_default()))

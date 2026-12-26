@@ -34,7 +34,7 @@ namespace wtl {
     };
 
     void FillPanel(HWND window, HDC dc, const RECT& bounds, COLORREF background);
-    enum class PanelHighlight { Hover, Pressed, SidebarHover, Selection };
+    enum class PanelHighlight { Hover, Pressed, SidebarHover, Selection, AcceptedSearch };
     void DrawPanelHighlight(
         HWND window, HDC dc, RECT bounds, PanelHighlight highlight, bool focused = false, double opacity = 1);
     void DrawPanelText(HWND window, HDC dc, const wchar_t* text, int length, RECT bounds, UINT format);

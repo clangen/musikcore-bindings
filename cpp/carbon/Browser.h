@@ -28,7 +28,6 @@ constexpr size_t categoryCount = 3;
 constexpr CGFloat sidebarRowHeight = 26;
 constexpr CGFloat playlistIndent = 12;
 constexpr CGFloat sidebarButtonWidth = 22;
-constexpr CGFloat searchHeight = 26;
 constexpr CGFloat searchInset = 6;
 constexpr NSInteger searchRow = 3;
 constexpr NSInteger allTracksRow = 1;
@@ -38,8 +37,6 @@ constexpr size_t playlistHeading = 2;
 enum class SidebarGlyph { Add, Right, Down };
 
 struct ControlStyle {
-    static constexpr CGFloat unfocusedSearchOpacity = 0.65;
-
     static const ControlStyle &current();
     virtual void drawButton(NSButton *button, BOOL hovering) const = 0;
     virtual void drawTrack(NSRect bounds, CGFloat center, BOOL enabled) const = 0;
@@ -52,6 +49,7 @@ struct ControlStyle {
     /* returns the leading inset for the heading or icon. */
     virtual CGFloat drawRow(NSRect bounds, const SidebarRow &row) const = 0;
     virtual NSColor *sidebarText(bool selected) const;
+    void drawAcceptedSearch(NSRect bounds) const;
     void drawSidebarButton(NSRect bounds, SidebarGlyph glyph, CGFloat hover, bool pressed) const;
     const CGFloat sidebarInset;
     const double selectionFade;
@@ -225,6 +223,7 @@ struct TrackRow {
     NSTableView *tracks;
     NSArray<NSTableView *> *panes;
     NSSearchField *search;
+    std::optional<decltype(SourcePaneRow{}.Key())> searchOrigin;
     std::string filterText;
     PlaylistEditor *playlistEditor;
     SmartPlaylistEditor *smartEditor;
@@ -293,6 +292,7 @@ struct TrackRow {
 - (void)layoutPlaylistControls;
 - (const SourcePaneRow *)sidebarEntryAtRow:(NSInteger)row;
 - (void)toggleSource:(int32_t)identity;
+- (BOOL)showsSearchPrompt;
 - (void)prepareForSearch;
 - (void)refresh;
 - (void)refreshTracks;

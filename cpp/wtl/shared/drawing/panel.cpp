@@ -52,7 +52,7 @@ namespace wtl {
         const auto& colors = Theme::Current();
         auto color = colors.accent;
         int alpha = 56;
-        float radius = 9;
+        constexpr float radius = 9;
         if (highlight == PanelHighlight::Hover) {
             color = colors.foreground;
             alpha = 26;
@@ -60,7 +60,10 @@ namespace wtl {
         else if (highlight == PanelHighlight::SidebarHover) {
             color = Theme::IsDark() ? RGB(255, 255, 255) : RGB(0, 0, 0);
             alpha = 10;
-            radius = 4;
+        }
+        else if (highlight == PanelHighlight::AcceptedSearch) {
+            color = Theme::IsDark() ? colors.mutedForeground : colors.surface;
+            alpha = 128;
         }
         else if (highlight == PanelHighlight::Selection) {
             const bool dark = Theme::IsDark();

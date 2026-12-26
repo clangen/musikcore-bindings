@@ -1475,13 +1475,21 @@ impl App {
     fn edit_search(&mut self, event: KeyEvent) -> bool {
         let category = self.category_filter_focus;
         let key = event.code;
+        let value = if category {
+            &mut self.category_filter
+        } else {
+            &mut self.search
+        };
         if matches!(key, K::Esc | K::Down | K::Enter) && !event.modifiers.contains(M::ALT) {
             self.search_focus = false;
             self.category_filter_focus = false;
             if category {
                 self.list_focus = false;
             }
-            if key == K::Down && !category {
+            if key == K::Esc && !value.is_empty() {
+                value.clear();
+                self.search_due = Some(Instant::now());
+            } else if key == K::Down && !category {
                 if let Some(rows) = &mut self.tracks {
                     rows.move_cursor(key, self.height);
                 }
@@ -1500,11 +1508,6 @@ impl App {
         if event.modifiers.intersects(M::CONTROL | M::ALT) {
             return false;
         }
-        let value = if category {
-            &mut self.category_filter
-        } else {
-            &mut self.search
-        };
         match key {
             K::Backspace | K::Delete => {
                 value.pop();

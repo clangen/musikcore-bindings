@@ -112,6 +112,10 @@ bool darkAppearance() {
     return [appearance isEqual:NSAppearanceNameDarkAqua];
 }
 
+NSBezierPath *sidebarPill(NSRect bounds, CGFloat inset = 0) {
+    return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, inset, 1) xRadius:9 yRadius:9];
+}
+
 class GlassStyle final : public carbon::ControlStyle {
   public:
     GlassStyle() : ControlStyle(5, carbon::selectionDuration) {}
@@ -157,20 +161,20 @@ class GlassStyle final : public carbon::ControlStyle {
     }
 
     CGFloat drawRow(NSRect rect, const SidebarRow &row) const override {
-        if (!row.dropTarget) {
+        if (!row.dropTarget && (row.hover > 0 || row.selection > 0)) {
             rect.origin.x += row.indent;
             rect.size.width -= row.indent;
-            NSRect pill = NSInsetRect(rect, this->sidebarInset, 1);
+            NSBezierPath *pill = sidebarPill(rect, this->sidebarInset);
             CGFloat hover = row.hover * (1 - row.selection);
             if (hover > 0) {
                 [[ThemeColor(@"foreground") colorWithAlphaComponent:0.04 * hover] setFill];
-                [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(pill, 0, 2) xRadius:4 yRadius:4] fill];
+                [pill fill];
             }
             if (row.selection > 0) {
                 bool dark = darkAppearance();
                 NSColor *base = dark ? ThemeColor(@"accent") : NSColor.whiteColor;
                 [[base colorWithAlphaComponent:(dark ? 0.30 : 0.90) * row.selection] setFill];
-                [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:9 yRadius:9] fill];
+                [pill fill];
             }
         }
         return 12;
@@ -186,6 +190,12 @@ class GlassStyle final : public carbon::ControlStyle {
 } // namespace
 
 NSColor *carbon::ControlStyle::sidebarText(bool) const { return ThemeColor(@"foreground"); }
+
+void carbon::ControlStyle::drawAcceptedSearch(NSRect bounds) const {
+    NSColor *fill = ThemeColor(darkAppearance() ? @"mutedForeground" : @"surface");
+    [[fill colorWithAlphaComponent:0.5] setFill];
+    [sidebarPill(bounds) fill];
+}
 
 void carbon::ControlStyle::drawSidebarButton(NSRect bounds, SidebarGlyph glyph, CGFloat hover,
                                              bool pressed) const {

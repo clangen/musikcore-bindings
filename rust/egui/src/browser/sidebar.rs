@@ -3,6 +3,8 @@ use super::*;
 use ::musikcore::{Playlist, SourceId};
 use style::{HEIGHT, INDENT, Row, Style};
 
+const SECTION_GAP: f32 = 12.;
+
 impl Browser {
     pub(super) fn begin_playlist_edit(
         &mut self,
@@ -173,7 +175,8 @@ impl Browser {
             self.navigate(Page::Queue);
         }
 
-        self.search_field(ui, loading);
+        self.search_field(ui, &style, loading);
+        ui.add_space(SECTION_GAP);
         let writable = self.library.writable();
         egui::ScrollArea::vertical()
             .id_salt(("sidebar-playlists", tab))
@@ -270,6 +273,7 @@ impl Browser {
                     }
                     self.new_playlist_row(ui, Some(&source.id));
                 }
+                ui.add_space(SECTION_GAP);
                 let heading = style.heading(ui, "Playlists");
                 if writable {
                     let add = style.button(ui, heading, Id::unique("new-playlist"), 0, 1., None);
@@ -449,32 +453,12 @@ impl Browser {
             self.library.action(result);
         }
     }
-    fn search_field(&mut self, ui: &mut Ui, loading: bool) {
-        let colors = palette(ui.ctx());
+    fn search_field(&mut self, ui: &mut Ui, style: &Style, loading: bool) {
+        let colors = style.colors;
         let id = egui::Id::unique("library-search");
-        let (_, bounds) = ui.allocate_space(vec2(ui.available_width(), 38.0));
-        let rect = bounds.shrink2(vec2(8., 6.));
-        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-        let ui = &mut child;
-        if !loading && !ui.memory(|m| m.has_focus(id)) {
-            ui.set_opacity(0.65);
-        }
+        let (_, bounds) = ui.allocate_space(vec2(ui.available_width(), HEIGHT));
         let geometry =
-            crate::geometry::SearchField::new(rect, !self.library.browse.filter.is_empty());
-        ui.painter().rect_filled(geometry.search, 4, colors.tile);
-        ui.painter().rect_stroke(
-            geometry.search,
-            4,
-            Stroke::new(
-                1.0,
-                if loading || self.library.browse.filter.is_empty() {
-                    colors.line
-                } else {
-                    colors.accent
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
+            crate::geometry::SearchField::new(bounds, !self.library.browse.filter.is_empty());
         let mut search = ui.new_child(
             UiBuilder::new().max_rect(geometry.search).layout(Layout::left_to_right(Align::Center)),
         );
@@ -494,6 +478,10 @@ impl Browser {
             clipped_text(ui.painter(), label, status, colors.muted, 13.0, false);
             return;
         }
+        /* resolve the background after the editor handles focus and keyboard input. */
+        let background = ui.painter().add(egui::Shape::Noop);
+        style.icon(ui, bounds, Icon::Search, colors.text);
+        ui.visuals_mut().weak_text_color = Some(colors.text);
         let escape = self.dialogs.open.is_none()
             && self.dialogs.smart.is_none()
             && ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id))
@@ -503,8 +491,14 @@ impl Browser {
             egui::TextEdit::singleline(&mut self.library.browse.filter)
                 .id(id)
                 .hint_text("Search...")
-                .frame(Frame::NONE)
-                .margin(egui::Margin::ZERO)
+                .text_color(colors.text)
+                .font(row_font(false))
+                .frame(Frame::NONE.inner_margin(egui::Margin {
+                    left: style::LABEL_LEFT,
+                    /* center the visible letters beside the magnifier at fractional zoom. */
+                    top: 1,
+                    ..Default::default()
+                }))
                 .align(egui::Align2::LEFT_CENTER),
         );
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
@@ -530,6 +524,10 @@ impl Browser {
             }
             self.restore_categories = true;
         }
+        ui.painter().set(
+            background,
+            style.search_background(ui, bounds, id, !self.library.browse.filter.is_empty()),
+        );
         if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             self.search_at = Some(Instant::now());
         }

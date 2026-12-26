@@ -319,11 +319,24 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
         : row == navigation.hoverChevronRow ? State::ChevronHover
                                             : State::None;
 
+    using Content = wtl::SidebarContent;
+    auto content = Content::Label;
+    if (row == Navigation::SearchRow) {
+        if (navigation.searchVisible) {
+            content = Content::SearchEditor;
+        }
+        else if (navigation.search.GetWindowTextLength()) {
+            content = Content::AcceptedSearch;
+        }
+    }
+    else if (navigation.playlistEditor && row == navigation.playlistEditRow) {
+        content = Content::PlaylistEditor;
+    }
+
     return wtl::DrawSidebarItem(*item, heading, FontFor(item->hwndItem, true),
         heading ? nullptr : wtl::LoadThemedIcon(kind, size), navigation.RowMetrics(row, size),
         row == navigation.dropPlaylistRow, row == navigation.hoverSidebarRow, navigation.ActionsForRow(row), state,
-        navigation.playlistEditor && row == navigation.playlistEditRow,
-        row == Navigation::SearchRow && navigation.searchVisible);
+        content);
 }
 
 LRESULT MainWindow::OnStaticColor(UINT, WPARAM dc, LPARAM control, BOOL&) {

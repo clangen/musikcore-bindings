@@ -247,6 +247,15 @@ fn fill_at(driver: &Driver, point: Pos2, color: Color32) -> Option<Rect> {
     }
     driver.output.shapes.iter().find_map(|shape| find(&shape.shape, point, color))
 }
+fn sidebar_pill(d: &Driver, point: Pos2) -> Option<(Rect, egui::CornerRadius, Color32)> {
+    d.output.shapes.iter().find_map(|shape| match &shape.shape {
+        Shape::Rect(r) if r.rect.contains(point) && r.rect.height() < 40. && r.fill.a() > 0 => {
+            Some((r.rect, r.corner_radius, r.fill))
+        }
+        _ => None,
+    })
+}
+
 fn assert_row_font(driver: &Driver, row: Rect, expected: egui::FontId) {
     let mut found = false;
     for shape in &driver.output.shapes {
@@ -267,6 +276,7 @@ pub fn run(plugins: &Path) -> Result<()> {
         return Err("UI checks require an isolated XDG_CONFIG_HOME.".into());
     }
     let ctx = egui::Context::default();
+    ctx.set_zoom_factor(0.9);
     let app = Browser::new(&ctx, plugins, Screen::Library, None, None)?;
     let mut d = Driver {
         app,
@@ -276,27 +286,73 @@ pub fn run(plugins: &Path) -> Result<()> {
         size: egui::vec2(1222.0, 780.0),
     };
     d.until("visible library", |d| d.app.library.count() == 72 && d.app.library.row(0).is_some())?;
-    for label in ["Search...", "alignment probe"] {
-        if label == "alignment probe" {
-            d.command(egui::Key::F);
-            d.frame(vec![Event::Text(label.into())]);
-            d.frame(vec![]);
-        }
-        let center = d.point(label)?;
-        let tile = crate::appearance::palette(&d.ctx).tile;
-        let fill = if label == "Search..." {
-            tile.gamma_multiply(0.65)
-        } else {
-            tile
-        };
-        let field = fill_at(&d, center, fill).ok_or("Search text outside field")?;
-        assert!(
-            (center.y - field.center().y).abs() <= 1.0,
-            "{label}: painted center {}, field center {}",
-            center.y,
-            field.center().y
-        );
-    }
+    let search = d.point("Search...")?;
+    let colors = crate::appearance::palette(&d.ctx);
+    let (selected, radius, _) =
+        sidebar_pill(&d, d.point("All tracks")?).ok_or("Missing selection")?;
+    let queue = d.point("Now Playing")?;
+    assert_eq!(selected.height(), crate::model::ROW_HEIGHT, "sidebar and list row heights");
+    assert!((d.point("Library")?.y - d.point("Genres")?.y).abs() <= 1.);
+    let step = search.y - queue.y;
+    assert!(step > selected.height() && (queue.y - selected.center().y - step).abs() <= 1.);
+    assert!(d.point("Browse by source")?.y - search.y > step);
+    d.frame(vec![Event::PointerMoved(queue)]);
+    d.until("sidebar hover matches selection", |d| {
+        sidebar_pill(d, queue).is_some_and(|(rect, corners, fill)| {
+            rect.size() == selected.size()
+                && corners == radius
+                && fill == colors.text.gamma_multiply(0.04)
+        })
+    })?;
+    assert!(sidebar_pill(&d, search).is_none(), "idle search should be a plain row");
+    d.frame(vec![Event::PointerMoved(search)]);
+    d.until("search hover", |d| {
+        sidebar_pill(d, search).is_some_and(|(_, _, fill)| fill == colors.text.gamma_multiply(0.04))
+    })?;
+    let (hover, corners, _) = sidebar_pill(&d, search).unwrap();
+    assert_eq!(hover.size(), selected.size());
+    assert_eq!(corners, egui::CornerRadius::same(9));
+    /* the line box includes room for descenders. check the visible glyphs
+    after pixel snapping at the desktop's default zoom. */
+    let check_search_text = |d: &Driver, label: &str| {
+        let scale = d.output.pixels_per_point;
+        let text = d
+            .output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.job.text == label && hover.contains(t.pos) => Some(t),
+                _ => None,
+            })
+            .expect("search text");
+        let center = (text.pos.y * scale).round() + text.galley.mesh_bounds.center().y * scale;
+        let offset = center - hover.center().y * scale;
+        assert!(offset.abs() <= 1., "{label} is {offset} pixels off center");
+    };
+    check_search_text(&d, "Search...");
+    d.click_at(hover.left_center() + egui::vec2(15., 0.), PointerButton::Primary);
+    assert!(
+        d.ctx.memory(|m| m.has_focus(egui::Id::unique("library-search"))),
+        "clicking the magnifier focuses search"
+    );
+    d.frame(vec![Event::Text("Test 002".into())]);
+    d.until("typed query", |d| d.text("Test 002").is_some())?;
+    check_search_text(&d, "Test 002");
+    let (editing, _, fill) = sidebar_pill(&d, search).ok_or("Missing focused search pill")?;
+    assert_eq!(editing, hover);
+    assert!(fill.a() > 128);
+    d.key(egui::Key::Enter);
+    assert!(!d.ctx.memory(|m| m.has_focus(egui::Id::unique("library-search"))));
+    let accepted = if d.ctx.theme() == egui::Theme::Dark {
+        colors.muted
+    } else {
+        Color32::WHITE
+    };
+    assert_eq!(sidebar_pill(&d, search), Some((hover, corners, accepted.gamma_multiply(0.5))));
+    check_search_text(&d, "Test 002");
+    d.ctx.set_zoom_factor(1.0);
+    d.frame(vec![Event::PointerGone]);
+    d.command(egui::Key::F);
     d.key(egui::Key::Escape);
     d.until("source list", |d| !d.app.library.browse.sources_loading)?;
     let search = d.point("Search...")?;
@@ -706,7 +762,9 @@ pub fn run(plugins: &Path) -> Result<()> {
         d.app.library.browse.page == Page::Library && d.app.library.browse.filter == "toolbar test"
     })?;
     d.key(egui::Key::Escape);
-    d.until("Escape clears focused toolbar search", |d| d.app.library.browse.filter.is_empty())?;
+    d.until("Escape clears and unfocuses toolbar search", |d| {
+        d.app.library.browse.filter.is_empty() && !d.ctx.egui_wants_keyboard_input()
+    })?;
     d.command(egui::Key::F);
     d.frame(vec![Event::Text("keep on queue".into())]);
     d.click("Now Playing")?;
@@ -725,27 +783,9 @@ pub fn run(plugins: &Path) -> Result<()> {
     d.frame(vec![Event::Text("no matches for fixture".into())]);
     d.until("typed search", |d| !d.app.library.browse.searching && d.app.library.count() == 0)?;
     assert!(!d.app.library.browse.categories[0].selected.is_empty());
-    let search = d
-        .output
-        .shapes
-        .iter()
-        .find_map(|shape| {
-            if let Shape::Rect(rect) = &shape.shape {
-                if rect.rect.width() > 100.
-                    && rect.rect.left() < 30.
-                    && (rect.rect.height() - 26.0).abs() < 0.1
-                    && rect.fill == crate::appearance::palette(&d.ctx).tile
-                {
-                    Some(rect.rect)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        })
-        .ok_or("Search geometry missing")?;
-    d.click_at(egui::pos2(search.right() - 14.0, search.center().y), PointerButton::Primary);
+    let (search, _, _) =
+        sidebar_pill(&d, d.point("no matches for fixture")?).ok_or("Search geometry missing")?;
+    d.click_at(search.right_center() - egui::vec2(13., 0.), PointerButton::Primary);
     d.until("clear search", |d| {
         d.app.library.browse.filter.is_empty()
             && !d.app.library.browse.searching
@@ -971,6 +1011,9 @@ fn sidebar_checks(d: &mut Driver) -> Result<()> {
     let button =
         |d: &Driver, id: egui::Id| d.ctx.read_response(id).expect("sidebar control").rect.center();
     let row = d.point("Music files")?;
+    let step = d.point("Now Playing")?.y - d.point("All tracks")?.y;
+    let (all_tracks, _, _) =
+        sidebar_pill(d, d.point("All tracks")?).ok_or("Missing All tracks pill")?;
     let add = button(d, first.with("add"));
     assert!(d.ctx.read_response(first.with("toggle")).is_none());
     d.click_at(add, PointerButton::Primary);
@@ -1011,7 +1054,9 @@ fn sidebar_checks(d: &mut Driver) -> Result<()> {
     let before = d.point("Playlists")?.y;
     d.click_at(add, PointerButton::Primary);
     let during = d.point("Playlists")?.y;
-    d.until("branch opens", |d| d.point("Playlists").is_ok_and(|p| p.y >= before + 53.9))?;
+    d.until("branch opens", |d| {
+        d.point("Playlists").is_ok_and(|p| (p.y - before - 2. * step).abs() < 1.)
+    })?;
     let after = d.point("Playlists")?.y;
     if !d.app.reduced_motion {
         assert!(before < during && during < after, "branch must clip on an intermediate frame");
@@ -1055,8 +1100,8 @@ fn sidebar_checks(d: &mut Driver) -> Result<()> {
     d.frame(vec![Event::PointerMoved(nested)]);
     d.until("selected glass pill", |d| fill_at(d, nested, pill).is_some())?;
     let rect = fill_at(d, nested, pill).unwrap();
-    assert_eq!(rect.left(), 17.);
-    assert_eq!(rect.height(), 25.);
+    assert_eq!(rect.left() - all_tracks.left(), 12.);
+    assert_eq!(rect.height(), all_tracks.height());
     let choose_palette = |d: &mut Driver, name: &str| -> Result<()> {
         d.click_icon(crate::icons::Icon::Settings)?;
         d.until("appearance menu", |d| d.text("Appearance").is_some())?;

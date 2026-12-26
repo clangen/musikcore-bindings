@@ -23,6 +23,7 @@ namespace wtl {
             double hoverOpacity;
             bool focused;
             double selectionOpacity = selected ? 1.0 : 0.0;
+            bool acceptedSearch = false;
         };
         struct SidebarLayout {
             int headingLeft;

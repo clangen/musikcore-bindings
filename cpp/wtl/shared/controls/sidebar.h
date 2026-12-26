@@ -29,6 +29,7 @@ namespace wtl {
 
         bool Empty() const { return chevron == SidebarChevron::None && add == SidebarAdd::None; }
     };
+    enum class SidebarContent { Label, PlaylistEditor, SearchEditor, AcceptedSearch };
     enum class SidebarButtonState { None, ChevronHover, AddHover, AddPressed };
 
     // Use the same button bounds for drawing, hit testing and popup placement.
@@ -51,5 +52,5 @@ namespace wtl {
 
     bool DrawSidebarItem(const DRAWITEMSTRUCT& item, bool heading, HFONT bold, HICON icon,
         const SidebarMetrics& metrics, bool dropTarget, bool hovered, SidebarActions actions, SidebarButtonState state,
-        bool editing, bool editingSearch);
+        SidebarContent content = SidebarContent::Label);
 }

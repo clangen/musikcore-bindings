@@ -52,11 +52,11 @@ pub struct SearchField {
 impl SearchField {
     pub fn new(search: Rect, has_text: bool) -> Self {
         let clear = Rect::from_center_size(
-            pos2(search.right() - 14.0, search.center().y),
+            pos2(search.right() - 18.0, search.center().y),
             vec2(26.0, search.height()),
         );
         let input = Rect::from_min_max(
-            pos2(search.left() + 8.0, search.top() + 1.0),
+            pos2(search.left(), search.top() + 1.0),
             pos2(
                 if has_text {
                     clear.left()

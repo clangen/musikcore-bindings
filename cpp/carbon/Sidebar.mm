@@ -10,7 +10,7 @@ namespace {
 using Row = SourcePaneRow;
 using Key = decltype(Row{}.Key());
 using carbon::SidebarGlyph;
-constexpr CGFloat selectionBandPixels = 12, iconGap = 4, searchVerticalInset = 5;
+constexpr CGFloat selectionBandPixels = 12, iconGap = 4;
 constexpr CGFloat actionInset = 2;
 constexpr NSInteger globalPlaylistTag = -1;
 
@@ -55,9 +55,6 @@ NSRect actionRect(NSRect row, bool beforeChevron) {
     [super draggingExited:sender];
 }
 - (CGFloat)tableView:(NSTableView *)table heightOfRow:(NSInteger)row {
-    if (row == carbon::searchRow) {
-        return carbon::searchHeight + 2 * searchVerticalInset;
-    }
     const auto *entry = [self.browser sidebarEntryAtRow:row];
     if (entry && entry->indented && entry->kind == Row::Playlist) {
         auto it = branches.find(entry->parent);
@@ -86,6 +83,10 @@ NSRect actionRect(NSRect row, bool beforeChevron) {
 - (void)mouseDown:(NSEvent *)event {
     NSInteger row = [self rowAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
     const auto *item = [self.browser sidebarEntryAtRow:row];
+    if (self.enabled && item && item->kind == Row::Search) {
+        [self.browser find:nil];
+        return;
+    }
     if (self.enabled && item && item->kind == Row::Source &&
         !(event.modifierFlags & NSEventModifierFlagControl)) {
         int32_t identity = item->id;
@@ -261,7 +262,8 @@ NSRect actionRect(NSRect row, bool beforeChevron) {
     std::optional<Key> next;
     std::optional<std::pair<Key, bool>> button;
     if (item) {
-        if ([self tableView:self shouldSelectRow:row]) {
+        if ([self tableView:self shouldSelectRow:row] ||
+            (item->kind == Row::Search && self.browser.showsSearchPrompt)) {
             next = item->Key();
         }
         if (item->kind == Row::Source ||
@@ -411,7 +413,7 @@ NSRect actionRect(NSRect row, bool beforeChevron) {
         [accent setFill];
         NSFrameRectWithWidth(rect, 2);
     }
-    if (entry.kind == Row::Search) {
+    if (entry.kind == Row::Search && !self.browser.showsSearchPrompt) {
         return;
     }
     if (entry.icon) {

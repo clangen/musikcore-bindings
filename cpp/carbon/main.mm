@@ -274,29 +274,78 @@ static void drawPlaceholder(NSString *column, NSInteger index, NSRect frame, NSC
 }
 @end
 
+@interface LibrarySearchCell : NSSearchFieldCell
+@end
+
+@implementation LibrarySearchCell
+- (NSRect)searchTextRectForBounds:(NSRect)bounds {
+    NSRect rect = [super searchTextRectForBounds:bounds];
+    if (!self.bezeled) {
+        /* match the rounded bezel's text inset so the prompt stays put when focused. */
+        rect = NSInsetRect(rect, -4, 0);
+        CGFloat height = ceil(self.font.ascender - self.font.descender + self.font.leading);
+        rect.origin.y = floor(NSMidY(bounds) - height / 2);
+        rect.size.height = height;
+    }
+    return rect;
+}
+@end
+
 @interface LibrarySearch : NSSearchField
 @end
 
 @implementation LibrarySearch
++ (Class)cellClass {
+    return LibrarySearchCell.class;
+}
+/* the sidebar owns the prompt underneath the field. invalidate it when editing starts or the query clears. */
+- (void)setBezeled:(BOOL)bezeled {
+    [super setBezeled:bezeled];
+    [self.superview setNeedsDisplayInRect:self.frame];
+}
+- (void)setStringValue:(NSString *)value {
+    [super setStringValue:value];
+    [self.superview setNeedsDisplayInRect:self.frame];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    if ([(Browser *)self.delegate showsSearchPrompt]) {
+        return;
+    }
+    if (!self.bezeled) {
+        carbon::ControlStyle::current().drawAcceptedSearch(self.bounds);
+    }
+    [super drawRect:dirtyRect];
+}
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    /* let the field editor handle Escape before the native search field can just clear the text. */
+    if (self.currentEditor && [event.characters isEqual:@"\e"] &&
+        !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                                 NSEventModifierFlagOption | NSEventModifierFlagShift))) {
+        [self.currentEditor doCommandBySelector:@selector(cancelOperation:)];
+        return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
 - (BOOL)becomeFirstResponder {
     [(Browser *)self.delegate prepareForSearch];
+    self.bezeled = YES;
     BOOL accepted = [super becomeFirstResponder];
-    if (accepted) {
-        self.alphaValue = 1;
+    if (!accepted) {
+        self.bezeled = NO;
     }
     return accepted;
 }
 - (void)mouseDown:(NSEvent *)event {
     /* clicking inside the field can start editing directly through the field editor. */
     [(Browser *)self.delegate prepareForSearch];
+    self.bezeled = YES;
     [super mouseDown:event];
-    if (self.currentEditor) {
-        self.alphaValue = 1;
+    if (!self.currentEditor) {
+        self.bezeled = NO;
     }
 }
 - (void)textDidEndEditing:(NSNotification *)note {
-    /* AppKit can return focus to the field while handling Return. */
-    self.alphaValue = carbon::ControlStyle::unfocusedSearchOpacity;
+    self.bezeled = NO;
     [super textDidEndEditing:note];
 }
 @end
@@ -487,10 +536,10 @@ static NSVisualEffectView *addBackdrop(NSView *pane, NSView *content, NSString *
     sidebarBackdrop = addBackdrop(sideView, side, @"background");
     search = [LibrarySearch new];
     search.placeholderString = @"Search...";
-    search.alphaValue = carbon::ControlStyle::unfocusedSearchOpacity;
     search.delegate = self;
     search.controlSize = NSControlSizeRegular;
     search.bezelStyle = NSTextFieldRoundedBezel;
+    search.bezeled = NO;
     search.autoresizingMask = NSViewWidthSizable;
     [sidebar addSubview:search];
     NSMutableArray *tables = [NSMutableArray array], *scrollViews = [NSMutableArray array];

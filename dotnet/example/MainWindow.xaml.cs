@@ -67,6 +67,15 @@ public sealed partial class MainWindow : Window
         positionTimer = DispatcherQueue.CreateTimer();
         positionTimer.Interval = TimeSpan.FromMilliseconds(250);
         positionTimer.Tick += (_, _) => UpdatePlayer(false);
+        SearchBox.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key == Windows.System.VirtualKey.Escape)
+            {
+                args.Handled = true;
+                SearchBox.Text = "";
+                TrackList.Focus(FocusState.Programmatic);
+            }
+        };
         TrackList.KeyDown += (_, args) =>
         {
             if (args.Key == Windows.System.VirtualKey.Enter)
