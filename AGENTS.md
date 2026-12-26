@@ -11,6 +11,7 @@
 - Make resource cleanup, thread affinity, cancellation, and callback lifetimes safe and explicit. Preserve native error categories and diagnostics.
 - Add meaningful tests for ownership, error paths, asynchronous completion, cancellation, and subsystem integration as bindings are added. Explain what each test protects.
 - Keep application-specific presentation and state in examples, not in reusable bindings.
+- Select a build profile at setup. Express platform, architecture and toolchain differences in configuration, including flags, dependencies, recipe choices and packaging. Shared build steps and recipes consume the selected configuration without branching on the platform.
 - Keep generated declarations, native SDKs, build artifacts, and test profiles out of version control.
 
 - Keep maintained binding and glue code easy for humans to read, even when generated or repetitive. Use normal target-language formatting, blank lines between distinct steps, and concise comments at ownership or callback handoffs. Avoid packed statements and dense one-line declarations. Keep machine-generated raw declarations separate from the maintained wrapper.

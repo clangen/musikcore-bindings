@@ -1,0 +1,4 @@
+module musikcore_c [system] {
+    header "shim.h"
+    export *
+}

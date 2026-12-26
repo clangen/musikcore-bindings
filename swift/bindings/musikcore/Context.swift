@@ -1,9 +1,9 @@
-import CMusikcore
+import musikcore_c
 import Dispatch
 import Foundation
 
 /// A failure reported by musikcore. The message is copied before the native callback returns.
-public struct MusikcoreError: Error, Sendable, Equatable, CustomStringConvertible {
+public struct CoreError: LocalizedError, Sendable, Equatable, CustomStringConvertible {
     /// Distinguishes failures that a client can handle differently, including a rejected login.
     public enum Reason: Sendable {
         case invalidArgument, notFound, unsupported, busy, io, plugin, internalError
@@ -18,6 +18,9 @@ public struct MusikcoreError: Error, Sendable, Equatable, CustomStringConvertibl
     public let code: Int32
     /// A diagnostic when one was supplied by the SDK.
     public let message: String
+
+    /// The native diagnostic, or the error category and code if no message was provided.
+    public var errorDescription: String? { message.isEmpty ? description : message }
 
     public var description: String {
         message.isEmpty ? "musikcore \(reason) (\(code))" : "musikcore \(reason) (\(code)): \(message)"
@@ -61,7 +64,7 @@ public struct MusikcoreError: Error, Sendable, Equatable, CustomStringConvertibl
         }
         guard result == MC_OK else {
             let message = error.map { copyString(mc_error_get_message($0)) } ?? ""
-            throw MusikcoreError(result, message, remoteState: remoteState)
+            throw CoreError(result, message, remoteState: remoteState)
         }
     }
 }
@@ -74,7 +77,7 @@ func copyString(_ view: mc_string_view) -> String {
 
 func validateCString(_ value: String) throws {
     if value.utf8.contains(0) {
-        throw MusikcoreError(MC_ERROR_INVALID_ARGUMENT, "A string contains an embedded NUL.")
+        throw CoreError(MC_ERROR_INVALID_ARGUMENT, "A string contains an embedded NUL.")
     }
 }
 
@@ -102,13 +105,68 @@ final class Completion<Value: Sendable> {
     }
 }
 
+/// The dispatcher for a group of musikcore operations. Each managed service reserves
+/// the shared engine until the context and all of its consumers have been released.
 @MainActor
-final class Context {
-    private let wakeup = Wakeup()
+public final class Context {
+    let librarySelection = LibrarySelection()
+    let equalizerObservers = Observers<Void>()
+    weak var playbackServer: Library?
+
+    private let wakeup: Wakeup
     private var context: OpaquePointer?
     var handle: OpaquePointer { context! }
 
-    init(plugins: URL? = nil) throws {
+    /// Local services to start. The SDK adds prerequisites automatically.
+    public struct Services: OptionSet, Sendable {
+        public let rawValue: UInt32
+
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+        public static let library = Self(rawValue: UInt32(MC_SERVICE_LIBRARY))
+        public static let plugins = Self(rawValue: UInt32(MC_SERVICE_PLUGINS))
+        public static let indexer = Self(rawValue: UInt32(MC_SERVICE_INDEXER))
+        public static let playback = Self(rawValue: UInt32(MC_SERVICE_PLAYBACK))
+        public static let all: Self = [.library, .plugins, .indexer, .playback]
+    }
+
+    /// Optional query limits. Leave any limit unspecified to use the SDK default.
+    public struct QueryLimits: Sendable {
+        public var defaultPageSize: Int32?
+        public var maximumPageSize: Int32?
+        public var maximumFields: Int32?
+
+        public init(defaultPageSize: Int32? = nil, maximumPageSize: Int32? = nil, maximumFields: Int32? = nil)
+        {
+            self.defaultPageSize = defaultPageSize
+            self.maximumPageSize = maximumPageSize
+            self.maximumFields = maximumFields
+        }
+    }
+
+    /// Services actually available, including prerequisites.
+    public private(set) var enabledServices: Services = []
+
+    /// The ABI implemented by the linked native library.
+    public static var abiVersion: UInt32 { mc_abi_version() }
+
+    let indexObservers = Observers<IndexEvent>()
+    private let diagnostics = Observers<LogEntry>()
+
+    /// Start selected local services. Only one context can own managed services at a time.
+    /// Plugin discovery fixes the plugin directory for the process. Set `startLocal` to
+    /// ignore a saved remote library selection at startup. Logging needs a managed service.
+    public init(
+        services: Services = [], plugins: URL? = nil, startLocal: Bool = false,
+        logging: Bool = false, limits: QueryLimits = .init()
+    ) throws {
+        guard
+            [limits.defaultPageSize, limits.maximumPageSize, limits.maximumFields]
+                .compactMap({ $0 }).allSatisfy({ $0 > 0 })
+        else {
+            throw CoreError(MC_ERROR_INVALID_ARGUMENT, "Query limits must be positive.")
+        }
+        wakeup = Wakeup()
         wakeup.source.setEventHandler { [weak self] in
             guard let self else { return }
             let status = mc_context_dispatch(self.handle)
@@ -124,13 +182,26 @@ final class Context {
         var details: OpaquePointer?
         defer { mc_error_destroy(&details) }
         let result: mc_result
+        options.services = services.rawValue
+        options.track_query_default_limit = limits.defaultPageSize ?? 0
+        options.track_query_max_limit = limits.maximumPageSize ?? 0
+        options.track_query_max_fields = limits.maximumFields ?? 0
+        if startLocal { options.flags |= UInt32(MC_CONTEXT_START_LOCAL) }
+        if logging {
+            options.flags |= UInt32(MC_CONTEXT_ENABLE_LOGGING)
+            options.log_user_data = Unmanaged.passUnretained(diagnostics).toOpaque()
+            options.log = { data, level, tag, text in
+                let log = Unmanaged<Observers<LogEntry>>.fromOpaque(data!).takeUnretainedValue()
+                MainActor.assumeIsolated {
+                    log.yield(LogEntry(level: .init(level), tag: copyString(tag), message: copyString(text)))
+                }
+            }
+        }
         if let plugins {
             guard plugins.isFileURL else {
-                throw MusikcoreError(MC_ERROR_INVALID_ARGUMENT, "Expected a local plugins directory.")
+                throw CoreError(MC_ERROR_INVALID_ARGUMENT, "Expected a local plugins directory.")
             }
             try validateCString(plugins.path)
-            options.services = mc_services(MC_SERVICE_PLAYBACK)
-            options.flags = UInt32(MC_CONTEXT_START_LOCAL)
             result = plugins.path.withCString { path in
                 options.plugin_directory = path
                 return mc_context_create(&options, &context, &details)
@@ -138,10 +209,26 @@ final class Context {
         } else {
             result = mc_context_create(&options, &context, &details)
         }
-        try MusikcoreError.check(result, details)
+        try CoreError.check(result, details)
+        /* a listener can be registered before the first wakeup. bind now
+        without delivering callbacks from a partially initialized context. */
+        try CoreError.check(mc_context_bind_dispatcher(handle))
+        var enabled: mc_services = 0
+        try CoreError.check(mc_context_get_services(handle, &enabled))
+        enabledServices = Services(rawValue: enabled)
+    }
+
+    /// Diagnostics emitted after subscription when logging was enabled at startup.
+    /// Each observer keeps at most 256 unread entries and drops the oldest on overflow.
+    public var logEntries: AsyncStream<LogEntry> {
+        diagnostics.stream(bufferingPolicy: .bufferingNewest(256))
     }
 
     isolated deinit {
+        indexObservers.finish()
+        diagnostics.finish()
+        librarySelection.finish()
+        equalizerObservers.finish()
         /* destruction waits for any worker using the unretained wakeup pointer. */
         let result = mc_context_destroy(&context)
         guard result == MC_OK else { fatalError("musikcore shutdown failed: \(result.rawValue)") }
@@ -156,16 +243,32 @@ final class Context {
         async throws
         -> Value
     {
+        let value: Value = try await perform(submit)
+        try Task.checkCancellation()
+        return value
+    }
+
+    /* a submitted write may have committed even if the task was cancelled. only the
+    terminal callback can tell the caller whether it is safe to retry. */
+    func mutation<Value: Sendable>(_ submit: (UnsafeMutableRawPointer, inout mc_request_id) -> mc_result)
+        async throws -> Value
+    {
+        try await perform(submit)
+    }
+
+    private func perform<Value: Sendable>(
+        _ submit: (UnsafeMutableRawPointer, inout mc_request_id) -> mc_result
+    ) async throws -> Value {
         let ticket = Ticket()
         defer { ticket.id = 0 }
-        let value: Value = try await withTaskCancellationHandler {
+        return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 let completion = Unmanaged.passRetained(Completion(continuation))
                 let result = submit(completion.toOpaque(), &ticket.id)
                 if result != MC_OK {
                     completion.release()
-                    continuation.resume(throwing: MusikcoreError(result))
+                    continuation.resume(throwing: CoreError(result))
                 }
             }
         } onCancel: {
@@ -176,7 +279,5 @@ final class Context {
                 }
             }
         }
-        try Task.checkCancellation()
-        return value
     }
 }

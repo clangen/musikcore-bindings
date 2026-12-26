@@ -10,7 +10,7 @@ API is experimental, with safe wrappers, raw interoperability, and native tests.
 
 From the repository root, run `node build.js`. This builds and stages the sibling
 `musikcube` SDK once, then builds the Rust, .NET, and C++ examples against it.
-Build the [Swift package](#swift-on-macos) separately on macOS.
+Build the Swift package separately for [macOS](#swift-on-macos) or [iOS](#swift-on-ios).
 The WinUI and WTL examples require Windows. The Windows build also requires the
 Visual Studio C++ tools with ATL, the .NET SDK, the x64 MSVC Rust toolchain,
 libclang, and the WTL headers. Initialize the pinned WTL submodule from the
@@ -74,19 +74,59 @@ local library. Use `MUSIKCORE_PASSWORD`, `MUSIKCORE_PORT`, `MUSIKCORE_AUDIO_PORT
 and `MUSIKCORE_TLS=1` for the server password, WebSocket port, HTTP port and TLS
 on both connections. Set `XDG_CONFIG_HOME` to isolate playback settings.
 
-Add the local package in `swift/` and link the `Musikcore` product. Supply the
-native SDK include and library paths to the build. The C module imports the SDK
-headers directly. Keep a strong reference to the playback service in your app.
+Add the local package in `swift/` and link the `musikcore` product. For macOS,
+supply the staged SDK's header search path and link its native dylib. The
+Swift package targets macOS 14. A native SDK built for a newer deployment
+target requires that newer version at runtime.
+
+### Swift on iOS
+
+Use Xcode with iOS device and Simulator SDKs. With sibling checkouts, run
+the following commands from this repository.
+
+```sh
+node ../musikcube/script/build-ios.js
+node swift/script/ios.js --sdk ../musikcube/build/ios/sdk
+```
+
+The first command builds the native ARM64 frameworks for both platforms.
+The second stages them in `swift/Artifacts/`, builds a SwiftPM consumer for both
+iOS 17 targets and writes `build/swift-ios/musikcore.zip`. Unzip it and add the
+extracted folder as a local package in Xcode. During development you can also
+use the staged `swift/` checkout directly. Select the `musikcore` product.
+
+Xcode embeds the core, three plugins and seven shared libraries automatically.
+SwiftPM normally links every binary dependency at launch. The local package uses
+the iOS linker option `-dead_strip_dylibs` to keep unreferenced frameworks out
+of the app's load commands. This affects the whole app and uses SwiftPM's
+`unsafeFlags` setting. Use a local package dependency for this SDK.
+
+The core discovers the RemoteIO output, FFmpeg decoder and HTTP stream plugin
+in the app's `Frameworks` directory at runtime. The output activates an
+AVAudioSession for playback. The app owns interruption and background playback
+policy.
+
+To test streaming, install an iOS Simulator runtime and stage a macOS SDK for
+the temporary server. Run `node swift/script/simulator.js --sdk build/sdk`.
+This boots an isolated simulator and checks the SwiftPM streaming client with
+silent tracks. Verify hardware timing and gapless continuity on a physical device.
+
+### Using the Swift API
+
+Import `musikcore` and catch `CoreError` to inspect a native failure.
+Keep the playback service alive while listening. The example below streams a
+remote search result to the iPhone. A macOS client creates the service with
+`try Playback(plugins: pluginsDirectory)` instead.
 
 ```swift
-import Foundation
-import Musikcore
+import musikcore
 
 @MainActor
-func stream(host: String, password: String, plugins: URL) async throws -> Playback {
-    let playback = try Playback(plugins: plugins)
-    let remote = try await Library.connect(host: host, password: password, tls: true)
-    let tracks = try await remote.search()
+func stream(host: String, password: String) async throws -> Playback {
+    let server = try ServerConfiguration(host: host)
+    let library = try await Library.connect(to: server, password: password)
+    let playback = try Playback()
+    let tracks = try await library.search()
     if tracks.count > 0 {
         try playback.play(tracks)
     }
@@ -94,24 +134,90 @@ func stream(host: String, password: String, plugins: URL) async throws -> Playba
 }
 ```
 
-For server-side playback, use `Playback(server: remote)` and wait for a ready
-state before sending commands. Observe `playback.changes` from one task and
-read `try playback.state()` when notified. Sample position while playing for a
-smooth progress indicator. Use `tracks.read(offset:limit:)` for paged metadata.
-Cancelling a search or page read throws `CancellationError`.
+`ServerConfiguration` defaults to TLS for both channels. Choose
+`security: .plaintext` explicitly for an unencrypted test server. For
+server-side playback, create `try Playback(server: library)` and wait for
+`.ready` before sending commands. Observe `library.connectionStates` to
+follow reconnects. Each access to `playback.states`, `playback.queueChanges`
+or `library.connectionStates` creates an independent subscription. Streams
+deliver the latest value and end when cancelled or when their owner goes away.
 
-#### iOS playback requirements
+```swift
+for await state in playback.states {
+    if case .ready(let snapshot) = state {
+        print(snapshot.transport, snapshot.currentTrack?.title ?? "", snapshot.position)
+    }
+}
+```
 
-The Swift package declares an iOS target. The current build script links a
-macOS SDK. Device and Simulator each need a native build of musikcore and its
-playback dependencies. For streaming original files with the current recipes,
-include curl, OpenSSL, the HTTP data stream plugin and the FFmpeg decoder
-(avformat, avcodec, avutil, swresample, Ogg, Vorbis and Opus). The client
-can omit the embedded server, tag reader and encoders for remote streaming.
-The native port still needs bundled plugin registration, an iOS audio output
-using RemoteIO, and audio session handling. The macOS tests exercise queue
-transitions through null output. Hardware timing and gapless audio continuity
-need separate verification on device.
+Use `playback.state()` to sample progress and `try playback.seek(to: .seconds(30))`
+to seek. A queue snapshot from `try playback.queue()` gives each occurrence
+its own identity. Fetch another snapshot after changing the queue.
+`Library.open(directory:)` opens a read-only database for inspection.
+Use `playback.library` for playable local tracks.
+
+For filtered browsing, pass category IDs from `library.categories(.artist)` to
+`library.search(filteredBy:)`. Read pages with `tracks.read(offset:limit:)`
+and request cover bytes with `library.artwork(for:)`. Use `library.playlists()`
+and `library.tracks(in:)` to open saved playlists. Use IDs only with the
+library that supplied them. A cancelled read throws `CancellationError`.
+A submitted write can still complete after cancellation, so check the result
+before retrying.
+
+For separate filters on the same connection, create a
+`RemoteSession(server:password:)`, await `connect()`, then call `openLibrary()`
+once per view. Each library retains the session. Use `sources()` and
+`setScope(.only([source.id]))` on that library. Explicitly call `disconnect()`
+only when all views should stop reconnecting. A server database change requires
+opening a fresh library. Choose a streaming policy in `ServerConfiguration`,
+such as `streaming: .whenUnrecognized(.opus, kilobitsPerSecond: 128)` when the
+server has the required encoder.
+
+Use `TrackField` for metadata projections and `TrackField.custom(_:)` for
+library-specific tags. Manual playlists support creation, renaming, deletion,
+appending, moving and removing rows. For smart playlists, inspect
+`trackPredicateQuerySchema(in:)` and build a typed `TrackPredicateQuery`.
+Use `playlistChanges()` to refresh views after an edit.
+
+### Managing Swift services
+
+Create and use handles on the main actor. Swift drains the dispatcher and
+releases native resources when their last owner goes away. A plain `Context()`
+starts a lightweight dispatcher. Only one context can own managed services at
+a time. Reuse `playback.context` when the convenience initializer started them.
+For a macOS app that also needs indexing, start the services together.
+
+```swift
+let context = try Context(services: [.playback, .indexer], plugins: pluginsDirectory,
+                          startLocal: true, logging: true)
+let playback = try Playback(context: context)
+let folders = try context.musicFolders()
+let output = try context.outputConfiguration()
+```
+
+* Use `Context` for library selection, scan events, output, gain, equalizer,
+  spectrum, plugins, local server configuration, paths, translations and logs.
+  The context also provides lyrics lookup and Last.fm account linking.
+  `Player(context:)` plays an individual URI independently of the queue.
+* Plugin availability depends on the SDK. The iPhone package supports streaming
+  and decoding. It does not ship the desktop server or equalizer plugins.
+* Use `SettingsStore` with a typed key for persistent preferences. Each named
+  store has its own file. Save changes before closing the store.
+
+```swift
+let preferences = try SettingsStore(.named("myapp"))
+let showArtwork = try SettingKey<Bool>("show_artwork")
+try preferences.set(true, for: showArtwork)
+try preferences.save()
+```
+
+**Migrating from the initial Swift API.** Import lowercase `musikcore`, catch
+`CoreError` and replace `Library.connect(host:…)` with a server configuration.
+Use `playback.states` for snapshots and `playback.changes` for event hints.
+The `.ready` case carries a named snapshot. Times use `Duration`. Track IDs are
+library-scoped and display-only rows can have a nil ID. `Category` now aliases
+`TrackField`, so a switch over category keys needs a default case. The
+public C ABI is unchanged.
 
 ### Carbon settings
 

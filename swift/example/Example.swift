@@ -1,5 +1,5 @@
 import Foundation
-import Musikcore
+import musikcore
 
 @main
 struct Example {
@@ -33,17 +33,22 @@ struct Example {
         }
         let env = ProcessInfo.processInfo.environment
         func connect(_ host: String) async throws -> Library {
-            func port(_ key: String) throws -> UInt16 {
-                guard let text = env[key] else { return 0 }
+            func port(_ key: String) throws -> UInt16? {
+                guard let text = env[key] else { return nil }
                 guard let value = UInt16(text) else { throw ExampleError.invalidPort(key) }
                 return value
             }
-            return try await Library.connect(
-                host: host, port: port("MUSIKCORE_PORT"), audioPort: port("MUSIKCORE_AUDIO_PORT"),
-                password: env["MUSIKCORE_PASSWORD"] ?? "", tls: env["MUSIKCORE_TLS"] == "1")
+            let server = try ServerConfiguration(
+                host: host, webSocketPort: port("MUSIKCORE_PORT"), audioPort: port("MUSIKCORE_AUDIO_PORT"),
+                security: env["MUSIKCORE_TLS"] == "1" ? .tls : .plaintext)
+            return try await Library.connect(to: server, password: env["MUSIKCORE_PASSWORD"] ?? "")
         }
 
-        let playback = args[0] == "play" ? try Playback(plugins: URL(fileURLWithPath: args[1])) : nil
+        #if os(iOS)
+            let playback = args[0] == "play" ? try Playback() : nil
+        #else
+            let playback = args[0] == "play" ? try Playback(plugins: URL(fileURLWithPath: args[1])) : nil
+        #endif
         let library: Library
         if let playback {
             if let host = env["MUSIKCORE_HOST"] {
@@ -63,13 +68,16 @@ struct Example {
             print("\(track.artist) — \(track.title) (\(track.album))")
         }
         guard let playback, results.count > 0 else { return }
+        /* observing a stream does not retain its playback service. */
+        defer { withExtendedLifetime(playback) {} }
         try playback.play(results)
         var started = false
-        for await _ in playback.changes {
-            switch try playback.state() {
-            case .ready(.playing, _, _, _, _): started = true
-            case .ready(.stopped, _, _, _, _) where started: return
-            case .ready(.openFailed, _, _, _, _): throw ExampleError.streamOpenFailed
+        for await state in playback.states {
+            switch state {
+            case .ready(let snapshot) where snapshot.transport == .playing: started = true
+            case .ready(let snapshot) where snapshot.transport == .stopped && started: return
+            case .ready(let snapshot) where snapshot.transport == .openFailed:
+                throw ExampleError.streamOpenFailed
             case .unavailable(let error): throw error
             default: continue
             }
