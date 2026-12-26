@@ -274,8 +274,8 @@ namespace {
         bool hovered = false;
         auto render = [&] {
             wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, hovered,
-                { wtl::SidebarChevron::Collapsed, wtl::SidebarAdd::OnHover },
-                hovered ? wtl::SidebarButtonState::AddHover : wtl::SidebarButtonState::None);
+                { wtl::SidebarChevron::Collapsed, wtl::SidebarAction::AddOnHover },
+                hovered ? wtl::SidebarButtonState::ActionHover : wtl::SidebarButtonState::None);
             if (selected) {
                 assert(GetPixel(dc, 60, 12) == wtl::Theme::Current().surface);
             }
@@ -528,9 +528,14 @@ namespace {
         GdiFlush();
         assert(alpha(60, 16) > hover && alpha(60, 16) > fading);
 
-        /* a library search selects its own row. a scoped search leaves the source
-        selected. both draw the same half-opacity fill over the acrylic background. */
+        // Editing and accepting use the same bounds. Only the fill changes on Enter.
         const auto checkSearch = [&] {
+            wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, {},
+                wtl::SidebarButtonState::None, wtl::SidebarContent::SearchEditor);
+            GdiFlush();
+            assert(alpha(60, 16) == 255 && alpha(60, 1) == 255 && alpha(60, 0) == base);
+            assert(alpha(6, 2) == base && alpha(6, 16) == 255);
+            assert(GetPixel(dc, 60, 16) == style.SearchBackground());
             for (bool selected : { false, true }) {
                 auto search = row;
                 search.itemState = selected ? ODS_SELECTED | ODS_FOCUS : 0;

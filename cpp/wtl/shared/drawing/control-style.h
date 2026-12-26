@@ -23,13 +23,15 @@ namespace wtl {
             double hoverOpacity;
             bool focused;
             double selectionOpacity = selected ? 1.0 : 0.0;
-            bool acceptedSearch = false;
+            SidebarContent content = SidebarContent::Label;
         };
         struct SidebarLayout {
             int headingLeft;
             COLORREF buttonBackground, textColor;
         };
         virtual int SidebarInset(int iconSize) const { return 0; }
+        virtual COLORREF SearchBackground() const = 0;
+        virtual void InsetSearchEditor(RECT& bounds, int iconSize) const = 0;
         virtual SidebarLayout DrawRow(HWND window, HDC dc, RECT bounds, const SidebarRow& row) const = 0;
 
         struct Slider {

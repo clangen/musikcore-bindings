@@ -1,10 +1,12 @@
 #include "app/main-window.h"
 #include "shared/controls/inline-editor.h"
 #include "shared/controls/sidebar.h"
+#include "shared/drawing/control-style.h"
 #include "shared/theme/menu.h"
 
 bool MainWindow::ResetTrackSearch() {
     const bool hadSearch = navigation.search.GetWindowTextLength() > 0;
+    navigation.searchOrigin = {};
 
     if (hadSearch) {
         navigation.search.SetWindowText(L"");
@@ -16,11 +18,29 @@ bool MainWindow::ResetTrackSearch() {
     return hadSearch;
 }
 
-LRESULT MainWindow::OnSearchChanged(WORD, WORD, HWND, BOOL&) {
-    if (navigation.showQueue || navigation.selectedPlaylist) {
-        ApplySearch();
+void MainWindow::ClearSearch() {
+    const int row = navigation.SearchReturnRow();
+    const bool pending = searchRefreshPending;
+    const bool hadSearch = ResetTrackSearch();
+    const bool editing = navigation.editingSearch;
+    navigation.sidebar.SetFocus();
+    if (!editing) {
+        // An open editor rebuilds the row when it loses focus.
+        RebuildSidebar();
     }
-    else {
+
+    if (row >= 0) {
+        navigation.sidebar.SetCurSel(row);
+        SelectSidebar();
+    }
+    else if ((hadSearch || pending) && !navigation.showQueue && !navigation.selectedPlaylist) {
+        RefreshCategories();
+        Refresh();
+    }
+}
+
+LRESULT MainWindow::OnSearchChanged(WORD, WORD, HWND, BOOL&) {
+    if (navigation.editingSearch) {
         SetTimer(SearchTimer, SearchDebounceMs);
         searchRefreshPending = true;
     }
@@ -29,20 +49,8 @@ LRESULT MainWindow::OnSearchChanged(WORD, WORD, HWND, BOOL&) {
 
 void MainWindow::ApplySearch() {
     KillTimer(SearchTimer);
-    const bool pending = searchRefreshPending;
-    searchRefreshPending = false;
-
-    // Enter can reopen an existing query from Now Playing or a playlist
-    // without a text change. Switching back to the library runs it once.
-    if (navigation.showQueue || navigation.selectedPlaylist) {
-        if (!navigation.search.GetWindowTextLength()) {
-            return;
-        }
-        navigation.sidebar.SetCurSel(1);
-        SelectSidebar(SidebarIntent::KeepSearch);
-        navigation.sidebar.SetCurSel(navigation.ActiveRow());
-    }
-    else if (pending) {
+    if (searchRefreshPending) {
+        searchRefreshPending = false;
         RefreshCategories();
         Refresh();
     }
@@ -87,15 +95,14 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         ((HWND) l == self.navigation.playlistEditor || (HWND) l == self.navigation.search.m_hWnd))
     {
         auto dc = (HDC) w;
-        bool selected = (HWND) l == self.navigation.playlistEditor &&
-            self.navigation.playlistEditRow == self.navigation.sidebar.GetCurSel();
-        COLORREF background = selected ? wtl::Theme::Current().surface
-            : (HWND) l == self.navigation.playlistEditor &&
-                self.navigation.playlistEditRow == self.navigation.hoverSidebarRow
-            ? wtl::Theme::Current().hover
-            : wtl::Theme::Current().background;
+        const auto& colors = wtl::Theme::Current();
+        const auto& navigation = self.navigation;
+        const auto background = (HWND) l == navigation.search.m_hWnd ? wtl::ControlStyle::For(hwnd).SearchBackground()
+            : navigation.playlistEditRow == navigation.sidebar.GetCurSel() ? colors.surface
+            : navigation.playlistEditRow == navigation.hoverSidebarRow     ? colors.hover
+                                                                           : colors.background;
         SetBkColor(dc, background);
-        SetTextColor(dc, wtl::Theme::Current().foreground);
+        SetTextColor(dc, colors.foreground);
         SetDCBrushColor(dc, background);
 
         return (LRESULT) GetStockObject(DC_BRUSH);
@@ -128,31 +135,35 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         self.ChangeSidebarHighlight(self.navigation.hoverSidebarRow, heading(row) ? -1 : row);
         const auto buttons = buttonsForRow(row);
         self.ChangeSidebarHighlight(self.navigation.hoverChevronRow, PtInRect(&buttons.chevron, point) ? row : -1);
-        self.ChangeSidebarHighlight(self.navigation.hoverAddRow, PtInRect(&buttons.add, point) ? row : -1);
+        self.ChangeSidebarHighlight(self.navigation.hoverActionRow, PtInRect(&buttons.action, point) ? row : -1);
         TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd, 0 };
         TrackMouseEvent(&tracking);
     }
     else if (message == WM_MOUSELEAVE) {
         self.ChangeSidebarHighlight(self.navigation.hoverSidebarRow, -1);
         self.ChangeSidebarHighlight(self.navigation.hoverChevronRow, -1);
-        self.ChangeSidebarHighlight(self.navigation.hoverAddRow, -1);
+        self.ChangeSidebarHighlight(self.navigation.hoverActionRow, -1);
     }
-    else if (message == WM_CAPTURECHANGED && self.navigation.pressedAddRow >= 0) {
-        self.ChangeSidebarHighlight(self.navigation.pressedAddRow, -1);
+    else if (message == WM_CAPTURECHANGED && self.navigation.pressedActionRow >= 0) {
+        self.ChangeSidebarHighlight(self.navigation.pressedActionRow, -1);
     }
-    else if (message == WM_LBUTTONUP && self.navigation.pressedAddRow >= 0) {
-        int pressed = self.navigation.pressedAddRow;
+    else if (message == WM_LBUTTONUP && self.navigation.pressedActionRow >= 0) {
+        int pressed = self.navigation.pressedActionRow;
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         int row = self.SidebarRowAt(point);
         const auto buttons = buttonsForRow(row);
-        const bool activate = row == pressed && PtInRect(&buttons.add, point);
-        self.ChangeSidebarHighlight(self.navigation.pressedAddRow, -1);
+        const bool activate = row == pressed && PtInRect(&buttons.action, point);
+        self.ChangeSidebarHighlight(self.navigation.pressedActionRow, -1);
         ReleaseCapture();
 
         if (activate) {
+            if (row == Navigation::SearchRow) {
+                self.ClearSearch();
+                return 0;
+            }
             const auto source = self.navigation.SourceAt(row);
             if (self.navigation.CanEditSmartPlaylists()) {
-                POINT anchor { buttons.add.right, buttons.add.bottom };
+                POINT anchor { buttons.action.right, buttons.action.bottom };
                 ::ClientToScreen(hwnd, &anchor);
                 const auto ticket = self.collectionTicket;
                 HMENU menu = CreatePopupMenu();
@@ -185,16 +196,16 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         POINT pointer { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         const int row = self.SidebarRowAt(pointer);
 
-        if (row == Navigation::SearchRow) {
-            self.BeginSearch();
+        const auto buttons = buttonsForRow(row);
+        if (PtInRect(&buttons.action, pointer)) {
+            self.ChangeSidebarHighlight(self.navigation.hoverActionRow, row);
+            self.ChangeSidebarHighlight(self.navigation.pressedActionRow, row);
+            ::SetCapture(hwnd);
             return 0;
         }
 
-        const auto buttons = buttonsForRow(row);
-        if (PtInRect(&buttons.add, pointer)) {
-            self.ChangeSidebarHighlight(self.navigation.hoverAddRow, row);
-            self.ChangeSidebarHighlight(self.navigation.pressedAddRow, row);
-            ::SetCapture(hwnd);
+        if (row == Navigation::SearchRow) {
+            self.BeginSearch();
             return 0;
         }
 
@@ -245,7 +256,18 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
         }
     }
 
-    // Consume the translated character too, so Space can't type-select a
+    // Enter returns focus here. Escape can clear the active filter without
+    // making the user reopen the editor first.
+    if ((message == WM_KEYDOWN || message == WM_CHAR) && w == VK_ESCAPE) {
+        if (message == WM_KEYDOWN && !self.navigation.showQueue && !self.navigation.selectedPlaylist &&
+            self.navigation.search.GetWindowTextLength())
+        {
+            self.ClearSearch();
+        }
+        return 0;
+    }
+
+    // Consume the translated character too, so Space can't type-select
     // another row after expanding or collapsing a source.
     if ((message == WM_KEYDOWN || message == WM_CHAR) && (w == VK_RETURN || w == VK_SPACE) &&
         self.navigation.SourceAt(self.navigation.sidebar.GetCurSel()))
@@ -284,10 +306,19 @@ LRESULT CALLBACK MainWindow::SidebarInput(HWND hwnd, UINT message, WPARAM w, LPA
 }
 
 void MainWindow::BeginSearch() {
-    navigation.searchVisible = true;
+    if (!library || navigation.editingSearch) {
+        return;
+    }
+
+    navigation.editingSearch = true;
+    if (navigation.showQueue || navigation.selectedPlaylist) {
+        navigation.searchOrigin = { navigation.showQueue, navigation.selectedPlaylist,
+            navigation.playlistInCombinedList };
+        navigation.sidebar.SetCurSel(1);
+        SelectSidebar(SidebarIntent::KeepSearch);
+    }
     PositionSearch();
     navigation.search.SetFocus();
-    navigation.sidebar.SetCurSel(-1);
     RECT row {};
     if (navigation.sidebar.GetItemRect(Navigation::SearchRow, &row) != LB_ERR) {
         navigation.sidebar.InvalidateRect(&row, FALSE);
@@ -301,13 +332,11 @@ void MainWindow::PositionSearch() {
 
     RECT row {}, client {};
     navigation.sidebar.GetClientRect(&client);
-    bool visible = navigation.searchVisible && navigation.sidebar.GetItemRect(Navigation::SearchRow, &row) != LB_ERR &&
+    bool visible = navigation.editingSearch && navigation.sidebar.GetItemRect(Navigation::SearchRow, &row) != LB_ERR &&
         row.top >= 0 && row.bottom <= client.bottom;
     if (visible) {
         RECT edit = InlineEditBounds(Navigation::SearchRow, row);
-        const int inset = std::max(1, frameLayout.Pixels(navigation.sidebar, 1));
-        edit.top += inset;
-        edit.bottom = std::max(edit.top, edit.bottom - inset);
+        wtl::ControlStyle::For(navigation.sidebar).InsetSearchEditor(edit, frameLayout.Pixels(navigation.sidebar, 16));
         RECT current {};
         navigation.search.GetWindowRect(&current);
         ::MapWindowPoints(nullptr, navigation.sidebar, reinterpret_cast<POINT*>(&current), 2);
@@ -344,18 +373,22 @@ LRESULT CALLBACK MainWindow::SearchInput(HWND hwnd, UINT message, WPARAM w, LPAR
         return 0;
     }
 
-    if (message == WM_KEYDOWN && (w == VK_ESCAPE || w == VK_RETURN)) {
-        if (w == VK_ESCAPE) {
-            self.navigation.search.SetWindowText(L"");
-        }
+    if (message == WM_KEYDOWN && w == VK_ESCAPE) {
+        self.ClearSearch();
+        return 0;
+    }
 
+    if (message == WM_KEYDOWN && w == VK_RETURN) {
         self.ApplySearch();
         self.navigation.sidebar.SetFocus();
         return 0;
     }
 
     if (message == WM_KILLFOCUS) {
-        self.navigation.searchVisible = false;
+        self.navigation.editingSearch = false;
+        if (!self.navigation.search.GetWindowTextLength()) {
+            self.navigation.searchOrigin = {};
+        }
         ::ShowWindow(hwnd, SW_HIDE);
         self.RebuildSidebar();
         self.navigation.sidebar.Invalidate(FALSE);
@@ -431,6 +464,10 @@ LRESULT MainWindow::SelectSidebar(SidebarIntent intent, int64_t revealTrack) {
         // A delayed search must not switch back from a newly selected playlist.
         KillTimer(SearchTimer);
         searchRefreshPending = false;
+        if (resetSearch) {
+            // Explicit navigation supersedes the view that opened the search.
+            navigation.searchOrigin = {};
+        }
 
         // A playlist load is asynchronous. Retire its predecessor before changing the edit target.
         ClearDisplayedResult();

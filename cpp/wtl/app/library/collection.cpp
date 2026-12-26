@@ -43,6 +43,7 @@ void MainWindow::SaveLibraryView() {
         view.playlist = navigation.selectedPlaylist;
         view.playlistInCombinedList = navigation.playlistInCombinedList;
         view.search = navigation.SearchText();
+        view.searchOrigin = navigation.searchOrigin;
     }
 }
 
@@ -66,11 +67,9 @@ void MainWindow::RestoreLibraryView() {
     navigation.sourceEntries = std::move(view.sources);
     navigation.playlists = std::move(view.playlists);
 
-    // Restore the search before selecting a row. Editing a search while
-    // Now Playing is active normally switches the sidebar to All Tracks.
+    // Restore the saved filter without starting a new edit.
     navigation.search.SetWindowText(view.search.c_str());
-    KillTimer(SearchTimer);
-    searchRefreshPending = false;
+    navigation.searchOrigin = view.searchOrigin;
 
     const auto source = navigation.SelectedSource();
     navigation.RestoreTabView(view.playlist, view.playlistInCombinedList);
@@ -86,6 +85,9 @@ void MainWindow::RestoreLibraryView() {
 }
 
 void MainWindow::LoadCollection() {
+    if (navigation.editingSearch) {
+        navigation.sidebar.SetFocus();
+    }
     SaveLibraryView();
     previousAllTracks.reset();
 
@@ -121,7 +123,6 @@ void MainWindow::LoadCollection() {
     SyncLibraryTabs();
 
     if (!connections->Ready()) {
-        navigation.searchVisible = false;
         navigation.sidebar.ResetContent();
         navigation.sidebarRows.clear();
         PositionSearch();

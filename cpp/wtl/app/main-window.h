@@ -281,6 +281,7 @@ private:
 
     // Sidebar input
     bool ResetTrackSearch();
+    void ClearSearch();
     LRESULT OnSearchChanged(WORD, WORD, HWND, BOOL&);
     int SidebarRowAt(POINT point);
     void ChangeSidebarHighlight(int& current, int next);
@@ -430,6 +431,7 @@ private:
         CategoryBrowser::View categories;
         TrackList::View tracks;
         std::wstring search;
+        Navigation::SearchOrigin searchOrigin;
         int64_t playlist = 0;
         bool playlistInCombinedList = false;
     };

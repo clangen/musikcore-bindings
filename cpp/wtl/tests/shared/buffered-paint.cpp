@@ -176,7 +176,7 @@ int main() {
 
     using State = wtl::SidebarButtonState;
     using Chevron = wtl::SidebarChevron;
-    using Add = wtl::SidebarAdd;
+    using Action = wtl::SidebarAction;
     // A drag target has a solid themed border even when the row has keyboard focus.
     DRAWITEMSTRUCT row {};
     row.hwndItem =
@@ -200,16 +200,16 @@ int main() {
     const auto& palette = wtl::Theme::Current();
     auto headingCircle = [&](State state) {
         assert(wtl::DrawSidebarItem(
-            row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, { Chevron::None, Add::Always }, state));
+            row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, false, { Chevron::None, Action::Add }, state));
         assert(GetPixel(target, 7, 4) == palette.panel);
         const auto fill = GetPixel(target, 10, 12);
         assert(GetPixel(target, 16, 7) == fill && GetRValue(GetPixel(target, 16, 12)) > GetRValue(fill));
         return fill;
     };
     const auto addResting = headingCircle(State::None);
-    const auto addHot = headingCircle(State::AddHover);
+    const auto addHot = headingCircle(State::ActionHover);
     const auto hotPlus = GetPixel(target, 16, 12);
-    assert(GetRValue(headingCircle(State::AddPressed)) > GetRValue(addHot));
+    assert(GetRValue(headingCircle(State::ActionPressed)) > GetRValue(addHot));
 
     // A closed branch points right. An expanded read-only branch points down.
     auto branch = [&](wtl::SidebarActions action, bool hovered) {
@@ -232,23 +232,23 @@ int main() {
     branch({ Chevron::Expanded }, false);
     assert(GetPixel(target, 12, 11) != restingCircle && GetPixel(target, 14, 9) == restingCircle);
     const auto down = GetPixel(target, 12, 11);
-    branch({ Chevron::None, Add::OnHover }, true);
+    branch({ Chevron::None, Action::AddOnHover }, true);
     const auto plus = GetPixel(target, 16, 12);
     assert(GetPixel(target, 10, 12) == restingCircle);
     assert(plus != palette.panel && plus != palette.foreground);
-    branch({ Chevron::None, Add::OnHover }, false);
+    branch({ Chevron::None, Action::AddOnHover }, false);
     assert(GetPixel(target, 11, 12) == palette.panel && GetPixel(target, 12, 11) == palette.panel);
 
     // Hover reveals the plus without moving the chevron. The two buttons
     // have separate hot regions even when the row itself is highlighted.
     row.rcItem.right = 64;
-    const auto paired = wtl::SidebarActions { Chevron::Expanded, Add::OnHover };
+    const auto paired = wtl::SidebarActions { Chevron::Expanded, Action::AddOnHover };
     const wtl::SidebarButtons buttons(row.hwndItem, row.rcItem, 16, paired);
-    assert(PtInRect(&buttons.add, { 26, 13 }) && PtInRect(&buttons.chevron, { 48, 13 }));
-    assert(buttons.add.right == buttons.chevron.left && buttons.textRight <= buttons.add.left);
-    const auto closed = wtl::SidebarActions { Chevron::Collapsed, Add::OnHover };
+    assert(PtInRect(&buttons.action, { 26, 13 }) && PtInRect(&buttons.chevron, { 48, 13 }));
+    assert(buttons.action.right == buttons.chevron.left && buttons.textRight <= buttons.action.left);
+    const auto closed = wtl::SidebarActions { Chevron::Collapsed, Action::AddOnHover };
     const wtl::SidebarButtons closedButtons(row.hwndItem, row.rcItem, 16, closed);
-    assert(EqualRect(&buttons.add, &closedButtons.add) && EqualRect(&buttons.chevron, &closedButtons.chevron));
+    assert(EqualRect(&buttons.action, &closedButtons.action) && EqualRect(&buttons.chevron, &closedButtons.chevron));
     assert(buttons.textRight == closedButtons.textRight);
     branch(closed, false);
     assert(GetPixel(target, 46, 9) == muted && GetPixel(target, 26, 12) == palette.panel);
@@ -260,7 +260,7 @@ int main() {
     const auto hotDown = GetPixel(target, 44, 11);
     assert(hotDown != restingCircle && GetPixel(target, 26, 12) == plus);
     assert(wtl::DrawSidebarItem(
-        row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, paired, State::AddHover));
+        row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, paired, State::ActionHover));
     assert(GetPixel(target, 26, 12) == hotPlus && GetPixel(target, 20, 12) == hotCircle);
     assert(GetPixel(target, 44, 11) == hotDown && GetPixel(target, 42, 12) == restingCircle);
     assert(wtl::DrawSidebarItem(
@@ -275,6 +275,10 @@ int main() {
     wtl::Theme::SetMode(wtl::Theme::Mode::Dark);
     row.rcItem.right = 32;
 
+    assert(wtl::DrawSidebarItem(row, false, nullptr, nullptr, wtl::SidebarMetrics(16), false, true, {}, State::None,
+        wtl::SidebarContent::SearchEditor));
+    assert(GetPixel(target, 4, row.rcItem.top) == wtl::Theme::SearchHighlight());
+
     // Both the plus and its circle let the acrylic backdrop show through.
     assert(SUCCEEDED(BufferedPaintInit()));
     assert(SetPropW(row.hwndItem, wtl::BackdropProperty, row.hwndItem));
@@ -282,15 +286,15 @@ int main() {
     auto buffer = BeginBufferedPaint(target, &whole, BPBF_TOPDOWNDIB, &params, &row.hDC);
     assert(buffer && row.hDC);
     assert(wtl::DrawSidebarItem(row, true, nullptr, nullptr, wtl::SidebarMetrics(16), false, false,
-        { Chevron::None, Add::Always }, State::AddHover));
+        { Chevron::None, Action::Add }, State::ActionHover));
     wtl::FinishPanel(buffer, whole);
     RGBQUAD* pixels = nullptr;
     int stride = 0;
     assert(SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
     const auto background = pixels[row.rcItem.top * stride].rgbReserved;
     assert(background > 0 && background < 255);
-    const wtl::SidebarButtons acrylic(row.hwndItem, row.rcItem, 16, { Chevron::None, Add::Always });
-    const auto center = (acrylic.add.left + acrylic.add.right) / 2;
+    const wtl::SidebarButtons acrylic(row.hwndItem, row.rcItem, 16, { Chevron::None, Action::Add });
+    const auto center = (acrylic.action.left + acrylic.action.right) / 2;
     const auto circle = pixels[12 * stride + center - 6].rgbReserved;
     const auto cross = pixels[12 * stride + center].rgbReserved;
     assert(background < circle && circle < cross && cross < 255);
@@ -307,8 +311,7 @@ int main() {
     assert(blendedEdge);
     EndBufferedPaint(buffer, FALSE);
 
-    // The edit control paints only the text area. The icon gutter and right
-    // margin must match it even when the mouse hovers over the acrylic row.
+    // Acrylic leaves a clear margin around the pill even on hover.
     for (bool hovered : { false, true }) {
         buffer = BeginBufferedPaint(target, &whole, BPBF_TOPDOWNDIB, &params, &row.hDC);
         assert(buffer && row.hDC);
@@ -317,11 +320,14 @@ int main() {
         wtl::FinishPanel(buffer, whole);
         assert(SUCCEEDED(GetBufferedPaintBits(buffer, &pixels, &stride)));
         for (int x : { 2, 29 }) {
+            assert(pixels[12 * stride + x].rgbReserved == background);
+        }
+        for (int x : { 8, 23 }) {
             const auto& pixel = pixels[12 * stride + x];
             assert(pixel.rgbReserved == 255);
             assert(RGB(pixel.rgbRed, pixel.rgbGreen, pixel.rgbBlue) == palette.background);
         }
-        assert(GetPixel(row.hDC, 4, row.rcItem.top) == wtl::Theme::SearchHighlight());
+        assert(pixels[row.rcItem.top * stride + 16].rgbReserved == background);
         EndBufferedPaint(buffer, FALSE);
     }
     BufferedPaintUnInit();

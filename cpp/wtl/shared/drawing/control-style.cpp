@@ -54,16 +54,29 @@ namespace wtl {
                 }
             }
 
+            COLORREF SearchBackground() const override { return Theme::Current().background; }
+
+            void InsetSearchEditor(RECT& bounds, int) const override { InflateRect(&bounds, 0, -1); }
+
             SidebarLayout DrawRow(HWND, HDC dc, RECT bounds, const SidebarRow& row) const override {
                 const auto& palette = Theme::Current();
                 auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-                auto fill = row.heading ? palette.panel
-                    : row.selected      ? palette.surface
-                                        : HoverColor(palette.background, palette.hover, row.hoverOpacity);
-                if (row.acceptedSearch) {
-                    fill = HoverColor(
-                        palette.background, Theme::IsDark() ? palette.mutedForeground : palette.surface, 0.5);
+                const bool editing = row.content == SidebarContent::SearchEditor;
+                if (editing || row.content == SidebarContent::AcceptedSearch) {
+                    const auto fill = editing ? SearchBackground()
+                                              : HoverColor(palette.background,
+                                                    Theme::IsDark() ? palette.mutedForeground : palette.surface, 0.5);
+                    SetDCBrushColor(dc, fill);
+                    FillRect(dc, &bounds, brush);
+                    if (editing) {
+                        SetDCBrushColor(dc, Theme::SearchHighlight());
+                        FrameRect(dc, &bounds, brush);
+                    }
+                    return { 0, fill, palette.foreground };
                 }
+                const auto fill = row.heading ? palette.panel
+                    : row.selected            ? palette.surface
+                                              : HoverColor(palette.background, palette.hover, row.hoverOpacity);
                 SetDCBrushColor(dc, fill);
                 FillRect(dc, &bounds, brush);
                 if (!row.heading && (row.selected || row.hoverOpacity > 0)) {
@@ -150,6 +163,16 @@ namespace wtl {
 
             int SidebarInset(int iconSize) const override { return MulDiv(iconSize, 5, 16); }
 
+            COLORREF SearchBackground() const override {
+                return Theme::IsDark() ? Theme::Current().background : Theme::Current().surface;
+            }
+
+            void InsetSearchEditor(RECT& bounds, int iconSize) const override {
+                // Keep the rectangular native edit inside the rounded ends.
+                InflateRect(&bounds, 0, -MulDiv(iconSize, 2, 16));
+                bounds.right = std::max(bounds.left, bounds.right - SidebarInset(iconSize) - iconSize / 2);
+            }
+
             SidebarLayout DrawRow(HWND window, HDC dc, RECT bounds, const SidebarRow& row) const override {
                 const int inset = SidebarInset(row.metrics.iconSize);
                 const int verticalInset = MulDiv(row.metrics.iconSize, 1, 16);
@@ -158,7 +181,15 @@ namespace wtl {
                     RECT highlight = bounds;
                     highlight.left += row.metrics.indent;
                     InflateRect(&highlight, -inset, -verticalInset);
-                    if (row.acceptedSearch) {
+                    if (row.content == SidebarContent::SearchEditor) {
+                        Gdiplus::Graphics graphics(dc);
+                        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+                        RoundedBox(graphics, highlight, 9 * GetDpiForWindow(window) / float(USER_DEFAULT_SCREEN_DPI),
+                            Tint(SearchBackground()));
+                        return { row.metrics.iconLeft, CLR_INVALID, Theme::Current().foreground };
+                    }
+                    if (row.content == SidebarContent::AcceptedSearch) {
                         DrawPanelHighlight(window, dc, highlight, PanelHighlight::AcceptedSearch);
                         return { row.metrics.iconLeft, CLR_INVALID, Theme::Current().foreground };
                     }

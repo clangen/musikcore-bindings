@@ -20,24 +20,24 @@ namespace wtl {
         static constexpr int IconWidth = 16;
     };
 
-    // An expanded source keeps its chevron when the add button fades in.
+    // An expanded source keeps its chevron when the action button fades in.
     enum class SidebarChevron { None, Collapsed, Expanded };
-    enum class SidebarAdd { None, OnHover, Always };
+    enum class SidebarAction { None, Add, AddOnHover, Clear };
     struct SidebarActions {
         SidebarChevron chevron = SidebarChevron::None;
-        SidebarAdd add = SidebarAdd::None;
+        SidebarAction action = SidebarAction::None;
 
-        bool Empty() const { return chevron == SidebarChevron::None && add == SidebarAdd::None; }
+        bool Empty() const { return chevron == SidebarChevron::None && action == SidebarAction::None; }
     };
     enum class SidebarContent { Label, PlaylistEditor, SearchEditor, AcceptedSearch };
-    enum class SidebarButtonState { None, ChevronHover, AddHover, AddPressed };
+    enum class SidebarButtonState { None, ChevronHover, ActionHover, ActionPressed };
 
     // Use the same button bounds for drawing, hit testing and popup placement.
     struct SidebarButtons {
         SidebarButtons() = default;
         SidebarButtons(HWND list, RECT row, int iconSize, SidebarActions actions);
 
-        RECT add {}, chevron {};
+        RECT action {}, chevron {};
         int textRight = 0;
     };
 

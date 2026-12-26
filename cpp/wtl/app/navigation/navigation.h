@@ -33,6 +33,7 @@ public:
     bool CanEditPlaylistRows() const;
     const musik::core::api::PlaylistEntry* FindPlaylist(int64_t id) const;
     int ActiveRow() const;
+    int SearchReturnRow() const;
     bool BrowseVisible() const;
     std::wstring SearchText() const;
     void Rebuild(int toggledRow = -1);
@@ -70,9 +71,16 @@ public:
     CEdit search;
     CListBox sidebar;
     int dropPlaylistRow = -1;
-    int hoverSidebarRow = -1, hoverChevronRow = -1, hoverAddRow = -1, pressedAddRow = -1;
+    int hoverSidebarRow = -1, hoverChevronRow = -1, hoverActionRow = -1, pressedActionRow = -1;
     HWND playlistEditor = nullptr;
-    bool searchVisible = false;
+    bool editingSearch = false;
+    // The filter outlives the editor. Keep the playlist ID because sidebar rows can move.
+    struct SearchOrigin {
+        bool queue = false;
+        int64_t playlist = 0;
+        bool combined = false;
+    };
+    SearchOrigin searchOrigin;
     int playlistEditRow = -1;
     int64_t playlistEditTarget = 0;
     std::optional<int32_t> playlistEditSource;

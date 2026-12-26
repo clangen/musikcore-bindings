@@ -51,17 +51,21 @@ wtl::SidebarActions Navigation::ActionsForRow(int row) const {
     if (row < 0 || size_t(row) >= sidebarRows.size()) {
         return {};
     }
+    if (row == SearchRow && !editingSearch && search.GetWindowTextLength()) {
+        return { wtl::SidebarChevron::None, wtl::SidebarAction::Clear };
+    }
     if (row == globalPlaylistRow) {
-        return { wtl::SidebarChevron::None, writable ? wtl::SidebarAdd::Always : wtl::SidebarAdd::None };
+        return { wtl::SidebarChevron::None, writable ? wtl::SidebarAction::Add : wtl::SidebarAction::None };
     }
     if (!SourceAt(row)) {
         return {};
     }
-    return { sidebarRows[row].chevron, writable ? wtl::SidebarAdd::OnHover : wtl::SidebarAdd::None };
+    return { sidebarRows[row].chevron, writable ? wtl::SidebarAction::AddOnHover : wtl::SidebarAction::None };
 }
 
 bool Navigation::CanAddPlaylist(int row) const {
-    return ActionsForRow(row).add != wtl::SidebarAdd::None;
+    const auto action = ActionsForRow(row).action;
+    return action == wtl::SidebarAction::Add || action == wtl::SidebarAction::AddOnHover;
 }
 
 bool Navigation::CanEditSmartPlaylists() const {
@@ -81,11 +85,14 @@ bool Navigation::CanEditPlaylistRows() const {
     return writable && entry && entry->kind == MC_PLAYLIST_MANUAL;
 }
 
-int Navigation::ActiveRow() const {
-    if (searchVisible) {
-        return -1;
+int Navigation::SearchReturnRow() const {
+    if (searchOrigin.queue) {
+        return NowPlayingRow;
     }
+    return searchOrigin.playlist ? PlaylistRow(searchOrigin.playlist, searchOrigin.combined) : -1;
+}
 
+int Navigation::ActiveRow() const {
     if (showQueue) {
         return NowPlayingRow;
     }
@@ -103,9 +110,8 @@ int Navigation::ActiveRow() const {
         }
     }
 
-    // A source-specific search keeps its source selected. A library-wide
-    // search takes the place of All tracks until the filter is cleared.
-    return search.IsWindow() && search.GetWindowTextLength() ? SearchRow : 1;
+    // Search filters the selected library or source. It has its own focus and fill.
+    return 1;
 }
 
 std::wstring Navigation::SearchText() const {
@@ -187,7 +193,7 @@ void Navigation::Rebuild(int toggledRow) {
     add(Localize(L"all_tracks"), {});
     add(Localize(L"now_playing"), {});
     const auto searchText = SearchText();
-    add(searchText.empty() ? Localize(L"search_prompt") : Localize(L"active_search_prefix") + searchText, {});
+    add(searchText.empty() ? Localize(L"search_prompt") : searchText, {});
     add(Localize(L"browse_by_source"), { -1, -1, true });
     const auto selectedSource = SelectedSource();
     const auto& expanded = expandedSources[sourceOwner];
@@ -331,8 +337,8 @@ void Navigation::Rebuild(int toggledRow) {
     if (hoverChevronRow != toggledRow) {
         hoverChevronRow = -1;
     }
-    const bool release = pressedAddRow >= 0 && GetCapture() == sidebar;
-    hoverAddRow = pressedAddRow = dropPlaylistRow = -1;
+    const bool release = pressedActionRow >= 0 && GetCapture() == sidebar;
+    hoverActionRow = pressedActionRow = dropPlaylistRow = -1;
     if (release) {
         ReleaseCapture();
     }

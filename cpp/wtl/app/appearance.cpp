@@ -314,15 +314,15 @@ LRESULT MainWindow::OnDrawItem(UINT, WPARAM id, LPARAM value, BOOL& handled) {
     const int size = frameLayout.Pixels(item->hwndItem, 16);
 
     using State = wtl::SidebarButtonState;
-    const auto state = row == navigation.hoverAddRow
-        ? (row == navigation.pressedAddRow ? State::AddPressed : State::AddHover)
+    const auto state = row == navigation.hoverActionRow
+        ? (row == navigation.pressedActionRow ? State::ActionPressed : State::ActionHover)
         : row == navigation.hoverChevronRow ? State::ChevronHover
                                             : State::None;
 
     using Content = wtl::SidebarContent;
     auto content = Content::Label;
     if (row == Navigation::SearchRow) {
-        if (navigation.searchVisible) {
+        if (navigation.editingSearch) {
             content = Content::SearchEditor;
         }
         else if (navigation.search.GetWindowTextLength()) {

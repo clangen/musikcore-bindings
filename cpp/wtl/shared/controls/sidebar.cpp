@@ -14,7 +14,7 @@
 
 namespace wtl {
     namespace {
-        enum class Glyph { Right, Down, Plus };
+        enum class Glyph { Right, Down, Plus, Clear };
 
         void DrawGlyph(HDC dc, RECT glyph, Glyph shape, double hover, double opacity) {
             const float scale = (glyph.right - glyph.left) / float(IconButton::RoundSize);
@@ -29,12 +29,14 @@ namespace wtl {
             Gdiplus::Pen pen(Tint(Theme::Current().foreground, alpha), 2.0f * scale);
             pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
             pen.SetLineJoin(Gdiplus::LineJoinRound);
-            if (shape == Glyph::Plus) {
+            if (shape == Glyph::Plus || shape == Glyph::Clear) {
                 // Stroke both arms together so their translucent center stays even.
                 Gdiplus::GraphicsPath path;
-                path.AddLine(x - half, y, x + half, y);
+                const float dx = shape == Glyph::Plus ? half : half * 0.7071f;
+                const float dy = shape == Glyph::Plus ? 0 : dx;
+                path.AddLine(x - dx, y - dy, x + dx, y + dy);
                 path.StartFigure();
-                path.AddLine(x, y - half, x, y + half);
+                path.AddLine(x + dy, y - dx, x - dy, y + dx);
                 graphics.DrawPath(&pen, &path);
             }
             else if (shape == Glyph::Down) {
@@ -186,7 +188,7 @@ namespace wtl {
         };
 
         struct HoverOpacity {
-            double row = 0, add = 0, chevron = 0;
+            double row = 0, action = 0, chevron = 0;
         };
 
         // Each row fades independently. Crossing into a new row or reversing
@@ -196,7 +198,7 @@ namespace wtl {
             HoverOpacity current, target;
 
             void Update(HWND list, int row, HoverOpacity next) {
-                if (target.row == next.row && target.add == next.add && target.chevron == next.chevron) {
+                if (target.row == next.row && target.action == next.action && target.chevron == next.chevron) {
                     return;
                 }
                 target = next;
@@ -204,7 +206,7 @@ namespace wtl {
                     list, 110, Easing::Smooth,
                     [this, list, row, from = current](double t) {
                         current.row = from.row + (target.row - from.row) * t;
-                        current.add = from.add + (target.add - from.add) * t;
+                        current.action = from.action + (target.action - from.action) * t;
                         current.chevron = from.chevron + (target.chevron - from.chevron) * t;
                         RECT bounds {};
                         if (t > 0 &&
@@ -454,10 +456,10 @@ namespace wtl {
         if (actions.chevron != SidebarChevron::None) {
             chevron = slot;
         }
-        if (actions.add != SidebarAdd::None) {
-            add = slot;
+        if (actions.action != SidebarAction::None) {
+            action = slot;
             if (actions.chevron != SidebarChevron::None) {
-                OffsetRect(&add, -spacing, 0);
+                OffsetRect(&action, -spacing, 0);
                 textRight -= spacing;
             }
         }
@@ -479,21 +481,20 @@ namespace wtl {
         ControlStyle::SidebarLayout layout {};
         double expansion = actions.chevron == SidebarChevron::Expanded ? 1 : 0;
         using State = SidebarButtonState;
-        const bool overAdd = state == State::AddHover || state == State::AddPressed;
-        HoverOpacity hover { hovered || state != State::None ? 1.0 : 0.0, overAdd ? 1.0 : 0.0,
+        const bool overAction = state == State::ActionHover || state == State::ActionPressed;
+        HoverOpacity hover { hovered || state != State::None ? 1.0 : 0.0, overAction ? 1.0 : 0.0,
             state == State::ChevronHover ? 1.0 : 0.0 };
-        if (dropTarget || content == SidebarContent::SearchEditor) {
-            // The drag target and the margins around the native editor stay opaque.
+        if (dropTarget) {
             const auto& colors = Theme::Current();
             layout.textColor = colors.foreground;
-            SetDCBrushColor(item.hDC, dropTarget ? colors.dropTarget : colors.background);
+            SetDCBrushColor(item.hDC, colors.dropTarget);
             FillRect(item.hDC, &rect, brush);
-            SetDCBrushColor(item.hDC, dropTarget ? colors.dropBorder : Theme::SearchHighlight());
+            SetDCBrushColor(item.hDC, colors.dropBorder);
             FrameRect(item.hDC, &rect, brush);
         }
         else {
             ControlStyle::SidebarRow row { metrics, heading, selected, hover.row, focused };
-            row.acceptedSearch = content == SidebarContent::AcceptedSearch;
+            row.content = content;
             DWORD_PTR data = 0;
             if (GetWindowSubclass(item.hwndItem, SidebarInput, 1, &data)) {
                 auto& sidebar = *reinterpret_cast<SidebarState*>(data);
@@ -546,10 +547,11 @@ namespace wtl {
                 }
             }
 
-            const double visible = actions.add == SidebarAdd::Always ? 1.0 : hover.row;
-            if (!IsRectEmpty(&buttons.add) && visible > 0) {
-                const auto bounds = drawCircle(buttons.add, hover.add, visible, state == State::AddPressed);
-                DrawGlyph(item.hDC, bounds, Glyph::Plus, hover.row, visible);
+            const double visible = actions.action == SidebarAction::AddOnHover ? hover.row : 1.0;
+            if (!IsRectEmpty(&buttons.action) && visible > 0) {
+                const auto bounds = drawCircle(buttons.action, hover.action, visible, state == State::ActionPressed);
+                const auto glyph = actions.action == SidebarAction::Clear ? Glyph::Clear : Glyph::Plus;
+                DrawGlyph(item.hDC, bounds, glyph, hover.row, visible);
             }
             rect.right = buttons.textRight;
         }

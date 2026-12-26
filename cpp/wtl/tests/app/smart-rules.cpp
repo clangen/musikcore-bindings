@@ -98,10 +98,10 @@ namespace {
 
         Check(order() == std::vector<int64_t> { 6, 2, 4, 3, 5, 1 }, "smart first, then manual, each alphabetical");
         using Chevron = wtl::SidebarChevron;
-        using Add = wtl::SidebarAdd;
-        const auto actions = [&](int row, Chevron chevron, Add add = Add::None) {
+        using Action = wtl::SidebarAction;
+        const auto actions = [&](int row, Chevron chevron, Action action = Action::None) {
             const auto buttons = navigation.ActionsForRow(row);
-            return buttons.chevron == chevron && buttons.add == add;
+            return buttons.chevron == chevron && buttons.action == action;
         };
         Check(actions(5, Chevron::Collapsed) && !navigation.CanAddPlaylist(5),
             "a source with cached playlists discloses them before the first visit");
@@ -119,11 +119,11 @@ namespace {
         navigation.writable = true;
         navigation.selectedPlaylist = 2;
         navigation.Rebuild();
-        Check(actions(5, Chevron::Expanded, Add::OnHover) && navigation.CanAddPlaylist(5),
+        Check(actions(5, Chevron::Expanded, Action::AddOnHover) && navigation.CanAddPlaylist(5),
             "an expanded source offers add on hover while a playlist has focus");
         Check(navigation.ActiveRow() == 6, "selecting a child keeps its source open");
         navigation.selectedPlaylist = 4;
-        Check(order() == std::vector<int64_t> { 2, 5, 4, 6, 3, 1 } && actions(5, Chevron::Expanded, Add::OnHover),
+        Check(order() == std::vector<int64_t> { 2, 5, 4, 6, 3, 1 } && actions(5, Chevron::Expanded, Action::AddOnHover),
             "selecting a global playlist leaves the source open");
         Check(navigation.PlaylistIndex(navigation.sidebar.GetCurSel()) == 3,
             "the global playlist is selected below the open branch");
@@ -131,20 +131,22 @@ namespace {
         navigation.selectedPlaylist = 0;
         navigation.showQueue = true;
         navigation.Rebuild();
-        Check(navigation.SelectedSource() == 0 && actions(5, Chevron::Expanded, Add::OnHover) &&
+        Check(navigation.SelectedSource() == 0 && actions(5, Chevron::Expanded, Action::AddOnHover) &&
                 navigation.CanAddPlaylist(5),
             "Now Playing keeps the source open");
         navigation.showQueue = false;
         navigation.Rebuild();
         const int sourceRow = navigation.sidebar.GetCurSel();
-        Check(sourceRow == 5 && actions(sourceRow, Chevron::Expanded, Add::OnHover),
+        Check(sourceRow == 5 && actions(sourceRow, Chevron::Expanded, Action::AddOnHover),
             "returning to the same source preserves its playlists");
         navigation.search.SetWindowText(L"test");
-        navigation.searchVisible = true;
+        navigation.editingSearch = true;
         navigation.Rebuild();
-        Check(actions(sourceRow, Chevron::Expanded, Add::OnHover) && navigation.sidebar.GetCurSel() == -1,
-            "the search editor leaves open sources alone");
-        navigation.searchVisible = false;
+        Check(actions(sourceRow, Chevron::Expanded, Action::AddOnHover) &&
+                navigation.sidebar.GetCurSel() == sourceRow && navigation.SearchReturnRow() == -1,
+            "editing a scoped search keeps the source selected and expanded");
+        Check(navigation.ActionsForRow(Navigation::SearchRow).Empty(), "the editor has no clear button");
+        navigation.editingSearch = false;
         navigation.Rebuild();
         Check(navigation.sidebar.GetCurSel() == sourceRow, "searching within a source keeps it selected");
 
@@ -173,22 +175,34 @@ namespace {
                 navigation.PlaylistRow(2, true) == navigation.globalPlaylistRow + 3,
             "rename uses the clicked copy even when the other copy is selected");
         navigation.playlists[1].name = "AAA";
+        navigation.searchOrigin = Navigation::SearchOrigin { false, 2, true };
         navigation.Rebuild();
         Check(navigation.sidebar.GetCurSel() == navigation.globalPlaylistRow + 1,
             "renaming a selected duplicate keeps it in the combined list");
+        Check(navigation.SearchReturnRow() == navigation.globalPlaylistRow + 1,
+            "Escape finds the same copy of a playlist after a rename moves it");
+        navigation.searchOrigin = {};
         navigation.playlists[1].name = "Night";
         navigation.selectedPlaylist = 0;
         navigation.search.SetWindowText(L"test");
         navigation.ToggleSource(5);
-        Check(order() == std::vector<int64_t> { 4, 6, 2, 3, 5, 1 } && actions(5, Chevron::Collapsed, Add::OnHover),
+        Check(
+            order() == std::vector<int64_t> { 4, 6, 2, 3, 5, 1 } && actions(5, Chevron::Collapsed, Action::AddOnHover),
             "All tracks restores the combined playlist list");
-        navigation.searchVisible = true;
+        navigation.searchOrigin = Navigation::SearchOrigin { true, 0, false };
+        navigation.editingSearch = true;
         navigation.Rebuild();
         navigation.Rebuild();
-        Check(navigation.sidebar.GetCurSel() == -1, "background refresh leaves the search editor active");
-        navigation.searchVisible = false;
+        Check(navigation.sidebar.GetCurSel() == 1 && navigation.SearchReturnRow() == Navigation::NowPlayingRow,
+            "a search from Now Playing filters All tracks until Escape");
+        navigation.editingSearch = false;
         navigation.Rebuild();
-        Check(navigation.sidebar.GetCurSel() == Navigation::SearchRow, "a committed search selects its results");
+        Check(navigation.sidebar.GetCurSel() == 1 && navigation.SearchReturnRow() == Navigation::NowPlayingRow,
+            "accepting the search remembers Now Playing until the filter is cleared");
+        Check(actions(Navigation::SearchRow, Chevron::None, Action::Clear) &&
+                !navigation.CanAddPlaylist(Navigation::SearchRow),
+            "the accepted filter offers clear without playlist actions");
+        Check(navigation.sidebar.GetTextLen(Navigation::SearchRow) == 4, "the accepted query has no added prefix");
         navigation.showQueue = true;
         navigation.Rebuild();
         Check(navigation.sidebar.GetCurSel() == Navigation::NowPlayingRow, "a saved query does not override the queue");
@@ -196,15 +210,16 @@ namespace {
         navigation.search.SetWindowText(L"");
         navigation.Rebuild();
         Check(navigation.sidebar.GetCurSel() == 1, "clearing the search restores All tracks");
+        Check(navigation.ActionsForRow(Navigation::SearchRow).Empty(), "the empty prompt has no clear button");
 
         navigation.sidebar.SetWindowPos(
             HWND_BOTTOM, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         navigation.playlists.clear();
         navigation.writable = true;
         navigation.Rebuild();
-        Check(actions(sourceRow, Chevron::None, Add::OnHover) && navigation.CanAddPlaylist(sourceRow),
+        Check(actions(sourceRow, Chevron::None, Action::AddOnHover) && navigation.CanAddPlaylist(sourceRow),
             "an empty source offers add on hover without selecting it first");
-        Check(actions(navigation.globalPlaylistRow, Chevron::None, Add::Always),
+        Check(actions(navigation.globalPlaylistRow, Chevron::None, Action::Add),
             "the Playlists heading always shows add");
         navigation.writable = false;
         Check(actions(sourceRow, Chevron::None) && !navigation.CanAddPlaylist(sourceRow),
@@ -214,9 +229,10 @@ namespace {
         navigation.UpdatePlaylists({ { 7, "Child", 2 }, { 8, "Global", {} } }, std::nullopt);
         navigation.SelectSource(0);
         Check(order() == std::vector<int64_t> { 8 }, "hide other sources' cached playlists");
-        Check(actions(sourceRow, Chevron::None, Add::OnHover), "selection does not pin the empty source add button");
+        Check(actions(sourceRow, Chevron::None, Action::AddOnHover),
+            "selection does not pin the empty source add button");
         navigation.UpdatePlaylists({ { 9, "Global", {} } }, 0);
-        Check(order() == std::vector<int64_t> { 9 } && actions(sourceRow + 1, Chevron::Collapsed, Add::OnHover),
+        Check(order() == std::vector<int64_t> { 9 } && actions(sourceRow + 1, Chevron::Collapsed, Action::AddOnHover),
             "a scoped refresh keeps the other source cached");
         navigation.SelectSource(2);
         navigation.ToggleSource(6);
@@ -237,18 +253,18 @@ namespace {
                 navigation.SourceRow(99) == -1,
             "source clicks survive removal of the inline editor");
         navigation.hoverSidebarRow = navigation.hoverChevronRow = 5;
-        navigation.pressedAddRow = 7;
+        navigation.pressedActionRow = 7;
         SetCapture(navigation.sidebar);
         navigation.ToggleSource(5);
         navigation.Rebuild(5);
-        Check(GetCapture() != navigation.sidebar && navigation.pressedAddRow == -1,
+        Check(GetCapture() != navigation.sidebar && navigation.pressedActionRow == -1,
             "a refresh cancels a held add button");
         Check(navigation.hoverChevronRow == 5, "the chevron stays hovered when the branch closes");
-        Check(order() == std::vector<int64_t> { 7, 9 } && actions(5, Chevron::Collapsed, Add::OnHover) &&
+        Check(order() == std::vector<int64_t> { 7, 9 } && actions(5, Chevron::Collapsed, Action::AddOnHover) &&
                 navigation.CanAddPlaylist(5),
             "a closed writable source still offers add without reopening the branch");
         navigation.Browse(12);
-        Check(order() == std::vector<int64_t> { 7, 10, 9 } && actions(6, Chevron::Collapsed, Add::OnHover),
+        Check(order() == std::vector<int64_t> { 7, 10, 9 } && actions(6, Chevron::Collapsed, Action::AddOnHover),
             "another tab starts closed");
         navigation.Browse(LocalLibrary);
         Check(order() == std::vector<int64_t> { 7, 9 }, "each library keeps its own open sources");
@@ -257,7 +273,8 @@ namespace {
         ValidateRect(navigation.sidebar, nullptr);
         navigation.UpdatePlaylists({ { 9, "Global", {} } }, std::nullopt);
         navigation.Rebuild();
-        Check(actions(sourceRow + 1, Chevron::None, Add::OnHover) && GetUpdateRect(navigation.sidebar, nullptr, FALSE),
+        Check(actions(sourceRow + 1, Chevron::None, Action::AddOnHover) &&
+                GetUpdateRect(navigation.sidebar, nullptr, FALSE),
             "a late deletion clears the chevron even if visible labels are unchanged");
 
         navigation.ExpandSource(2);
