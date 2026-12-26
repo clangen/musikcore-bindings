@@ -106,10 +106,40 @@ in the app's `Frameworks` directory at runtime. The output activates an
 AVAudioSession for playback. The app owns interruption and background playback
 policy.
 
+### SwiftUI iPhone app
+
+After staging the SDK, open
+[`swift/ios-example/musikcoreDemo.xcodeproj`](swift/ios-example/musikcoreDemo.xcodeproj)
+and run the `musikcoreDemo` scheme. Enter a hostname or IP address and password.
+New app logins default to plaintext. Use this only on a trusted network.
+Turn on **Use TLS** for an encrypted connection. Leave the ports blank for
+the defaults (library 7905, audio 7906). The Keychain stores the login,
+port overrides and TLS choice. Use **Settings → Edit Connection** to change
+them or **Disconnect** to forget the login.
+
+The home screen shows the current track and playback controls. Choose
+**Phone** to stream with background audio and system controls or **Server**
+to control the server's speakers. Each output keeps its queue. Switching to
+the server pauses the phone. Switching to the phone or disconnecting leaves
+the server playing. Local playback pauses when interrupted or when an audio
+route disconnects. Tap play to resume.
+
+Open Artists, Albums, Tracks or Playlists. Swipe between sections or tap the
+selector to use the same search in another section. Tap an artist to browse
+their albums. Tap a track to play from that position in the result or press
+and hold to play next or append. With an empty queue, Play starts the library.
+
+Tap the artwork on Home or the track details below the browser to open the
+queue. Swipe a queue entry to remove just that occurrence. Close the queue
+to return to the same library screen.
+
 To test streaming, install an iOS Simulator runtime and stage a macOS SDK for
 the temporary server. Run `node swift/script/simulator.js --sdk build/sdk`.
 This boots an isolated simulator and checks the SwiftPM streaming client with
-silent tracks. Verify hardware timing and gapless continuity on a physical device.
+silent tracks. It then runs the app's UI tests for playback, queue navigation,
+search and remote control against a fresh test server. The tests use temporary
+credentials. Verify hardware timing, route changes, interruptions, lock-screen
+controls and gapless continuity on a physical device.
 
 ### Using the Swift API
 

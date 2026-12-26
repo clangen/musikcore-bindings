@@ -3,7 +3,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { existsSync } = require('node:fs');
 const { join, resolve } = require('node:path');
-const { sdkFromArgs } = require('../../script/build-common');
+const { run, sdkFromArgs } = require('../../script/build-common');
 const { test } = require('./test');
 
 const { iOS, simulator, iosMinimum, workspace } = require('./platforms');
@@ -38,7 +38,7 @@ function createDevice() {
     throw new Error('Install an ARM64 iOS 17 or newer Simulator runtime to run the streaming test.');
 }
 
-/* simctl forwards only prefixed variables to the guest process. */
+/* simctl and Xcode each forward only variables with their own prefix. */
 function clientEnvironment(prefix, fixture) {
     const env = { ...process.env };
     for (const key of ['XDG_CONFIG_HOME', 'MUSIKCORE_TEST_PORT', 'MUSIKCORE_TEST_AUDIO_PORT', 'MUSIKCORE_TEST_PASSWORD']) {
@@ -56,6 +56,26 @@ async function runClient(command, args, env, timeout) {
     }
 }
 
+async function testApp(device, sdk) {
+    const options = [
+        '-project', join(workspace, 'ios-example/musikcoreDemo.xcodeproj'),
+        '-scheme', 'musikcoreDemo',
+        '-destination', 'id=' + device,
+        '-derivedDataPath', join(build, 'app'),
+        '-parallel-testing-enabled', 'NO',
+        '-quiet',
+    ];
+
+    /* finish compilation before the test server starts. longer silent tracks
+    give XCUITest time to navigate and pause even on a slow simulator. */
+    run('xcodebuild', [...options, 'build-for-testing'], workspace);
+
+    await test(workspace, build, sdk, env => runClient(
+        'xcodebuild', [...options, 'test-without-building'],
+        clientEnvironment('TEST_RUNNER_', env), 150000,
+    ), { timeout: 165000, trackSeconds: 30 });
+}
+
 async function main() {
     const sdk = sdkFromArgs(process.argv.slice(2), resolve(workspace, '../build/sdk'));
 
@@ -71,6 +91,8 @@ async function main() {
             'xcrun', ['simctl', 'spawn', device, executable],
             clientEnvironment('SIMCTL_CHILD_', env), 45000,
         ));
+
+        await testApp(device, sdk);
     } finally {
         try {
             simctl('shutdown', device);

@@ -51,7 +51,7 @@ function silence(title, seconds) {
     ]));
 }
 
-async function test(workspace, build, sdk, runClient) {
+async function test(workspace, build, sdk, runClient, { timeout = 75000, trackSeconds } = {}) {
     const runtime = join(sdk, 'share/musikcube');
     const executable = join(build, 'test-server');
     execFileSync('clang', ['tests/server.c', '-I' + join(sdk, 'include'), '-L' + runtime, '-lmusikcore',
@@ -78,8 +78,8 @@ async function test(workspace, build, sdk, runClient) {
             symlinkSync(join(runtime, 'plugins', file), join(serverPlugins, file));
             symlinkSync(join(runtime, 'plugins', file), join(plugins, file));
         }
-        writeFileSync(join(music, '01.wav'), silence('First', 3));
-        writeFileSync(join(music, '02.wav'), silence('Second', 5));
+        writeFileSync(join(music, '01.wav'), silence('First', trackSeconds ?? 3));
+        writeFileSync(join(music, '02.wav'), silence('Second', trackSeconds ?? 5));
         const [port, audio] = await ports();
         const password = randomBytes(16).toString('hex');
         writeFileSync(join(server, 'musikcube/plugin_remoteserver.json'), JSON.stringify({
@@ -90,7 +90,7 @@ async function test(workspace, build, sdk, runClient) {
             env: { ...process.env, XDG_CONFIG_HOME: server }, stdio: ['pipe', 'pipe', 'inherit'],
         });
         const closed = once(child, 'close');
-        const deadline = setTimeout(() => child.kill('SIGKILL'), 75000);
+        const deadline = setTimeout(() => child.kill('SIGKILL'), timeout);
         try {
             const [ready] = await Promise.race([once(child.stdout, 'data'), closed]);
             if (ready?.toString().trim() !== 'ready') {

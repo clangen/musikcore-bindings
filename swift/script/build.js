@@ -33,7 +33,7 @@ async function main() {
     }
     mkdirSync(build, { recursive: true });
     run('swift', [
-        'format', 'lint', '--strict', '--recursive', 'Package.swift', 'bindings', 'example', 'tests',
+        'format', 'lint', '--strict', '--recursive', 'Package.swift', 'bindings', 'example', 'ios-example', 'tests',
     ], workspace);
     run('swift', ['build', '--build-tests', '--disable-xctest', ...options], workspace);
     await require('./test').test(workspace, build, sdk, env => runTests(options, env));

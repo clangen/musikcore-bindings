@@ -1,0 +1,231 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AB0000000000000000000001 /* Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000001 /* Demo.swift */; };
+		AB0000000000000000000002 /* Login.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000002 /* Login.swift */; };
+		AB0000000000000000000009 /* AppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000009 /* AppTests.swift */; };
+		AB0000000000000000000008 /* MediaControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000008 /* MediaControls.swift */; };
+		AB0000000000000000000007 /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000007 /* PlayerView.swift */; };
+		AB0000000000000000000006 /* BrowseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000006 /* BrowseView.swift */; };
+		AB0000000000000000000005 /* MusicSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000000000000000000005 /* MusicSession.swift */; };
+		AB0000000000000000000003 /* musikcore in Frameworks */ = {isa = PBXBuildFile; productRef = AD0000000000000000000002 /* musikcore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		AC0000000000000000000001 /* Demo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Demo.swift; sourceTree = "<group>"; };
+		AC0000000000000000000002 /* Login.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Login.swift; sourceTree = "<group>"; };
+		AC0000000000000000000009 /* AppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTests.swift; sourceTree = "<group>"; };
+		AC0000000000000000000008 /* MediaControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaControls.swift; sourceTree = "<group>"; };
+		AC0000000000000000000007 /* PlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerView.swift; sourceTree = "<group>"; };
+		AC0000000000000000000006 /* BrowseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseView.swift; sourceTree = "<group>"; };
+		AC0000000000000000000005 /* MusicSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSession.swift; sourceTree = "<group>"; };
+		AC0000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AC0000000000000000000004 /* musikcoreDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = musikcoreDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC0000000000000000000010 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+		AD0000000000000000000001 /* Local Swift package */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+		AD0000000000000000000002 /* musikcore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AD0000000000000000000001 /* Local Swift package */;
+			productName = musikcore;
+		};
+		AE0000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AB0000000000000000000001 /* Demo.swift in Sources */,
+				AB0000000000000000000002 /* Login.swift in Sources */,
+				AB0000000000000000000008 /* MediaControls.swift in Sources */,
+				AB0000000000000000000007 /* PlayerView.swift in Sources */,
+				AB0000000000000000000006 /* BrowseView.swift in Sources */,
+				AB0000000000000000000005 /* MusicSession.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AE0000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AB0000000000000000000003 /* musikcore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AF0000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				AC0000000000000000000001 /* Demo.swift */,
+				AC0000000000000000000002 /* Login.swift */,
+				AC0000000000000000000009 /* AppTests.swift */,
+				AC0000000000000000000008 /* MediaControls.swift */,
+				AC0000000000000000000007 /* PlayerView.swift */,
+				AC0000000000000000000006 /* BrowseView.swift */,
+				AC0000000000000000000005 /* MusicSession.swift */,
+				AC0000000000000000000003 /* Info.plist */,
+				AF0000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AF0000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (AC0000000000000000000004 /* musikcoreDemo.app */, AC0000000000000000000010 /* AppTests.xctest */);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = BA0000000000000000000001 /* Project configurations */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = AF0000000000000000000001;
+			packageReferences = (AD0000000000000000000001 /* Local Swift package */);
+			productRefGroup = AF0000000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (AA0000000000000000000002 /* musikcoreDemo */, AA0000000000000000000003 /* AppTests */);
+		};
+		AA0000000000000000000002 /* musikcoreDemo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BA0000000000000000000002 /* Target configurations */;
+			buildPhases = (
+				AE0000000000000000000001 /* Sources */,
+				AE0000000000000000000002 /* Frameworks */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = musikcoreDemo;
+			packageProductDependencies = (AD0000000000000000000002 /* musikcore */);
+			productName = musikcoreDemo;
+			productReference = AC0000000000000000000004 /* musikcoreDemo.app */;
+			productType = "com.apple.product-type.application";
+		};
+		AA0000000000000000000003 /* AppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BA0000000000000000000003;
+			buildPhases = (AE0000000000000000000003 /* Sources */);
+			buildRules = ();
+			dependencies = (AE0000000000000000000004 /* musikcoreDemo */);
+			name = AppTests;
+			productName = AppTests;
+			productReference = AC0000000000000000000010 /* AppTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		AE0000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (AB0000000000000000000009 /* AppTests.swift in Sources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AE0000000000000000000004 /* musikcoreDemo */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000002 /* musikcoreDemo */;
+		};
+		BA0000000000000000000003 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BB0000000000000000000005 /* Debug */, BB0000000000000000000006 /* Release */);
+			defaultConfigurationName = Release;
+		};
+		BA0000000000000000000001 /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BB0000000000000000000001 /* Debug */, BB0000000000000000000002 /* Release */);
+			defaultConfigurationName = Release;
+		};
+		BA0000000000000000000002 /* Target configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BB0000000000000000000003 /* Debug */, BB0000000000000000000004 /* Release */);
+			defaultConfigurationName = Release;
+		};
+		BB0000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				COPY_PHASE_STRIP = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		BB0000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				COPY_PHASE_STRIP = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		BB0000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.musikcube.musikcoreDemo;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		BB0000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.musikcube.musikcoreDemo;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		BB0000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.musikcube.musikcoreDemo.AppTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = musikcoreDemo;
+			};
+			name = Debug;
+		};
+		BB0000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.musikcube.musikcoreDemo.AppTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = musikcoreDemo;
+			};
+			name = Release;
+		};
+	};
+	rootObject = AA0000000000000000000001 /* Project object */;
+}
